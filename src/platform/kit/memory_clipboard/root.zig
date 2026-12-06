@@ -22,6 +22,14 @@ pub const Clipboard = struct {
     mutex: std.Io.Mutex = .init,
     /// One list of representations per item.
     items: std.ArrayList(std.ArrayList(Representation)) = .empty,
+    /// The serialized origin of the document whose write put the contents
+    /// there (its Requester's), owned; empty for an empty clipboard. A read
+    /// reports it (ClipboardItems.origin).
+    origin: []u8 = &.{},
+    /// Clipboard API 4's "clipboard change count": every write moves it,
+    /// failed ones included (they clear), so a read item's stale check
+    /// (7.2.3 step 8.1.1) sees any change. A read reports it.
+    change_count: u64 = 0,
 
     pub fn init(allocator: std.mem.Allocator) Clipboard {
         return .{ .allocator = allocator };
@@ -41,22 +49,27 @@ pub const Clipboard = struct {
             item.deinit(self.allocator);
         }
         self.items.clearRetainingCapacity();
+        self.allocator.free(self.origin);
+        self.origin = &.{};
     }
 
-    /// Replace the contents with a copy of `items`; delivers when done, drops
-    /// when out of memory (the write rejects).
-    pub fn write(self: *Clipboard, items: *const platform.ClipboardItems, reply: platform.Reply(platform.Unit)) void {
+    /// Replace the contents with a copy of `items`, written by a document of
+    /// `origin` (its serialization, BORROWED); delivers when done, drops when
+    /// out of memory (the write rejects).
+    pub fn write(self: *Clipboard, origin: []const u8, items: *const platform.ClipboardItems, reply: platform.Reply(platform.Unit)) void {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
-        self.copyIn(items) catch {
+        self.change_count +%= 1;
+        self.copyIn(origin, items) catch {
             self.clear();
             return reply.drop(reply.context);
         };
         reply.deliver(reply.context, &platform.Unit{});
     }
 
-    fn copyIn(self: *Clipboard, items: *const platform.ClipboardItems) error{OutOfMemory}!void {
+    fn copyIn(self: *Clipboard, origin: []const u8, items: *const platform.ClipboardItems) error{OutOfMemory}!void {
         self.clear();
+        if (items.len > 0) self.origin = try self.allocator.dupe(u8, origin);
         for (items.ptr[0..items.len]) |item| {
             var copy: std.ArrayList(Representation) = .empty;
             errdefer copy.deinit(self.allocator);
@@ -93,7 +106,7 @@ pub const Clipboard = struct {
             }
             target.* = .{ .ptr = kept.items.ptr, .len = kept.items.len };
         }
-        return .{ .ptr = out.ptr, .len = out.len };
+        return .{ .ptr = out.ptr, .len = out.len, .origin = platform.Str.from(self.origin), .change_count = self.change_count };
     }
 };
 

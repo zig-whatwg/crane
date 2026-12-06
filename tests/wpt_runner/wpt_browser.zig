@@ -428,10 +428,11 @@ pub const WptBrowser = struct {
         // closing popup's unload handlers run script.
         self.closeOldWindows();
 
-        // Each test file starts with an empty cookie jar and no permission
-        // override, as runTest's do.
+        // Each test file starts with an empty cookie jar, no permission
+        // override and an empty clipboard, as runTest's do.
         self.browser.cookie_jar.clear();
         test_driver.TestDriver.resetPermissions(self.browser.scope);
+        emptyClipboard(self.browser.scope);
 
         // A fresh top-level traversable for the file, on its initial
         // about:blank (HTML "create a new top-level traversable"), loaded
@@ -530,6 +531,7 @@ pub const WptBrowser = struct {
         self.closeOldWindows();
         self.browser.cookie_jar.clear();
         test_driver.TestDriver.resetPermissions(self.browser.scope);
+        emptyClipboard(self.browser.scope);
         try self.browser.navigateWithOptions(test_url, .window, .{ .skip_load = true });
         defer self.test_driver.endTest();
         const ctx = self.browser.current_context orelse return error.NoContext;
@@ -922,3 +924,16 @@ pub const WptBrowser = struct {
         return std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ wpt_server.testOriginFor(test_path), test_path });
     }
 };
+
+/// Each file starts with its Browser's clipboard empty (lane clip1, [ruling
+/// clip1-5]): one Browser serves every file of a runner process, so what a
+/// file copied was still there for the next one, and
+/// clipboard-apis/permissions/readText-denied passed or failed by the files
+/// before it. Chromium's web-test runner clears its clipboard after every
+/// test (content/web_test/browser/web_test_control_host.cc
+/// WebTestControlHost::ResetBrowserAfterWebTest -> ResetMockClipboardHosts,
+/// beside ResetPermissions); this empties it through the platform protocol,
+/// as an embedder would (writeClipboard with no items).
+fn emptyClipboard(scope: *runtime.BrowserScope) void {
+    if (!html.execcommand.clipboard_platform.emptyClipboard(scope)) log.debug("the clipboard was not emptied", .{});
+}

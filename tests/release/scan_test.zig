@@ -21,7 +21,7 @@ test "the forbidden strings are the builder's home, its user name and the build 
     try testing.expectEqualStrings("/home/builder", list[0]);
     try testing.expectEqualStrings("builder", list[1]);
     for (scan.layout_names, list[2..]) |want, got| try testing.expectEqualStrings(want, got);
-    for ([_][]const u8{ "crane-work/", "crane-caches/", "crane-release-assets/", ".cache/zig" }) |name| {
+    for ([_][]const u8{ "/crane-work/", "/crane-caches/", "/crane-release-assets/", "/crane-nightly/", "/crane-toolchains/", "/.cache/zig" }) |name| {
         for (list) |p| {
             if (std.mem.eql(u8, p, name)) break;
         } else return error.TestExpectedListed;
@@ -52,9 +52,9 @@ test "a builder path in a binary is found, counted and shown in the string that 
     const want = [_]struct { pattern: []const u8, count: usize, context: []const u8 }{
         .{ .pattern = "/home/builder", .count = 3, .context = "/home/builder/crane-work/rel2-l" },
         .{ .pattern = "builder", .count = 3, .context = "/home/builder/crane-work/rel2-l" },
-        .{ .pattern = "crane-work/", .count = 1, .context = "/home/builder/crane-work/rel2-l" },
-        .{ .pattern = "crane-release-assets/", .count = 1, .context = "/home/builder/crane-release-assets/v8/include/cppgc/internal/persistent-node.h" },
-        .{ .pattern = "crane-toolchains/", .count = 1, .context = "/home/builder/crane-toolchains/zig/lib/zig/libunwind/src/libunwind.cpp" },
+        .{ .pattern = "/crane-work/", .count = 1, .context = "/home/builder/crane-work/rel2-l" },
+        .{ .pattern = "/crane-release-assets/", .count = 1, .context = "/home/builder/crane-release-assets/v8/include/cppgc/internal/persistent-node.h" },
+        .{ .pattern = "/crane-toolchains/", .count = 1, .context = "/home/builder/crane-toolchains/zig/lib/zig/libunwind/src/libunwind.cpp" },
     };
     try testing.expectEqual(want.len, findings.items.len);
     for (want) |w| {
@@ -73,11 +73,41 @@ test "a builder path in a binary is found, counted and shown in the string that 
     try testing.expectEqual(@as(usize, 0), findings.items.len);
 }
 
+test "a build machine's directory name is a path component: the crash reporter's client string is not one" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var findings: std.ArrayList(scan.Finding) = .empty;
+    // cli3's Sentry client, build_info.name ++ "/" ++ build_info.version, in
+    // every nightly binary (queue 242: the nightly of 2026-12-05 failed every
+    // asset on it).
+    try scan.scanBytes(arena, "bin/crane-nightly", "\x00sentry.client\x00crane-nightly/2026-12-05\x00crane-work/ is a word\x00", try patterns(arena), &findings);
+    try testing.expectEqual(@as(usize, 0), findings.items.len);
+
+    // The release host's checkout and the pool's directories are still
+    // found where no home names them: a path outside the builder's home.
+    try scan.scanBytes(arena, "bin/crane-nightly", "\x00/Volumes/build/crane-nightly/src/tools/crane.zig\x00/srv/crane-work/w2-l/src/main.zig\x00/var/tmp/.cache/zig/o/1\x00", try patterns(arena), &findings);
+    try testing.expectEqual(@as(usize, 3), findings.items.len);
+    const want = [_][2][]const u8{
+        .{ "/crane-work/", "/srv/crane-work/w2-l/src/main.zig" },
+        .{ "/crane-nightly/", "/Volumes/build/crane-nightly/src/tools/crane.zig" },
+        .{ "/.cache/zig", "/var/tmp/.cache/zig/o/1" },
+    };
+    for (want) |w| {
+        for (findings.items) |f| {
+            if (!std.mem.eql(u8, f.pattern, w[0])) continue;
+            try testing.expectEqual(@as(usize, 1), f.count);
+            try testing.expectEqualStrings(w[1], f.context);
+            break;
+        } else return error.TestExpectedFinding;
+    }
+}
+
 test "a report line names the member, the count, the string and where it was seen" {
     var out: Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try scan.report(&.{.{ .member = "lib/libcrane.a", .pattern = "crane-work/", .count = 2, .context = "/home/builder/crane-work/m" }}, &out.writer);
-    try testing.expectEqualStrings("lib/libcrane.a: 2 x \"crane-work/\", e.g. \"/home/builder/crane-work/m\"\n", out.written());
+    try scan.report(&.{.{ .member = "lib/libcrane.a", .pattern = "/crane-work/", .count = 2, .context = "/home/builder/crane-work/m" }}, &out.writer);
+    try testing.expectEqualStrings("lib/libcrane.a: 2 x \"/crane-work/\", e.g. \"/home/builder/crane-work/m\"\n", out.written());
 }
 
 test "every file of a release asset is read, and only the files that hold a builder path are reported" {

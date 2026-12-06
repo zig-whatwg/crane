@@ -30,6 +30,10 @@ pub const Route = struct {
     /// needs a request to be at the server with its answer still to come,
     /// without betting on how long a `delay_ms` lasts on a loaded host.
     held: bool = false,
+    /// The status it answers with (after `fail_first`'s 404s). A 204 or 205
+    /// has no body and no Content-Length: a navigation to it makes no
+    /// document, and the navigable keeps the one it has.
+    status: u16 = 200,
 };
 
 pub const max_routes = 32;
@@ -161,7 +165,7 @@ pub const Server = struct {
                 return reply(&writer.interface, 200, route.content_type, module);
             }
             const body = if (route.echo_accept) header(head, "accept") orelse "" else route.body;
-            return reply(&writer.interface, 200, route.content_type, body);
+            return reply(&writer.interface, route.status, route.content_type, body);
         }
         try reply(&writer.interface, 404, "text/plain", "no such route");
     }
@@ -178,9 +182,22 @@ pub const Server = struct {
     }
 
     fn reply(writer: *std.Io.Writer, status: u16, content_type: []const u8, body: []const u8) !void {
+        const reason = switch (status) {
+            200 => "OK",
+            204 => "No Content",
+            205 => "Reset Content",
+            404 => "Not Found",
+            else => "Status",
+        };
+        // RFC 9110 15.3.5: a 204 has no content, and no Content-Length.
+        if (status == 204 or status == 205) {
+            try writer.print("HTTP/1.1 {d} {s}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", .{ status, reason });
+            try writer.flush();
+            return;
+        }
         try writer.print("HTTP/1.1 {d} {s}\r\nContent-Type: {s}\r\nContent-Length: {d}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", .{
             status,
-            if (status == 200) "OK" else "Not Found",
+            reason,
             content_type,
             body.len,
         });
