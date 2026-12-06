@@ -20,20 +20,30 @@ pub const product_token = "Crane/0.1";
 /// its Sec-CH-UA brand list are both built from it.
 pub const chrome_major = "157";
 
-/// Chrome's unified platform: frozen per OS in the reduced user agent
-/// (components/embedder_support/user_agent_utils.cc GetUnifiedPlatform at
-/// 157.0.8103.51) - macOS always "10_15_7", Linux always x86_64.
-const unified_platform = switch (builtin.os.tag) {
-    .macos => "Macintosh; Intel Mac OS X 10_15_7",
-    .linux => if (builtin.abi.isAndroid()) "Linux; Android 10; K" else "X11; Linux x86_64",
-    .windows => "Windows NT 10.0; Win64; x64",
-    .ios => "iPhone; CPU iPhone OS 14_0 like Mac OS X",
-    .fuchsia => "Fuchsia",
-    else => "X11; Linux x86_64",
+/// What the user agent says of the OS it runs on, in one place (the one OS
+/// switch outside src/platform this file keeps - lint-platform's baseline):
+/// - `unified`: Chrome's unified platform, frozen per OS in the reduced user
+///   agent (components/embedder_support/user_agent_utils.cc GetUnifiedPlatform
+///   at 157.0.8103.51) - macOS always "10_15_7", Linux always x86_64;
+/// - `brand`: UA-CH 3.9's platform brand, Chromium's GetUserAgentPlatform
+///   names;
+/// - `mobile`: UA-CH 3.7's mobileness (a phone's OS).
+const Os = struct { unified: []const u8, brand: []const u8, mobile: bool };
+const os: Os = switch (builtin.os.tag) {
+    .macos => .{ .unified = "Macintosh; Intel Mac OS X 10_15_7", .brand = "macOS", .mobile = false },
+    .linux => if (builtin.abi.isAndroid())
+        .{ .unified = "Linux; Android 10; K", .brand = "Android", .mobile = true }
+    else
+        .{ .unified = "X11; Linux x86_64", .brand = "Linux", .mobile = false },
+    .windows => .{ .unified = "Windows NT 10.0; Win64; x64", .brand = "Windows", .mobile = false },
+    .ios => .{ .unified = "iPhone; CPU iPhone OS 14_0 like Mac OS X", .brand = "iOS", .mobile = true },
+    .fuchsia => .{ .unified = "Fuchsia", .brand = "Fuchsia", .mobile = false },
+    else => .{ .unified = "X11; Linux x86_64", .brand = "Unknown", .mobile = false },
 };
+const unified_platform = os.unified;
 
 /// Chrome's product: "Chrome/<major>.0.0.0", with " Mobile" on a phone.
-const chrome_product = "Chrome/" ++ chrome_major ++ ".0.0.0" ++ (if (builtin.abi.isAndroid()) " Mobile" else "");
+const chrome_product = "Chrome/" ++ chrome_major ++ ".0.0.0" ++ (if (os.mobile) " Mobile" else "");
 
 /// The default `User-Agent` value: implementation-defined (Fetch). Chrome
 /// 157's reduced user agent (user_agent_utils.cc
@@ -117,18 +127,11 @@ pub const sec_ch_ua = blk: {
 };
 
 /// UA-CH 3.9: the platform brand (Chromium's GetUserAgentPlatform names).
-pub const platform_name = switch (builtin.os.tag) {
-    .macos => "macOS",
-    .linux => if (builtin.abi.isAndroid()) "Android" else "Linux",
-    .windows => "Windows",
-    .ios => "iOS",
-    .fuchsia => "Fuchsia",
-    else => "Unknown",
-};
+pub const platform_name = os.brand;
 pub const sec_ch_ua_platform = "\"" ++ platform_name ++ "\"";
 
 /// UA-CH 3.7: whether the user agent prefers a mobile experience.
-pub const mobile = builtin.abi.isAndroid() or builtin.os.tag == .ios;
+pub const mobile = os.mobile;
 pub const sec_ch_ua_mobile = if (mobile) "?1" else "?0";
 
 /// UA-CH's high-entropy values, as navigator.userAgentData's
