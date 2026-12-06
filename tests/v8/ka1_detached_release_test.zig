@@ -270,3 +270,189 @@ test "ka1 GUARD: attached - a wrapper nothing keeps is collected, and one kept t
     collect();
     try std.testing.expect(wasFreed(twice));
 }
+
+// ============================================================================
+// The detached realm's tagged handles ([ruling keepaudit1-5])
+// ============================================================================
+//
+// A realm-tagged handle - a callback a target stores, a promise capability an
+// object holds - is made weak at its realm's detach and its value kept by an
+// edge from the realm's retained store (v8_Object_WeakenTaggedHandles). Its
+// owner still disposes it; at main the edge stayed (an append-only array
+// entry), so a value its owner let go lived as long as the store: a removed
+// frame's CSSStyleSheet.replace() promise, resolved with the sheet after the
+// detach, kept the sheet.
+
+/// The realm key the tagged handles of these tests carry: a value no live
+/// realm's context key takes (the context manager's keys are addresses).
+const tag_key: usize = 0x6b61_3100;
+const retained_key = "crane:retained";
+
+fn markCollected(data: ?*anyopaque, _: usize) callconv(.c) void {
+    const flag: *bool = @ptrCast(@alignCast(data.?));
+    flag.* = true;
+}
+
+/// A value of the test's realm, tagged as an API of `key`'s realm stores its
+/// callbacks, and a weak probe on the same object that says when it is
+/// collected. OWNED: the caller disposes both.
+const Tagged = struct {
+    handle: *ffi.Value,
+    probe: *ffi.Value,
+    collected: bool = false,
+
+    fn make(self: *Tagged, isolate: *ffi.Isolate, key: usize) !void {
+        const object = ffi.v8_Object_New(isolate) orelse return error.ObjectFailed;
+        self.handle = @ptrCast(object);
+        ffi.v8_Global_TagRealm(self.handle, key);
+        self.probe = ffi.v8_Global_Clone(self.handle) orelse return error.CloneFailed;
+        self.collected = false;
+        ffi.v8_Global_SetWeak(@ptrCast(self.probe), &self.collected, markCollected);
+    }
+
+    fn disposeHandle(self: *Tagged) void {
+        ffi.v8_Global_Dispose(self.handle);
+    }
+
+    fn disposeProbe(self: *Tagged) void {
+        ffi.v8_Global_Dispose(self.probe);
+    }
+};
+
+/// The process's count of weakened tagged handles kept by detached stores
+/// (v8_Debug_RetainedTagHandleCount), or null in a build before lane
+/// keepaudit1 made the table - where the RED below is read by its collection
+/// alone.
+fn retainedTags() ?usize {
+    if (comptime @hasDecl(ffi, "v8_Debug_RetainedTagHandleCount")) {
+        return ffi.v8_Debug_RetainedTagHandleCount();
+    } else return null;
+}
+
+/// The count is `base` plus `more`, where there is a count.
+fn expectRetained(base: ?usize, more: usize) !void {
+    const start = base orelse return;
+    try std.testing.expectEqual(start + more, retainedTags().?);
+}
+
+fn weaken(store: *ffi.Value, key: usize) c_int {
+    return ffi.v8_Object_WeakenTaggedHandles(store, key, retained_key.ptr, @intCast(retained_key.len));
+}
+
+test "ka1 RED: a detached realm's weakened tagged value is collected once its owner disposes the handle, while the retained store lives" {
+    defer test_agent.close();
+    try setup();
+    const retained = retainedTags();
+    const store = try newStore();
+    defer dropStore(store);
+    var value: Tagged = undefined;
+    try value.make(test_isolate.?, tag_key);
+    defer value.disposeProbe();
+    try std.testing.expectEqual(@as(c_int, 1), weaken(store, tag_key));
+    collect();
+    // Kept from the store while its owner holds it.
+    try std.testing.expect(!value.collected);
+    // The owner is done with it (a capability released, a listener removed):
+    // at main the store's array entry stayed, and the value lived.
+    value.disposeHandle();
+    collect();
+    try std.testing.expect(value.collected);
+    try expectRetained(retained, 0);
+}
+
+test "ka1 GUARD: a detached realm's weakened tagged values share one record, freed with the last handle" {
+    defer test_agent.close();
+    try setup();
+    const retained = retainedTags();
+    const store = try newStore();
+    defer dropStore(store);
+    var first: Tagged = undefined;
+    var second: Tagged = undefined;
+    try first.make(test_isolate.?, tag_key);
+    defer first.disposeProbe();
+    try second.make(test_isolate.?, tag_key);
+    defer second.disposeProbe();
+    try std.testing.expectEqual(@as(c_int, 2), weaken(store, tag_key));
+    try expectRetained(retained, 2);
+    first.disposeHandle();
+    collect();
+    try std.testing.expect(first.collected);
+    // The other is still its owner's: still kept.
+    try std.testing.expect(!second.collected);
+    try expectRetained(retained, 1);
+    second.disposeHandle();
+    collect();
+    try std.testing.expect(second.collected);
+    try expectRetained(retained, 0);
+}
+
+test "ka1 GUARD: a detached realm's weakened tagged value its owner still holds goes with the store, and its later dispose frees its record" {
+    defer test_agent.close();
+    try setup();
+    const retained = retainedTags();
+    const store = try newStore();
+    var value: Tagged = undefined;
+    try value.make(test_isolate.?, tag_key);
+    defer value.disposeProbe();
+    try std.testing.expectEqual(@as(c_int, 1), weaken(store, tag_key));
+    // Script lets the detached global go: the store and what it kept are
+    // garbage together, and the weak handle reads empty.
+    dropStore(store);
+    collect();
+    try std.testing.expect(value.collected);
+    // The owner's dispose of the emptied handle finds its record and frees it.
+    value.disposeHandle();
+    try expectRetained(retained, 0);
+}
+
+/// One agent on a thread of its own: its own detached store keeps `count`
+/// tagged values of one record, which are then disposed while the other
+/// thread's agent does the same - the records of two isolates in the one
+/// process-wide table (retainedTagHandles, under realmTagLock), disposed at
+/// once. A record is shared only by the handles of one realm, so of one
+/// isolate, which only its own thread touches (Crane runs each isolate on its
+/// thread with no Locker); what races is the table. ThreadSanitizer sees the
+/// Zig side only (v8_wrapper.cpp is built apart, uninstrumented); the counts
+/// and the collections say whether every record and value went.
+const DisposeRace = struct {
+    key: usize,
+    ready: *std.atomic.Value(u32),
+    failure: ?anyerror = null,
+    const count = 64;
+
+    fn run(self: *DisposeRace) void {
+        self.race() catch |err| {
+            self.failure = err;
+        };
+    }
+
+    fn race(self: *DisposeRace) !void {
+        var agent: test_process.TestAgent = .{};
+        const isolate = try agent.open(.{});
+        defer agent.close();
+        const store_object = ffi.v8_Object_New(isolate) orelse return error.ObjectFailed;
+        const store: *ffi.Value = @ptrCast(store_object);
+        defer ffi.v8_Global_Dispose(store);
+        var values: [count]Tagged = undefined;
+        for (&values) |*value| try value.make(isolate, self.key);
+        defer for (&values) |*value| value.disposeProbe();
+        if (weaken(store, self.key) != count) return error.NotAllWeakened;
+        // Both threads dispose at once.
+        _ = self.ready.fetchAdd(1, .acq_rel);
+        while (self.ready.load(.acquire) < 2) std.atomic.spinLoopHint();
+        for (&values) |*value| value.disposeHandle();
+        ffi.v8_Isolate_RequestGarbageCollection(isolate);
+        for (values) |value| if (!value.collected) return error.ValueKept;
+    }
+};
+
+test "ka1 GUARD: two agents' detached stores' tagged handles disposed at once on two threads - every value collected, every record freed" {
+    const retained = retainedTags();
+    var ready: std.atomic.Value(u32) = .init(0);
+    var races = [_]DisposeRace{ .{ .key = tag_key + 1, .ready = &ready }, .{ .key = tag_key + 2, .ready = &ready } };
+    var threads: [2]std.Thread = undefined;
+    for (&threads, &races) |*thread, *race| thread.* = try std.Thread.spawn(.{ .stack_size = 16 * 1024 * 1024 }, DisposeRace.run, .{race});
+    for (threads) |thread| thread.join();
+    for (races) |race| if (race.failure) |err| return err;
+    try expectRetained(retained, 0);
+}
