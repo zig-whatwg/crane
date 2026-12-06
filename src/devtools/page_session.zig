@@ -54,6 +54,12 @@ pub const PageSession = struct {
     /// devtools thread, which answers the Fetch commands that decide a
     /// held request: fetch_interception.zig).
     fetch_enabled: std.atomic.Value(bool) = .init(false),
+    /// Its tab is closing (Target.closeTarget, set by the devtools thread):
+    /// a message of it still queued for the Browser's thread is dropped
+    /// unanswered, as a detached session's in Chrome, whose renderer goes
+    /// with the tab - a script it would start cannot hold the close back
+    /// (GH #130).
+    closing: std.atomic.Value(bool) = .init(false),
     /// The client's messages held while the tab navigates, in arrival
     /// order, each OWNED (held_commands.zig: Chrome's suspended
     /// DevToolsSession keeps them in pending_messages_).

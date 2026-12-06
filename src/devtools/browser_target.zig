@@ -376,13 +376,27 @@ pub const TargetDomain = struct {
     /// TargetHandler::CreateTarget: a host-opened tab in its own browsing
     /// context group (HTML "create a new top-level traversable"), held when
     /// a session will report it waiting, then navigated to `url`. Answered
-    /// once the tab exists - after its targetCreated and attachedToTarget,
-    /// as in Chrome.
-    pub fn createTarget(session: *Session, params: T.createTarget.Params, reply: Reply(T.createTarget)) !void {
+    /// at once - after its targetCreated and attachedToTarget, as in Chrome -
+    /// whatever the Browser's thread is doing: Chrome's browser process
+    /// answers while a renderer is busy (~20 ms while another tab loops,
+    /// tmp/probes/hungtab/result-chrome-2.txt). The tab's id is reserved
+    /// here (its page target's is its main frame's), its targets are made
+    /// pending (targets.PendingTab), and the Browser's thread makes the tab
+    /// when it gets there (GH #130). Before this, a tab whose script never
+    /// returned held every createTarget of its context until the client gave
+    /// up, and each tab was made later for nobody.
+    pub fn createTarget(session: *Session, params: T.createTarget.Params) !T.createTarget.Result {
         const server = serverOf(session);
         const context = server.findContext(params.browserContextId) orelse return session.fail("Failed to find browser context with id");
         const url = if (params.url.len == 0) "about:blank" else params.url;
-        try CreateTabTask.post(server, context, url, params.background orelse false, server.wouldWait(context), reply);
+        const tab = host_bridge.reserveTabId();
+        CreateTabTask.post(server, context, url, params.background orelse false, server.wouldWait(context), tab) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            error.BrowserGone => return session.fail("Failed to open a new tab"),
+        };
+        server.addTab(context, tab, null, false, true);
+        const id = ids.frameId(context.side.token, tab);
+        return .{ .targetId = try session.arena.?.dupe(u8, id.slice()) };
     }
 
     /// Closed without prompting to unload (Chrome: WebContents::ClosePage
@@ -401,7 +415,28 @@ pub const TargetDomain = struct {
             relay.closeWorker();
             return .{ .success = true };
         }
-        CloseTabTask.post(target.context.side, target.tab);
+        // A tab not made yet (createTarget while its Browser was busy): it
+        // never will be (GH #130).
+        const page = if (target.type == .tab) (target.partner orelse target) else target;
+        if (page.pending != null) {
+            server.cancelPendingTab(page);
+            return .{ .success = true };
+        }
+        // Chrome ends the target's renderer, its running script included:
+        // answered at once, its targetDestroyed ~0.5 s later while its
+        // script looped (tmp/probes/hungtab/result-chrome-2.txt). Here every
+        // tab of a Browser shares its thread, so what the tab holds the
+        // thread in goes first - a blocking fetch its sessions' Fetch
+        // holds, a dialog open in it, the script it runs now
+        // (host_bridge.abortTabScript: its own, never another tab's) - and
+        // then it closes (GH #130).
+        const side = target.context.side;
+        server.markClosing(target.context, target.tab);
+        server.releaseBlockingHolds(target.context, target.tab);
+        _ = host_bridge.answerUserPrompt(side.host, target.tab, false, "");
+        host_bridge.abortTabScript(side.host, target.tab);
+        server.watchAbort(target.context, target.tab);
+        CloseTabTask.post(side, target.tab);
         return .{ .success = true };
     }
 
@@ -584,52 +619,59 @@ const CreateTabTask = struct {
     url: []u8,
     background: bool,
     hold: bool,
-    reply: Reply(T.createTarget),
+    /// The id its tab takes (host_bridge.reserveTabId).
+    tab: host_bridge.TabId,
 
-    fn post(server: *Server, context: *targets.Context, url: []const u8, background: bool, hold: bool, reply: Reply(T.createTarget)) !void {
+    fn post(server: *Server, context: *targets.Context, url: []const u8, background: bool, hold: bool, tab: host_bridge.TabId) error{ OutOfMemory, BrowserGone }!void {
         const side = context.side;
         const task = try side.allocator.create(CreateTabTask);
         errdefer side.allocator.destroy(task);
-        task.* = .{ .server = server, .side = side, .url = try side.allocator.dupe(u8, url), .background = background, .hold = hold, .reply = reply };
+        task.* = .{ .server = server, .side = side, .url = try side.allocator.dupe(u8, url), .background = background, .hold = hold, .tab = tab };
         if (!side.host.post(task, run, drop)) return error.BrowserGone;
     }
 
     fn run(context: ?*anyopaque, b: *host_bridge.Browser) void {
         const task: *CreateTabTask = @ptrCast(@alignCast(context.?));
-        const result = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .hold_first_navigation = task.hold });
+        const result = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .hold_first_navigation = task.hold, .reserved_id = task.tab });
         // The tab's host event (tab_created) reached the devtools thread's
-        // inbox inside createTab: the answer goes after it.
-        _ = task.server.postTask(CreatedTab, .{ .side = task.side, .reply = task.reply, .tab = result catch null, .held = task.hold });
+        // inbox inside createTab: what follows goes after it.
+        _ = task.server.postTask(CreatedTab, .{ .side = task.side, .tab = task.tab, .made = result catch null });
         task.side.allocator.free(task.url);
         task.side.allocator.destroy(task);
     }
 
     fn drop(context: ?*anyopaque) void {
         const task: *CreateTabTask = @ptrCast(@alignCast(context.?));
-        task.reply.fail(.server_error, "Failed to open a new tab");
+        // The Browser went first: its targets go with its context.
         task.side.allocator.free(task.url);
         task.side.allocator.destroy(task);
     }
 };
 
-/// Devtools thread: Target.createTarget's answer.
+/// Devtools thread: the Browser's thread got to a createTarget's tab. Made
+/// as reserved, its tab_created came first and its pending target took it
+/// (Server.addTab). Cancelled meanwhile (closeTarget), the tab is closed
+/// unreported. Not made, its pending target goes.
 const CreatedTab = struct {
     side: *browser_side.BrowserSide,
-    reply: Reply(T.createTarget),
-    tab: ?host_bridge.TabId,
-    held: bool,
+    tab: host_bridge.TabId,
+    made: ?host_bridge.TabId,
 
     pub fn run(self: *CreatedTab, server: *Server) void {
-        const tab = self.tab orelse return self.reply.fail(.server_error, "Failed to open a new tab");
-        var id_buffer: [32]u8 = undefined;
-        const id = ids.frameId(self.side.token, tab);
-        @memcpy(&id_buffer, id.slice());
-        _ = server;
-        self.reply.ok(.{ .targetId = &id_buffer });
+        const context = server.contextOfSide(self.side) orelse return;
+        if (server.forgetCancelledTab(context, self.tab)) {
+            if (self.made) |made| CloseTabTask.post(self.side, made);
+            return;
+        }
+        if (self.made) |made| if (made == self.tab) return;
+        // Not made - or, never expected, made under another id: no tab for
+        // the target that was announced.
+        if (self.made) |made| CloseTabTask.post(self.side, made);
+        if (server.pageTargetOf(context, self.tab)) |target| server.removeTarget(target, true);
     }
 
     pub fn drop(self: *CreatedTab, _: std.mem.Allocator) void {
-        self.reply.drop();
+        _ = self;
     }
 };
 
