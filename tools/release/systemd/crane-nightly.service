@@ -8,6 +8,22 @@
 # built from that same commit - the nightly always runs the tool of the
 # commit it releases. The pool's zig shim (~/crane-bin/zig) runs builds at
 # low priority, so a nightly yields to WPT runs.
+#
+# It holds its place (lane infra1, queue 238, [ruling infra1-1]). On
+# 2026-12-05 its build slots waited 3.8 h behind lane windows, because a slot
+# waiter holds no place in a host's window queue. This unit's timeout then
+# killed it with nothing published, and nobody was told. So:
+# - the FIRST step holds the window queue of server1 and of the macOS host
+#   (`crane_release nightly-hold`: no new lane window drains or starts there;
+#   builds run as usual), before anything here can wait for a slot;
+# - `nightly` gives each queue back after its last build on that host;
+# - ExecStopPost runs after every end (success, a failed step, the timeout,
+#   a signal): it releases the holds and writes one line to server1's
+#   window-queue events, which the relay copies into held-files.md - a note
+#   when it published, an ALERT otherwise.
+# Both run the tool installed by the last nightly (or install-units), with
+# `-`, so a missing tool never stops the run. A hold lapses at its lease of
+# 13 h, one more than the timeout.
 [Unit]
 Description=Crane nightly build and GitHub pre-release (tools/release)
 After=network-online.target
@@ -22,6 +38,7 @@ Environment=CRANE_RELEASE_ZIG=%h/crane-bin/zig
 # targets.zig, Root): its checkout is /opt/crane/src. Root makes /opt/crane
 # once: sudo install -d -o $USER /opt/crane.
 Environment=CRANE_RELEASE_ROOT=/opt/crane
+ExecStartPre=-%h/crane-release-assets/tool/bin/crane_release nightly-hold
 ExecStartPre=/bin/sh -c 'test -d /opt/crane/src/.git || git clone --depth 1 https://github.com/zig-whatwg/crane.git /opt/crane/src'
 ExecStartPre=/usr/bin/git -C /opt/crane/src fetch --depth 1 origin main
 ExecStartPre=/usr/bin/git -C /opt/crane/src reset --hard FETCH_HEAD
@@ -32,5 +49,12 @@ ExecStartPre=/usr/bin/git -C /opt/crane/src reset --hard FETCH_HEAD
 # from systemd's expansion.
 ExecStartPre=/bin/sh -c 'cd /opt/crane/src || exit 1; T=%h/crane-release-assets/tool/bin/crane_release; S=%h/crane-release-assets/crane_release-slot; set -- %h/crane-bin/zig build release-tool -j2 --cache-dir %h/crane-release-assets/caches/release-tool --prefix %h/crane-release-assets/tool; if [ -x "$$T" ]; then cp "$$T" "$$S" && "$$S" slot-exec --name=release-tool -- "$$@"; else "$$@"; fi; rc=$$?; rm -f "$$S"; exit $$rc'
 ExecStart=%h/crane-release-assets/tool/bin/crane_release nightly
-# A whole nightly - four targets, two hosts - takes about an hour warm.
-TimeoutStartSec=6h
+ExecStopPost=-%h/crane-release-assets/tool/bin/crane_release nightly-end
+# A whole nightly - four targets, two hosts - takes about an hour warm. The
+# timeout covers a worst case: a window already running at 2:00 AM ET runs
+# to its end ([ruling infra1-1]: wait, no automatic preemption; the longest
+# in 16 nights ended 285 min after 2:00 AM), then the nightly, plus waits
+# behind running builds. A slot wait past an hour raises an ALERT that names
+# the window, so it can be cancelled by hand (tools/release/nightly_hold.zig
+# unit_timeout_hours: the tests keep the two equal).
+TimeoutStartSec=12h
