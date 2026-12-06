@@ -10,8 +10,9 @@
 //!
 //! Built by build.zig's `test-deps` step (and `test`), which links this module
 //! against the mbedTLS artifact configureStaticLibcurl returns - the one libcurl
-//! and src/webcrypto link - with the same threading macros, and against the
-//! SQLite artifact kit/sqlite links (src/platform/kit/sqlite/sqlite_build.zig).
+//! and src/webcrypto link - with the same threading macros, against the
+//! SQLite artifact kit/sqlite links (src/platform/kit/sqlite/sqlite_build.zig),
+//! and against the kit's BoringSSL (src/platform/kit/curl/boringssl_build.zig).
 
 const std = @import("std");
 const curl = @import("fetch").network.curl_ffi.c;
@@ -36,6 +37,11 @@ extern fn sqlite3_compileoption_used(name: [*:0]const u8) c_int;
 // (queue 276; src/platform/kit/curl/boringssl_build.zig).
 extern fn SSL_get_group_name(group_id: u16) ?[*:0]const u8;
 extern fn SSL_get_signature_algorithm_name(sigalg: u16, include_curve: c_int) ?[*:0]const u8;
+/// The revision build.zig.zon pins and its BORINGSSL_API_VERSION, as
+/// boringssl_build.zig states them beside the pin.
+const boringssl_pin = @import("boringssl_pin");
+/// openssl/base.h, as the kit's BoringSSL installs it.
+const boringssl_headers = @import("boringssl_version_c");
 
 test "libcurl links the mbedTLS and zlib that build.zig.zon pins" {
     const info = curl.curl_version_info(curl.CURLVERSION_NOW);
@@ -84,4 +90,13 @@ test "the kit links the BoringSSL Chromium 157 pins, which knows X25519MLKEM768 
     std.debug.print("linked: BoringSSL group 0x11ec {s}, signature algorithm 0x0905 {s}\n", .{ group, sigalg });
     try std.testing.expectEqualStrings("X25519MLKEM768", group);
     try std.testing.expectEqualStrings("mldsa65", sigalg);
+}
+
+test "the BoringSSL headers the kit compiles against are the pinned revision's" {
+    // BORINGSSL_API_VERSION moves with BoringSSL's API (include/openssl/
+    // base.h): 43 at 5b83e5d1abf0. A pin that moves without the lists and
+    // the version beside it fails here, as boringssl_build.zig's package
+    // hash check fails the build.
+    std.debug.print("linked: BoringSSL {s}, BORINGSSL_API_VERSION {d}\n", .{ boringssl_pin.revision, boringssl_headers.BORINGSSL_API_VERSION });
+    try std.testing.expectEqual(boringssl_pin.api_version, boringssl_headers.BORINGSSL_API_VERSION);
 }

@@ -48,6 +48,21 @@
             .hash = "N-V-__8AAE5yBwD_bLZNt1HvBZCk6poKiYnxBFzEuwomFCsa",
             .lazy = true,
         },
+        // BoringSSL - TLS for libcurl (the network's; queue 276): the
+        // revision Chromium 157.0.8103.51's DEPS pins (boringssl_revision
+        // 5b83e5d1abf0), compiled from its checked-in generated source lists
+        // (gen/sources.json) by src/platform/kit/curl/boringssl_build.zig.
+        // Apache-2.0 (THIRD_PARTY_NOTICES.md). From boringssl.googlesource.com,
+        // the host Chromium's DEPS fetches it from, whose archive has no top
+        // directory: the build's fetch of GitHub's codeload tarball of the
+        // same commit kept its top directory and hashed differently
+        // (N-V-__8AACkfeA4A-cu7..., against this content hash, which `zig
+        // fetch` gives for both URLs).
+        .boringssl = .{
+            .url = "https://boringssl.googlesource.com/boringssl/+archive/5b83e5d1abf0ae0033ae52ab579d906b67633b2c.tar.gz",
+            .hash = "N-V-__8AACkfeA4Xius8UCnAnXfFZCrMmxzpwfxvtqGJRrpI",
+            .lazy = true,
+        },
         .expat = .{
             .url = "https://codeload.github.com/libexpat/libexpat/tar.gz/a76b1174c1ea52abb639a4c69d52b630a8a106a2",
             .hash = "N-V-__8AAHS_IAg9aWt4o7t4EMnGUP7EhLnbi0wWDkz9vHYe",

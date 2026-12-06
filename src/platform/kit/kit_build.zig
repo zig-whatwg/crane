@@ -6,6 +6,7 @@
 //! build.zig):
 //!
 //!   curl/curl_build.zig                  libcurl, with the mbedTLS, zlib and nghttp2 it links
+//!   curl/boringssl_build.zig             BoringSSL, Chrome's TLS library (the network's, queue 276)
 //!   brotli/brotli_build.zig              Brotli, the RFC 7932 codec
 //!   image_codecs/image_codecs_build.zig  the testing image codecs (libjpeg-turbo, Expat, NanoSVG)
 //!   sqlite/sqlite_build.zig              SQLite, kit/sqlite's storage engine
@@ -20,6 +21,7 @@ const std = @import("std");
 
 /// The parts' build files.
 pub const curl = @import("curl/curl_build.zig");
+pub const boringssl = @import("curl/boringssl_build.zig");
 pub const brotli = @import("brotli/brotli_build.zig");
 pub const image_codecs = @import("image_codecs/image_codecs_build.zig");
 pub const sqlite = @import("sqlite/sqlite_build.zig");
@@ -65,6 +67,23 @@ pub const CImport = struct {
     libs: []const *std.Build.Step.Compile = &.{},
     macros: []const [2][]const u8 = &.{},
     system_libs: []const []const u8 = &.{},
+};
+
+/// The C++ standard library the product holds - the engine's (the engine
+/// build protocol's `cxxLibrary`, which the root build hands over unnamed):
+/// what any C++ the kit compiles is compiled against and links, so the
+/// binary holds one C++ library (BoringSSL, curl/boringssl_build.zig, is
+/// C++ throughout).
+pub const CxxLibrary = struct {
+    /// Every C++ source's flags for it: its -D configuration, -nostdinc++.
+    flags: []const []const u8,
+    /// Its headers, as -I directories before any other.
+    include_dirs: []const std.Build.LazyPath,
+    /// Its archives or shared libraries, by path, for an artifact that holds
+    /// such C++.
+    link_objects: []const std.Build.LazyPath,
+    /// System libraries an artifact links for it.
+    system_libraries: []const []const u8 = &.{},
 };
 
 /// The threading configuration buildStaticLibcurl compiles mbedTLS with, which
@@ -118,6 +137,10 @@ pub const Libraries = struct {
     /// links (platform_build_protocol.zig KitPart.kit_libraries); null when
     /// the lazy dependency is not fetched yet.
     sqlite: ?*std.Build.Step.Compile,
+    /// BoringSSL (curl/boringssl_build.zig), built wherever the kit builds
+    /// libcurl; null with the system library or before the lazy dependency
+    /// is fetched.
+    boringssl: ?boringssl.Libraries,
 
     /// The TLS library the kit's libcurl links - which WebCrypto and the
     /// trust store share and the linked-versions test asks - or null.
@@ -135,12 +158,16 @@ pub const LibrariesRequest = struct {
     /// Also make the step that installs the image codecs for any target
     /// (`platform-image-codecs`): the shared graph's libraries only.
     image_codecs_step: bool = false,
+    /// The C++ standard library the product holds, which the kit's C++
+    /// compiles against; null when the build's engine names none (BoringSSL
+    /// then fails to build, saying so).
+    cxx: ?CxxLibrary = null,
 };
 
 /// A graph's C libraries for `target`, in `mode` with `sanitize_c` (null:
 /// Zig's default for the mode), prepared for the target's C: Brotli, the
-/// image codecs, libcurl with its mbedTLS, zlib and nghttp2, and SQLite, in
-/// that order - every call builds artifacts of its own.
+/// image codecs, libcurl with its mbedTLS, zlib and nghttp2, SQLite and
+/// BoringSSL, in that order - every call builds artifacts of its own.
 pub fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, mode: std.builtin.OptimizeMode, sanitize_c: ?std.zig.SanitizeC, prepare: ?PrepareC, request: LibrariesRequest) Libraries {
     const brotli_libraries = brotli.buildBrotli(b, target, mode, sanitize_c, prepare);
     const codecs = image_codecs.buildImageCodecs(b, target, mode, sanitize_c, prepare);
@@ -153,7 +180,8 @@ pub fn libraries(b: *std.Build, target: std.Build.ResolvedTarget, mode: std.buil
     } else true;
     const static_libcurl: ?curl.StaticLibcurl = if (request.options.system_library) null else curl.buildStaticLibcurl(b, target, mode, request.options.http2, sanitize_c, if (brotli_enabled) brotli_libraries else null, prepare);
     const sqlite_library = sqlite.buildSqlite(b, target, mode, sanitize_c, prepare);
-    return .{ .brotli = brotli_libraries, .image_codecs = codecs, .static_libcurl = static_libcurl, .sqlite = sqlite_library };
+    const boringssl_libraries: ?boringssl.Libraries = if (request.options.system_library) null else boringssl.build(b, target, mode, sanitize_c, request.cxx, prepare);
+    return .{ .brotli = brotli_libraries, .image_codecs = codecs, .static_libcurl = static_libcurl, .sqlite = sqlite_library, .boringssl = boringssl_libraries };
 }
 
 /// The kit's own `-D` options.
@@ -201,13 +229,14 @@ pub fn systemLibraryCheck(b: *std.Build, options: Options, probe: *std.Build.Ste
     return run;
 }
 
-/// The kit's linked-versions test: the mbedTLS, zlib and SQLite versions the
-/// binary links, asked of the linked code
+/// The kit's linked-versions test: the mbedTLS, zlib, SQLite and BoringSSL
+/// versions the binary links, asked of the linked code
 /// (tests/linked_libraries/versions_test.zig). Built against the same mbedTLS
-/// artifact, headers and threading macros as libcurl and WebCrypto, and the
-/// same SQLite artifact kit/sqlite links. The root build runs it as one of
-/// its suites, where the kit builds the library (never under -Dsystem-curl:
-/// there is no mbedTLS artifact, and the versions are the system's).
+/// artifact, headers and threading macros as libcurl and WebCrypto, the
+/// same SQLite artifact kit/sqlite links, and the graph's BoringSSL. The
+/// root build runs it as one of its suites, where the kit builds the library
+/// (never under -Dsystem-curl: there is no mbedTLS artifact, and the versions
+/// are the system's).
 pub const versions_test = struct {
     /// The test directory, recorded as a suite's.
     pub const dir = "tests/linked_libraries";
@@ -215,18 +244,20 @@ pub const versions_test = struct {
     pub const suite = "tests-linked_libraries";
     /// The step that runs it alone.
     pub const step_name = "test-deps";
-    pub const step_description = "Check the mbedTLS and zlib versions libcurl and WebCrypto link, and the SQLite kit/sqlite links";
+    pub const step_description = "Check the mbedTLS and zlib versions libcurl and WebCrypto link, the SQLite kit/sqlite links, and the kit's BoringSSL";
 
     /// The test's root module: built against the mbedTLS the kit's libcurl
     /// links (curl_build.zig StaticLibcurl.mbedtls, `Libraries.linkedTls`),
     /// with its version header translated, importing `fetch`, whose zlib it
     /// asks, and linked against the SQLite kit/sqlite links
-    /// (`Libraries.sqlite`), whose version it asks. Null when the graph has
-    /// either library from somewhere else (-Dsystem-curl) or not yet (a lazy
-    /// dependency still to fetch).
+    /// (`Libraries.sqlite`), whose version it asks, and against the graph's
+    /// BoringSSL (`Libraries.boringssl`), whose own functions and headers it
+    /// asks. Null when the graph has any of them from somewhere else
+    /// (-Dsystem-curl) or not yet (a lazy dependency still to fetch).
     pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, prepare: ?PrepareC, built: Libraries, fetch: *std.Build.Module) ?*std.Build.Module {
         const mbedtls_library = built.linkedTls() orelse return null;
         const sqlite_library = built.sqlite orelse return null;
+        const boringssl_libraries = built.boringssl orelse return null;
         const deps_test_mod = b.createModule(.{
             .root_source_file = b.path("tests/linked_libraries/versions_test.zig"),
             .target = target,
@@ -238,6 +269,12 @@ pub const versions_test = struct {
         sqlite_options.addOption([]const u8, "version", sqlite.version);
         deps_test_mod.addOptions("sqlite_pin", sqlite_options);
         deps_test_mod.addImport("mbedtls_version_c", cImport(b, "mbedtls_version_c", target, prepare, .{ .includes = &.{"mbedtls/version.h"}, .libs = &.{mbedtls_library}, .macros = &mbedtls_threading_macros }));
+        boringssl.linkInto(deps_test_mod, boringssl_libraries);
+        const boringssl_options = b.addOptions();
+        boringssl_options.addOption([]const u8, "revision", boringssl.revision);
+        boringssl_options.addOption(u32, "api_version", boringssl.api_version);
+        deps_test_mod.addOptions("boringssl_pin", boringssl_options);
+        deps_test_mod.addImport("boringssl_version_c", cImport(b, "boringssl_version_c", target, prepare, .{ .includes = &.{"openssl/base.h"}, .libs = &.{boringssl_libraries.crypto} }));
         return deps_test_mod;
     }
 };
@@ -505,7 +542,7 @@ pub fn linkTransitional(b: *std.Build, target: std.Build.ResolvedTarget, prepare
 /// library to look for one.
 pub const lint_words: []const u8 = words: {
     var text: []const u8 = "";
-    for ([_][]const []const u8{ &curl.words, &brotli.words, &image_codecs.words, &sqlite.words }) |part| {
+    for ([_][]const []const u8{ &curl.words, &boringssl.words, &brotli.words, &image_codecs.words, &sqlite.words }) |part| {
         for (part) |word| text = text ++ (if (text.len == 0) "" else ",") ++ word;
     }
     break :words text;
@@ -519,12 +556,12 @@ test {
 }
 
 test "the lint's library keys are the kit parts' words, in the parts' order" {
-    try testing.expectEqualStrings("curl,mbedtls,nghttp2,zlib,brotli,jpeg,expat,nanosvg,sqlite", lint_words);
+    try testing.expectEqualStrings("curl,mbedtls,nghttp2,zlib,boringssl,brotli,jpeg,expat,nanosvg,sqlite", lint_words);
 }
 
 test "libcurl keeps its own C sanitizer, off in every mode; every other kit library takes its build's" {
     try testing.expectEqual(@as(?std.zig.SanitizeC, .off), expectedSanitizer("curl"));
-    for ([_][]const u8{ "mbedtls", "z", "nghttp2", "brotlicommon", "brotlidec", "brotlienc", "jpeg", "expat", "crane_image_codecs", "sqlite3" }) |name| {
+    for ([_][]const u8{ "mbedtls", "z", "nghttp2", boringssl.crypto_name, boringssl.ssl_name, boringssl.pki_name, "brotlicommon", "brotlidec", "brotlienc", "jpeg", "expat", "crane_image_codecs", "sqlite3" }) |name| {
         try testing.expectEqual(@as(?std.zig.SanitizeC, null), expectedSanitizer(name));
     }
 }

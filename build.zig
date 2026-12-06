@@ -2683,6 +2683,7 @@ pub fn build(b: *std.Build) void {
         .options = kit_options,
         .without = platform_without,
         .image_codecs_step = true,
+        .cxx = kitCxxLibrary(b, &engine),
     });
     // What the kit asks of a system network library at make time
     // (kit_build.systemLibraryCheck); the end of build() adds it to every
@@ -7962,6 +7963,15 @@ const RunnerGraphContext = struct {
     tests: CraneModules,
 };
 
+/// The C++ standard library the product holds - the engine's answer (the
+/// engine build protocol's `cxxLibrary`) - in the kit's words
+/// (`kit_build.CxxLibrary`), for the C++ the kit compiles: one C++ library
+/// in the binary. Null when the engine names none.
+fn kitCxxLibrary(b: *std.Build, engine: *const engine_build.Engine) ?kit_build.CxxLibrary {
+    const library = engine.cxxLibrary(b) orelse return null;
+    return .{ .flags = library.flags, .include_dirs = library.include_dirs, .link_objects = library.link_objects, .system_libraries = library.system_libraries };
+}
+
 /// The module graph a WPT runner build links (tests/wpt_runner/build_mode.zig
 /// `Build`): its platform graph's existing one when its Crane modules and C
 /// libraries are the shared graph's - -Doptimize's mode, at Zig's default C
@@ -7984,6 +7994,7 @@ fn runnerGraph(b: *std.Build, target: std.Build.ResolvedTarget, runner: runner_b
     config.libraries = kit_build.libraries(b, target, runner.modes.c_libraries, runner.modes.sanitize_c, platform_build.prepareC(target), .{
         .options = config.kit_options,
         .without = config.platform_without,
+        .cxx = kitCxxLibrary(b, config.engine),
     });
     // A private graph (`public` false).
     return addCraneModules(b, target, platform, config, false);
