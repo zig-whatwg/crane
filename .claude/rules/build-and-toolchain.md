@@ -22,6 +22,8 @@ Each line is a configure, seconds long, and compiles nothing. It fails when a pr
 
 **`zig build check-tests -j2` compiles every test executable and runs none** (lane cdpr, the integrator 2026-11-21): every tests/ directory's executable and every src in-file test root - whatever the launcher would run (build.zig `addSuiteRunWith` adds each). `crane-check` compiles no test executable, so a test file is otherwise compiled only by `zig build test`; run `check-tests` on the pool before handing over a batch that adds or changes tests while test runs are paused. It is heavy (each directory is a root compile): `-j2`, through crane-remote.
 
+**Pool builds on macOS are `-Dcpu=apple_m1` by default** (lane infra1, queue 255, [ruling infra1-5]). The pool's zig shim adds it on macOS to any Crane `zig build` that names neither -Dcpu nor -Dtarget, as the published consoles are built. The pool moves binaries between its Macs, and a native build on chat3's M5 Pro holds instructions chat.local's M4 Pro lacks: on 2026-12-05 keepdrop1's gc_bench died of SIGILL there, then spun 3 h 28 min in its fault handler. Pass `-Dcpu=native` to build for one host on purpose. Linux builds are unchanged ([lesson](../../docs/lessons/workflow-a-native-cpu-default-binds-every-pool-binary-to-the-mac-that-built-it.md)).
+
 **Local builds use `--cache-dir ~/Library/Caches/crane-z16-cache`, never a cache in `/tmp`.** macOS
 deletes `/tmp` files untouched for three days (`com.apple.tmp_cleaner`, nightly at 00:00), and Zig trusts a
 cache hit without re-checking its output, so a half-pruned cache entry stays a "hit" with files missing: on
