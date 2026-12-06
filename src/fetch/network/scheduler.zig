@@ -739,6 +739,39 @@ pub const Port = struct {
 /// One transfer, between the thread that drives it and the agent that hears
 /// it. Made by the agent (`create`), handed to the thread (`NetworkThread.
 /// submit`), freed with its last reference.
+/// The network thread's record, for its current turn, of the connection of
+/// each destination that first carried an HTTP/2 request
+/// (curl_backend.zig `beforeEachRequest`). Owned by the thread; reset at each turn
+/// (`reset`); its destinations are BORROWED from the transfers it drives.
+pub const SessionRace = struct {
+    allocator: Allocator,
+    claims: std.ArrayListUnmanaged(Claim) = .empty,
+
+    const Claim = struct {
+        destination: []const u8,
+        connection: i64,
+    };
+
+    /// Whether `connection` carries this turn's HTTP/2 requests to
+    /// `destination`: the first connection to ask does.
+    pub fn claim(self: *SessionRace, destination: []const u8, connection: i64) bool {
+        for (self.claims.items) |c| {
+            if (std.mem.eql(u8, c.destination, destination)) return c.connection == connection;
+        }
+        // Out of memory: no record, so no request is held back.
+        self.claims.append(self.allocator, .{ .destination = destination, .connection = connection }) catch {};
+        return true;
+    }
+
+    pub fn reset(self: *SessionRace) void {
+        self.claims.clearRetainingCapacity();
+    }
+
+    pub fn deinit(self: *SessionRace) void {
+        self.claims.deinit(self.allocator);
+    }
+};
+
 pub const Exchange = struct {
     /// The thread's allocator: this, the transfer, and every byte published.
     allocator: Allocator,
@@ -937,10 +970,10 @@ pub const NetworkThread = struct {
     /// The thread's: every transfer it drives, until it ends or is dropped.
     driving: std.ArrayListUnmanaged(*Exchange) = .empty,
     /// Which connection of each destination first carried an HTTP/2
-    /// request in the current turn (curl_backend.SessionRace; reset at each
+    /// request in the current turn (`SessionRace`; reset at each
     /// turn): a request of the same race on another new connection is held
     /// back to join it.
-    session_race: curl_backend.SessionRace,
+    session_race: SessionRace,
     /// The thread's loop turns: a test's probe that an idle thread does not
     /// spin (ruling netthread1-1 (b)).
     turns: std.atomic.Value(u64) = .init(0),
@@ -1172,7 +1205,7 @@ pub const NetworkThread = struct {
             self.multi.remove(done.easy);
             ex.in_multi = false;
             // Held back by its pre-request callback to join its
-            // destination's session (curl_backend.SessionRace): not an end -
+            // destination's session (`SessionRace`): not an end -
             // `attend` adds it again, to wait for that connection.
             if (ex.transfer.?.joinsSession()) continue;
             ex.ended = done.result;
