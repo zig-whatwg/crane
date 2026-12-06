@@ -272,3 +272,53 @@ test "RSV1 on a message with no permessage-deflate in use fails the connection" 
     var buffer: [256]u8 = undefined;
     try testing.expectError(error.NetworkError, next(transport, &buffer));
 }
+
+test "the handshake's fields leave in Chrome 157's order, with Fetch Metadata as Firefox and Safari send it (queue 247)" {
+    // [ruling net2-8]: Pragma / Cache-Control no-cache (the request's cache
+    // mode "no-store", Fetch 8.18), Accept-Encoding and Accept-Language, as
+    // all three browsers send. [ruling net2-9]: Sec-Fetch-Site, -Mode and
+    // -Dest - Fetch Metadata appends them to every request to a potentially
+    // trustworthy URL (here ws://127.0.0.1) and Firefox 161 and Safari 27
+    // send them on the handshake (Chrome 157 does not); Dest "empty", the
+    // WebSocket request's destination being the empty string (Firefox's;
+    // Safari's "websocket" is no destination Fetch has).
+    var server: Scripted = .{};
+    try server.start();
+    defer server.stop();
+    var network = fetch.network.NetworkContext.init(testing.allocator);
+    defer network.deinit();
+    try network.configure(.{ .user_agent = "Mozilla/5.0 Net3Test/1" });
+    var buffer: [64]u8 = undefined;
+    const transport = try Transport.initWithOptions(testing.allocator, try server.url(&buffer), .{
+        .network = &network,
+        .origin = "http://example.test",
+        .protocols = &.{"chat"},
+    });
+    defer transport.deinit();
+    connect(transport) catch {};
+    var waited: usize = 0;
+    while (server.request_len.load(.acquire) == 0 and waited < 400) : (waited += 1) std.Io.sleep(io, .fromMilliseconds(5), .awake) catch {};
+    const request = server.request[0..server.request_len.load(.acquire)];
+    var names: [2048]u8 = undefined;
+    var n: usize = 0;
+    var lines = std.mem.splitSequence(u8, request, "\r\n");
+    _ = lines.next(); // the request line
+    while (lines.next()) |line| {
+        const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
+        // permessage-deflate is offered only where the build has it.
+        if (std.ascii.eqlIgnoreCase(line[0..colon], "Sec-WebSocket-Extensions")) continue;
+        @memcpy(names[n..][0..colon], line[0..colon]);
+        names[n + colon] = '\n';
+        n += colon + 1;
+    }
+    try testing.expectEqualStrings("Host\nConnection\nPragma\nCache-Control\nUser-Agent\nAccept\nUpgrade\nOrigin\nSec-WebSocket-Version\n" ++
+        "Sec-Fetch-Site\nSec-Fetch-Mode\nSec-Fetch-Dest\nAccept-Encoding\nAccept-Language\nSec-WebSocket-Key\nSec-WebSocket-Protocol\n", names[0..n]);
+    for ([_][]const u8{
+        "\r\nPragma: no-cache\r\n",
+        "\r\nCache-Control: no-cache\r\n",
+        "\r\nSec-Fetch-Site: cross-site\r\n",
+        "\r\nSec-Fetch-Mode: websocket\r\n",
+        "\r\nSec-Fetch-Dest: empty\r\n",
+        "\r\nAccept-Encoding: gzip, deflate, br, zstd\r\n",
+    }) |field| try testing.expect(std.mem.indexOf(u8, request, field) != null);
+}
