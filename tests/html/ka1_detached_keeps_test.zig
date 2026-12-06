@@ -368,3 +368,162 @@ test "ka1 GUARD: a removed frame's objects nobody holds go with its realm - no W
         }
     }.f);
 }
+
+// ============================================================================
+// GUARD: a page the back/forward cache keeps is not destroyed
+// ============================================================================
+//
+// [ruling keepaudit1-6]: AbortSignal.timeout()'s timer is cancelled at its
+// global's end (a global teardown step), never at a document's unload - a
+// page the back/forward cache keeps is not destroyed, and its timer still
+// fires once it is shown again (HTML "run steps after a timeout" counts the
+// document's fully active time). The fixture is bfb_cache_test.zig's: a
+// noopener popup on a loopback server through the Browser's proxy, on the
+// testing platform's virtual clock.
+
+const runtime = @import("runtime");
+const dom = @import("dom");
+const html = @import("html");
+const http = @import("module1_http_server.zig");
+
+const bf_host_url = "http://ka1.test/host.html";
+
+const bf_routes = [_]http.Route{
+    .{ .path = "/signal.html", .content_type = "text/html", .body = "<!doctype html><title>signal</title><script>" ++
+        "var aborted = 0, hidden = 0, shown = 0, armedAt = 0;" ++
+        "addEventListener('pagehide', e => { if (e.persisted) hidden = performance.now(); });" ++
+        "addEventListener('pageshow', e => { if (e.persisted) shown = performance.now(); });" ++
+        "function arm(ms) { armedAt = performance.now(); AbortSignal.timeout(ms).onabort = () => { aborted = performance.now(); }; }" ++
+        "</script>" },
+    .{ .path = "/next.html", .content_type = "text/html", .body = "<!doctype html><title>next</title>" },
+};
+
+const BfFixture = struct {
+    server: *http.Server,
+    browser: *browser_mod.Browser,
+    proxy_buf: [64]u8 = undefined,
+
+    fn start(self: *BfFixture) !void {
+        self.server = try http.Server.start(testing.allocator, &bf_routes);
+        errdefer self.server.stop();
+        const proxy = try self.server.proxyUrl(&self.proxy_buf);
+        self.browser = try browser_mod.Browser.init(testing.allocator, .{
+            .snapshot_path = "",
+            .proxy = .{ .manual = .{ .http = proxy, .no_proxy = "" } },
+            .platform = .{ .virtual_clock = true },
+        });
+        errdefer self.browser.deinit();
+        try self.browser.navigateWithOptions(bf_host_url, .window, .{ .skip_load = true });
+        const context = self.browser.current_context orelse return error.NoPage;
+        try context.loadHTML("<!doctype html><p>host", .{ .base_url = bf_host_url });
+    }
+
+    fn stop(self: *BfFixture) void {
+        self.browser.deinit();
+        self.server.stop();
+    }
+
+    fn turn(self: *BfFixture, ms: u64) !void {
+        _ = try self.browser.runEventLoopBlocking(ms);
+    }
+
+    fn advance(self: *BfFixture, ms: u64) !void {
+        const state = self.browser.scope.existing(html.platform_state.PlatformState) orelse return error.NoPlatformState;
+        const browser_platform = state.browser orelse return error.NoPlatformState;
+        @import("platform").adapter.advanceClock(browser_platform, ms * std.time.ns_per_ms);
+    }
+
+    fn cached(self: *BfFixture) usize {
+        const cache = self.browser.scope.existing(browser_mod.back_forward_cache.BackForwardCache) orelse return 0;
+        return cache.count();
+    }
+
+    /// The Browser's one top-level browsing context besides the host page's.
+    fn popup(self: *BfFixture) ?*html.BrowsingContext {
+        const realm = self.browser.getRealm() orelse return null;
+        const navigables = dom.browser_state.navigablesOf(realm) orelse return null;
+        const record = realm.getRealm() orelse return null;
+        const host_window: *runtime.Instance = @ptrCast(@alignCast(record.global_object orelse return null));
+        const host_bc = dom.browser_state.browsingContextOf(host_window);
+        for (navigables.contexts()) |bc| {
+            if (bc.parent != null or bc.orphaned or bc.is_closed) continue;
+            if (host_bc != null and bc == host_bc.?) continue;
+            return bc;
+        }
+        return null;
+    }
+
+    fn shows(bc: *html.BrowsingContext, comptime path: []const u8) !bool {
+        const realm = bfRealm(bc) orelse return false;
+        const answer = try bfEval(realm, "document.readyState === 'complete' && location.pathname === '" ++ path ++ "'");
+        defer testing.allocator.free(answer);
+        return std.mem.eql(u8, answer, "true");
+    }
+
+    fn openPopup(self: *BfFixture, comptime path: []const u8) !*html.BrowsingContext {
+        const opened = try self.browser.evaluateScript("window.open('http://ka1.test" ++ path ++ "', '_blank', 'noopener')");
+        opened.release();
+        var turns: usize = 0;
+        while (turns < 500) : (turns += 1) {
+            if (self.popup()) |bc| if (try shows(bc, path)) return bc;
+            try self.turn(10);
+        }
+        return error.TimedOut;
+    }
+
+    fn goTo(self: *BfFixture, bc: *html.BrowsingContext, comptime source: []const u8, comptime path: []const u8) !void {
+        const realm = bfRealm(bc) orelse return error.NoRealm;
+        const ran = try bfEval(realm, source);
+        testing.allocator.free(ran);
+        var turns: usize = 0;
+        while (turns < 500) : (turns += 1) {
+            try self.turn(10);
+            if (try shows(bc, path)) {
+                try self.turn(20);
+                return;
+            }
+        }
+        return error.TimedOut;
+    }
+};
+
+fn bfRealm(bc: *html.BrowsingContext) ?runtime.Context {
+    const window: *runtime.Instance = @ptrCast(@alignCast(bc.getActiveWindow() orelse return null));
+    return window.ctx;
+}
+
+fn bfEval(realm: runtime.Context, source: []const u8) ![]u8 {
+    return engine.evaluateClassicScriptToString(realm, .{ .utf8 = source }, "", null, testing.allocator, .{ .report = logReporter });
+}
+
+test "ka1 GUARD: AbortSignal.timeout() in a page the back/forward cache keeps still aborts after the page is shown again" {
+    // The virtual clock is the testing platform's (tests/html builds with it).
+    if (comptime !std.mem.eql(u8, @import("platform").name, "testing")) return error.SkipZigTest;
+    var fixture: BfFixture = undefined;
+    try fixture.start();
+    defer fixture.stop();
+    const bc = try fixture.openPopup("/signal.html");
+    const realm = bfRealm(bc).?;
+    const armed = try bfEval(realm, "arm(300); String(armedAt)");
+    testing.allocator.free(armed);
+    // Left by a navigation: kept, not destroyed - no global teardown step ran.
+    try fixture.goTo(bc, "location.href = '/next.html'", "/next.html");
+    try testing.expectEqual(@as(usize, 1), fixture.cached());
+    try fixture.advance(500);
+    try fixture.turn(20);
+    try fixture.goTo(bc, "history.back()", "/signal.html");
+    try testing.expectEqual(realm, bfRealm(bc).?);
+    var turns: usize = 0;
+    while (turns < 5000) : (turns += 1) {
+        const fired = try bfEval(realm, "String(aborted > 0)");
+        defer testing.allocator.free(fired);
+        if (std.mem.eql(u8, fired, "true")) break;
+        try fixture.turn(10);
+    }
+    const timing = try bfEval(realm, "'aborted ' + (aborted > 0) + ', armed ' + armedAt + ', hidden ' + hidden + ', shown ' + shown + ', aborted at ' + aborted");
+    defer testing.allocator.free(timing);
+    if (!std.mem.startsWith(u8, timing, "aborted true")) {
+        std.debug.print("bfcache AbortSignal.timeout: {s}\n", .{timing});
+        return error.TestUnexpectedResult;
+    }
+}
