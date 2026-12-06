@@ -238,6 +238,58 @@ test "ka1 RED: a removed frame's open RTCPeerConnection the parent holds is clos
     }.f);
 }
 
+test "ka1 RED: a removed frame's FileReader the parent holds reads done, its read ended with its document" {
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            const browser = try openPage();
+            defer browser.deinit();
+            try run(browser, frame_script ++ "globalThis.heard = 0; globalThis.reader = new w0.FileReader(); reader.onload = reader.onloadend = () => { heard++; }; reader.readAsText(new w0.Blob(['x'])); f.remove(); f = null; w0 = null;");
+            try loop_settle.settle(browser);
+            try collect(browser);
+            // Blink FileReader::ContextDestroyed -> Terminate (DONE) and
+            // WebKit FileReader::stop() (`m_state = DONE`): the read ends
+            // with its document, its result null, and no event fires.
+            try expectPage(browser, "reader.readyState + ' ' + reader.result + ' ' + heard", "2 null 0");
+        }
+    }.f);
+}
+
+test "ka1 RED: a removed frame's document the parent holds has no active view transition once destroyed" {
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            const browser = try openPage();
+            defer browser.deinit();
+            try run(browser, frame_script ++ "globalThis.vt = w0.document.startViewTransition(() => {}); globalThis.wasActive = w0.document.activeViewTransition === vt; f.remove(); f = null; w0 = null;");
+            try loop_settle.settle(browser);
+            try collect(browser);
+            // Blink ViewTransition::ContextDestroyed, WebKit
+            // ViewTransition::stop() and Gecko Document::Destroy() all clear
+            // a destroyed document's transition.
+            try expectPage(browser, "wasActive + ' ' + (fw.document.activeViewTransition === null)", "true true");
+        }
+    }.f);
+}
+
+test "ka1 GUARD: a worker's FileReader whose worker closes mid-read goes with the worker - live FileReader 0 after gc" {
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            const browser = try openPage();
+            defer browser.deinit();
+            // The read's tasks are queued on the worker's own loop, and the
+            // worker closes in the same task: its end runs the unloading
+            // cleanup steps on its own thread (unloading_cleanup.runWorkerEnd),
+            // which reach only its own realm's readers.
+            try run(browser, "globalThis.heard = 0;" ++
+                "{ const src = \"new FileReader().readAsText(new Blob(['x'])); postMessage(1); close();\";" ++
+                "  const w = new Worker('data:text/javascript,' + encodeURIComponent(src)); w.onmessage = () => { heard++; }; }");
+            try loop_settle.settle(browser);
+            try collect(browser);
+            try expectPage(browser, "heard", "1");
+            try testing.expectEqual(@as(usize, 0), liveOf(browser, "FileReader"));
+        }
+    }.f);
+}
+
 test "ka1 GUARD: a live frame's FileReader read runs to its end and the reader is collected" {
     try helpers.onFreshThread(struct {
         fn f() !void {
