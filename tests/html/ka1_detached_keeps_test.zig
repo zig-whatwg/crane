@@ -368,6 +368,44 @@ test "ka1 GUARD: AbortSignal.timeout() in a dedicated worker still aborts" {
     }.f);
 }
 
+/// How many FileReaders `browser`'s page realm lists as reading (the realm's
+/// `file_reader_reads` list, which its global's teardown walks).
+fn readsListed(browser: *browser_mod.Browser) !usize {
+    const page = browser.current_context orelse return error.NoPage;
+    const realm = page.realm orelse return error.NoRealm;
+    return realm.objects(.file_reader_reads).items.len;
+}
+
+test "ka1 RED (cost): a FileReader is on its realm's list only while a read is in flight - listed at the read, off it when the read ends, is aborted, or a reader reads again" {
+    // The cost pair at 983070773 read blob.filereader-memory's instructions
+    // 1.145: a reader stayed listed from its first read until its teardown,
+    // so the list grew with every reader the collector had not taken yet,
+    // and each teardown's forgetObject scanned it - quadratic in the readers
+    // a page makes between collections. The global's teardown needs only
+    // the reads in flight.
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            const browser = try openPage();
+            defer browser.deinit();
+            try run(browser, "globalThis.heard = 0; globalThis.readers = [0, 1, 2].map(() => { const r = new FileReader(); r.onloadend = () => { heard++; }; r.readAsText(new Blob(['x'])); return r; });");
+            // Three reads in flight: their tasks are queued, none has run.
+            try testing.expectEqual(@as(usize, 3), try readsListed(browser));
+            try loop_settle.settle(browser);
+            // Ended: the readers live on (script holds them), unlisted.
+            try expectPage(browser, "heard + ' ' + readers.map((r) => r.readyState).join()", "3 2,2,2");
+            try testing.expectEqual(@as(usize, 0), try readsListed(browser));
+            // Read again, then abort one: listed while reading, off once aborted.
+            try run(browser, "readers[0].readAsText(new Blob(['y'])); readers[1].readAsText(new Blob(['z']));");
+            try testing.expectEqual(@as(usize, 2), try readsListed(browser));
+            try run(browser, "readers[1].abort();");
+            try testing.expectEqual(@as(usize, 1), try readsListed(browser));
+            try loop_settle.settle(browser);
+            try expectPage(browser, "readers[0].result + ' ' + readers[1].result", "y null");
+            try testing.expectEqual(@as(usize, 0), try readsListed(browser));
+        }
+    }.f);
+}
+
 test "ka1 GUARD: a live frame's FileReader read runs to its end and the reader is collected" {
     try helpers.onFreshThread(struct {
         fn f() !void {
