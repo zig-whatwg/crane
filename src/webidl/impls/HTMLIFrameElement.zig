@@ -6794,9 +6794,21 @@ fn endLoadDelay(integration: *IFrameIntegration) void {
 /// HTML §4.8.5: a container delays its node document when its active
 /// document is not ready for post-load tasks, its navigable is delaying
 /// load events, or anything delays its active document's load event.
+///
+/// Every container whose node document is `document`, shadow trees
+/// included: "for each element element of that type, the user agent must
+/// delay the load event of element's node document", and an element in a
+/// shadow tree has its host's node document - so the walk is
+/// dom.navigables.childNavigablesInAllTreesOf, never the document-tree list
+/// window.length counts. Blink's Document::AllDescendantsAreComplete
+/// (core/dom/document.cc), WebKit's FrameLoader::allChildrenAreComplete and
+/// Gecko's nsDocLoader::IsBusy walk the whole frame tree, whatever tree each
+/// owner element is in; Chrome 157, Firefox 161 and Safari 27 hold the load
+/// event for a frame in an open, closed, declarative or nested shadow root
+/// (crane/shadowframe1-shadow-iframe-delays-load.html, lane shadowframe1).
 fn iframesDelayLoadEvent(document: *runtime.Instance) bool {
     const allocator = runtime.allocatorOf(document);
-    var children = dom_module.navigables.childNavigablesOf(document, allocator);
+    var children = dom_module.navigables.childNavigablesInAllTreesOf(document, allocator);
     defer children.deinit(allocator);
     for (children.items) |child| {
         const integration = integrationOfBrowsingContext(child.browsing_context) orelse continue;

@@ -103,12 +103,11 @@ pub fn inactiveWindowOf(object: *runtime.Instance) ?*runtime.Instance {
 ///
 /// A post can name its Window itself (runtime.CrossThreadTask.global, lane
 /// queuetask1), and the window event loop then classifies it as any task -
-/// the Web Locks tasks do. What still asks here runs steps the loop must not
-/// drop for a gone page (it would run them): a port's notification and a
-/// worker's reports release an engine keep (port_channels Notify.send,
-/// worker_host ErrorReport.run; an owner-thread drop that could is queue
-/// 231), and the Cache API's answer settles a removed frame's promise
-/// ([ruling queuetask1-7]).
+/// the Web Locks tasks, a port's notification and a worker's reports do
+/// (lane keepdrop1: what their steps released ends with the owner's global,
+/// so they may be dropped). What still asks here runs steps the loop must
+/// not drop for a gone page (it would run them): the Cache API's answer
+/// settles a removed frame's promise ([ruling queuetask1-7]).
 pub fn queuedUntilFullyActive(object: *runtime.Instance, source: runtime.EventLoopTask.Source, callback: *const fn (?*anyopaque) void, drop: *const fn (?*anyopaque) void, context: *anyopaque) bool {
     const global = inactiveWindowOf(object) orelse return false;
     runtime.global_tasks.queueGlobalTask(global, source, callback, context, drop) catch return false;

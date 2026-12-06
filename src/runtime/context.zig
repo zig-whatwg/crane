@@ -744,6 +744,14 @@ pub const RealmObjectKind = enum {
     style_sheet_loads,
     /// html.icon_loading: top-level document icon loads in flight or tracked.
     icon_loads,
+    /// Worker (webidl impl): every Worker object of the realm, from its
+    /// construction to its end - its owner's end terminates its worker and
+    /// ends its pending activity.
+    dedicated_workers,
+    /// SharedWorker (webidl impl): every SharedWorker object of the realm,
+    /// from its construction to its end - its global's end ends its pending
+    /// activity.
+    shared_workers,
 };
 /// How many kinds of object list a realm keeps.
 const object_kind_count = @typeInfo(RealmObjectKind).@"enum".field_names.len;

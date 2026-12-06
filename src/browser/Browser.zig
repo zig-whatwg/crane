@@ -1484,6 +1484,11 @@ pub const Browser = struct {
         /// Chrome's TargetHandler throttle - the runner attaches before the
         /// page runs anything.
         hold_first_navigation: bool = false,
+        /// The id its top-level traversable takes, drawn earlier on another
+        /// thread (html.window.browsing_context.reserveContextId): CDP's
+        /// Target.createTarget answered before the tab is made (GH #130).
+        /// Null: a new one.
+        reserved_id: ?TabId = null,
     };
 
     /// Open a tab: HTML "create a fresh top-level traversable" - "create a
@@ -1506,6 +1511,13 @@ pub const Browser = struct {
         // background starts without it.
         const foreground = !options.background or self.active_tab == null;
         self.newTabsFocused(foreground);
+        // A reserved id goes to the first browsing context made here: the
+        // tab's top-level one, which its first Window makes.
+        const navigables = if (options.reserved_id != null) try self.scope.table(.navigables, html_mod.Navigables) else null;
+        if (navigables) |n| n.reserved_id = options.reserved_id;
+        defer if (navigables) |n| {
+            n.reserved_id = null;
+        };
         const made = Context.initWithOptions(
             self.allocator,
             agent,
@@ -1665,6 +1677,18 @@ pub const Browser = struct {
     /// The realm of tab `tab`'s active Window, or null.
     pub fn tabRealm(self: *Browser, tab: TabId) ?runtime.Context {
         return self.traversableRealm(tab);
+    }
+
+    /// The tab `realm`'s window is in: its browsing context's top-level
+    /// traversable. Null for a realm that is no window of this thread's
+    /// Browser (a worklet's, a realm with no global). Reads only: callable
+    /// inside an engine interrupt (BrowserHost.ScriptAbort).
+    pub fn tabOfRealm(realm: runtime.Context) ?TabId {
+        const record = realm.getRealm() orelse return null;
+        const global = record.global_object orelse return null;
+        const window: *runtime.Instance = @ptrCast(@alignCast(global));
+        const bc = @import("dom").browser_state.browsingContextOf(window) orelse return null;
+        return bc.getTop().id;
     }
 
     /// `listener` hears the Browser's events from now on (host_events), on
