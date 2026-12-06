@@ -28,7 +28,10 @@
 //! The same mistake moved microtasks: the error listener's ran only after the
 //! next callback's clean up. Each invoke path is pinned by that order: a
 //! ResizeObserver callback (invoke a callback function), a listener object
-//! (call a user object's operation) and an event handler.
+//! (call a user object's operation) and an event handler. Chrome for Testing
+//! 157.0.8103.78 logs first,error,microtask,second for all three pages
+//! (lane cdp2's CDP probe, 2026-12-06, tmp/probes/cdp2/probe269c.mjs);
+//! Firefox and Safari were not probed.
 //!
 //! tests/html is one executable: the engine may already be started.
 const std = @import("std");
@@ -160,9 +163,7 @@ fn reportedBeforeTheNextCallback() !void {
     // "error" listener that hears of it queues a microtask. WebIDL reports
     // after the first invocation's clean up, so the listener's own clean up
     // performs the checkpoint that runs the microtask before the second
-    // observer's callback (Chrome's order too: Blink reports from the
-    // invocation's verbose TryCatch and the listener's MicrotasksScope ends
-    // at depth 0).
+    // observer's callback.
     const page = try loadPage(browser, "<div id=a></div><div id=b></div>",
         \\addEventListener('error', () => queueMicrotask(() => log.push('microtask')));
         \\new ResizeObserver(() => { log.push('first'); throw new Error('first'); }).observe(document.getElementById('a'));
