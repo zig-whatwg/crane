@@ -2366,7 +2366,8 @@ pub fn connectSharedWorker(request: SharedWorkerRequest) !void {
         var owned = entry;
         owned.deinit();
     };
-    const loop = request.owner_realm.getOptionalEventLoop() orelse return error.NoEventLoop;
+    // A realm no loop runs connects nothing (before anything is made).
+    if (request.owner_realm.getOptionalEventLoop() == null) return error.NoEventLoop;
     const allocator = request.owner_realm.allocator;
     const task = try allocator.create(SharedConnect);
     errdefer allocator.destroy(task);
@@ -2409,15 +2410,9 @@ pub fn connectSharedWorker(request: SharedWorkerRequest) !void {
     // cache keeps before it runs connects once it is shown again - its
     // Document joins the owner set fully active - or never (dropped with the
     // page).
-    var connect_task: runtime.EventLoopTask = .{ .callback = SharedConnect.run, .context = task, .drop = SharedConnect.drop, .source = .internal };
-    if (request.owner_realm.isWindow()) {
-        if (request.owner_realm.getRealm()) |record| if (record.global_object) |object| {
-            const global: *runtime.Instance = @ptrCast(@alignCast(object));
-            connect_task.document = global;
-            connect_task.document_generation = runtime.SlabAllocator.generationOf(global);
-        };
-    }
-    loop.queueTask(connect_task);
+    // (runtime.global_tasks; lane queuetask1. Its drop ends the
+    // SharedWorker's pending activity: SharedConnect.finish.)
+    runtime.global_tasks.queueRealmGlobalTask(request.owner_realm, .internal, SharedConnect.run, task, SharedConnect.drop) catch SharedConnect.drop(task);
 }
 
 /// "Destroy a document" step 8 - "remove document from the owner set of
@@ -2892,6 +2887,11 @@ const SharedConnect = struct {
     fn fireError(self: *SharedConnect) void {
         const loop = self.owner_realm.getOptionalEventLoop() orelse return;
         const report = ErrorReport.startFailed(self.allocator, self.ownerWorker()) catch return;
+        // Queued naming no document, a stated deviation [ruling
+        // queuetask1-10]: as a global task it would be dropped once the
+        // SharedWorker's page is gone, and its steps release the
+        // SharedWorker's engine keep (`ErrorReport.run` says why it asks
+        // itself instead; queue 231).
         loop.queueTask(.{ .callback = ErrorReport.run, .context = report, .drop = ErrorReport.drop, .source = .dom_manipulation });
         // The SharedWorker's pending activity is the error task's now: it
         // ends when the event has fired. (A hold is a flag, not a count.)
@@ -4000,6 +4000,17 @@ pub const ErrorReport = struct {
     /// the worker posted just before its page entered the back/forward cache
     /// (its suspension takes effect at its next task boundary) runs once the
     /// page is restored, or is dropped with it.
+    ///
+    /// Posted naming no Window (runtime.CrossThreadTask.global), a stated
+    /// deviation [ruling queuetask1-10]: the window event loop would drop a
+    /// task naming a gone page's Window, but these steps are where a
+    /// SharedWorker's engine keep is released (SharedWorker started and
+    /// startFailed: engine.releasePlatformObject, its pending activity from
+    /// its construction), and a drop, which may run on any thread, cannot
+    /// release it - dropped, it would wait for the realm's end. So the steps
+    /// ask here, on the owner's thread (queuedUntilFullyActive: kept with a
+    /// cached page), until an owner-thread drop that releases keeps exists
+    /// (queue 231).
     fn run(data: ?*anyopaque) void {
         const self: *ErrorReport = @ptrCast(@alignCast(data.?));
         const worker = self.owner.live() orelse return destroy(self);

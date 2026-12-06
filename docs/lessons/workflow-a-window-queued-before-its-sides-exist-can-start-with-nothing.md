@@ -1,0 +1,12 @@
+# Workflow: A window queued before its sides exist can start with nothing
+
+**Date**: 2026-12-05
+**Lesson**: An A/B window enqueued before its frozen sides were built, to keep its place in the queue, started on time with neither side built and ended at once (rc=127). Its side builds had to start in the BUILD GAP before it, and the gap gave its four slots to other lanes' builds first.
+
+**Why**: The server1 keeper opens a BUILD GAP of at most 15 minutes before each window for the build jobs waiting on the Mac. The host has four build slots, and the jobs waiting take them first come, first served. A job that gets no slot by the gap's end waits through the drain and through the window itself. The drain then waits only for the builds that did start. When the host is quiet, the window starts and runs its command as it was queued, whatever exists on disk. The dry run before queuing ("A/B DRY RUN BEFORE QUEUING") is the guard against exactly this, and keeping a place by queuing early skips it.
+
+**What Happened**: Lane unload1 merged main into its branch at the integrator's ruling ([ruling unload1-1]) while its FULL A/B was first in the server1 queue. To keep the place, it dropped the window, enqueued the re-pointed one at once and restored its order with queue-order. The new base and tip were left to build in the next gap: the tip job would run wpt_ab --dry-run and touch the window's stop file on failure. The window ahead ended early (28 min of an estimated 150). The 4:39 AM gap opened for five waiting builds; the four slots went to w6-l, stylerecalc1-lb, a CI job and w1-l, and the gap closed at 4:54 with both unload1 builds still waiting. The window drained 81 minutes for those builds, started at 6:15 AM, and ended in the same minute: `bash: .../tip-644c3a6ac/zig-out/bin/wpt_ab: No such file or directory`, rc=127. The stop-file guard covered a failed build, not one that never started.
+
+**Fix**: Enqueue a window only once its sides exist and the exact wpt_ab command passed --dry-run, or make the window's own drain wait for its side builds. The integrator's rule (2026-12-05): a dry run inside the build job guards a failed build, not one that never got a slot. The window was re-enqueued after its sides were frozen and the dry run passed, third in the queue (shortest first), not reordered.
+
+**Takeaway**: **Queue a timed window only once everything it runs is on disk and its dry run passed: a build gap hands out four slots first come, first served, and a window starts with what exists, not with what was planned.**

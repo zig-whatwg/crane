@@ -6,6 +6,7 @@
 //! - `<html class="test-wait">` removed asynchronously -> OK
 //! - `<html class="test-wait">` never removed -> TIMEOUT
 //! - permission overrides from an earlier test are reset before a crashtest
+//! - the clipboard an earlier test wrote is empty before the next one (lane clip1)
 //! - an already-expired deadline after load returns TIMEOUT without injecting `test-wait.js`
 
 const std = @import("std");
@@ -13,6 +14,7 @@ const testing = std.testing;
 
 const WptBrowser = @import("wpt_browser.zig").WptBrowser;
 const permissions = @import("permissions");
+const html = @import("html_full");
 
 const wpt_root = "tests/wpt";
 const test_wait_rel = "tests/wpt/tools/wptrunner/wptrunner/executors/test-wait.js";
@@ -144,6 +146,46 @@ test "runCrashtest: resets permission overrides left by a previous test" {
         @as(?permissions.PermissionState, null),
         store.overrides.get("https://example.test", .{ .name = .geolocation }),
     );
+}
+
+// Lane clip1 ([ruling clip1-5]): one Browser serves every file of a runner
+// process, so what a file copied was still on the clipboard for the next one -
+// clipboard-apis/permissions/readText-denied passed or failed by the files
+// before it. Each file now starts with the clipboard empty, as Chromium's
+// web-test runner clears it after every test (web_test_control_host.cc
+// ResetBrowserAfterWebTest -> ResetMockClipboardHosts).
+test "runCrashtest: a file starts with its Browser's clipboard empty, whatever an earlier file copied" {
+    try requireWptTestWait();
+    const allocator = testing.allocator;
+    const clipboard = html.execcommand.clipboard_platform;
+
+    const wb = try WptBrowser.init(allocator, wpt_root, false);
+    defer wb.deinit();
+
+    // File A copies (through the platform protocol, as its copy action does).
+    var first = try wb.runCrashtest(
+        "crashtests/clipboard-writer-crash.html",
+        "data:text/html,<!doctype html><html><body>a</body></html>",
+        5_000,
+    );
+    defer first.deinit(allocator);
+    const realm_a = wb.browser.current_context.?.document_instance.?.ctx;
+    try testing.expect(try clipboard.write(realm_a, allocator, true, &.{.{ .mime_type = "text/plain", .data = "from file A" }}));
+    var before = (try clipboard.read(realm_a, allocator, false, &.{})).?;
+    defer before.deinit();
+    try testing.expectEqualStrings("from file A", before.find("text/plain").?);
+
+    // File B finds nothing there.
+    var second = try wb.runCrashtest(
+        "crashtests/clipboard-reader-crash.html",
+        "data:text/html,<!doctype html><html><body>b</body></html>",
+        5_000,
+    );
+    defer second.deinit(allocator);
+    const realm_b = wb.browser.current_context.?.document_instance.?.ctx;
+    var after = (try clipboard.read(realm_b, allocator, false, &.{})).?;
+    defer after.deinit();
+    try testing.expect(after.find("text/plain") == null);
 }
 
 test "runCrashtest: expired deadline after load returns TIMEOUT without injecting test-wait.js" {

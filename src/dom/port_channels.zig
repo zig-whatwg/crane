@@ -443,6 +443,19 @@ const Notify = struct {
             return;
         };
         task.* = self;
+        // Names no Window (runtime.CrossThreadTask.global), a stated
+        // deviation [ruling queuetask1-10]: HTML's port message queue task is
+        // a global task of the port's relevant global, which the window event
+        // loop would drop once that Window's page is gone. But this task's run
+        // is where the owner's engine keep is released - a MessagePort's
+        // pending activity on its peer's disentangle (`closed` ->
+        // MessagePort syncPendingActivity), a Worker's once its outside queue
+        // is empty (`deliver` -> Worker releaseWhenIdle) - and a drop, which
+        // may run on any thread, cannot release it: dropped, it would wait for
+        // the realm's end. So the owner asks on its own thread instead
+        // (dom.document_activity.queuedUntilFullyActive: kept with a cached
+        // page), until an owner-thread drop that releases keeps exists
+        // (queue 231).
         _ = sink.post(.{ .run = run, .drop = dropTask, .data = task, .source = .port_message_queue });
     }
 

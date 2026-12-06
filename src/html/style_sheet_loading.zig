@@ -312,6 +312,14 @@ fn mediaMatches(element: *runtime.Instance) bool {
 /// whose readiness also checks this document's set (HTML 4.2.7 steps 3-4).
 /// Snapshot and pin all children before running any script. Each callback
 /// can destroy a sibling frame or replace its active document.
+///
+/// Every child navigable's document, in a shadow tree as well as in the
+/// document tree (dom.navigables.childNavigablesInAllTreesOf): step 4 reads
+/// "document's node navigable's container document" for any document whose
+/// navigable has a container, wherever in that document the container is. A
+/// frame in a shadow tree whose parser waited on this document's sheet was
+/// never woken when the walk took only the document-tree child navigables
+/// (lane unload1; tests/html/unload1_shadow_frames_test.zig).
 pub fn blockingMayHaveEnded(document: *runtime.Instance) void {
     const realm = document.ctx;
     const generation = runtime.SlabAllocator.generationOf(document);
@@ -330,7 +338,7 @@ pub fn blockingMayHaveEnded(document: *runtime.Instance) void {
         for (snapshot.items) |child| child.pin.release();
         snapshot.deinit(allocator);
     }
-    var children = dom.navigables.childNavigablesOf(document, allocator);
+    var children = dom.navigables.childNavigablesInAllTreesOf(document, allocator);
     defer children.deinit(allocator);
     for (children.items) |child| {
         const child_document: *runtime.Instance = @ptrCast(@alignCast(child.browsing_context.getActiveDocument() orelse continue));
