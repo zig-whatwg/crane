@@ -198,12 +198,18 @@ pub const Image = struct {
             return;
         }
         if (outcome) |image| {
-            // The header's size is the decode's (decodeImageMetadata's
-            // contract).
-            std.debug.assert(image.width == self.width and image.height == self.height);
-            self.pixels = @constCast(image.pixels.slice());
-            self.status = image.status;
-            self.empty = image.empty;
+            if (image.width == self.width and image.height == self.height) {
+                self.pixels = @constCast(image.pixels.slice());
+                self.status = image.status;
+                self.empty = image.empty;
+            } else {
+                // decodeImageMetadata's contract is that the header's size
+                // is the decode's (tests/platform/imgdecode1_metadata_test.zig);
+                // pixels of another size would be read past their end, so a
+                // platform that broke it decodes nothing here.
+                self.allocator.free(image.pixels.slice());
+                self.failed = true;
+            }
         } else |_| self.failed = true;
         self.decoded = true;
         if (self.encoded) |encoded| encoded.release();
