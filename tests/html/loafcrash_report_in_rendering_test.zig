@@ -15,14 +15,20 @@
 //!
 //! Reported from inside the invocation's DOM-algorithm scope instead, the
 //! listeners were counted as nested script: no checkpoint, and "script" stayed
-//! on the stack. A ResizeObserver callback (update the rendering step 16) or a
-//! rendering step's listener (step 6's pagereveal) that throws then left it
-//! there until steps 20-21, which nothing in between finishes: a frame of 50
-//! ms or more reached "queue a long animation frame entry", whose step 1
-//! asserts the stack is empty (src/dom/frame_timing.zig) - a panic, Debug and
-//! ReleaseSafe alike. https://vercel.com/ did it in the 2026-12-06 nightly,
-//! 4 runs of 4: a canvas call Crane does not implement threw in a callback,
-//! and the page reports errors.
+//! on the stack. A ResizeObserver callback (update the rendering step 16)
+//! that throws then left it there until steps 20-21, which nothing in between
+//! finishes: a frame of 50 ms or more reached "queue a long animation frame
+//! entry", whose step 1 asserts the stack is empty (src/dom/frame_timing.zig)
+//! - a panic, Debug and ReleaseSafe alike. https://vercel.com/ did it in the
+//! 2026-12-06 nightly, 4 runs of 4: a canvas call Crane does not implement
+//! threw in a callback, and the page reports errors. (A leak from steps 6-10,
+//! a pagereveal listener's, step 11's microtask checkpoint closed; from steps
+//! 12-19 nothing did.)
+//!
+//! The same mistake moved microtasks: the error listener's ran only after the
+//! next callback's clean up. Each invoke path is pinned by that order: a
+//! ResizeObserver callback (invoke a callback function), a listener object
+//! (call a user object's operation) and an event handler.
 //!
 //! tests/html is one executable: the engine may already be started.
 const std = @import("std");
@@ -106,46 +112,45 @@ test "a ResizeObserver callback throws in update the rendering while the page li
     try onFreshThread(resizeObserverThrows);
 }
 
-fn revealListenerObjectThrows() !void {
+fn listenerObjectReportedBeforeTheNextListener() !void {
     const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
     // A callback interface object - "call a user object's operation" gets its
-    // handleEvent - listening for pagereveal (update the rendering step 6),
-    // in a frame no animation frame callback follows.
+    // handleEvent - throws from pagereveal (update the rendering step 6), a
+    // listener the user agent invokes with no script on the stack. DOM inner
+    // invoke reports after the call: the "error" listener's own clean up
+    // runs its microtask before pagereveal's next listener. (Steps 6-10's
+    // leak, unlike step 16's, step 11's checkpoint closed before steps
+    // 20-21: the order is what shows it.)
     const page = try loadPage(browser, "<p>reveal</p>",
-        \\addEventListener('pagereveal', { handleEvent() {
-        \\  busy(60);
-        \\  log.push('revealed');
-        \\  throw new Error('from a pagereveal listener');
-        \\} });
+        \\addEventListener('error', () => queueMicrotask(() => log.push('microtask')));
+        \\addEventListener('pagereveal', { handleEvent() { log.push('first'); throw new Error('first'); } });
+        \\addEventListener('pagereveal', () => log.push('second'));
     , "http://example.test/loaf269-reveal-listener");
-    try runUntil(browser, page, "String(log.includes('revealed') && log.length === 2)");
-    for (0..10) |_| _ = try browser.runEventLoopBlocking(10);
-    try expectEval(page, "log.join()", "revealed,error");
+    try runUntil(browser, page, "String(log.includes('second') && log.includes('microtask'))");
+    try expectEval(page, "log.join()", "first,error,microtask,second");
 }
 
-test "a pagereveal listener object throws in update the rendering while the page listens for error: its 60 ms frame ends without a frame-timing panic" {
-    try onFreshThread(revealListenerObjectThrows);
+test "a pagereveal listener object's exception is reported after its call: the error listener's microtask runs before the next listener" {
+    try onFreshThread(listenerObjectReportedBeforeTheNextListener);
 }
 
-fn revealHandlerThrows() !void {
+fn handlerReportedBeforeTheNextListener() !void {
     const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
-    // The event handler processing algorithm's invoke (onpagereveal).
+    // The event handler processing algorithm's invoke (onpagereveal), a
+    // callback function.
     const page = try loadPage(browser, "<p>reveal</p>",
-        \\onpagereveal = () => {
-        \\  busy(60);
-        \\  log.push('revealed');
-        \\  throw new Error('from onpagereveal');
-        \\};
+        \\addEventListener('error', () => queueMicrotask(() => log.push('microtask')));
+        \\onpagereveal = () => { log.push('first'); throw new Error('first'); };
+        \\addEventListener('pagereveal', () => log.push('second'));
     , "http://example.test/loaf269-reveal-handler");
-    try runUntil(browser, page, "String(log.includes('revealed') && log.length === 2)");
-    for (0..10) |_| _ = try browser.runEventLoopBlocking(10);
-    try expectEval(page, "log.join()", "revealed,error");
+    try runUntil(browser, page, "String(log.includes('second') && log.includes('microtask'))");
+    try expectEval(page, "log.join()", "first,error,microtask,second");
 }
 
-test "an onpagereveal handler throws in update the rendering while the page listens for error: its 60 ms frame ends without a frame-timing panic" {
-    try onFreshThread(revealHandlerThrows);
+test "an onpagereveal handler's exception is reported after its invocation: the error listener's microtask runs before the next listener" {
+    try onFreshThread(handlerReportedBeforeTheNextListener);
 }
 
 fn reportedBeforeTheNextCallback() !void {
