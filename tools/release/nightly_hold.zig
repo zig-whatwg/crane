@@ -1,0 +1,204 @@
+//! The nightly holds its place (lane infra1, queue 238, [ruling infra1-1]).
+//!
+//! On 2026-12-05 the 2:00 AM ET nightly published nothing. Its build slots
+//! waited 3.8 h behind lane windows: a slot waiter holds no place in a
+//! host's window queue (tmp/remote/crane-wq.sh), so each window that ended
+//! handed the host to the next window's drain before the nightly got a slot.
+//! systemd's TimeoutStartSec killed it at 8:14 AM ET, and nobody was told.
+//!
+//! The fix has three parts:
+//! - The nightly HOLDS the window queue of each host it builds on (server1
+//!   for Linux, the macOS host for macOS) through the keeper's own command,
+//!   `crane-wq.sh hold nightly <minutes> <reason>`. Holds start at the unit's
+//!   first ExecStartPre, `crane_release nightly-hold`, and are taken again
+//!   when `nightly` starts.
+//! - While a hold stands, the keeper behaves as when paused. A drain stops
+//!   and its window goes back to the head of the queue, and no new window
+//!   drains or starts. The host stays open for builds. A window already
+//!   running runs on, and the nightly waits for it ([ruling infra1-1]:
+//!   wait, no automatic preemption). Each hold is released as soon as the
+//!   nightly's last build on that host ends.
+//! - The unit's ExecStopPost, `crane_release nightly-end`, runs after every
+//!   end systemd sees: success, a failed step, a timeout, a signal. It
+//!   releases the holds and writes ONE line to server1's window-queue
+//!   events, which the relay copies into held-files.md: a note when the
+//!   nightly published, an ALERT for every other end.
+//!
+//! A hold is leased past the unit's timeout, so a live nightly never loses
+//! it. A hold whose owner died with its host lapses at its end, and the
+//! keeper raises an ALERT when it lapses.
+//!
+//! This file holds the pure parts: the keeper's arguments, where they run,
+//! and the outcome line. tools/release/main.zig runs them. std only.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+/// The holder's name in each host's ~/crane-wq/holds/.
+pub const who = "nightly";
+
+/// The unit's TimeoutStartSec (tools/release/systemd/crane-nightly.service),
+/// in hours. A worst case is a window already running at 2:00 AM ET (the
+/// longest in the 16 nights before 2026-12-06 ended 285 min after it), plus
+/// the nightly itself (about 1-1.5 h warm), plus waits behind running
+/// builds. tests/release/nightly_hold_test.zig reads the unit to keep the
+/// two equal.
+pub const unit_timeout_hours = 12;
+
+/// The hold's lease: the unit's timeout and one more hour, so a live nightly
+/// never loses it and no renewal is needed.
+pub const lease_minutes: u32 = (unit_timeout_hours + 1) * 60;
+
+/// Where a keeper command runs: on this host, or on another host over ssh.
+pub const Where = union(enum) {
+    here,
+    host: []const u8,
+};
+
+/// `hold nightly <lease> "<tag>: the nightly builds here"`.
+pub fn holdArgs(arena: Allocator, tag: []const u8) ![]const []const u8 {
+    const args = try arena.alloc([]const u8, 4);
+    args[0] = "hold";
+    args[1] = who;
+    args[2] = try std.fmt.allocPrint(arena, "{d}", .{lease_minutes});
+    args[3] = try std.fmt.allocPrint(arena, "{s}: the nightly builds here", .{tag});
+    return args;
+}
+
+/// `unhold nightly <note>`: idempotent on the keeper's side.
+pub fn unholdArgs(note: []const u8) [3][]const u8 {
+    return .{ "unhold", who, note };
+}
+
+/// `alert nightly <text>`: an ALERT line in the host's window-queue events.
+pub fn alertArgs(text: []const u8) [3][]const u8 {
+    return .{ "alert", who, text };
+}
+
+/// `note <text>`: a plain "- <time> wq <host>: <text>" event.
+pub fn noteArgs(text: []const u8) [2][]const u8 {
+    return .{ "note", text };
+}
+
+/// The argv that runs `bash ~/crane-wq.sh <args...>` at `where`. On this
+/// host, `home` is this host's home. On another host the command goes over
+/// ssh in batch mode, with a bounded connect. `quote` makes one
+/// single-quoted shell word (tools/release/remote.zig `shellQuote`). ssh
+/// hands its command to the remote LOGIN shell, zsh on the macOS hosts, so
+/// the keeper runs under a named bash, as the nightly's other remote
+/// scripts do (tools/release/remote.zig).
+pub fn keeperArgv(arena: Allocator, home: []const u8, where: Where, args: []const []const u8, comptime quote: anytype) ![]const []const u8 {
+    var argv: std.ArrayList([]const u8) = .empty;
+    switch (where) {
+        .here => {
+            try argv.appendSlice(arena, &.{ "bash", try std.fs.path.join(arena, &.{ home, "crane-wq.sh" }) });
+            try argv.appendSlice(arena, args);
+        },
+        .host => |h| {
+            var script: std.ArrayList(u8) = .empty;
+            try script.appendSlice(arena, "exec bash ~/crane-wq.sh");
+            for (args) |arg| {
+                try script.append(arena, ' ');
+                try script.appendSlice(arena, try quote(arena, arg));
+            }
+            const command = try std.fmt.allocPrint(arena, "bash -c {s}", .{try quote(arena, script.items)});
+            try argv.appendSlice(arena, &.{ "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", h, command });
+        },
+    }
+    return argv.toOwnedSlice(arena);
+}
+
+/// A log line without its "[<time> ET] " stamp (tools/release/main.zig `Log`).
+fn unstamped(line: []const u8) []const u8 {
+    const t = std.mem.trim(u8, line, " \t\r");
+    if (t.len > 0 and t[0] == '[') {
+        if (std.mem.indexOf(u8, t, "] ")) |end| return t[end + 2 ..];
+    }
+    return t;
+}
+
+/// The tag a nightly's log names in its header, "=== Crane nightly <tag> (".
+pub fn tagOf(log: []const u8) ?[]const u8 {
+    const marker = "=== Crane nightly ";
+    const at = std.mem.indexOf(u8, log, marker) orelse return null;
+    const rest = log[at + marker.len ..];
+    const end = std.mem.indexOfAny(u8, rest, " \n") orelse rest.len;
+    if (end == 0) return null;
+    return rest[0..end];
+}
+
+/// The log's last summary line, an "=== ... ===" line after its header,
+/// with its markers off; else its last line. A run killed mid-build has no
+/// summary line, and its last line says what it was doing. The stamp is off
+/// either way.
+pub fn lastSummary(log: []const u8) ?[]const u8 {
+    var last: ?[]const u8 = null;
+    var summary: ?[]const u8 = null;
+    var lines = std.mem.splitScalar(u8, log, '\n');
+    while (lines.next()) |raw| {
+        const line = unstamped(raw);
+        if (line.len == 0) continue;
+        last = line;
+        if (std.mem.startsWith(u8, line, "=== ") and !std.mem.startsWith(u8, line, "=== Crane nightly ")) {
+            var s = line["=== ".len..];
+            if (std.mem.endsWith(u8, s, " ===")) s = s[0 .. s.len - " ===".len];
+            summary = s;
+        }
+    }
+    if (summary) |s| {
+        // A summary is the run's end only when nothing but it follows; a
+        // later line (an error after it) is the better word.
+        if (last != null and std.mem.endsWith(u8, last.?, " ===")) return s;
+    }
+    return last;
+}
+
+/// How systemd says the service ended. systemd passes these to ExecStop= and
+/// ExecStopPost=: $SERVICE_RESULT (success, exit-code, signal, timeout,
+/// core-dump, watchdog, oom-kill, ...), $EXIT_CODE (exited, killed, dumped)
+/// and $EXIT_STATUS (a number, or a signal's name).
+pub const Ending = struct {
+    service_result: ?[]const u8 = null,
+    exit_code: ?[]const u8 = null,
+    exit_status: ?[]const u8 = null,
+
+    pub fn fromEnv(env: *const std.process.Environ.Map) Ending {
+        return .{
+            .service_result = env.get("SERVICE_RESULT"),
+            .exit_code = env.get("EXIT_CODE"),
+            .exit_status = env.get("EXIT_STATUS"),
+        };
+    }
+
+    fn published(e: Ending) bool {
+        return if (e.service_result) |r| std.mem.eql(u8, r, "success") else false;
+    }
+};
+
+/// This run's log: its text and its path from the home.
+pub const LogSeen = struct {
+    text: []const u8,
+    path_from_home: []const u8,
+};
+
+/// The line `nightly-end` writes to the window queue's events.
+pub const Line = struct {
+    /// An ALERT line (`crane-wq.sh alert`), else a note.
+    alert: bool,
+    text: []const u8,
+};
+
+/// The nightly's outcome, as one line: a note when it published, an ALERT
+/// for every other end. `log` is null when the run ended before
+/// `crane_release nightly` wrote a log (the git fetch, the tool's own
+/// build).
+pub fn outcome(arena: Allocator, ending: Ending, log: ?LogSeen) !Line {
+    const result = ending.service_result orelse "unknown";
+    const how = try std.fmt.allocPrint(arena, "{s}{s}{s}", .{ ending.exit_code orelse "", if (ending.exit_code != null and ending.exit_status != null) " " else "", ending.exit_status orelse "" });
+    const seen = log orelse return .{ .alert = true, .text = try std.fmt.allocPrint(arena, "the nightly did not publish: systemd result {s}{s}{s}{s}, before `crane_release nightly` wrote a log: journalctl --user -u crane-nightly.service says why", .{ result, if (how.len > 0) " (" else "", how, if (how.len > 0) ")" else "" }) };
+    const tag = tagOf(seen.text) orelse "the nightly";
+    const summary = lastSummary(seen.text) orelse "(an empty log)";
+    if (ending.published()) return .{ .alert = false, .text = try std.fmt.allocPrint(arena, "the nightly {s} published ({s}); its window-queue holds are released. Log ~/{s}", .{ tag, summary, seen.path_from_home }) };
+    const why: []const u8 = if (std.mem.eql(u8, result, "timeout")) ": it ran past the unit's TimeoutStartSec" else "";
+    return .{ .alert = true, .text = try std.fmt.allocPrint(arena, "{s} did not publish: systemd result {s}{s}{s}{s}{s}; last: '{s}'. Log ~/{s}", .{ tag, result, if (how.len > 0) " (" else "", how, if (how.len > 0) ")" else "", why, summary, seen.path_from_home }) };
+}

@@ -985,13 +985,14 @@ pub const Session = struct {
         return null;
     }
 
-    /// Wait (up to `timeout_ms`) until `done` holds, pumping events.
+    /// Wait up to `timeout_ms` of wall time until `done` holds, pumping
+    /// events. The deadline is the clock's, whatever comes meanwhile
+    /// (client.Deadline; GH #120).
     pub fn waitUntil(self: *Session, timeout_ms: u32, context: anytype, comptime done: fn (@TypeOf(context)) bool) !bool {
-        var waited: u32 = 0;
+        const deadline = client_mod.Deadline.after(timeout_ms);
         while (!done(context)) {
-            if (waited >= timeout_ms) return false;
-            _ = try self.client.pump(10 * std.time.ns_per_ms);
-            waited += 10;
+            const left_ns = deadline.leftNs() orelse return false;
+            _ = try self.client.pump(@min(left_ns, 10 * std.time.ns_per_ms));
         }
         return true;
     }
