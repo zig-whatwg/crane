@@ -3216,6 +3216,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "release_workflows", .module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_pool_slot", .module = b.createModule(.{ .root_source_file = b.path("tools/release/pool_slot.zig"), .target = target, .optimize = optimize, .link_libc = true }) },
             .{ .name = "release_remote", .module = b.createModule(.{ .root_source_file = b.path("tools/release/remote.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_nightly_hold", .module = b.createModule(.{ .root_source_file = b.path("tools/release/nightly_hold.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_notes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/notes.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "crane_channel", .module = release_channel },
@@ -3225,6 +3226,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "release_fixtures", .module = release_fixtures: {
                 const options = b.addOptions();
                 options.addOptionPath("install_script", b.path("install"));
+                options.addOptionPath("nightly_unit", b.path("tools/release/systemd/crane-nightly.service"));
                 break :release_fixtures options.createModule();
             } },
         };
@@ -5055,6 +5057,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "release_pool_slot", .module = b.createModule(.{ .root_source_file = b.path("tools/release/pool_slot.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
                 .{ .name = "release_workflows", .module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_remote", .module = b.createModule(.{ .root_source_file = b.path("tools/release/remote.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_nightly_hold", .module = b.createModule(.{ .root_source_file = b.path("tools/release/nightly_hold.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_notes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/notes.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },

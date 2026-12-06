@@ -834,6 +834,12 @@ test "an area's first read waits for no other store's job on the storage sequenc
     defer sequence.deinit();
     try sequence.start();
     try user_agent_storage.attachProfile(browser, null, &sequence);
+    // The localStorage store exists before the sequence is held: another
+    // area's first read made it, so the read below makes no file. Making
+    // it - a file, its WAL and its table, each synced - took 19-21 s under
+    // write load, and a 10 s bound on the read failed in a gate on that
+    // alone (queue 256).
+    _ = (try standard.obtainLocalStorageBottleMap(&user_agent_storage, standard.StorageKey.initBorrowed("https://made-first.test", "https://made-first.test", false), .localStorage)).?;
     // Another store's job holds the sequence (Held is no localStorage job).
     var held: Held = .{};
     sequence.post(&held.job);
@@ -841,7 +847,10 @@ test "an area's first read waits for no other store's job on the storage sequenc
     defer held.gate.set();
     var read: FirstRead = .{ .user_agent_storage = &user_agent_storage, .key = standard.StorageKey.initBorrowed("https://example.test", "https://example.test", false) };
     const thread = try std.Thread.spawn(.{}, FirstRead.run, .{&read});
-    const returned = read.returnedWithin(10_000);
+    // It returns while the other store's job is still held. Real time is
+    // only the guard against a hang: a read that waited for the held job
+    // would wait for its gate, which opens only after this.
+    const returned = read.returnedWithin(120_000);
     held.gate.set();
     thread.join();
     try testing.expect(returned);

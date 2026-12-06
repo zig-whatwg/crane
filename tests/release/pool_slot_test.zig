@@ -303,3 +303,67 @@ test "a waiter that gave up its ticket for a window keeps its FIFO place when th
     try testing.expectEqualStrings("0 of 1 build slots busy, 1 waiting ahead", behind.wait);
     try testing.expect(h.exists(path)); // the same name: the same place
 }
+
+// A wait that lasts (lane infra1, queue 238, [ruling infra1-1]): on
+// 2026-12-05 the nightly waited 3.8 h for slots behind lane windows and
+// nobody heard until systemd killed it. A claim whose log can raise an
+// ALERT (the release tool's: the host's window queue, which the relay copies
+// into held-files.md) raises one once its wait passes an hour, and each hour
+// after, naming why it waits.
+
+test "the wait alert is due at its interval, then each interval after the last" {
+    const every = pool_slot.wait_alert_every_s;
+    try testing.expectEqual(@as(i64, 3600), every);
+    try testing.expect(!pool_slot.alertDue(0, null, every));
+    try testing.expect(!pool_slot.alertDue(3599, null, every));
+    try testing.expect(pool_slot.alertDue(3600, null, every));
+    try testing.expect(!pool_slot.alertDue(7199, 3600, every));
+    try testing.expect(pool_slot.alertDue(7200, 3600, every));
+    try testing.expect(pool_slot.alertDue(9000, 3610, every));
+}
+
+test "the wait alert's text names the build, the minutes and why it waits" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const text = try pool_slot.waitAlertText(arena.allocator(), "release-linux-x86_64", 3725, "the host is closed for a timed window: w6-l 2026-12-05 08:11 UTC QUEUE ab window, est 60 min");
+    try testing.expectEqualStrings("release-linux-x86_64 has waited 62 min for a build slot here: the host is closed for a timed window: w6-l 2026-12-05 08:11 UTC QUEUE ab window, est 60 min", text);
+}
+
+/// A log that can raise the wait alert, at once (interval 0) and with no
+/// pause between looks: its alert opens the host, so the next look takes
+/// the slot.
+const AlertingLog = struct {
+    lines: Lines = .{},
+    alerts: std.ArrayList([]const u8) = .empty,
+    home: *Home,
+    pub const wait_alert_every_s: i64 = 0;
+    pub const poll_seconds: i64 = 0;
+    pub fn line(self: *AlertingLog, comptime fmt: []const u8, args: anytype) void {
+        self.lines.line(fmt, args);
+    }
+    pub fn waitAlert(self: *AlertingLog, text: []const u8) void {
+        self.alerts.append(testing.allocator, testing.allocator.dupe(u8, text) catch return) catch {};
+        self.home.tmp.dir.deleteFile(testing.io, "crane-pool-closed") catch {};
+    }
+    fn deinit(self: *AlertingLog) void {
+        for (self.alerts.items) |t| testing.allocator.free(t);
+        self.alerts.deinit(testing.allocator);
+        self.lines.text.deinit(testing.allocator);
+    }
+};
+
+test "a claim whose log can alert raises the wait alert while it waits, then takes its slot" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    var env: std.process.Environ.Map = .init(testing.allocator);
+    defer env.deinit();
+    try h.write("crane-pool-closed", "w6-l 2026-12-05 08:11 UTC QUEUE ab window, est 60 min [wq 20261205T070714-85700-31275]\n");
+    var log: AlertingLog = .{ .home = &h };
+    defer log.deinit();
+    const held = try pool_slot.claim(a, testing.io, h.host, &env, "release-package-check", &log);
+    try testing.expectEqual(@as(?u32, 1), held.slot);
+    try testing.expectEqual(@as(usize, 1), log.alerts.items.len);
+    try testing.expect(std.mem.startsWith(u8, log.alerts.items[0], "release-package-check has waited 0 min for a build slot here: the host is closed for a timed window: w6-l 2026-12-05 08:11 UTC QUEUE ab window"));
+    pool_slot.release(a, testing.io, h.host, held, &log);
+}
