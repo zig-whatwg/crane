@@ -14,6 +14,7 @@ const Session = session_mod.Session;
 const Page = session_mod.Page;
 const Response = @import("../response.zig").Response;
 const client_mod = @import("../client.zig");
+const Deadline = client_mod.Deadline;
 const wait = @import("../wait.zig");
 const url_check = @import("../url_check.zig");
 
@@ -251,6 +252,17 @@ pub fn emulateFocus(ctx: *Context, page: *Page) !void {
     if (r.errorMessage() != null) page.focus_emulated = false;
 }
 
+/// navigate_page (src/tools/pages.ts navigatePage). On a page whose load
+/// never completes it replies after about TWICE its timeout, as the
+/// reference does: goto rejects at the timeout (one deadline, `goto`), and
+/// then WaitForHelper.waitForEventsAfterAction waits again, up to the same
+/// timeout, for the navigation it saw start - a timer it starts after the
+/// action (wait.zig afterAction) - and then for a stable DOM. new_page has
+/// no second wait: goto's rejection ends its action, so it replies after
+/// the timeout. Measured against chrome-devtools-mcp 1.13.0 and Chrome for
+/// Testing 157 with a 3000 ms timeout (GH #120; tmp/probes/cdp2/probe120.mjs):
+/// navigate_page 6105-6114 ms (9005-9010 ms when the stable-DOM evaluation
+/// itself times out), new_page 3048-3539 ms.
 fn navigatePage(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Response) anyerror!void {
     const target = page.?;
     const url = registry.stringArg(args, "url");
@@ -348,16 +360,23 @@ fn command(ctx: *Context, page: *Page, method: []const u8, params: []const u8) !
 }
 
 /// Puppeteer's page.goto(url, {timeout}): Page.navigate, then the load
-/// event; a navigation error is "<errorText> at <url>".
+/// event, under ONE deadline started before Page.navigate (its
+/// LifecycleWatcher's timeout, which the navigation's answer and the load
+/// race): past it, "Navigation timeout of <timeout> ms exceeded"; a
+/// navigation error is "<errorText> at <url>".
 fn goto(ctx: *Context, page: *Page, url: []const u8, timeout: u32) !void {
     // Puppeteer's Frame.goto, first: `if (!this.page()._isUrlAllowed(url))
     // throw new Error(`Navigation to ${url} is blocked by blocklist/allowlist
     // rules`)` (out/Default/gen/src/third_party/index.js:68681,
     // TargetManager.isUrlAllowed; --blockedUrlPattern / --allowedUrlPattern).
     if (!try ctx.session.url_policy.isUrlAllowed(ctx.arena, url)) return ctx.fail("Navigation to {s} is blocked by blocklist/allowlist rules", .{url});
+    const deadline = Deadline.after(timeout);
     page.load_fired = false;
     const params = try std.fmt.allocPrint(ctx.arena, "{{\"url\":{f}}}", .{std.json.fmt(url, .{})});
-    var r = try ctx.session.client.call("Page.navigate", params, page.session_id, timeout);
+    var r = ctx.session.client.call("Page.navigate", params, page.session_id, deadline.leftMs()) catch |err| switch (err) {
+        error.Timeout => return navigationTimeout(ctx, timeout),
+        else => return err,
+    };
     defer r.deinit();
     if (r.errorMessage()) |message| return ctx.fail("Protocol error (Page.navigate): {s}", .{message});
     const result = r.result().?.object;
@@ -365,21 +384,28 @@ fn goto(ctx: *Context, page: *Page, url: []const u8, timeout: u32) !void {
     if (error_text.len != 0) return ctx.fail("{s} at {s}", .{ error_text, url });
     // A same-document navigation (no loaderId) has no load to wait for.
     if (result.get("loaderId") == null) return;
-    try waitForLoad(ctx, page, timeout);
+    try waitForLoad(ctx, page, deadline, timeout);
 }
 
+/// Puppeteer's page.reload: waitForNavigation({timeout}) beside
+/// Page.reload (Promise.all) - one deadline over both.
 fn reload(ctx: *Context, page: *Page, ignore_cache: bool, timeout: u32) !void {
+    const deadline = Deadline.after(timeout);
     page.load_fired = false;
     const params = if (ignore_cache) "{\"ignoreCache\":true}" else "{}";
-    var r = try ctx.session.client.call("Page.reload", params, page.session_id, timeout);
+    var r = ctx.session.client.call("Page.reload", params, page.session_id, deadline.leftMs()) catch |err| switch (err) {
+        error.Timeout => return navigationTimeout(ctx, timeout),
+        else => return err,
+    };
     defer r.deinit();
     if (r.errorMessage()) |message| return ctx.fail("Protocol error (Page.reload): {s}", .{message});
-    try waitForLoad(ctx, page, timeout);
+    try waitForLoad(ctx, page, deadline, timeout);
 }
 
 /// Puppeteer's goBack/goForward: Page.getNavigationHistory, then
 /// Page.navigateToHistoryEntry and its navigation (waitForNavigation: the
-/// load of a new document, or a same-document navigation).
+/// load of a new document, or a same-document navigation) under one
+/// deadline (Promise.all of the two).
 fn history(ctx: *Context, page: *Page, back: bool, timeout: u32) !void {
     var h = try ctx.session.client.call("Page.getNavigationHistory", "{}", page.session_id, timeout);
     defer h.deinit();
@@ -390,28 +416,38 @@ fn history(ctx: *Context, page: *Page, back: bool, timeout: u32) !void {
     const next = if (back) index - 1 else index + 1;
     if (next < 0 or next >= entries.len) return ctx.fail("History entry to navigate to not found.", .{});
     const entry_id = entries[@intCast(next)].object.get("id").?.integer;
+    const deadline = Deadline.after(timeout);
     page.load_fired = false;
     page.same_document_navigated = false;
     const params = try std.fmt.allocPrint(ctx.arena, "{{\"entryId\":{d}}}", .{entry_id});
-    var r = try ctx.session.client.call("Page.navigateToHistoryEntry", params, page.session_id, timeout);
+    var r = ctx.session.client.call("Page.navigateToHistoryEntry", params, page.session_id, deadline.leftMs()) catch |err| switch (err) {
+        error.Timeout => return navigationTimeout(ctx, timeout),
+        else => return err,
+    };
     defer r.deinit();
     if (r.errorMessage()) |message| return ctx.fail("Protocol error (Page.navigateToHistoryEntry): {s}", .{message});
-    try waitForNavigation(ctx, page, timeout);
+    try waitForNavigation(ctx, page, deadline, timeout);
+}
+
+/// LifecycleWatcher's timeout error.
+fn navigationTimeout(ctx: *Context, timeout: u32) error{ToolFailed} {
+    return ctx.fail("Navigation timeout of {d} ms exceeded", .{timeout});
 }
 
 /// Puppeteer's waitForNavigation (LifecycleWatcher, waitUntil "load"): a
 /// same-document navigation of the main frame, or a new document's load.
-fn waitForNavigation(ctx: *Context, page: *Page, timeout: u32) !void {
+fn waitForNavigation(ctx: *Context, page: *Page, deadline: Deadline, timeout: u32) !void {
     const Navigated = struct {
         page: *Page,
         fn done(self: @This()) bool {
             return self.page.same_document_navigated or self.page.load_fired or self.page.closed;
         }
     };
-    if (!try ctx.session.waitUntil(timeout, Navigated{ .page = page }, Navigated.done)) return ctx.fail("Navigation timeout of {d} ms exceeded", .{timeout});
+    if (!try ctx.session.waitUntil(deadline.leftMs(), Navigated{ .page = page }, Navigated.done)) return navigationTimeout(ctx, timeout);
 }
 
-fn waitForLoad(ctx: *Context, page: *Page, timeout: u32) !void {
+/// The load event, by `deadline` (the navigation's: `timeout` names it).
+fn waitForLoad(ctx: *Context, page: *Page, deadline: Deadline, timeout: u32) !void {
     const Loaded = struct {
         page: *Page,
         fn done(self: @This()) bool {
@@ -421,5 +457,5 @@ fn waitForLoad(ctx: *Context, page: *Page, timeout: u32) !void {
             return self.page.load_fired or self.page.closed;
         }
     };
-    if (!try ctx.session.waitUntil(timeout, Loaded{ .page = page }, Loaded.done)) return ctx.fail("Navigation timeout of {d} ms exceeded", .{timeout});
+    if (!try ctx.session.waitUntil(deadline.leftMs(), Loaded{ .page = page }, Loaded.done)) return navigationTimeout(ctx, timeout);
 }

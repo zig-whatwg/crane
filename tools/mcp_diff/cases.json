@@ -98,6 +98,38 @@
       ]
     },
     {
+      "name": "pages: navigation timeouts",
+      "about": "GH #120: navigate_page and new_page on a page whose script never returns, with a 2000 ms timeout. chrome-devtools-mcp replies to navigate_page after about twice its timeout (page.goto rejects at the timeout; WaitForHelper then waits up to the timeout again for the navigation it saw start, a timer started after the action, and then for a stable DOM, whose evaluation on the hung page gives up after 3 s) and to new_page after the timeout, closing the tab it opened. The next navigation goes to another site (in Chrome a hung renderer keeps its site) and works. Only the answers are compared here; tests/devtools/mcp_navigation_timeout_test.zig pins the timings.",
+      "calls": [
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture}/loop.html",
+            "timeout": 2000
+          }
+        },
+        {
+          "tool": "navigate_page",
+          "args": {
+            "pageId": 1,
+            "url": "{fixture_localhost}/title.html"
+          }
+        },
+        {
+          "tool": "new_page",
+          "args": {
+            "url": "{fixture}/loop.html",
+            "timeout": 2000
+          }
+        },
+        {
+          "tool": "list_pages",
+          "args": {}
+        }
+      ]
+    },
+    {
       "name": "pages: refused URLs and arguments",
       "about": "validateUrl, a missing target, and the schema's strict checks.",
       "calls": [
