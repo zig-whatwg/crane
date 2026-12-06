@@ -41,8 +41,9 @@ pub fn appVersionOf(user_agent: []const u8) []const u8 {
 
 // ---- queue 247 ([ruling net2-7]): the red run's stubs, replaced below.
 pub const BrandVersion = struct { brand: []const u8, version: []const u8 };
-pub const brands: []const BrandVersion = &.{};
-pub const full_version_list: []const BrandVersion = &.{};
+// Placeholders until the brand list exists (three entries, so the tests index them and fail).
+pub const brands: []const BrandVersion = &.{ .{ .brand = "", .version = "" }, .{ .brand = "", .version = "" }, .{ .brand = "", .version = "" } };
+pub const full_version_list: []const BrandVersion = brands;
 pub const sec_ch_ua = "";
 pub const platform_name = "";
 pub const sec_ch_ua_platform = "";
