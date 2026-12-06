@@ -318,7 +318,7 @@ test "F3c2b 7: a nested worker's script is not held, and its fetch pauses on the
     try testing.expectEqualStrings("XHR", cdp.stringAt(paused.value, "params.resourceType").?);
     try testing.expectEqual(@as(usize, 1), fx.site.countOf("/nested-fetch.js"));
     try decide(&fx, "Fetch.continueRequest", cdp.stringAt(paused.value, "params.requestId").?, "");
-    try fx.expectLog(2, "started,nested status {\"ok\":true}");
+    try fx.expectLog(2, "started,nested status {\\\"ok\\\":true}");
 }
 
 test "F3c2b 8: Fetch.disable on the page's session lets a dedicated worker's held fetch go on, and a continueRequest after it is Chrome's -32000 'Fetch domain is not enabled'" {
@@ -405,7 +405,7 @@ test "F3c2b 11: the page's session detaching lets the synchronous XHR its dedica
     paused.deinit();
     var params_buffer: [128]u8 = undefined;
     try fx.ok("Target.detachFromTarget", try std.fmt.bufPrint(&params_buffer, "{{\"sessionId\":\"{s}\"}}", .{fx.page_session}), "");
-    try fx.expectLog(2, "started,status 200 {\"ok\":true}");
+    try fx.expectLog(2, "started,status 200 {\\\"ok\\\":true}");
 }
 
 test "F3c2b 12: a module worker's script and its static import pause on the page's session as Other, its dynamic import() as Script" {
@@ -461,7 +461,7 @@ test "F3c2b 13: a dedicated worker's importScripts and synchronous XHR report th
     try testing.expect(try queuedWithId(&fx, "Network.requestWillBeSentExtraInfo", fx.page_session, import_id));
 
     try post(&fx, "sync|/data.json?sync-13");
-    try fx.expectLog(3, "started,imported yes,status 200 {\"ok\":true}");
+    try fx.expectLog(3, "started,imported yes,status 200 {\\\"ok\\\":true}");
     const synced = (try queuedFor(&fx, "Network.requestWillBeSent", worker_session, "/data.json?sync-13")) orelse return error.NoRequestWillBeSent;
     defer synced.deinit();
     try testing.expectEqualStrings("XHR", cdp.stringAt(synced.value, "params.type").?);
