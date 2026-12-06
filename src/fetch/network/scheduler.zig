@@ -936,6 +936,11 @@ pub const NetworkThread = struct {
     stopping: bool = false,
     /// The thread's: every transfer it drives, until it ends or is dropped.
     driving: std.ArrayListUnmanaged(*Exchange) = .empty,
+    /// Which connection of each destination first carried an HTTP/2
+    /// request in the current turn (curl_backend.SessionRace; reset at each
+    /// turn): a request of the same race on another new connection is held
+    /// back to join it.
+    session_race: curl_backend.SessionRace,
     /// The thread's loop turns: a test's probe that an idle thread does not
     /// spin (ruling netthread1-1 (b)).
     turns: std.atomic.Value(u64) = .init(0),
@@ -962,7 +967,7 @@ pub const NetworkThread = struct {
         errdefer allocator.destroy(self);
         const multi = Multi.create() orelse return error.OutOfMemory;
         errdefer multi.destroy();
-        self.* = .{ .allocator = allocator, .multi = multi, .thread = undefined };
+        self.* = .{ .allocator = allocator, .multi = multi, .thread = undefined, .session_race = .{ .allocator = allocator } };
         self.thread = platform.spawnThread(.{ .name = .from("crane-network"), .stack_size = stack_size, .qos = .user_initiated }, threadMain, self) catch return error.ThreadFailed;
         return self;
     }
@@ -979,6 +984,7 @@ pub const NetworkThread = struct {
         for (self.incoming.items) |ex| self.drop(ex);
         self.incoming.deinit(self.allocator);
         self.driving.deinit(self.allocator);
+        self.session_race.deinit();
         self.multi.destroy();
         self.allocator.destroy(self);
     }
@@ -1029,6 +1035,7 @@ pub const NetworkThread = struct {
             while (again) {
                 again = false;
                 const now = nowNs();
+                self.session_race.reset();
                 if (self.endThrottles(now)) again = true;
                 if (self.attend(now)) again = true;
                 _ = self.multi.perform();
@@ -1120,6 +1127,7 @@ pub const NetworkThread = struct {
                 // opening up to six at once, as Chromium does for a server of
                 // unknown support.
                 ex.waits_for_session = false;
+                if (t.joinsSession()) t.rejoin();
                 if (ex.throttle_over) {
                     // Its wait for a session ended (`endThrottles`).
                     kit_curl.multi.stopWaitingForMultiplexing(t.handle);
@@ -1129,6 +1137,7 @@ pub const NetworkThread = struct {
                         ex.waits_for_session = true;
                     }
                 }
+                if (ex.network != null) t.raceFor(&self.session_race, ex.destination(), !ex.waits_for_session);
                 if (!self.multi.add(t.handle)) {
                     ex.ended = kit_curl.multi.code_out_of_memory;
                     continue;
@@ -1162,6 +1171,10 @@ pub const NetworkThread = struct {
             if (traced) log.debug("{d} curl ended {x} code={d}", .{ traceMs(), @intFromPtr(ex), done.result });
             self.multi.remove(done.easy);
             ex.in_multi = false;
+            // Held back by its pre-request callback to join its
+            // destination's session (curl_backend.SessionRace): not an end -
+            // `attend` adds it again, to wait for that connection.
+            if (ex.transfer.?.joinsSession()) continue;
             ex.ended = done.result;
         }
     }

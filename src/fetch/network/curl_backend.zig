@@ -196,6 +196,19 @@ pub const LibcurlBackend = struct {
         /// The easy handle the callbacks read for, so the header callback
         /// can keep its connection from being reused (`noteHeaderLine`).
         easy: ?*anyopaque = null,
+        /// The network thread's record of the connection of each
+        /// destination that first carried an HTTP/2 request in its current
+        /// turn (`SessionRace`), this transfer's destination, and whether it
+        /// is making a connection of its own rather than waiting for a
+        /// session: `beforeEachRequest` holds back a request whose own new
+        /// connection lost that race (`join_session`). Set by the network
+        /// thread before it adds the transfer (`Transfer.raceFor`).
+        session_race: ?*SessionRace = null,
+        destination: []const u8 = "",
+        racing: bool = false,
+        /// Held back to join its destination's session: the network thread
+        /// adds the transfer again, to wait for that connection.
+        join_session: bool = false,
         /// The request was a HEAD: its response's Content-Length describes a
         /// body that is not sent.
         head_request: bool = false,
@@ -672,6 +685,39 @@ const ConnectionMeasures = struct {
 /// drives the handle. Heap-allocated because curl keeps pointers into it for
 /// the handle's whole life: the callback context, the error buffer and the
 /// abort flag.
+/// The network thread's record, for its current turn, of the connection of
+/// each destination that first carried an HTTP/2 request
+/// (`beforeEachRequest`). Owned by the thread; reset at each turn
+/// (`reset`); its destinations are BORROWED from the transfers it drives.
+pub const SessionRace = struct {
+    allocator: Allocator,
+    claims: std.ArrayListUnmanaged(Claim) = .empty,
+
+    const Claim = struct {
+        destination: []const u8,
+        connection: i64,
+    };
+
+    /// Whether `connection` carries this turn's HTTP/2 requests to
+    /// `destination`: the first connection to ask does.
+    pub fn claim(self: *SessionRace, destination: []const u8, connection: i64) bool {
+        for (self.claims.items) |c| {
+            if (std.mem.eql(u8, c.destination, destination)) return c.connection == connection;
+        }
+        // Out of memory: no record, so no request is held back.
+        self.claims.append(self.allocator, .{ .destination = destination, .connection = connection }) catch {};
+        return true;
+    }
+
+    pub fn reset(self: *SessionRace) void {
+        self.claims.clearRetainingCapacity();
+    }
+
+    pub fn deinit(self: *SessionRace) void {
+        self.claims.deinit(self.allocator);
+    }
+};
+
 pub const Transfer = struct {
     allocator: Allocator,
     handle: *curl.CURL,
@@ -768,6 +814,29 @@ pub const Transfer = struct {
     /// the transfer, between curl calls.
     pub fn connectionSpeaksHttp2(self: *const Transfer) bool {
         return self.ctx.connection_http2;
+    }
+
+    /// Before the network thread adds the transfer: its `race`, its
+    /// destination (BORROWED for as long as it is added) and whether it
+    /// makes a connection of its own (`CallbackContext.session_race`).
+    pub fn raceFor(self: *Transfer, race: *SessionRace, destination: []const u8, racing: bool) void {
+        self.ctx.session_race = race;
+        self.ctx.destination = destination;
+        self.ctx.racing = racing;
+    }
+
+    /// Its request was held back to join its destination's session
+    /// (`CallbackContext.join_session`): it is to be added again.
+    pub fn joinsSession(self: *const Transfer) bool {
+        return self.ctx.join_session;
+    }
+
+    /// Ready to be added again after `joinsSession`: its next connection is
+    /// kept as any other.
+    pub fn rejoin(self: *Transfer) void {
+        self.ctx.join_session = false;
+        self.ctx.connection_http2 = false;
+        kit_curl.multi.setReuse(self.handle, true);
     }
 
     /// Release the handle and everything the transfer still holds. A
@@ -1445,6 +1514,22 @@ test "the reason-phrase is the status line after its code, whatever it holds" {
 fn beforeEachRequest(clientp: ?*anyopaque, _: [*c]u8, _: [*c]u8, _: c_int, _: c_int) callconv(.c) c_int {
     const ctx: *LibcurlBackend.CallbackContext = @ptrCast(@alignCast(clientp.?));
     ctx.connection_http2 = negotiatedHttp2(@ptrCast(ctx.easy.?));
+    // Two handshakes of a burst to one destination can finish in the same
+    // turn of the network thread, before it hears of either (scheduler.zig
+    // NetworkThread.joinSession runs after the turn): the first connection
+    // whose ALPN chose h2 carries the destination's requests, and a request
+    // about to go out on another new connection of the same race is held
+    // back - its connection not kept - to become a stream of the first.
+    // Chromium closes such a connection too (HttpStreamFactory::Job::
+    // OnSpdySessionAvailable: connection_->ResetAndCloseSocket()).
+    if (ctx.connection_http2) if (ctx.session_race) |race| {
+        const connection = kit_curl.multi.connectionId(ctx.easy.?);
+        if (!race.claim(ctx.destination, connection) and ctx.racing) {
+            ctx.join_session = true;
+            kit_curl.multi.setReuse(ctx.easy.?, false);
+            return curl.c.CURL_PREREQFUNC_ABORT;
+        }
+    };
     const goes = !ctx.require_http2 or ctx.connection_http2;
     if (goes) ctx.requests_sent +|= 1;
     return if (goes) curl.c.CURL_PREREQFUNC_OK else curl.c.CURL_PREREQFUNC_ABORT;
