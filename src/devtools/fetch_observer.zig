@@ -124,7 +124,6 @@ pub const RequestInfo = struct {
 /// What the observer keeps of a Browser, on its window thread.
 pub const State = struct {
     next_request: u64 = 1,
-    next_job: u64 = 1,
     /// Navigation id -> the navigable it navigates (`started` milestones):
     /// which frame a navigation request is for.
     navigations: std.AutoHashMapUnmanaged(u64, u64) = .empty,
