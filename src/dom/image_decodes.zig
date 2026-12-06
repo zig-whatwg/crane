@@ -9,9 +9,9 @@
 //! DispatchDecodeRequestsIfComplete -> ChromeClient::RequestDecode), Gecko
 //! to its DecodePool (RasterImage::RequestDecodeForSize -> LaunchDecodingTask
 //! -> DecodePool::AsyncRun), WebKit to BitmapImage::decode. Crane gives each
-//! Browser one image decode thread, started by the first decode it is
-//! asked for and joined at the Browser's end (a pool can follow if a
-//! measurement asks for one: [ruling imgdecode1-1]).
+//! Browser a small pool of image decode threads (`ImageDecodes.limitFor`),
+//! each started only when the queue outgrows the idle ones, all joined at
+//! the Browser's end.
 //!
 //! The thread holds nothing an agent owns. A job carries the encoded
 //! resource (an atomic reference: available_images.Encoded), the requester's
@@ -171,82 +171,111 @@ pub const Job = struct {
 
 pub const ImageDecodes = struct {
     allocator: Allocator,
-    /// Guards the queue and the state. Never held across a decode.
+    /// Guards the queue, the threads and the state. Never held across a
+    /// decode.
     mutex: std.Io.Mutex = .init,
     head: ?*Job = null,
     tail: ?*Job = null,
-    state: State = .idle,
-    /// Bumped by every post and by `stop`: the word the thread waits on.
+    /// Jobs queued and not yet taken by a thread.
+    queued: u32 = 0,
+    state: State = .running,
+    /// Bumped by every post and by `stop`: the word the threads wait on.
     work: std.atomic.Value(u32) = .init(0),
-    thread: ?platform.Thread = null,
+    /// The pool's threads, started one at a time as the queue outgrows the
+    /// idle ones (`post`), all joined at the end (`stop`).
+    threads: [max_threads]platform.Thread = undefined,
+    thread_count: u32 = 0,
+    /// Threads running a decode now.
+    busy: u32 = 0,
+    /// The most threads this pool starts (`limitFor`).
+    limit: u32,
     probe: Probe = .{},
 
-    const State = enum { idle, running, stopping, stopped };
+    const State = enum { running, stopping, stopped };
+
+    /// The pool's ceiling: four threads, never more than the machine has
+    /// processors beside the one that runs the page's script.
+    pub const max_threads = 4;
+
+    /// How many decode threads a Browser starts at most on a machine with
+    /// `processors` logical processors: one fewer than it has, at least one,
+    /// at most `max_threads` (the cost pair's images.decode-png row: 50
+    /// decodes back to back on one thread measured 1.110 of main's, where
+    /// each decode ran on the agent's thread at its fetch end). Gecko's
+    /// DecodePool likewise sizes its decode threads by the processor count,
+    /// and Blink's decode requests run on the compositor's tile workers.
+    pub fn limitFor(processors: u32) u32 {
+        return @max(1, @min(max_threads, processors -| 1));
+    }
 
     /// A BrowserScope supplement's init: no thread until the first job.
     pub fn init(allocator: Allocator) ImageDecodes {
-        return .{ .allocator = allocator };
+        return .{ .allocator = allocator, .limit = limitFor(platform.logicalProcessorCount()) };
     }
 
-    /// With the Browser's scope, after every agent: the thread is joined,
-    /// and a job it never reached is dropped.
+    /// With the Browser's scope, after every agent: the threads are joined,
+    /// and a job none reached is dropped.
     pub fn deinit(self: *ImageDecodes) void {
         self.stop();
     }
 
-    /// Queue `job` (the decode thread's reference is the queue's). The
-    /// thread starts with the first job. Once stopped, or when the thread
-    /// cannot start, the job is answered as never run: its answer's drop
+    /// Queue `job` (the decode threads' reference is the queue's). A thread
+    /// starts when the queue holds more jobs than there are idle threads and
+    /// the pool is under its limit. Once stopped, or when no thread can
+    /// start at all, the job is answered as never run: its answer's drop
     /// runs here, and false is returned so the asker can decode itself.
     pub fn post(self: *ImageDecodes, job: *Job) bool {
         job.next = null;
         lock(&self.mutex);
-        switch (self.state) {
-            .running => {},
-            .idle => {
-                self.state = .running;
-                // Quality of service user-initiated: a decode() promise
-                // waits for it, as the storage sequence's waits do.
-                self.thread = platform.spawnThread(.{ .name = .from("crane-image-decode"), .qos = .user_initiated }, threadMain, self) catch {
-                    self.state = .idle;
-                    unlock(&self.mutex);
-                    job.release();
-                    return false;
-                };
-            },
-            .stopping, .stopped => {
+        if (self.state != .running) {
+            unlock(&self.mutex);
+            job.release();
+            return false;
+        }
+        const idle = self.thread_count - self.busy;
+        if (self.queued + 1 > idle and self.thread_count < self.limit) {
+            // Quality of service user-initiated: a decode() promise waits
+            // for it, as the storage sequence's waits do.
+            if (platform.spawnThread(.{ .name = .from("crane-image-decode"), .qos = .user_initiated }, threadMain, self)) |thread| {
+                self.threads[self.thread_count] = thread;
+                self.thread_count += 1;
+            } else |_| if (self.thread_count == 0) {
                 unlock(&self.mutex);
                 job.release();
                 return false;
-            },
+            }
         }
         if (self.tail) |tail| tail.next = job else self.head = job;
         self.tail = job;
+        self.queued += 1;
         unlock(&self.mutex);
         _ = self.work.fetchAdd(1, .release);
         futexIo().futexWake(u32, &self.work.raw, 1);
         return true;
     }
 
-    /// The Browser's end: the thread finishes the decode it is running,
-    /// drops what is still queued, and is joined; a post from here on is
-    /// refused. Stopping twice, or with no thread, does nothing more.
+    /// The Browser's end: each thread finishes the decode it is running,
+    /// what is still queued is dropped, and every thread is joined; a post
+    /// from here on is refused. Stopping twice does nothing more.
     fn stop(self: *ImageDecodes) void {
         lock(&self.mutex);
-        const was = self.state;
-        self.state = .stopping;
-        unlock(&self.mutex);
-        if (was == .running) {
-            _ = self.work.fetchAdd(1, .release);
-            futexIo().futexWake(u32, &self.work.raw, 1);
-            platform.joinThread(self.thread.?);
-            self.thread = null;
+        if (self.state != .running) {
+            unlock(&self.mutex);
+            return;
         }
-        // Jobs the thread never reached: their answers never come.
+        self.state = .stopping;
+        const count = self.thread_count;
+        unlock(&self.mutex);
+        _ = self.work.fetchAdd(1, .release);
+        futexIo().futexWake(u32, &self.work.raw, std.math.maxInt(u32));
+        for (self.threads[0..count]) |thread| platform.joinThread(thread);
+        // Jobs no thread reached: their answers never come.
         lock(&self.mutex);
         var job = self.head;
         self.head = null;
         self.tail = null;
+        self.queued = 0;
+        self.thread_count = 0;
         self.state = .stopped;
         unlock(&self.mutex);
         while (job) |dropped| {
@@ -261,10 +290,11 @@ pub const ImageDecodes = struct {
         self.head = job.next;
         if (self.head == null) self.tail = null;
         job.next = null;
+        self.queued -= 1;
         return job;
     }
 
-    /// The thread: each job in turn, in the order posted; once stopping,
+    /// A thread: one job after another, in the order posted; once stopping,
     /// the end (`stop` drops what is left).
     fn threadMain(context: ?*anyopaque) callconv(.c) void {
         const self: *ImageDecodes = @ptrCast(@alignCast(context.?));
@@ -274,10 +304,14 @@ pub const ImageDecodes = struct {
             lock(&self.mutex);
             const stopping = self.state != .running;
             const job = if (stopping) null else self.pop();
+            if (job != null) self.busy += 1;
             unlock(&self.mutex);
             if (stopping) return;
             if (job) |next| {
                 self.run(next);
+                lock(&self.mutex);
+                self.busy -= 1;
+                unlock(&self.mutex);
                 continue;
             }
             futexIo().futexWaitTimeout(u32, &self.work.raw, seen, .none) catch {};

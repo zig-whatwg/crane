@@ -22,6 +22,7 @@
 //! heap fails the test on a leak).
 const std = @import("std");
 const Browser = @import("browser").Browser;
+const dom = @import("dom");
 const platform = @import("platform");
 const http = @import("module1_http_server.zig");
 
@@ -79,6 +80,10 @@ const unrasterizable_svg =
     \\<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="1e30" height="10" fill="red"/></svg>
 ;
 
+/// More images than the Browser's decode threads (dom.image_decodes:
+/// at most ImageDecodes.max_threads).
+const many_images = 12;
+
 const Fixture = struct {
     server: *http.Server,
     browser: *Browser,
@@ -91,14 +96,16 @@ const Fixture = struct {
         errdefer testing.allocator.free(fixture.smiley);
         fixture.corrupt = try corruptAfterDimensions(fixture.smiley);
         errdefer testing.allocator.free(fixture.corrupt);
-        fixture.routes = try testing.allocator.dupe(http.Route, &.{
+        var many: [many_images]http.Route = undefined;
+        inline for (&many, 0..) |*route, i| route.* = .{ .path = std.fmt.comptimePrint("/p{d}.png", .{i}), .content_type = "image/png", .body = fixture.smiley };
+        fixture.routes = try std.mem.concat(testing.allocator, http.Route, &.{ &many, &.{
             .{ .path = "/a.png", .content_type = "image/png", .body = fixture.smiley },
             .{ .path = "/b.png", .content_type = "image/png", .body = fixture.smiley },
             .{ .path = "/c.png", .content_type = "image/png", .body = fixture.smiley },
             .{ .path = "/corrupt.png", .content_type = "image/png", .body = fixture.corrupt },
             .{ .path = "/cut.png", .content_type = "image/png", .body = fixture.smiley[0..100] },
             .{ .path = "/shape.svg", .content_type = "image/svg+xml", .body = unrasterizable_svg },
-        });
+        } });
         errdefer testing.allocator.free(fixture.routes);
         fixture.server = try http.Server.start(testing.allocator, fixture.routes);
         errdefer fixture.server.stop();
@@ -214,4 +221,33 @@ test "imgdecode1: a Browser that ends with decodes in flight joins its decode th
     // Three decodes asked for, and the Browser ends (`stop`) without
     // running another task.
     try run(fixture.browser, "imgs.forEach(img => img.decode()); 0");
+}
+
+test "imgdecode1: more decode() calls than decode threads, some cancelled midway: every promise settles once and nothing leaks" {
+    if (platform.capabilities.image_decoding == .unsupported) return;
+    var fixture: Fixture = undefined;
+    try fixture.start(record ++ "<script>var counts = [], outcomes = [], settled = [];" ++
+        "var imgs = [...Array(12).keys()].map(i => { const img = new Image(); img.src = '/p' + i + '.png'; img.onload = () => order.push('load'); return img; });" ++
+        "function settle(i, how) { counts[i] = (counts[i] || 0) + 1; outcomes[i] = how; settled.push(i); }</script>");
+    defer fixture.stop();
+    try waitFor(fixture.browser, "order.length >= 12");
+    // Twelve decodes asked for in one task - more than the pool has threads
+    // - and then, in the same task, four of the images' requests replaced:
+    // their promises reject ([ruling imgdecode1-2]) and their jobs are
+    // canceled, whichever thread holds them and whether or not their decode
+    // has run; the other eight resolve.
+    try run(fixture.browser, "imgs.forEach((img, i) => img.decode().then(() => settle(i, 'ok'), e => settle(i, e.name))); [1, 4, 7, 10].forEach(i => imgs[i].src = '/b.png'); 0");
+    try waitFor(fixture.browser, "settled.length >= 12");
+    // A late answer for a canceled job settles nothing more.
+    for (0..30) |_| _ = try fixture.browser.runEventLoopBlocking(5);
+    const got = try evaluate(fixture.browser, "settled.length + ' ' + counts.join() + ' ' + outcomes.join()");
+    defer fixture.browser.allocator.free(got);
+    try testing.expectEqualStrings("12 1,1,1,1,1,1,1,1,1,1,1,1 ok,EncodingError,ok,ok,EncodingError,ok,ok,EncodingError,ok,ok,EncodingError,ok", got);
+    const decodes = dom.image_decodes.of(fixture.browser.scope).?;
+    try testing.expect(decodes.thread_count >= 1 and decodes.thread_count <= decodes.limit);
+    // Each kept image decoded once, on a decode thread; a canceled job's
+    // decode may or may not have run.
+    const thread_decodes = decodes.probe.thread.load(.monotonic);
+    try testing.expect(thread_decodes >= 8 and thread_decodes <= 12);
+    try testing.expectEqual(@as(u32, 0), decodes.probe.agent.load(.monotonic));
 }
