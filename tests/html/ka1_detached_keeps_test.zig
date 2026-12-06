@@ -144,6 +144,18 @@ test "ka1 RED: AbortSignal.timeout() made in a detached frame realm is collected
     }.f);
 }
 
+test "ka1 RED: a removed frame's AbortSignal.timeout() whose timer would fire only much later is collected - live AbortSignal 0 after gc, the frame's Window held" {
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            // HTML "run steps after a timeout" waits until the Window's
+            // document "has been fully active for a further milliseconds": a
+            // destroyed document never is, so the steps never run, and the
+            // timer goes with the document (the loop settles at once).
+            try expectCollected("AbortSignal", "w0.AbortSignal.timeout(1e9);", "");
+        }
+    }.f);
+}
+
 test "ka1 RED: a removed frame's IntersectionObserver whose only target was collected is collected - live IntersectionObserver 0 after gc, the frame's Window held" {
     try helpers.onFreshThread(struct {
         fn f() !void {
