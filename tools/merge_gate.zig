@@ -93,6 +93,18 @@
 //! hot-path list (tools/merge_gate_hot_paths.txt) a cost pair is required
 //! for.
 //!
+//! A release build's graph (lane infra1, queue 244, [ruling infra1-2]): a
+//! lane that changes a file the release builds' configuration depends on
+//! (`changesBuildGraph`: build.zig and the files it imports by path,
+//! build.zig.zon, every *_build.zig and *_build_protocol.zig, an engine's
+//! build/ directory, tools/release/) needs `zig build check-cross-links`
+//! with the nightly's flags (tools/release/targets.zig `checkArgs`) for each
+//! release target, on that target's builder OS. The macos-x86_64 cross build
+//! broke at 64576a980 (#105: a host snapshot generator linked with the
+//! target's archives) and nobody saw it for three days, because only the
+//! nightly cross-builds. The check is the configure-time graph rule that
+//! fails there and passes at its parent: it compiles nothing.
+//!
 //! Every count it accepts is printed with the line it matched (lesson
 //! workflow-a-count-is-a-claim-about-its-pattern...). Exit: 0 every gate has
 //! its evidence; 1 refused (each MISSING / REFUSED line says why); 2 an input
@@ -102,6 +114,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const stdout_stream = @import("stdout_stream.zig");
+const release_targets = @import("release_targets");
 
 const mem = std.mem;
 
@@ -1037,7 +1050,7 @@ pub fn verifyTally(text: []const u8, first_line: usize) VerifyTally {
 // ---------------------------------------------------------------------------
 // Native evidence from one job log.
 
-pub const NativeKind = enum { test_all, test_browser, wpt_runner, verify_plain, verify_tsan, smoke };
+pub const NativeKind = enum { test_all, test_browser, wpt_runner, verify_plain, verify_tsan, smoke, cross_links };
 
 pub const Item = struct {
     kind: NativeKind,
@@ -1050,6 +1063,9 @@ pub const Item = struct {
     shown: []const []const u8,
     /// verify: the files -Dverify-files names.
     verify_files: []const []const u8 = &.{},
+    /// check-cross-links: its -Dtarget, and every argument it was given.
+    target: ?[]const u8 = null,
+    args: []const []const u8 = &.{},
 };
 
 fn shownLine(arena: Allocator, file: []const u8, f: Found) ![]const u8 {
@@ -1136,6 +1152,7 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
         if (inv.hasStep("wpt-runner")) try kinds.append(arena, .wpt_runner);
         if (inv.hasStep("test-verify")) try kinds.append(arena, if (inv.hasArg("-Dsanitize-thread") or inv.hasArg("-Dsanitize-thread=true")) .verify_tsan else .verify_plain);
         if (inv.hasStep("repl-exe")) try kinds.append(arena, .smoke);
+        if (inv.hasStep("check-cross-links")) try kinds.append(arena, .cross_links);
         for (kinds.items) |kind| {
             var shown: std.ArrayList([]const u8) = .empty;
             var problem: ?[]const u8 = null;
@@ -1198,10 +1215,13 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                             if (findLine(cut.tail, cut.tail_line, isRan42)) |f| try shown.append(arena, try shownLine(arena, file, f)) else problem = "no line `ran 42` after the console's build";
                         }
                     },
+                    .cross_links => if (inv.argPrefixed("-Dtarget=") == null) {
+                        problem = "check-cross-links without -Dtarget=: the native configuration, which no cross link can break";
+                    },
                     .test_browser, .wpt_runner => {},
                 };
             }
-            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files });
+            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args });
         }
     }
     return items.items;
@@ -2154,7 +2174,8 @@ fn osMatches(want: ?Os, got: ?Os) bool {
 
 fn reachOf(kind: NativeKind) Reach {
     return switch (kind) {
-        .smoke => .build,
+        // The release steps' graph: no test file, doc or gate list is in it.
+        .smoke, .cross_links => .build,
         .test_all, .verify_plain, .verify_tsan => .suites,
         .test_browser, .wpt_runner => .native,
     };
@@ -2168,7 +2189,41 @@ fn kindName(kind: NativeKind) []const u8 {
         .verify_plain => "test-verify (plain)",
         .verify_tsan => "test-verify (-Dsanitize-thread)",
         .smoke => "release console smoke",
+        .cross_links => "zig build check-cross-links",
     };
+}
+
+/// Whether a change to `path` can change a release build's configuration
+/// (queue 244): build.zig, `build_imports` (the files it imports by path,
+/// `buildImports`), build.zig.zon, a build file of the engine or platform
+/// protocols or of an adapter or a kit library, an engine's build/
+/// directory, the release tooling.
+pub fn changesBuildGraph(path: []const u8, build_imports: []const []const u8) bool {
+    const patterns = [_][]const u8{ "build.zig", "build.zig.zon", "**/*_build.zig", "**/*_build_protocol.zig", "src/runtime/engines/*/build/**", "tools/release/**" };
+    for (patterns) |pattern| if (globMatch(pattern, path)) return true;
+    for (build_imports) |imported| if (mem.eql(u8, imported, path)) return true;
+    return false;
+}
+
+/// The files `build_zig` imports by path (`@import("<path>.zig")`), in
+/// order; std, builtin and commented-out lines are not imports.
+pub fn buildImports(arena: Allocator, build_zig: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var lines = mem.splitScalar(u8, build_zig, '\n');
+    while (lines.next()) |raw| {
+        const line = mem.trim(u8, raw, " \t\r");
+        if (mem.startsWith(u8, line, "//")) continue;
+        var rest = line;
+        const marker = "@import(\"";
+        while (mem.indexOf(u8, rest, marker)) |at| {
+            const after = rest[at + marker.len ..];
+            const end = mem.indexOfScalar(u8, after, '"') orelse break;
+            const name = after[0..end];
+            if (mem.endsWith(u8, name, ".zig")) try out.append(arena, name);
+            rest = after[end..];
+        }
+    }
+    return out.items;
 }
 
 /// Finds a ruling of `kind` for `key`; marks it used.
@@ -2276,6 +2331,60 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             break;
         }
         if (!accepted) try report.missing("{s} on {s}: {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", nearest orelse "no log of it in the evidence directory" });
+    }
+
+    // 1b. A release build's graph (queue 244, [ruling infra1-2]): every
+    // release target's check-cross-links on its builder's OS.
+    const build_zig = (try git.show(arena, tip, "build.zig")) orelse "";
+    const build_imports = try buildImports(arena, build_zig);
+    var graph_paths: std.ArrayList([]const u8) = .empty;
+    for (lane_paths) |p| if (changesBuildGraph(p, build_imports)) try graph_paths.append(arena, p);
+    if (graph_paths.items.len == 0) {
+        try report.note("check-cross-links: not required (the branch changes no file of a release build's graph)", .{});
+    } else {
+        try report.note("check-cross-links needs: {s}", .{try mem.join(arena, ",", graph_paths.items)});
+        for (release_targets.all) |t| {
+            const os: Os = switch (t.builder) {
+                .linux => .linux,
+                .macos => .macos,
+            };
+            const want = try release_targets.checkArgs(arena, t);
+            const target_arg = want[0]["-Dtarget=".len..];
+            var nearest: ?[]const u8 = null;
+            var accepted = false;
+            for (ev.items) |it| {
+                if (it.kind != .cross_links or !osMatches(os, it.os)) continue;
+                const it_target = it.target orelse continue;
+                if (!mem.eql(u8, it_target, target_arg)) continue;
+                if (it.problem) |p| {
+                    if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
+                    continue;
+                }
+                const lacking: ?[]const u8 = for (want) |w| {
+                    const has = for (it.args) |a| {
+                        if (mem.eql(u8, a, w)) break true;
+                    } else false;
+                    if (!has) break w;
+                } else null;
+                if (lacking) |w| {
+                    if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: its arguments lack {s}", .{ it.file, w });
+                    continue;
+                }
+                const st = try ctx.standing(it.tree, reachOf(it.kind));
+                if (st.problem) |p| {
+                    if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
+                    continue;
+                }
+                accepted = true;
+                try report.ok("{s} for {s} on {t}: {s}, {s}", .{ kindName(.cross_links), t.name, os, it.file, st.how });
+                for (it.shown) |s| {
+                    try report.ok("  {s}", .{s});
+                    try report.quote(try std.fmt.allocPrint(arena, "{s} for {s} ({t}): {s}", .{ kindName(.cross_links), t.name, os, s }));
+                }
+                break;
+            }
+            if (!accepted) try report.missing("{s} for {s} on {t}: {s}; run: zig build check-cross-links {s} -j2 --summary line", .{ kindName(.cross_links), t.name, os, nearest orelse "no log of it in the evidence directory", try mem.join(arena, " ", want) });
+        }
     }
 
     // Known timing-bound results, at the merge base like the hot-path list.
