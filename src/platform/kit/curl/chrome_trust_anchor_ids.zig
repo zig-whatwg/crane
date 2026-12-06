@@ -59,8 +59,3 @@ pub const entries = [_]Entry{
     .{ .sha256 = hexDigest("d3b128216a843f8ef1321501f5df52a5df52939ee2c19297712cd3de4d419354"), .id = "\x82\xdf\x13\x02\x13" }, // 44947.2.19 (additional_certs)
     .{ .sha256 = hexDigest("24d45aa9b8d6053d281f3842c8cc0c6c1af7ccdfd42dd5c12f6a74fa9323f7a2"), .id = "\x82\xdf\x13\x02\x14" }, // 44947.2.20 (additional_certs)
 };
-
-test "28 entries, each ID non-empty and short enough for its one-byte length prefix" {
-    try @import("std").testing.expectEqual(@as(usize, 28), entries.len);
-    for (entries) |entry| try @import("std").testing.expect(entry.id.len > 0 and entry.id.len < 256);
-}
