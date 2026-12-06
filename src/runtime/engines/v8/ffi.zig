@@ -2123,6 +2123,9 @@ pub extern fn v8_Debug_IsRealmTagged(global: ?*Value) bool;
 /// How many weakened tagged handles the current isolate's detached realms'
 /// stores keep (v8_wrapper.cpp IsolateData::retained_tags). For tests.
 pub extern fn v8_Debug_RetainedTagHandleCount() usize;
+/// How many of the current isolate's weakened tagged handles were disposed
+/// while it was not the current isolate. For tests.
+pub extern fn v8_Debug_RetainedTagMisses() usize;
 /// The wrapper class id on a Global's node: the ledger's kind (low byte) and
 /// the map flags (0x8000 armed, 0x4000 realm-tagged). For tests.
 pub extern fn v8_Debug_HandleClassId(handle: ?*anyopaque) u16;

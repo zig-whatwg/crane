@@ -38,6 +38,7 @@
 const std = @import("std");
 const test_process = @import("test_process.zig");
 const runtime = @import("runtime");
+const engine = @import("engine");
 const v8 = @import("v8");
 const ffi = v8.ffi;
 
@@ -319,20 +320,17 @@ const Tagged = struct {
     }
 };
 
-/// The count of weakened tagged handles kept by the detached stores
-/// of the current isolate (v8_Debug_RetainedTagHandleCount), or null in a build before lane
-/// keepaudit1 made the table - where the RED below is read by its collection
-/// alone.
-fn retainedTags() ?usize {
-    if (comptime @hasDecl(ffi, "v8_Debug_RetainedTagHandleCount")) {
-        return ffi.v8_Debug_RetainedTagHandleCount();
-    } else return null;
+/// The count of weakened tagged handles kept by the detached stores of the
+/// current isolate (v8_Debug_RetainedTagHandleCount). (The REDs ran at main
+/// with this read behind a comptime guard - red3, 54f287cf8 - and read by
+/// their collections alone.)
+fn retainedTags() usize {
+    return ffi.v8_Debug_RetainedTagHandleCount();
 }
 
-/// The count is `base` plus `more`, where there is a count.
-fn expectRetained(base: ?usize, more: usize) !void {
-    const start = base orelse return;
-    try std.testing.expectEqual(start + more, retainedTags().?);
+/// The count is `base` plus `more`.
+fn expectRetained(base: usize, more: usize) !void {
+    try std.testing.expectEqual(base + more, retainedTags());
 }
 
 fn weaken(store: *ffi.Value, key: usize) c_int {
@@ -427,13 +425,29 @@ const DisposeRace = struct {
     }
 
     fn race(self: *DisposeRace) !void {
-        // The thread's own standalone runtime, ended with it: a thread the
-        // test makes starts with none, and must leave none behind.
-        const own = test_process.OwnRuntime.begin(std.heap.c_allocator);
-        defer own.end();
-        var agent: test_process.TestAgent = .{};
-        const isolate = try agent.open(.{});
-        defer agent.close();
+        // The other thread waits for this one at the barrier below: one that
+        // fails before it must not leave the other spinning.
+        var arrived = false;
+        defer if (!arrived) {
+            _ = self.ready.fetchAdd(1, .acq_rel);
+        };
+        // An agent of the thread's own, made and ended as a worker's is on
+        // its thread (engine.createAgent; no Browser scope, no realm): the
+        // test file's TestAgent swaps the process's standalone scope, which
+        // two threads at once must not.
+        const made = try engine.createAgent(.{ .can_block = false, .from_snapshot = false, .hooks = &test_process.no_hooks, .host = null, .allocator = std.heap.c_allocator });
+        defer engine.destroyAgent(made);
+        const isolate: *ffi.Isolate = @ptrCast(@alignCast(made));
+        ffi.v8_Isolate_Enter(isolate);
+        defer ffi.v8_Isolate_Exit(isolate);
+        const handle_scope = ffi.v8_HandleScope_New(isolate);
+        defer ffi.v8_HandleScope_Dispose(handle_scope);
+        const context = ffi.v8_Context_New(isolate) orelse return error.ContextCreationFailed;
+        ffi.v8_Context_Enter(context);
+        defer {
+            ffi.v8_Context_Exit(context);
+            ffi.v8_Context_Dispose(context);
+        }
         // The isolate's own table (its record's): read with it current.
         const retained = retainedTags();
         const store_object = ffi.v8_Object_New(isolate) orelse return error.ObjectFailed;
@@ -444,6 +458,7 @@ const DisposeRace = struct {
         defer for (&values) |*value| value.disposeProbe();
         if (weaken(store, self.key) != count) return error.NotAllWeakened;
         // Both threads dispose at once.
+        arrived = true;
         _ = self.ready.fetchAdd(1, .acq_rel);
         while (self.ready.load(.acquire) < 2) std.atomic.spinLoopHint();
         for (&values) |*value| value.disposeHandle();
@@ -455,10 +470,36 @@ const DisposeRace = struct {
 };
 
 test "ka1 RED: two agents' detached stores' tagged handles disposed at once on two threads - every value collected, every record freed" {
+    // What every test may assume - the engine started - before the threads.
+    test_process.start();
     var ready: std.atomic.Value(u32) = .init(0);
     var races = [_]DisposeRace{ .{ .key = tag_key + 1, .ready = &ready }, .{ .key = tag_key + 2, .ready = &ready } };
     var threads: [2]std.Thread = undefined;
     for (&threads, &races) |*thread, *race| thread.* = try std.Thread.spawn(.{ .stack_size = 16 * 1024 * 1024 }, DisposeRace.run, .{race});
     for (threads) |thread| thread.join();
     for (races) |race| if (race.failure) |err| return err;
+}
+
+test "ka1 GUARD: a weakened tagged handle disposed while its isolate is not current is counted on its isolate, and its value stays kept until the store goes" {
+    defer test_agent.close();
+    try setup();
+    const isolate = test_isolate.?;
+    const misses = ffi.v8_Debug_RetainedTagMisses();
+    const store = try newStore();
+    var value: Tagged = undefined;
+    try value.make(isolate, tag_key);
+    defer value.disposeProbe();
+    try std.testing.expectEqual(@as(c_int, 1), weaken(store, tag_key));
+    // Disposed with no isolate current: the table is found through the
+    // current isolate, so this one is not - counted, and kept.
+    ffi.v8_Isolate_Exit(isolate);
+    value.disposeHandle();
+    ffi.v8_Isolate_Enter(isolate);
+    try std.testing.expectEqual(misses + 1, ffi.v8_Debug_RetainedTagMisses());
+    collect();
+    try std.testing.expect(!value.collected);
+    // Bounded by the store - the detached global - as before lane keepaudit1.
+    dropStore(store);
+    collect();
+    try std.testing.expect(value.collected);
 }
