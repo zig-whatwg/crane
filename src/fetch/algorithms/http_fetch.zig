@@ -2850,20 +2850,26 @@ test "CORS-preflight fetch: an OPTIONS request with the method, the unsafe heade
     defer freeNetworkRequest(allocator, preflight);
     try std.testing.expectEqualStrings("OPTIONS", preflight.method);
     try std.testing.expectEqualStrings("http://b.test/x", preflight.url);
+    // In Chrome 157's order for a preflight (network/wire_order.zig), with
+    // 8.20's Connection and Accept-Encoding (no br/zstd to an http: URL) and
+    // the platform's Accept-Language, if it has one ([ruling net2-8] c).
     const expected = [_][2][]const u8{
+        .{ "Connection", "keep-alive" },
         .{ "Accept", "*/*" },
         .{ "Access-Control-Request-Method", "PUT" },
         // Sorted, lowercased, joined by a bare comma.
         .{ "Access-Control-Request-Headers", "x-a,x-b" },
-        .{ "Referer", "http://a.test/page" },
         .{ "Origin", "http://a.test" },
         .{ "User-Agent", default_user_agent },
+        .{ "Referer", "http://a.test/page" },
+        .{ "Accept-Encoding", "gzip, deflate" },
     };
-    try std.testing.expectEqual(expected.len, preflight.headers.len);
-    for (expected, preflight.headers) |want, got| {
+    try std.testing.expect(preflight.headers.len == expected.len or preflight.headers.len == expected.len + 1);
+    for (expected, preflight.headers[0..expected.len]) |want, got| {
         try std.testing.expectEqualStrings(want[0], got.name);
         try std.testing.expectEqualStrings(want[1], got.value);
     }
+    if (preflight.headers.len > expected.len) try std.testing.expectEqualStrings("Accept-Language", preflight.headers[expected.len].name);
 }
 
 fn preflightAnswer(status: u16, headers: []NetworkResponse.Header) NetworkResponse {
@@ -3007,7 +3013,7 @@ test "HTTP-redirect fetch step 19: a redirect's Referrer-Policy becomes the requ
     try std.testing.expectEqual(internal_request.ReferrerPolicy.origin, (try referrerPolicyOf(allocator, response)).?);
 }
 
-test "HTTP-network-or-cache fetch step 8.11: a URL referrer is sent as Referer, before Origin" {
+test "HTTP-network-or-cache fetch step 8.11: a URL referrer is sent as Referer, after Origin on the wire" {
     const allocator = std.testing.allocator;
     const FetchController = @import("../internal/fetch_controller.zig").FetchController;
     const FetchTimingInfo = @import("../internal/fetch_timing.zig").FetchTimingInfo;
@@ -3037,7 +3043,10 @@ test "HTTP-network-or-cache fetch step 8.11: a URL referrer is sent as Referer, 
         }
         if (std.mem.eql(u8, header.name, "Origin")) origin_at = i;
     }
-    try std.testing.expect(referer_at.? < origin_at.?);
+    // Step 8.11 appends Referer before 8.12's Origin; on the wire they go in
+    // Chrome 157's order, Origin (the network service's CORS step) before
+    // Referer (URLRequestHttpJob) - network/wire_order.zig, queue 247.
+    try std.testing.expect(origin_at.? < referer_at.?);
     try std.testing.expect(!request.header_list.contains("Referer"));
 }
 

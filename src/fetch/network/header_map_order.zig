@@ -192,8 +192,13 @@ fn rapidhashFolded(name: []const u8) u64 {
             seed = rapidMix(read64(name, p) ^ rapid_secret[2], read64(name, p + 4) ^ seed ^ rapid_secret[1]);
             if (i > 32) seed = rapidMix(read64(name, p + 8) ^ rapid_secret[2], read64(name, p + 12) ^ seed);
         }
-        a = read64(name, p + @as(usize, @intCast((i - 16) / 2)));
-        b = read64(name, p + @as(usize, @intCast((i - 8) / 2)));
+        // The last 16 bytes: after the 48-byte rounds `i` may be under 16,
+        // and rapidhash then reads back into bytes it already took (a signed
+        // offset in the original).
+        const base: isize = @intCast(p);
+        const rest: isize = @intCast(i);
+        a = read64(name, @intCast(base + @divTrunc(rest - 16, 2)));
+        b = read64(name, @intCast(base + @divTrunc(rest - 8, 2)));
     }
     a ^= rapid_secret[1];
     b ^= seed;
