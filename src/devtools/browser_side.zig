@@ -485,6 +485,8 @@ pub const MessageTask = struct {
         _ = browser;
         const task: *MessageTask = @ptrCast(@alignCast(context.?));
         defer drop(context);
+        // Its tab closing: dropped, as the session's detach will be (GH #130).
+        if (task.session.closing.load(.acquire)) return;
         if (task.session.attached) task.session.handleMessage(task.raw);
     }
 
@@ -568,8 +570,23 @@ pub const HoldPopupsTask = struct {
 ///   devtools/protocol/page_handler.cc) - and a request a blocking fetch
 ///   waits on a holder for is let go (the interceptor's Detach:
 ///   fetch_interception.release), each again if another opens before the
-///   uninstall runs.
+///   uninstall runs;
+/// - and a page's script that has run `abort_after_ms` without returning is
+///   stopped, whichever tab's (host_bridge.abortAnyScript, each round after
+///   that): a Browser that ends with the context (0: at once), as Chrome
+///   ends a context's renderers with it; a Browser that stays (the
+///   console's own, after the server's stop), only once its script has
+///   held the thread that long. Before this a looping tab held the DEVTOOLS
+///   thread here for good - Target.disposeBrowserContext and the server's
+///   stop never returned, and every session of every context waited (GH
+///   #130).
 pub fn uninstallAndWait(side: *BrowserSide) void {
+    uninstallAndWaitAborting(side, 1000);
+}
+
+/// `uninstallAndWait`, a page's script stopped once it has held the
+/// Browser's thread `abort_after_ms` (0: at once).
+pub fn uninstallAndWaitAborting(side: *BrowserSide, abort_after_ms: u32) void {
     const Wait = struct {
         side: *BrowserSide,
         /// 1 once the uninstall ran, or the Browser went without it.
@@ -595,10 +612,14 @@ pub fn uninstallAndWait(side: *BrowserSide) void {
     var wait: Wait = .{ .side = side };
     // False: the Browser has gone, and `drop` ran already.
     if (!host_bridge.postSessionMessage(side.host, &wait, Wait.run, Wait.drop)) return;
+    const round_ms = 20;
+    var waited_ms: u32 = 0;
     while (wait.done.load(.acquire) == 0) {
         host_bridge.dismissUserPrompt(side.host, side.allocator);
         fetch_interception.release(side, null, .blocking);
-        futexIo().futexWaitTimeout(u32, &wait.done.raw, 0, .{ .duration = .{ .raw = .fromMilliseconds(20), .clock = .awake } }) catch {};
+        if (waited_ms >= abort_after_ms) host_bridge.abortAnyScript(side.host);
+        futexIo().futexWaitTimeout(u32, &wait.done.raw, 0, .{ .duration = .{ .raw = .fromMilliseconds(round_ms), .clock = .awake } }) catch {};
+        waited_ms +|= round_ms;
     }
     // Browser thread has finished `uninstall()` and signaled `wait.done`; safe
     // to destroy the interception table (mutex + maps) without racing `release`.
