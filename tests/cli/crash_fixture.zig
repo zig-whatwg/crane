@@ -73,7 +73,9 @@ noinline fn triggerIllegalInstruction() noreturn {
 /// load forever (queue 254: gc_bench spun 3 h 28 min so, at 100% CPU).
 noinline fn triggerFaultWithBadFrame() noreturn {
     switch (builtin.cpu.arch) {
-        .aarch64 => asm volatile ("mov x29, #0x18\nldr x0, [xzr, #0x10]" ::: .{ .memory = true }),
+        // (xzr is no base register: the address goes through x16, a scratch
+        // register no caller keeps a value in across this call.)
+        .aarch64 => asm volatile ("mov x16, #0x10\nmov x29, #0x18\nldr x0, [x16]" ::: .{ .memory = true }),
         .x86_64 => asm volatile ("movq $0x18, %%rbp\nmovq 0x10, %%rax" ::: .{ .memory = true }),
         else => @compileError("no bad-frame fixture for this architecture"),
     }
