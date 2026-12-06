@@ -829,6 +829,10 @@ pub const Exchange = struct {
     /// Its wait for a session ended (`NetworkThread.endThrottles`): added
     /// again, it connects when no connection can take it.
     throttle_over: bool = false,
+    /// The first of its destination's waiters when their throttle ended:
+    /// curl keeps it on the connection it is making, which the others
+    /// waited on (`NetworkThread.endThrottles`, `joinSession`).
+    makes_connection: bool = false,
     /// The receiving state last applied to the handle.
     receiving: bool = true,
     ended: ?c_uint = null,
@@ -1160,6 +1164,7 @@ pub const NetworkThread = struct {
                 // opening up to six at once, as Chromium does for a server of
                 // unknown support.
                 ex.waits_for_session = false;
+                ex.makes_connection = false;
                 if (t.joinsSession()) t.rejoin();
                 if (ex.throttle_over) {
                     // Its wait for a session ended (`endThrottles`).
@@ -1277,7 +1282,14 @@ pub const NetworkThread = struct {
     fn joinSession(self: *NetworkThread, winner: *Exchange) void {
         const destination = winner.destination();
         for (self.driving.items) |ex| {
-            if (ex == winner or !ex.in_multi or ex.ended != null or ex.waits_for_session) continue;
+            // A transfer waiting for a session is left - curl gives it the
+            // first connection that can carry it - but the one making the
+            // connection the others waited on (`makes_connection`), whose
+            // own connection curl keeps it on: Chromium's blocking request
+            // takes the session too (UpdatePendingRequests hands it to every
+            // request of the key) and its ConnectJob goes.
+            if (ex == winner or !ex.in_multi or ex.ended != null) continue;
+            if (ex.waits_for_session and !ex.makes_connection) continue;
             if (ex.network != winner.network or !std.mem.eql(u8, ex.destination(), destination)) continue;
             const t = ex.transfer orelse continue;
             if (t.requestsSent() != 0) continue;
@@ -1322,6 +1334,7 @@ pub const NetworkThread = struct {
             } else true;
             if (maker) {
                 ex.throttle_over = true;
+                ex.makes_connection = true;
                 continue;
             }
             // Its destination's connections: one already carries HTTP/2 -

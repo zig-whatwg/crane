@@ -248,4 +248,11 @@ test "a slow first handshake to a server known to speak HTTP/2 holds the other r
     try testing.expect(counts.accepted <= 6);
     try testing.expect(pumpUntil(&scheduler, 10_000, Wait.allDone, &wait));
     try expectAllOk(&outcomes);
+    // Every request - the one whose connection was slow too - rode the
+    // connection that answered first: none waited for the slow handshake
+    // (Chromium hands the session to its blocking request as well).
+    var last_ms: i64 = 0;
+    for (outcomes) |o| last_ms = @max(last_ms, o.finished_at_ms - started);
+    std.debug.print("slow first handshake: last answer after {d} ms\n", .{last_ms});
+    try testing.expect(last_ms < 1500);
 }
