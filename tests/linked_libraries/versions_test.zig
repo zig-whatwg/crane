@@ -31,6 +31,12 @@ extern fn sqlite3_libversion_number() c_int;
 extern fn sqlite3_threadsafe() c_int;
 extern fn sqlite3_compileoption_used(name: [*:0]const u8) c_int;
 
+// BoringSSL's own answers (include/openssl/ssl.h), from the code that is
+// linked: the kit's network TLS library is the BoringSSL Chromium 157 pins
+// (queue 276; src/platform/kit/curl/boringssl_build.zig).
+extern fn SSL_get_group_name(group_id: u16) ?[*:0]const u8;
+extern fn SSL_get_signature_algorithm_name(sigalg: u16, include_curve: c_int) ?[*:0]const u8;
+
 test "libcurl links the mbedTLS and zlib that build.zig.zon pins" {
     const info = curl.curl_version_info(curl.CURLVERSION_NOW);
     try std.testing.expect(info != null);
@@ -64,4 +70,18 @@ test "kit/sqlite links the SQLite that build.zig.zon pins, compiled in, not the 
     try std.testing.expectEqual(@as(c_int, 1), sqlite3_threadsafe());
     try std.testing.expectEqual(@as(c_int, 1), sqlite3_compileoption_used("OMIT_LOAD_EXTENSION"));
     try std.testing.expectEqual(@as(c_int, 1), sqlite3_compileoption_used("DEFAULT_FILE_PERMISSIONS=0600"));
+}
+
+test "the kit links the BoringSSL Chromium 157 pins, which knows X25519MLKEM768 and ML-DSA" {
+    // Chrome 157's ClientHello offers the hybrid group X25519MLKEM768
+    // (SSL_GROUP_X25519_MLKEM768, 0x11ec) as its first key share and the
+    // ML-DSA signature schemes (SSL_SIGN_ML_DSA_44/65/87, 0x0904-0x0906)
+    // first in signature_algorithms (net/socket/ssl_client_socket_impl.cc
+    // kVerifyPrefs at 157.0.8103.51): the linked library names both, as
+    // BoringSSL at 5b83e5d1abf0 does (ssl/ssl_key_share.cc, ssl/ssl_privkey.cc).
+    const group = std.mem.span(SSL_get_group_name(0x11ec) orelse return error.UnknownGroup);
+    const sigalg = std.mem.span(SSL_get_signature_algorithm_name(0x0905, 0) orelse return error.UnknownSignatureAlgorithm);
+    std.debug.print("linked: BoringSSL group 0x11ec {s}, signature algorithm 0x0905 {s}\n", .{ group, sigalg });
+    try std.testing.expectEqualStrings("X25519MLKEM768", group);
+    try std.testing.expectEqualStrings("mldsa65", sigalg);
 }
