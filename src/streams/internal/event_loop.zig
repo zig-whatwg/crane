@@ -145,6 +145,9 @@ pub const TaskSource = enum(u8) {
     font_loading,
     /// Geolocation: the geolocation task source.
     geolocation,
+    /// Clipboard API and events 7.3: the clipboard task source, "triggered
+    /// in response to reading or writing of system clipboard data".
+    clipboard,
     /// requestIdleCallback: the idle-task task source.
     idle_task,
     /// IntersectionObserver: the IntersectionObserver task source.

@@ -176,6 +176,15 @@ pub const Owner = struct {
     /// collected receiver's slot can be reissued.
     generation: u64,
     hooks: *const ReceiverHooks,
+    /// The receiver's relevant global when it is a Window, captured on the
+    /// receiver's own thread as it binds the end
+    /// (runtime.global_tasks.crossThreadGlobal); none for a worker's realm.
+    /// Every task posted for this owner names it (runtime.CrossThreadTask.
+    /// global): HTML's port message queue task is a global task of the
+    /// port's relevant global - kept while the page is cached, dropped once
+    /// it is gone. Copied by posters, never dereferenced but on the owner's
+    /// thread, by its loop.
+    global: runtime.global_tasks.CrossThreadGlobal = .none,
 };
 
 /// The end's state, read under the lock for a decision on the owner's thread
@@ -335,7 +344,7 @@ pub const End = struct {
         const other = self.peer();
         var close: ?Notify = null;
         if (other.owner) |owner| {
-            if (!other.discarded) close = .{ .channel = channel, .side = other.side, .epoch = other.epoch, .sink = owner.sink.retain(), .kind = .close };
+            if (!other.discarded) close = .{ .channel = channel, .side = other.side, .epoch = other.epoch, .sink = owner.sink.retain(), .global = owner.global, .kind = .close };
         }
         if (close != null) channel.retain();
         channel.unlock();
@@ -400,7 +409,7 @@ pub const End = struct {
         const owner = self.owner orelse return null;
         self.notify_pending = true;
         self.channel.retain();
-        return .{ .channel = self.channel, .side = self.side, .epoch = self.epoch, .sink = owner.sink.retain(), .kind = .messages };
+        return .{ .channel = self.channel, .side = self.side, .epoch = self.epoch, .sink = owner.sink.retain(), .global = owner.global, .kind = .messages };
     }
 };
 
@@ -431,6 +440,8 @@ const Notify = struct {
     side: u1,
     epoch: u64,
     sink: *TaskSink,
+    /// The owner's Window, as it bound the end (`Owner.global`).
+    global: runtime.global_tasks.CrossThreadGlobal,
     kind: enum { messages, close },
 
     /// Post the task (outside the channel's lock). A closed sink drops it.
@@ -443,20 +454,20 @@ const Notify = struct {
             return;
         };
         task.* = self;
-        // Names no Window (runtime.CrossThreadTask.global), a stated
-        // deviation [ruling queuetask1-10]: HTML's port message queue task is
-        // a global task of the port's relevant global, which the window event
-        // loop would drop once that Window's page is gone. But this task's run
-        // is where the owner's engine keep is released - a MessagePort's
-        // pending activity on its peer's disentangle (`closed` ->
-        // MessagePort syncPendingActivity), a Worker's once its outside queue
-        // is empty (`deliver` -> Worker releaseWhenIdle) - and a drop, which
-        // may run on any thread, cannot release it: dropped, it would wait for
-        // the realm's end. So the owner asks on its own thread instead
-        // (dom.document_activity.queuedUntilFullyActive: kept with a cached
-        // page), until an owner-thread drop that releases keeps exists
-        // (queue 231).
-        _ = sink.post(.{ .run = run, .drop = dropTask, .data = task, .source = .port_message_queue });
+        // HTML 9.4.4: the port message queue's task is a task of the port's
+        // relevant global - a global task of its Window, which the window
+        // event loop runs while that Window's Document is fully active, keeps
+        // with the page while the back/forward cache holds it, and drops
+        // once the page is gone ("destroy a document" step 5). A dropped one
+        // frees only its references (`dropTask`): what the owner holds for
+        // its pending activity - a MessagePort's keep, a Worker's - ends with
+        // its document's destruction, never with a task (MessagePort
+        // disentangleIn, Worker endWorkersOf; Blink's MessagePort::
+        // ContextDestroyed and DedicatedWorker::ContextDestroyed, and its
+        // ActiveScriptWrappableManager ScriptWrappableIsActive, which keeps
+        // no wrapper of a destroyed context; WebKit's MessagePort::stop and
+        // Worker::stop - lane keepdrop1, GitHub #136).
+        _ = sink.post(.{ .run = run, .drop = dropTask, .data = task, .source = .port_message_queue, .global = self.global.global, .global_generation = self.global.generation });
     }
 
     fn run(data: ?*anyopaque) void {
@@ -492,8 +503,10 @@ const Notify = struct {
         }
     }
 
-    /// The task will never run (its sink closed): its references go, and the
-    /// end may be told again by a later owner.
+    /// The task will never run - its sink closed, or its owner's Window is
+    /// gone - on any thread: its references go, and the end may be told
+    /// again by a later owner. It touches no owner: whatever the owner held
+    /// for its pending activity ended with its document (`send`).
     fn dropTask(data: ?*anyopaque) void {
         const task: *Notify = @ptrCast(@alignCast(data.?));
         const self = task.*;
