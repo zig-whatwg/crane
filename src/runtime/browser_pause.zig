@@ -33,6 +33,15 @@ const CrossThreadTask = task_sink.CrossThreadTask;
 
 pub const Policy = enum { dialog, debugger };
 
+/// What runs after each session message a throttle's pause runs
+/// (`pauseUntilDeadline`): the event loop's end of a task - its microtask
+/// checkpoint - which a message gets when it runs as a task of its own
+/// (BrowserHost.runNextSessionMessage, the loop's `after`).
+pub const AfterMessage = struct {
+    context: *anyopaque,
+    run: *const fn (context: *anyopaque) void,
+};
+
 /// What a pause waits for: asked each time the pause wakes, on the Browser's
 /// thread. It must not run script.
 pub const Goal = struct {
@@ -114,6 +123,16 @@ pub const BrowserPause = struct {
             if (goal.met(goal.context)) return;
             if (policy == .debugger) {
                 if (self.takeMessage()) |message| {
+                    // No microtask checkpoint after it, unlike a throttle's
+                    // pause (`pauseUntilDeadline`): this loop runs inside
+                    // the paused script - V8's runMessageLoopOnPause, at a
+                    // `debugger;` statement or a breakpoint - so the
+                    // JavaScript execution context stack is not empty, and
+                    // HTML "clean up after running script" step 3 performs
+                    // none. The paused script's own clean up, when it ends,
+                    // performs the one that finishes what these messages
+                    // started (and Long Animation Frames' script entry
+                    // points with it). A dialog pause runs no message.
                     message.run(message.data);
                     continue;
                 }
@@ -135,7 +154,17 @@ pub const BrowserPause = struct {
     /// copied). What a host posts as an ordinary task - a browser-target
     /// CDP command through BrowserHost.call - waits for the debt's end,
     /// where Chrome's browser process would answer it at once.
-    pub fn pauseUntilDeadline(self: *BrowserPause, deadline_ns: u64) void {
+    ///
+    /// The debt is paid between tasks, with no script on the stack, so each
+    /// message is a task of the loop's here as it is when it runs on its own:
+    /// `after_message` - the loop's end of a task, its microtask checkpoint
+    /// (HTML 8.1.7.3 step 4.3) - follows it. Without it, a Runtime.evaluate
+    /// that dispatched an event left its listener's Long Animation Frames
+    /// script entry point unfinished, "script" on the frame's style and
+    /// layout stack, and the throttled task's end ended a 50 ms frame with it
+    /// there (queue 269: "queue a long animation frame entry" step 1 panicked;
+    /// tests/devtools/loafcrash_throttle_pause_test.zig).
+    pub fn pauseUntilDeadline(self: *BrowserPause, deadline_ns: u64, after_message: AfterMessage) void {
         self.depth += 1;
         defer self.depth -= 1;
         while (true) {
@@ -145,6 +174,7 @@ pub const BrowserPause = struct {
             if (now >= deadline_ns) return;
             if (self.takeMessage()) |message| {
                 message.run(message.data);
+                after_message.run(after_message.context);
                 continue;
             }
             if (self.isClosed()) return;
@@ -184,29 +214,41 @@ fn futexIo() std.Io {
     return std.Io.Threaded.global_single_threaded.io();
 }
 
-test "a throttle's debt runs the session messages posted meanwhile, ends at its deadline, and ends at once when interrupted" {
+test "a throttle's debt runs the session messages posted meanwhile, each followed by the loop's end of a task, ends at its deadline, and ends at once when interrupted" {
     const testing = std.testing;
     var pause = BrowserPause.init(testing.allocator);
     defer pause.deinit();
     const Ran = struct {
-        count: u32 = 0,
+        log: [4]u8 = undefined,
+        len: usize = 0,
+        fn record(self: *@This(), tag: u8) void {
+            if (self.len < self.log.len) self.log[self.len] = tag;
+            self.len += 1;
+        }
         fn run(data: ?*anyopaque) void {
             const self: *@This() = @ptrCast(@alignCast(data.?));
-            self.count += 1;
+            self.record('m');
         }
         fn drop(data: ?*anyopaque) void {
             _ = data;
         }
+        fn after(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.record('a');
+        }
     };
     var ran: Ran = .{};
     try testing.expect(pause.postMessage(.{ .run = Ran.run, .drop = Ran.drop, .data = &ran, .source = .internal }));
+    try testing.expect(pause.postMessage(.{ .run = Ran.run, .drop = Ran.drop, .data = &ran, .source = .internal }));
+    const after: AfterMessage = .{ .context = &ran, .run = Ran.after };
     const start = platform.monotonicNow().ns;
-    pause.pauseUntilDeadline(start + 30 * std.time.ns_per_ms);
-    try testing.expectEqual(@as(u32, 1), ran.count);
+    pause.pauseUntilDeadline(start + 30 * std.time.ns_per_ms, after);
+    // Each message, then its end of a task.
+    try testing.expectEqualStrings("mama", ran.log[0..ran.len]);
     try testing.expect(platform.monotonicNow().ns >= start + 30 * std.time.ns_per_ms);
     pause.interruptThrottle();
     const again = platform.monotonicNow().ns;
-    pause.pauseUntilDeadline(again + 10 * std.time.ns_per_s);
+    pause.pauseUntilDeadline(again + 10 * std.time.ns_per_s, after);
     try testing.expect(platform.monotonicNow().ns - again < std.time.ns_per_s);
 }
 
