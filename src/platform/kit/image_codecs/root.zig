@@ -6,10 +6,17 @@ const platform = @import("platform");
 // image_codecs.h, translated by build.zig (addCImport).
 const c = @import("image_codecs_c");
 
-fn pixels(allocator: std.mem.Allocator, width: u32, height: u32, limits: platform.ImageLimits) platform.ImageError![]u8 {
+/// The limits' check on an image of `width` x `height`, before any pixel
+/// memory: `pixels`' first step, and the metadata's last.
+fn checkLimits(width: u32, height: u32, limits: platform.ImageLimits) platform.ImageError!void {
     const count = @as(u64, width) * height;
     if (width > limits.max_dimension or height > limits.max_dimension or count > limits.max_pixels or count > std.math.maxInt(usize) / 4)
         return error.TooLarge;
+}
+
+fn pixels(allocator: std.mem.Allocator, width: u32, height: u32, limits: platform.ImageLimits) platform.ImageError![]u8 {
+    try checkLimits(width, height, limits);
+    const count = @as(u64, width) * height;
     const output = try allocator.alloc(u8, @as(usize, @intCast(count)) * 4);
     @memset(output, 0);
     return output;
@@ -65,13 +72,39 @@ pub fn jpeg(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.Im
     };
 }
 
-pub fn svg(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.ImageLimits) platform.ImageError!platform.DecodedImage {
+/// decodeImageMetadata's JPEG ([ruling imgdecode1-1]): `jpeg`'s own steps up
+/// to its pixel memory - libjpeg-turbo's header read (crane_jpeg_open), the
+/// limits, and the EXIF orientation that swaps a rotated image's sides - so
+/// the two fail at exactly the same places.
+pub fn jpegMetadata(bytes: []const u8, limits: platform.ImageLimits) platform.ImageError!platform.ImageMetadata {
+    var width: u32 = 0;
+    var height: u32 = 0;
+    var result: c_int = 0;
+    const codec = c.crane_jpeg_open(bytes.ptr, bytes.len, &width, &height, &result) orelse
+        return if (result == c.CRANE_OOM) error.OutOfMemory else error.Corrupt;
+    defer c.crane_jpeg_close(codec);
+    try checkLimits(width, height, limits);
+    const orientation = c.crane_jpeg_orientation(codec);
+    return if (orientation >= 5) .{ .width = height, .height = width } else .{ .width = width, .height = height };
+}
+
+/// decodeImageMetadata's SVG ([ruling imgdecode1-1]): `svg`'s own steps up
+/// to its pixel memory - the parse (crane_svg_open) and the size checks -
+/// with no rasterization.
+pub fn svgMetadata(bytes: []const u8, limits: platform.ImageLimits) platform.ImageError!platform.ImageMetadata {
     var width_f: f64 = 0;
     var height_f: f64 = 0;
     var result: c_int = 0;
     const codec = c.crane_svg_open(bytes.ptr, bytes.len, &width_f, &height_f, &result) orelse
         return if (result == c.CRANE_OOM) error.OutOfMemory else error.Corrupt;
     defer c.crane_svg_close(codec);
+    const width, const height = try svgSize(width_f, height_f, limits);
+    try checkLimits(width, height, limits);
+    return .{ .width = width, .height = height };
+}
+
+/// An SVG's size in whole pixels, checked as the rasterizer needs it.
+fn svgSize(width_f: f64, height_f: f64, limits: platform.ImageLimits) platform.ImageError!struct { u32, u32 } {
     if (!std.math.isFinite(width_f) or !std.math.isFinite(height_f) or width_f < 0 or height_f < 0) return error.Corrupt;
     if (width_f > @as(f64, @floatFromInt(@min(limits.max_dimension, std.math.maxInt(c_int) / 4))) or
         height_f > @as(f64, @floatFromInt(@min(limits.max_dimension, std.math.maxInt(c_int))))) return error.TooLarge;
@@ -79,6 +112,17 @@ pub fn svg(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.Ima
     const height: u32 = @intFromFloat(@ceil(height_f));
     // NanoSVG indexes rows with signed int arithmetic.
     if (@as(u64, width) * height > std.math.maxInt(c_int) / 4) return error.TooLarge;
+    return .{ width, height };
+}
+
+pub fn svg(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.ImageLimits) platform.ImageError!platform.DecodedImage {
+    var width_f: f64 = 0;
+    var height_f: f64 = 0;
+    var result: c_int = 0;
+    const codec = c.crane_svg_open(bytes.ptr, bytes.len, &width_f, &height_f, &result) orelse
+        return if (result == c.CRANE_OOM) error.OutOfMemory else error.Corrupt;
+    defer c.crane_svg_close(codec);
+    const width, const height = try svgSize(width_f, height_f, limits);
     const output = try pixels(allocator, width, height, limits);
     errdefer allocator.free(output);
     result = c.crane_svg_render(codec, output.ptr, @intCast(width), @intCast(height));

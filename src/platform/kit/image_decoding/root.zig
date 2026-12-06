@@ -30,18 +30,20 @@ const image_codecs = @import("kit_image_codecs");
 const Decoder = struct {
     essence: []const u8,
     decode: *const fn (std.mem.Allocator, []const u8, platform.ImageLimits) platform.ImageError!platform.DecodedImage,
+    /// The same decoder's header walk (decodeImageMetadata).
+    metadata: *const fn ([]const u8, platform.ImageLimits) platform.ImageError!platform.ImageMetadata,
 };
 
-// One table answers both selection and decoding, so they cannot drift.
+// One table answers selection, decoding and the header, so they cannot drift.
 const decoders = [_]Decoder{
-    .{ .essence = "image/png", .decode = png.decode },
-    .{ .essence = "image/apng", .decode = png.decode },
-    .{ .essence = "image/bmp", .decode = bmp.decode },
-    .{ .essence = "image/x-bmp", .decode = bmp.decode },
-    .{ .essence = "image/x-ms-bmp", .decode = bmp.decode },
-    .{ .essence = "image/gif", .decode = gif.decode },
-    .{ .essence = "image/jpeg", .decode = image_codecs.jpeg },
-    .{ .essence = "image/svg+xml", .decode = image_codecs.svg },
+    .{ .essence = "image/png", .decode = png.decode, .metadata = png.metadata },
+    .{ .essence = "image/apng", .decode = png.decode, .metadata = png.metadata },
+    .{ .essence = "image/bmp", .decode = bmp.decode, .metadata = bmp.metadata },
+    .{ .essence = "image/x-bmp", .decode = bmp.decode, .metadata = bmp.metadata },
+    .{ .essence = "image/x-ms-bmp", .decode = bmp.decode, .metadata = bmp.metadata },
+    .{ .essence = "image/gif", .decode = gif.decode, .metadata = gif.metadata },
+    .{ .essence = "image/jpeg", .decode = image_codecs.jpeg, .metadata = image_codecs.jpegMetadata },
+    .{ .essence = "image/svg+xml", .decode = image_codecs.svg, .metadata = image_codecs.svgMetadata },
 };
 
 pub fn imageMimeTypeSupported(essence: platform.Str) bool {
@@ -55,6 +57,17 @@ pub fn decodeImage(allocator: std.mem.Allocator, mime: platform.Str, bytes: plat
     const essence = mimeEssence(mime.slice());
     for (decoders) |decoder| {
         if (std.ascii.eqlIgnoreCase(essence, decoder.essence)) return decoder.decode(allocator, bytes.slice(), limits);
+    }
+    return error.UnsupportedFormat;
+}
+
+/// The header of `bytes` by the decoder `decodeImage` would pick: each
+/// decoder's own header walk, which fails exactly where its decode would
+/// (tests/platform/imgdecode1_metadata_test.zig pins it at every cut).
+pub fn decodeImageMetadata(mime: platform.Str, bytes: platform.Bytes, limits: platform.ImageLimits) platform.ImageError!platform.ImageMetadata {
+    const essence = mimeEssence(mime.slice());
+    for (decoders) |decoder| {
+        if (std.ascii.eqlIgnoreCase(essence, decoder.essence)) return decoder.metadata(bytes.slice(), limits);
     }
     return error.UnsupportedFormat;
 }

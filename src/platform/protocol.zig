@@ -2325,6 +2325,33 @@ pub inline fn decodeImage(allocator: std.mem.Allocator, mime: Str, bytes: Bytes,
     return impl.decodeImage(allocator, mime, bytes, limits);
 }
 
+/// What an image's header says (`decodeImageMetadata`): its width and
+/// height as `decodeImage` would give them - after EXIF orientation, of an
+/// animated image its default image's canvas.
+pub const ImageMetadata = extern struct {
+    width: u32,
+    height: u32,
+};
+
+/// The header of one image resource, without its pixels: what HTML's image
+/// steps need when the fetch ends ("the user agent is able to determine
+/// image request's image's width and height", or that "the image dimensions
+/// cannot be obtained"), with the pixels decoded later by `decodeImage`
+/// only when something draws them or img.decode() asks. Gecko's metadata
+/// decode (image/RasterImage.cpp, RasterImage::DecodeMetadata, which the
+/// load event waits for) and Blink's metadata decoder
+/// (DeferredImageDecoder::SetDataInternal, which feeds only
+/// metadata_decoder_ and checks IsSizeAvailable) [ruling imgdecode1-1].
+/// The contract that makes the two interchangeable: it fails exactly when
+/// `decodeImage` on the same arguments would fail - with the same error,
+/// OutOfMemory aside - and otherwise its size is `decodeImage`'s. Header
+/// only: no pixel memory is allocated. `bytes` is BORROWED. Stateless,
+/// synchronous, any thread. Guard image_decoding first.
+pub inline fn decodeImageMetadata(mime: Str, bytes: Bytes, limits: ImageLimits) ImageError!ImageMetadata {
+    comptime gate(.image_decoding, "decodeImageMetadata");
+    return impl.decodeImageMetadata(mime, bytes, limits);
+}
+
 // Image encoding [image_encoding] (the integrator, 2026-11-12, lane quick1;
 // the shape of image_decoding). Crane runs HTML 4.12.5.5 "a serialization of
 // the bitmap as a file" above the protocol - the type, lowercased and checked

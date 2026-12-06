@@ -9,22 +9,40 @@ const platform = @import("platform");
 const fetch = @import("fetch");
 const mimesniff = @import("mimesniff");
 const origin_record = @import("../origin_record.zig");
+const image_decodes = @import("../image_decodes.zig");
 const Allocator = std.mem.Allocator;
+const log = std.log.scoped(.available_images);
 
 /// Crane's existing per-image limits (platform decision 19): 32768 pixels
 /// a side and 2^26 pixels (256 MiB RGBA8).
 const image_limits: platform.ImageLimits = .{ .max_dimension = 1 << 15, .max_pixels = 1 << 26 };
 
-/// HTML image request data, through MIME Sniffing and the platform decoder.
-/// Status codes do not decide image validity. AsyncFetch's unfiltered body
-/// remains usable by a no-CORS image; its opaque type preserves canvas taint.
-pub fn decodeResponse(allocator: Allocator, response: *const fetch.internal.InternalResponse) ?*Image {
+/// HTML image request data, through MIME Sniffing and the platform's
+/// metadata decode. Status codes do not decide image validity. AsyncFetch's
+/// unfiltered body remains usable by a no-CORS image; its opaque type
+/// preserves canvas taint. The image is `element`'s Browser's
+/// (runtime.allocatorOf: the general allocator its decode thread may use).
+pub fn decodeResponse(response: *const fetch.internal.InternalResponse, element: *runtime.Instance) ?*Image {
     if (response.response_type == .@"error") return null;
     const body = response.body orelse return null;
     const cors_same_origin = response.response_type != .@"opaque" and response.response_type != .opaqueredirect;
-    return decodeBody(allocator, &response.header_list, body.getBytes(), cors_same_origin);
+    return decodeBody(runtime.allocatorOf(element), &response.header_list, body.getBytes(), cors_same_origin);
 }
 
+/// The image `body` holds, as far as its header: its size and its encoded
+/// bytes, whose pixels are decoded when something needs them
+/// (`Image.decodeNow`, img.decode()'s job) [ruling imgdecode1-1]. HTML
+/// update the image data, step 30: "the user agent is able to determine
+/// image request's image's width and height" - or that "the image is
+/// corrupted in some fatal way such that the image dimensions cannot be
+/// obtained" (null). That is all its load or error event waits for, in the
+/// browsers too: Blink's DeferredImageDecoder::SetDataInternal feeds only
+/// its metadata decoder (IsSizeAvailable) and decodes when drawn; Gecko's
+/// RasterImage::OnImageDataComplete fires the load event once its metadata
+/// decode has the size (NotifyForLoadEvent); WebKit's ImageLoader::
+/// notifyFinished dispatches load with no decode. The platform's
+/// decodeImageMetadata fails exactly where its decodeImage would, so an
+/// image this returns is one the decode returns, partial or whole.
 pub fn decodeBody(allocator: Allocator, headers: *const fetch.internal.HeaderList, body: []const u8, cors_same_origin: bool) ?*Image {
     if (platform.capabilities.image_decoding == .unsupported) return null;
     var supplied = fetch.internal.mime.extractMimeType(allocator, headers) catch return null;
@@ -35,41 +53,107 @@ pub fn decodeBody(allocator: Allocator, headers: *const fetch.internal.HeaderLis
     defer computed.deinit();
     const mime = mimesniff.serializeMimeTypeToBytes(allocator, computed) catch return null;
     defer allocator.free(mime);
-    // HTML update-image-data step 27: dimensions obtained means an image,
-    // including a partial decode; see Image.decodingFails for decode().
-    const decoded = platform.decodeImage(allocator, platform.Str.from(mime), platform.Bytes.from(body), image_limits) catch return null;
+    const size = platform.decodeImageMetadata(platform.Str.from(mime), platform.Bytes.from(body), image_limits) catch return null;
+    const encoded = Encoded.create(allocator, body, mime) catch return null;
+    defer encoded.release();
     return Image.create(allocator, .{
-        .width = decoded.width,
-        .height = decoded.height,
-        .pixels = @constCast(decoded.pixels.slice()),
+        .width = size.width,
+        .height = size.height,
         .cors_same_origin = cors_same_origin,
-        .status = decoded.status,
-        .empty = decoded.empty,
-    }) catch {
-        allocator.free(decoded.pixels.slice());
-        return null;
-    };
+        .encoded = encoded,
+        // HTML decode() step 2.3: "decoding does not need to be performed
+        // for this image (for example because it is a vector graphic)".
+        .vector = std.mem.eql(u8, essenceOf(mime), "image/svg+xml"),
+    }) catch null;
 }
 
-/// Decoded RGBA8, owned jointly by requests and the document cache. The
-/// uncached path adopts the platform allocation; it makes no pixel copy.
+/// A MIME type's type and subtype (Crane passes a serialized MIME type).
+fn essenceOf(mime: []const u8) []const u8 {
+    const end = std.mem.indexOfScalar(u8, mime, ';') orelse mime.len;
+    return std.mem.trim(u8, mime[0..end], " \t\r\n");
+}
+
+/// An image resource's bytes and its type as MIME Sniffing determined it,
+/// kept until its pixels are decoded. Shared by its Image (on the agent's
+/// thread) and a decode job (on the Browser's image decode thread), so
+/// counted atomically; its memory is the Browser's general allocator's,
+/// which every thread may free into.
+pub const Encoded = struct {
+    allocator: Allocator,
+    refs: std.atomic.Value(u32) = .init(1),
+    bytes: []u8,
+    mime: []u8,
+
+    /// Copies `bytes` and `mime`.
+    pub fn create(allocator: Allocator, bytes: []const u8, mime: []const u8) Allocator.Error!*Encoded {
+        const owned_bytes = try allocator.dupe(u8, bytes);
+        errdefer allocator.free(owned_bytes);
+        const owned_mime = try allocator.dupe(u8, mime);
+        errdefer allocator.free(owned_mime);
+        const self = try allocator.create(Encoded);
+        self.* = .{ .allocator = allocator, .bytes = owned_bytes, .mime = owned_mime };
+        return self;
+    }
+
+    /// Any thread.
+    pub fn retain(self: *Encoded) *Encoded {
+        _ = self.refs.fetchAdd(1, .monotonic);
+        return self;
+    }
+
+    /// Any thread.
+    pub fn release(self: *Encoded) void {
+        if (self.refs.fetchSub(1, .acq_rel) != 1) return;
+        self.allocator.free(self.bytes);
+        self.allocator.free(self.mime);
+        self.allocator.destroy(self);
+    }
+
+    /// Decode the pixels, with `allocator` (OWNED by the caller). Any
+    /// thread: the platform's decodeImage is stateless.
+    pub fn decode(self: *const Encoded, allocator: Allocator) platform.ImageError!platform.DecodedImage {
+        return platform.decodeImage(allocator, platform.Str.from(self.mime), platform.Bytes.from(self.bytes), image_limits);
+    }
+};
+
+/// An image request's image data, owned jointly by requests and the
+/// document cache: its size from its header, and its RGBA8 pixels once they
+/// are decoded - straight alpha, rows top down - with the encoded resource
+/// kept until then. Used on its agent's thread only (`refs` is not
+/// atomic); a decode on another thread works on the shared `Encoded`.
 pub const Image = struct {
     allocator: Allocator,
     refs: usize = 1,
     width: u32,
     height: u32,
-    pixels: []u8,
+    /// The decoded pixels (empty until `decoded`); the decode's allocation,
+    /// adopted with no copy.
+    pixels: []u8 = &.{},
     cors_same_origin: bool,
-    status: platform.ImageDecodeStatus,
-    empty: bool,
+    /// How the decode ended, once `decoded`.
+    status: platform.ImageDecodeStatus = .complete,
+    empty: bool = false,
+    /// Whether the pixels are decoded - or the decode failed (`failed`).
+    decoded: bool,
+    /// The decode failed although the header was good (no memory): the
+    /// image does not decode, and draws as nothing.
+    failed: bool = false,
+    /// A vector graphic (SVG): decode() needs no decoding.
+    vector: bool = false,
+    /// The encoded resource, until the pixels are decoded.
+    encoded: ?*Encoded = null,
 
     pub const Data = struct {
         width: u32,
         height: u32,
-        pixels: []u8,
+        /// Decoded pixels, adopted on success; or none, with `encoded`.
+        pixels: []u8 = &.{},
         cors_same_origin: bool,
         status: platform.ImageDecodeStatus = .complete,
         empty: bool = false,
+        /// The encoded resource, retained, when the pixels are not decoded.
+        encoded: ?*Encoded = null,
+        vector: bool = false,
     };
 
     /// Takes ownership of pixels on SUCCESS only, as the platform decoder
@@ -84,6 +168,9 @@ pub const Image = struct {
             .cors_same_origin = data.cors_same_origin,
             .status = data.status,
             .empty = data.empty,
+            .decoded = data.encoded == null,
+            .vector = data.vector,
+            .encoded = if (data.encoded) |encoded| encoded.retain() else null,
         };
         return self;
     }
@@ -99,14 +186,69 @@ pub const Image = struct {
         self.refs -= 1;
         if (self.refs != 0) return;
         self.allocator.free(self.pixels);
+        if (self.encoded) |encoded| encoded.release();
         self.allocator.destroy(self);
+    }
+
+    /// Adopt a decode's outcome - its pixels (allocated with this image's
+    /// allocator) or its failure - unless the pixels are decoded already,
+    /// when the duplicate is freed. The encoded bytes go once decoded.
+    pub fn install(self: *Image, outcome: platform.ImageError!platform.DecodedImage) void {
+        if (self.decoded) {
+            if (outcome) |image| self.allocator.free(image.pixels.slice()) else |_| {}
+            return;
+        }
+        if (outcome) |image| {
+            if (image.width == self.width and image.height == self.height) {
+                self.pixels = @constCast(image.pixels.slice());
+                self.status = image.status;
+                self.empty = image.empty;
+            } else {
+                // decodeImageMetadata's contract is that the header's size
+                // is the decode's, and pixels of another size would be read
+                // past their end: a platform that broke it decodes nothing
+                // here, and says so. No built-in decoder can: each one's
+                // metadata IS its decode's own header walk (kit/image_decoding,
+                // kit/image_codecs), which tests/platform/imgdecode1_metadata_test.zig
+                // pins at every cut of every fixture; only an adapter that
+                // links out to another decoder could reach this.
+                log.warn("an image decoded at {d}x{d} where its header said {d}x{d}: the platform broke decodeImageMetadata's contract; drawn as nothing", .{ image.width, image.height, self.width, self.height });
+                self.allocator.free(image.pixels.slice());
+                self.failed = true;
+            }
+        } else |_| self.failed = true;
+        self.decoded = true;
+        if (self.encoded) |encoded| encoded.release();
+        self.encoded = null;
+    }
+
+    /// The pixels now: decoded here, on the agent's thread, when nothing
+    /// has decoded them yet - what a canvas that draws the image needs at
+    /// once (Gecko decodes synchronously for a canvas draw, through
+    /// RasterImage::LookupFrame with FLAG_SYNC_DECODE; Blink decodes a
+    /// deferred image when it is drawn). False when the decode failed.
+    pub fn decodeNow(self: *Image, scope: *runtime.BrowserScope) bool {
+        if (!self.decoded) {
+            const encoded = self.encoded.?;
+            image_decodes.noteAgentDecode(scope);
+            self.install(encoded.decode(self.allocator));
+        }
+        return !self.failed;
+    }
+
+    /// Whether img.decode() must decode this image before it resolves: not
+    /// yet decoded, and not a vector graphic.
+    pub fn needsDecoding(self: *const Image) bool {
+        return !self.decoded and !self.vector;
     }
 
     /// Preserve HTMLImageElement's browser-tested partial-image contract:
     /// a truncated image with dimensions is available. Corruption that
-    /// decoded no pixels makes decode() fail (lane imgpart, 2026-10-12).
+    /// decoded no pixels makes decode() fail (lane imgpart, 2026-10-12), as
+    /// does a decode that failed outright. Only once decoded.
     pub fn decodingFails(self: *const Image) bool {
-        return self.status == .corrupt and self.empty;
+        std.debug.assert(self.decoded);
+        return self.failed or (self.status == .corrupt and self.empty);
     }
 };
 
@@ -442,7 +584,7 @@ pub const Loader = struct {
         if (outcome) |result| {
             var owned = result;
             defer owned.deinit();
-            if (self.ownerLive()) decoded = decodeResponse(self.allocator, result.response);
+            if (self.ownerLive()) decoded = decodeResponse(result.response, self.element);
         } else |_| {}
         if (!self.ownerLive()) {
             if (decoded) |image| image.release();
