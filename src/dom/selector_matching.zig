@@ -431,6 +431,16 @@ noinline fn recordPseudoClassRead(reads: *StateReads, node: *NodeBase, kind: Pse
     }
 }
 
+/// A style match's sibling combinator from `subject` (`matchCombinators`).
+noinline fn recordAdjacent(subject: Subject, combinator: Combinator) void {
+    if (subject.featureless) return;
+    switch (combinator) {
+        .NextSibling => recordStructure(subject.node, .direct_adjacent),
+        .SubsequentSibling => recordStructure(subject.node, .indirect_adjacent),
+        .Child, .Descendant => {},
+    }
+}
+
 /// A read of the tree's structure by a style match (element_style.
 /// ElementStyle.Structure).
 const StructureRead = enum { first_child, last_child, forward, backward, direct_adjacent, indirect_adjacent, empty };
@@ -1086,6 +1096,13 @@ const Matcher = struct {
             return self.matchAnchor(complex.initial_combinator orelse .Descendant, subject);
         }
         const combinator = complex.combinators[index].combinator;
+        // A style match through a sibling combinator reads the subject's
+        // earlier siblings: its parent's children are affected by adjacent
+        // rules (Blink's SelectorChecker: SetChildrenAffectedByDirect/
+        // IndirectAdjacentRules). Here, once per subject, and out of line:
+        // a query's loop keeps the code it had (tests/perf's
+        // dom.query-selector-all).
+        if (self.state_reads != null) recordAdjacent(subject, combinator);
         var candidate = self.relatedElement(combinator, subject) orelse return candidateNotFound(combinator);
         while (true) {
             const result = self.matchChain(complex, index + 1, candidate);
@@ -1137,15 +1154,7 @@ const Matcher = struct {
     fn relatedElement(self: *const Matcher, combinator: Combinator, from: Subject) ?Subject {
         return switch (combinator) {
             .Child, .Descendant => self.parentElement(from),
-            .NextSibling, .SubsequentSibling => blk: {
-                // A style match reads the element's earlier siblings: its
-                // parent's children are affected by adjacent rules (Blink's
-                // SelectorChecker: SetChildrenAffectedByDirectAdjacentRules,
-                // SetChildrenAffectedByIndirectAdjacentRules). Out of line,
-                // so a query's loop keeps its code.
-                if (self.state_reads != null) recordStructure(from.node, if (combinator == .NextSibling) .direct_adjacent else .indirect_adjacent);
-                break :blk if (from.featureless) null else if (previousElementSibling(from.node)) |s| Subject{ .node = s } else null;
-            },
+            .NextSibling, .SubsequentSibling => if (from.featureless) null else if (previousElementSibling(from.node)) |s| Subject{ .node = s } else null,
         };
     }
 
