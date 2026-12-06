@@ -338,10 +338,14 @@ test "a streamed body crosses from the network thread to its agent without a cop
     // The job is made; from here on the agent's allocator sees nothing more.
     const agent_blocks = agent_side.blocks.load(.acquire);
     const thread_bytes = thread_side.bytes.load(.acquire);
+    // The agent is held 5 ms after each pump, as a loaded host holds its
+    // thread (lane flakes10, queue 232: the gate's failure, 1 in 30 runs
+    // under 2 cold builds, 2 writers and 4 busy loops).
     const deadline = clock.monotonicMillis() + 60_000;
     while (!collect.ended and clock.monotonicMillis() < deadline) {
         _ = scheduler.pump();
         scheduler.waitForSockets(5);
+        clock.sleep(5 * std.time.ns_per_ms);
     }
     try testing.expect(collect.ended);
     try testing.expectEqual(@as(?NetworkError, null), collect.err);
