@@ -6492,6 +6492,7 @@ pub fn build(b: *std.Build) void {
         // Build-time tool: runs on the host, as codegen does.
         .target = b.graph.host,
         .optimize = .Debug,
+        .imports = &.{.{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .Debug, .imports = &.{.{ .name = "crane_channel", .module = craneChannelModule(b, b.graph.host, .Debug) }} }) }},
     });
     const merge_gate_exe = b.addExecutable(.{ .name = "merge_gate", .root_module = merge_gate_module });
     const merge_gate_run = b.addRunArtifact(merge_gate_exe);

@@ -3963,3 +3963,119 @@ test "evidence: an A/B out directory is read before a window log that printed th
     try testing.expectEqualStrings("ab-x/ab.log", ev.abs[0].file);
     try testing.expectEqualStrings("ab-window.log", ev.abs[1].file);
 }
+
+// ---------------------------------------------------------------------------
+// A release build's graph (lane infra1, queue 244, [ruling infra1-2]).
+
+test "a path that can change a release build's graph" {
+    const imports = [_][]const u8{"tools/zig_toolchain.zig"};
+    for ([_][]const u8{
+        "build.zig",
+        "build.zig.zon",
+        "src/runtime/engines/v8/engine_build.zig",
+        "src/platform/kit/curl/curl_build.zig",
+        "src/platform/kit/kit_build.zig",
+        "src/platform/platform_build_protocol.zig",
+        "src/runtime/engine_build_protocol.zig",
+        "src/runtime/engines/v8/build/archives.zig",
+        "tools/release/targets.zig",
+        "tools/release/systemd/crane-nightly.service",
+        "tools/zig_toolchain.zig",
+    }) |p| if (!changesBuildGraph(p, &imports)) {
+        std.debug.print("not a build graph path: {s}\n", .{p});
+        return error.TestUnexpectedResult;
+    };
+    for ([_][]const u8{ "src/dom/a.zig", "tests/release/targets_test.zig", "docs/lessons/l.md", "tools/merge_gate.zig", "src/runtime/engines/v8/engine.zig", "src/html/parser/tree_builder.zig" }) |p| if (changesBuildGraph(p, &imports)) {
+        std.debug.print("a build graph path: {s}\n", .{p});
+        return error.TestUnexpectedResult;
+    };
+}
+
+test "the files build.zig imports by path, not std's and not a comment's" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const text =
+        \\const std = @import("std");
+        \\const toolchain = @import("tools/zig_toolchain.zig");
+        \\// const old = @import("tools/retired.zig");
+        \\const engine_build = @import("src/runtime/engine_build_protocol.zig"); const b = @import("builtin");
+        \\
+    ;
+    const got = try buildImports(arena.allocator(), text);
+    try testing.expectEqual(@as(usize, 2), got.len);
+    try testing.expectEqualStrings("tools/zig_toolchain.zig", got[0]);
+    try testing.expectEqualStrings("src/runtime/engine_build_protocol.zig", got[1]);
+}
+
+const cross_mac_cmd = "zig build check-cross-links -Dtarget=aarch64-macos.13.0 -Dcpu=apple_m1 -Dchannel=nightly -j2 --summary line; zig build check-cross-links -Dtarget=x86_64-macos.13.0 -Dcpu=baseline -Dchannel=nightly -frosetta -j2 --summary line;";
+const cross_linux_cmd = "zig build check-cross-links -Dtarget=x86_64-linux-gnu.2.31 -Dcpu=baseline -Dchannel=nightly -j2 --summary line; zig build check-cross-links -Dtarget=aarch64-linux-gnu.2.31 -Dcpu=baseline -Dchannel=nightly -fqemu -j2 --summary line;";
+const two_ok = "Build Summary: 1/1 steps succeeded\nBuild Summary: 1/1 steps succeeded\n";
+
+/// fakeRepo, with the lane changing build.zig too (at its evidence's tree
+/// and at its tip).
+fn fakeBuildRepo(ar: Allocator, g: *FakeGit) !void {
+    try fakeRepo(ar, g);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, "build.zig\x00src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00");
+    try g.put(ar, "diff --name-only --no-renames -z --diff-filter=AMR " ++ sha_n ++ " " ++ sha_b, "build.zig\x00src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00");
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_m ++ " " ++ sha_a, "build.zig\x00src/dom/a.zig\x00tests/dom/a_test.zig\x00");
+    try g.put(ar, "show " ++ sha_b ++ ":build.zig", "const std = @import(\"std\");\n");
+}
+
+test "the check: a lane that changes the build graph needs check-cross-links for every release target, on its builder's OS" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeBuildRepo(ar, &g);
+    const rulings = EvidenceFile{ .path = "rulings.txt", .text = rulings_text };
+    const t = "tree " ++ sha_a ++ " clean";
+
+    // No check at all: each target is missing, with the command to run.
+    const none = try evidenceFor(ar, sha_a, &.{rulings});
+    const r1 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, none, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r1, "NOTE check-cross-links needs", "build.zig"));
+    try testing.expect(reportHas(&r1, "MISSING zig build check-cross-links for macos-x86_64 on macos", "zig build check-cross-links -Dtarget=x86_64-macos.13.0 -Dcpu=baseline -Dchannel=nightly -frosetta -j2 --summary line"));
+    try testing.expect(reportHas(&r1, "MISSING zig build check-cross-links for linux-arm64 on linux", "-Dtarget=aarch64-linux-gnu.2.31 -Dcpu=baseline -Dchannel=nightly -fqemu"));
+    try testing.expect(reportHas(&r1, "MISSING zig build check-cross-links for macos-arm64 on macos", "no log of it"));
+    try testing.expect(reportHas(&r1, "MISSING zig build check-cross-links for linux-x86_64 on linux", "no log of it"));
+    try testing.expectEqual(@as(u32, 4), r1.problems);
+
+    // All four, each on its builder's OS: nothing missing.
+    const all = try evidenceFor(ar, sha_a, &.{
+        rulings,
+        .{ .path = "cross-mac.log", .text = remoteLog(t, "macos", cross_mac_cmd, two_ok, "0") },
+        .{ .path = "cross-linux.log", .text = remoteLog(t, "linux", cross_linux_cmd, two_ok, "0") },
+    });
+    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, all, held_text, "src/dom/**\twhy\n");
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK zig build check-cross-links for macos-x86_64 on macos", "cross-mac.log"));
+    try testing.expect(reportHas(&r2, "OK zig build check-cross-links for linux-arm64 on linux", "cross-linux.log"));
+
+    // The macOS rows run on Linux, a row without its emulator flag, a row
+    // whose Build Summary failed: none counts.
+    const wrong = try evidenceFor(ar, sha_a, &.{
+        rulings,
+        .{ .path = "cross-mac-on-linux.log", .text = remoteLog(t, "linux", cross_mac_cmd, two_ok, "0") },
+        .{ .path = "cross-mac.log", .text = remoteLog(t, "macos", "zig build check-cross-links -Dtarget=aarch64-macos.13.0 -Dcpu=apple_m1 -Dchannel=nightly -j2 --summary line; zig build check-cross-links -Dtarget=x86_64-macos.13.0 -Dcpu=baseline -Dchannel=nightly -j2 --summary line;", two_ok, "0") },
+        .{ .path = "cross-linux.log", .text = remoteLog(t, "linux", cross_linux_cmd, "Build Summary: 1/1 steps succeeded\nBuild Summary: 0/2 steps succeeded (1 failed)\n", "1") },
+    });
+    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, wrong, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r3, "OK zig build check-cross-links for macos-arm64 on macos", "cross-mac.log"));
+    try testing.expect(reportHas(&r3, "MISSING zig build check-cross-links for macos-x86_64 on macos", "cross-mac.log: its arguments lack -frosetta"));
+    try testing.expect(reportHas(&r3, "MISSING zig build check-cross-links for linux-arm64 on linux", "cross-linux.log"));
+    try testing.expect(reportHas(&r3, "MISSING zig build check-cross-links for linux-x86_64 on linux", "cross-linux.log"));
+    try testing.expectEqual(@as(u32, 3), r3.problems);
+}
+
+test "the check: a lane that changes no build file needs no check-cross-links" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r, "NOTE check-cross-links: not required", "changes no file of a release build's graph"));
+    try testing.expectEqual(@as(u32, 0), r.problems);
+}
