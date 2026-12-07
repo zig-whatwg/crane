@@ -272,10 +272,10 @@ const Fixture = struct {
         const realm = activeRealm(bc) orelse return error.NoRealm;
         const held = try evaluateIn(realm, "hopHold = true; 1");
         testing.allocator.free(held);
-        const start = self.server.count("/tick-hop");
+        const ticks_at_hold = self.server.count("/tick-hop");
         var turns: usize = 0;
         while (turns < 1000) : (turns += 1) {
-            if (self.server.count("/tick-hop") >= start + 2 and pageLoaded(bc)) {
+            if (self.server.count("/tick-hop") >= ticks_at_hold + 2 and pageLoaded(bc)) {
                 const ran = try evaluateIn(realm, "location.href = '" ++ url ++ "'; 1");
                 testing.allocator.free(ran);
                 return;
