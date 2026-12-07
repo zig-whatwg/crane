@@ -162,6 +162,35 @@ pub const Subjects = struct {
     whole: bool = false,
     /// Interned in `Features.subject_keys`.
     keys: std.StringHashMapUnmanaged(void) = .empty,
+    /// The roots whose descendants this set walked since the document's
+    /// last style update or child-list change (`Features.walk_epoch`), as
+    /// addresses that are compared, never followed: a change of the same name
+    /// on the same root then walks once between two updates, as Blink
+    /// schedules its invalidation sets and walks them once at the next update
+    /// (core/css/invalidation/pending_invalidations.cc,
+    /// PendingInvalidations::ScheduleInvalidationSetsForNode, applied by
+    /// StyleInvalidator::Invalidate). Bounded: past it, every change walks.
+    walked_epoch: u64 = 0,
+    walked_len: u8 = 0,
+    walked: [walked_capacity]usize = undefined,
+
+    const walked_capacity = 8;
+
+    fn hasWalked(self: *const Subjects, epoch: u64, root: usize) bool {
+        if (self.walked_epoch != epoch) return false;
+        for (self.walked[0..self.walked_len]) |known| if (known == root) return true;
+        return false;
+    }
+
+    fn noteWalked(self: *Subjects, epoch: u64, root: usize) void {
+        if (self.walked_epoch != epoch) {
+            self.walked_epoch = epoch;
+            self.walked_len = 0;
+        }
+        if (self.walked_len == walked_capacity) return;
+        self.walked[self.walked_len] = root;
+        self.walked_len += 1;
+    }
 };
 
 /// The kind of a name a selector matches on.
@@ -244,6 +273,17 @@ pub const Features = struct {
     /// How many descendant walks (`invalidateDescendants`) changes of this
     /// document have made: a count tests read.
     descendant_walks: u64 = 0,
+    /// The walk memos' epoch (`Subjects.walked`): it moves at every style
+    /// update that consumed this document's handled changes and at every
+    /// child-list change, so no memo outlives either. A memo never compares a
+    /// serial: an element is removed from the tree (a child-list change)
+    /// before it can be freed and its address reused by another, so a memo
+    /// naming an address names the element it was made for.
+    walk_epoch: u64 = 1,
+    /// The engine's handled-change count when the epoch last moved for a
+    /// style update (`noteStyleUpdate`), so one change moves it once.
+    walk_epoch_handled: u64 = std.math.maxInt(u64),
+
     /// How the compounds that read each part of the tree's structure
     /// (ElementStyle.Structure) relate to their selector's subject: empty
     /// for a subject compound alone, so an element whose structural state
@@ -261,6 +301,17 @@ pub const Features = struct {
         /// earlier siblings changed.
         adjacent: Relation = .{},
     };
+
+    /// Move the walk memos' epoch when a style update consumed the handled
+    /// changes since the last one (StyleEngine.Rare.invalidation.pending
+    /// clear): that update resolved what the memos' walks marked. Once per
+    /// change, before its first memo use and before it is handled.
+    fn noteStyleUpdate(self: *Features, engine: *engine_mod.StyleEngine) void {
+        const rare = engine.rare orelse return;
+        if (rare.invalidation.pending or self.walk_epoch_handled == rare.invalidation.handled) return;
+        self.walk_epoch +%= 1;
+        self.walk_epoch_handled = rare.invalidation.handled;
+    }
 
     pub fn deinit(self: *Features) void {
         var it = self.names.keyIterator();
@@ -796,7 +847,7 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // its mutation record and custom element callback, and the attribute's
     // own change steps ran. A removal and an addition are each a change.
     if (sameValue(old, new)) {
-        engine.domChangeHandled();
+        handled(engine);
         return;
     }
     // An invalidated element's descendants and pseudo-elements follow it
@@ -846,10 +897,10 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     const by_sets = relation.ancestor and !node.is_shadow_host and collectSets(features, &sets, which, local_name, old, new);
     var own = relation;
     if (by_sets) own.ancestor = false;
-    if (!invalidate(node, own.subjectOnly() and !node.is_shadow_host)) return;
-    if (by_sets and !invalidateDescendants(features, node, sets.items[0..sets.len])) return;
+    if (!invalidate(node, keepsSubtree(own) and !node.is_shadow_host)) return;
+    if (by_sets and !invalidateDescendantsOnce(features, engine, node, &sets)) return;
     if (!invalidateSiblings(node, relation)) return;
-    engine.domChangeHandled();
+    handled(engine);
 }
 
 /// The engine's Features for the active sheets (`invalidationFeatures`),
@@ -871,10 +922,10 @@ fn sameValue(old: ?[]const u8, new: ?[]const u8) bool {
 /// The descendant sets one change reaches; more than fit is the whole
 /// subtree.
 const SetList = struct {
-    items: [16]*const Subjects = undefined,
+    items: [16]*Subjects = undefined,
     len: usize = 0,
 
-    fn add(self: *SetList, set: *const Subjects) bool {
+    fn add(self: *SetList, set: *Subjects) bool {
         if (self.len == self.items.len) return false;
         for (self.items[0..self.len]) |known| if (known == set) return true;
         self.items[self.len] = set;
@@ -882,6 +933,46 @@ const SetList = struct {
         return true;
     }
 };
+
+/// A change handled (StyleEngine.domChangeHandled). The first one after a
+/// style update consumed the last ones moves the walk memos' epoch: that
+/// update resolved what the memos' walks marked (Features.walk_epoch).
+fn handled(engine: *engine_mod.StyleEngine) void {
+    if (engine.rare) |rare| if (rare.invalidation.features) |features| features.noteStyleUpdate(engine);
+    engine.domChangeHandled();
+}
+
+/// Whether an element a change reaches by `relation` may keep its serial
+/// when its own style comes out equal: nothing under it matches on the
+/// change - its siblings, when the relation names them, are invalidated
+/// apart (`invalidateSiblings`).
+fn keepsSubtree(relation: Relation) bool {
+    return !relation.ancestor and !relation.document;
+}
+
+/// `invalidateDescendants` for the sets in `sets` that have not walked
+/// `root` since the last style update or child-list change. A set's memo
+/// stands only while `root` is still invalidated and no read resolved it
+/// since (Walk.resolved): a read of anything under it resolves it first, and
+/// may have resolved a descendant the walk marked.
+fn invalidateDescendantsOnce(features: *Features, engine: *engine_mod.StyleEngine, root: *NodeBase, sets: *SetList) bool {
+    // A style update consumed the handled changes since the last one: every
+    // memo is stale.
+    features.noteStyleUpdate(engine);
+    const element = root.registeredInstance() orelse return invalidateDescendants(features, root, sets.items[0..sets.len]);
+    const state = element_style.existingOf(element);
+    const memo_holds = if (state) |s| (if (s.cached) |c| c.invalidated and !s.walk.resolved else false) else false;
+    const address = @intFromPtr(root);
+    var todo: SetList = .{};
+    for (sets.items[0..sets.len]) |set| {
+        if (memo_holds and set.hasWalked(features.walk_epoch, address)) continue;
+        _ = todo.add(set);
+    }
+    if (todo.len == 0) return true;
+    if (!invalidateDescendants(features, root, todo.items[0..todo.len])) return false;
+    if (memo_holds) for (todo.items[0..todo.len]) |set| set.noteWalked(features.walk_epoch, address);
+    return true;
+}
 
 /// The descendant sets of the names a change of `local_name` from `old` to
 /// `new` reaches in an ancestor position (`relationOf`'s names). False when
@@ -1048,7 +1139,7 @@ fn readEngine(node: *NodeBase) ?*engine_mod.StyleEngine {
 /// (markInserted). Handled with nothing to invalidate.
 fn detachedChangeHandled(node: *NodeBase) void {
     const engine = readEngine(node) orelse return;
-    engine.domChangeHandled();
+    handled(engine);
 }
 
 /// HTML elements a child-list change must leave to the whole document when
@@ -1223,7 +1314,7 @@ fn elementAtOrAfter(node: ?*NodeBase) ?*NodeBase {
 /// sibling compound reads it. False to leave the change to the document.
 fn invalidateStructural(element: *NodeBase, relation: Relation) bool {
     if (relation.document) return false;
-    if (!invalidate(element, relation.subjectOnly() and !element.is_shadow_host)) return false;
+    if (!invalidate(element, keepsSubtree(relation) and !element.is_shadow_host)) return false;
     return invalidateSiblings(element, relation);
 }
 
@@ -1376,7 +1467,7 @@ fn invalidateHasAnchor(features: *Features, anchor: *NodeBase) bool {
     if (outer.ancestor and !features.has_subjects.whole and !anchor.is_shadow_host) {
         var own = outer;
         own.ancestor = false;
-        if (!invalidate(anchor, own.subjectOnly())) return false;
+        if (!invalidate(anchor, keepsSubtree(own))) return false;
         const sets = [_]*const Subjects{&features.has_subjects};
         if (!invalidateDescendants(features, anchor, &sets)) return false;
         return invalidateSiblings(anchor, outer);
@@ -1402,7 +1493,10 @@ pub fn childListChanged(parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase
     // subtree, a template's contents in this document).
     if (!parent.is_connected) return detachedChangeHandled(parent);
     const styled = styledDocument(parent) orelse return;
-    if (childListInvalidation(styled.features, parent, node, previous, next, inserted)) styled.engine.domChangeHandled();
+    // An element leaves the tree before it can be freed: no walk memo may
+    // outlive a child-list change (Features.walk_epoch).
+    styled.features.walk_epoch +%= 1;
+    if (childListInvalidation(styled.features, parent, node, previous, next, inserted)) handled(styled.engine);
 }
 
 fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase, next: ?*NodeBase, inserted: bool) bool {
@@ -1525,5 +1619,5 @@ pub fn characterDataChanged(node: *NodeBase) void {
         .document_wide => return,
         .element => |reader| if (!invalidate(reader, false)) return,
     }
-    engine.domChangeHandled();
+    handled(engine);
 }
