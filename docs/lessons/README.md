@@ -656,6 +656,9 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [An invalidation built from a cached view of the sheets must check the view is current](architecture-an-invalidation-built-from-a-cached-view-of-the-sheets-must-check-the-view-is-current.md) - a hook that runs outside the lazy rebuild must run its staleness test first and fall back to the safe answer.
 
+- [A detached realm's keep ends the way an attached realm's does](architecture-a-detached-realms-keep-ends-the-way-an-attached-realms-does.md) - A hold an engine edge keeps must be withdrawable when its reason ends, detached or not; a keep with no release left after the document goes is ended at the context's destruction (ContextDestroyed, stop()); port a browser's lifetime rule only after checking what dies with the wrapper - in Crane the instance does.
+- [A realm list for a teardown step holds the work in flight, not every object that ever worked](architecture-a-realm-list-for-a-teardown-step-holds-the-work-in-flight-not-every-object-that-ever-worked.md) - List an object for a teardown step only while it has work for that step to end; an entry kept until the collector frees the object turns a linear forgetObject into a quadratic cost that only an instruction count catches.
+
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
 - ["If the user agent believes" - read where the shipping browser decides it before changing Crane's answer](spec-compliance-the-user-agent-believes-is-the-browsers-mechanism-read-where-chrome-decides-it.md) - **"The user agent believes" is the browser's mechanism, not a reading to tighten: cite where Chrome decides it, and fix the input Crane gets wrong.**

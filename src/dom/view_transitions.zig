@@ -981,6 +981,60 @@ pub fn pageVisibilityChanged(document: *runtime.Instance) void {
     skipWithException(transition, "InvalidStateError", "The document became hidden.") catch {};
 }
 
+/// `document` is destroyed - an unloading document cleanup step
+/// (ViewTransition's `endTransitionsOf`): every view transition of it is
+/// done, and the document keeps none of them. The spec reaches a destroyed
+/// document's transition only through §7.6, whose skip is a global task the
+/// destroyed document never runs (HTML "destroy a document" step 5), so its
+/// active view transition, traced from the document, stayed for as long as
+/// script held the document - a removed frame's transition lived as long as
+/// the parent held the frame's Window (lane keepaudit1, queue 245: +1 live
+/// per frame in gc_bench). The browsers end it at the context's destruction,
+/// with nothing settled for script:
+/// - Blink ViewTransition::ContextDestroyed (core/view_transition/
+///   view_transition.cc): "Don't try to interact with script after the
+///   Document starts shutdown" - script_delegate_.Clear(), then
+///   SkipTransition(kRejectAbort, kContextDestroyed), which clears the
+///   document's transition;
+/// - WebKit ViewTransition::stop() (Source/WebCore/dom/ViewTransition.cpp):
+///   `m_phase = ViewTransitionPhase::Done`, and clearViewTransition() when it
+///   is the document's active view transition.
+/// - Gecko Document::Destroy() (dom/base/Document.cpp, firefox main
+///   3e9b55ee9bf8; MPL-2.0, read, not copied) calls
+///   MaybeSkipActiveViewTransition(SkipTransitionReason::DocumentHidden),
+///   which clears the document's active transition and rejects its ready
+///   promise with an InvalidStateError.
+/// All three clear the document's transition; two of three (Chrome, Safari)
+/// settle nothing script can see, and nor does this (golden rule 2, no newer
+/// spec involved; [ruling keepaudit1-3]): the phase is "done" and the
+/// document's edges to the transitions go (§7.10 "clear view transition" for
+/// the active one), so a held transition reads done, the document's
+/// activeViewTransition reads null, and one nobody holds is collected once
+/// its last task or reaction lets it go.
+pub fn documentDestroyed(document: *runtime.Instance) void {
+    const state = stateOf(document) orelse return;
+    // The update callback queue's transitions (§7.4): none is called now.
+    if (state.queue.items.len != 0) {
+        const allocator = document.ctx.allocator;
+        const entries = state.queue.toOwnedSlice(allocator) catch return;
+        defer allocator.free(entries);
+        for (entries) |entry| {
+            if (entry.transition.get()) |instance| if (transitionOf(instance)) |transition| {
+                transition.phase = .done;
+            };
+            var buffer: [64]u8 = undefined;
+            engine.forgetTracedChild(document, queueSlot(entry.id, &buffer));
+        }
+    }
+    // The active view transition.
+    const link = state.active orelse return;
+    const instance = link.get() orelse return setActive(document, state, null);
+    const transition = transitionOf(instance) orelse return setActive(document, state, null);
+    transition.phase = .done;
+    state.rendering_suppression = false;
+    clear(transition, document);
+}
+
 /// §7.8 "handle transition frame".
 fn handleTransitionFrame(transition: *Transition) !void {
     // 1.
