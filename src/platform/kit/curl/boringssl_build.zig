@@ -71,6 +71,10 @@ pub const verifier_name = "crane_tls_verifier";
 /// kit/curl's verifier, Crane's own C++ over libpki's internal headers.
 const verifier_source = "src/platform/kit/curl/boringssl/verify.cc";
 
+/// The runtime's one-time-initialization guards under ThreadSanitizer on
+/// Linux (`linkRuntime`; the file says why).
+const tsan_guards_source = "src/platform/kit/curl/boringssl/tsan_guards.c";
+
 /// BoringSSL's three libraries for `target`, in `optimize` with `sanitize_c`
 /// (null: Zig's default for the mode), compiled against `cxx`, prepared for
 /// the target's C (`prepare`). Null when the lazy dependency is not fetched
@@ -219,9 +223,14 @@ pub fn linkInto(module: *std.Build.Module, libraries: Libraries) void {
 /// reach its out-of-line pieces (its hardening's assertion handler). An
 /// artifact that links the engine links it already, and a linker reads an
 /// archive's member once; one that links the kit's libcurl alone (a test of
-/// the network) gets it here.
+/// the network) gets it here. With it tsan_guards.c, which is empty unless
+/// `module` is instrumented (-Dsanitize-thread) on Linux: then its weak
+/// __cxa_guard functions keep the archive's from being linked beside the
+/// static sanitizer runtime's, as the engine adapter's own C++ does for an
+/// artifact that links the engine.
 pub fn linkRuntime(module: *std.Build.Module, libraries: Libraries) void {
     const cxx = libraries.cxx orelse return;
+    module.addCSourceFile(.{ .file = module.owner.path(tsan_guards_source), .flags = &.{} });
     for (cxx.link_objects) |object| module.addObjectFile(object);
     for (cxx.system_libraries) |name| module.linkSystemLibrary(name, .{});
 }
