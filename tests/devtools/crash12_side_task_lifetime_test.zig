@@ -164,7 +164,7 @@ const StopInThread = struct {
     }
 };
 
-test "G7's order: a tab closed before its Browser made it, made once the server's stop has uninstalled - its close runs after the context is freed, reads none of it, and the tab is closed" {
+test "G7's order: a tab closed before its Browser made it, made after the server's stop began, with the DevTools thread's StopTask ahead of its CreatedTab - the tab is closed, and no close reads the freed context" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
