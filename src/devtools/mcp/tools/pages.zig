@@ -175,7 +175,7 @@ fn newPage(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Res
             return self.session.pageByTarget(self.target_id) != null;
         }
     };
-    if (!try session.waitUntil(session_mod.command_timeout_ms, Waiter{ .session = session, .target_id = target_id }, Waiter.found)) return ctx.fail("Timed out waiting for the new page", .{});
+    if (!try session.waitUntil(session.new_page_attach_ms, Waiter{ .session = session, .target_id = target_id }, Waiter.found)) return ctx.fail("Timed out waiting for the new page", .{});
     try session.initPages();
     const new = session.pageByTarget(target_id).?;
     if (context_name) |name| new.isolated_context = try session.allocator.dupe(u8, name);

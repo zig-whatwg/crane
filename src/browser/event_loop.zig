@@ -272,6 +272,11 @@ pub const EventLoop = struct {
     /// engine's ms clock), or null: ask on every idle turn.
     heap_decommit_due_ms: ?u32 = null,
 
+    /// How many turns the loop has run (`runOnceBlocking` calls that ran a
+    /// turn). Its own record, read by tests: an idle loop's count says
+    /// whether it sleeps (tests/html/tabclose1_idle_loop_test.zig, GH #138).
+    turns: u64 = 0,
+
     /// CDP Emulation.setCPUThrottlingRate slowdown factor (1.0 = unthrottled).
     /// Checked once per task with `@branchHint(.unlikely)`: zero clock reads,
     /// allocations or sleeps while 1.0.
@@ -761,6 +766,7 @@ pub const EventLoop = struct {
         if (self.in_run_once) return false;
         self.in_run_once = true;
         defer self.in_run_once = false;
+        self.turns +%= 1;
         // Debug: no native frame holds a computed style across a turn
         // (runtime.native_holds; lane cs1).
         runtime.native_holds.assertNone(self.agent, "an event-loop turn");
