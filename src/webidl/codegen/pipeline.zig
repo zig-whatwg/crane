@@ -230,15 +230,26 @@ pub fn processSourcesWith(
         freeSourceFiles(allocator, source_files);
         allocator.free(source_files);
     }
-    return processFiles(allocator, source_files, cfg);
+    return processFilesWith(allocator, source_files, cfg, stale);
 }
 
 /// Process these IDL files as ONE model. The model does not depend on the
-/// order they are given in (see ir.zig, "Merging").
+/// order they are given in (see ir.zig, "Merging"). Files it did not
+/// generate stay.
 pub fn processFiles(
     allocator: std.mem.Allocator,
     source_files: []const SourceFile,
     cfg: *CodegenConfig,
+) !void {
+    return processFilesWith(allocator, source_files, cfg, .keep);
+}
+
+/// `processFiles`, with what to do with the files it did not generate.
+pub fn processFilesWith(
+    allocator: std.mem.Allocator,
+    source_files: []const SourceFile,
+    cfg: *CodegenConfig,
+    stale: Stale,
 ) !void {
     // Stage 1: Parse all files into IR
     var ir = try ir_mod.IR.init(allocator);
