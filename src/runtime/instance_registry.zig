@@ -32,6 +32,7 @@
 //! window thread.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Instance = @import("instance.zig").Instance;
 const BrowserScope = @import("browser_scope.zig").BrowserScope;
 const ArenaAllocator = @import("arena_allocator.zig").ArenaAllocator;
@@ -175,7 +176,7 @@ pub fn InstanceRegistry(comptime tag: BrowserScope.Table, comptime T: type) type
         /// InternalState blocks that `remove` dropped from the map without
         /// returning to the arena.
         pub fn createIn(instance: *const Instance, arena: *ArenaAllocator) !*T {
-            std.debug.assert(arena == &BrowserScope.ofInstance(instance).arena);
+            invariant.assert(arena == &BrowserScope.ofInstance(instance).arena, @src());
             const table = try tableFor(instance);
             reportStale(table, instance);
             const internal = try arena.create(T);

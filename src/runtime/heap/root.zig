@@ -49,6 +49,7 @@
 //! the embedder's v8::PageAllocator.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const runtime_options = @import("runtime_options");
 const platform = @import("platform");
@@ -130,7 +131,7 @@ inline fn generalClassOf(size: usize, alignment: usize) ?usize {
     const n = classes.requestBytes(size, alignment);
     if (n > GeneralClasses.max_size) return null;
     const class = GeneralClasses.of(n);
-    std.debug.assert(alignment <= classes.natural_alignment or GeneralClasses.bytes(class) % alignment == 0);
+    invariant.assert(alignment <= classes.natural_alignment or GeneralClasses.bytes(class) % alignment == 0, @src());
     return class;
 }
 
@@ -550,7 +551,7 @@ const general_objects_base: usize = objects_state_count;
 /// of `class`, or of a large run of `run` spans (`class` null).
 fn generalBucket(pid: PartitionId, class: ?usize, run: usize) u16 {
     return switch (pid) {
-        .node, .satellite => unreachable,
+        .node, .satellite => invariant.fail(@src(), "the general allocator serves only the objects and bytes partitions"),
         .objects => @intCast(if (class) |c| general_objects_base + c else general_objects_base + GeneralClasses.count + run - 1),
         .bytes => if (class) |c| @intCast(c) else bytes_large_bucket,
     };
@@ -1259,7 +1260,7 @@ pub const Engine = struct {
         const class_end: usize = switch (pid) {
             .node => node_groups * Classes.count,
             .objects, .bytes => Classes.count,
-            .satellite => unreachable,
+            .satellite => invariant.fail(@src(), "satellite buckets returned above"),
         };
         if (index < class_end) {
             const bytes = Classes.bytes(index % Classes.count);
@@ -1768,7 +1769,7 @@ pub const Engine = struct {
         const e = self.entry(index);
         if (e.used == 0) self.leftEmpty(p, e);
         const map = self.slotMap(index);
-        const slot = findFree(map, e.hint, e.slots) orelse unreachable;
+        const slot = findFree(map, e.hint, e.slots) orelse invariant.fail(@src(), "the span taken has a free slot (its used count is below its slots)");
         slotSet(map, slot, .allocated, isSharedPartition(p.id));
         e.hint = @intCast(slot + 1);
         if (e.used == 0) {
@@ -1979,7 +1980,7 @@ pub const Engine = struct {
     /// objects block is; a bytes block is not (std's allocator fills it on
     /// issue). Past a large run, a huge block (`allocHuge`).
     pub fn allocGeneral(self: *Engine, pid: PartitionId, size: usize, alignment: usize, return_address: usize) Error![*]u8 {
-        std.debug.assert(pid == .objects or pid == .bytes);
+        invariant.assert(pid == .objects or pid == .bytes, @src());
         if (alignment > span_bytes) @panic("heap: an alignment past a span");
         const p = self.partition(pid);
         if (p.lo == p.hi) return error.OutOfMemory;
@@ -2447,7 +2448,7 @@ pub const Engine = struct {
         const e = self.entry(index);
         if (e.used == 0) self.leftEmpty(p, e);
         const map = self.slotMap(index);
-        const slot = findFree(map, e.hint, e.slots) orelse unreachable;
+        const slot = findFree(map, e.hint, e.slots) orelse invariant.fail(@src(), "the span taken has a free slot (its used count is below its slots)");
         slotSet(map, slot, .cached, true);
         e.hint = @intCast(slot + 1);
         if (e.used == 0) {
@@ -2475,7 +2476,7 @@ pub const Engine = struct {
         return switch (pid) {
             .objects => 0,
             .bytes => 1,
-            .node, .satellite => unreachable,
+            .node, .satellite => invariant.fail(@src(), "only the objects and bytes partitions have per-agent caches"),
         };
     }
 
@@ -2580,7 +2581,7 @@ pub const Engine = struct {
     fn decommitBytesRunAt(self: *Engine, p: *Partition, idx: u32) bool {
         const runs = self.bytesRunsPtr(p);
         const r = runs[idx];
-        std.debug.assert(r.committed);
+        invariant.assert(r.committed, @src());
         const bytes = @as(usize, r.len) * span_bytes;
         self.heap.decommit(@as(usize, r.first) * span_bytes, bytes) catch return false;
         var k = idx;
@@ -2979,7 +2980,7 @@ pub const Engine = struct {
         if (offset % span_bytes != 0) return self.violation(.invalid_free, address);
         if (e.state != .active) return self.violation(.double_free, address);
         if (bytes <= huge_threshold_bytes or runOf(bytes) != e.slots) return self.violation(.wrong_size, address);
-        const regions = self.hugeRegions(p) catch unreachable;
+        const regions = self.hugeRegions(p) catch |err| invariant.unexpected(err, @src());
         const r = for (regions[0..p.huge_count]) |*r| {
             if (r.first == index) break r;
         } else return self.violation(.invalid_free, address);
@@ -3014,7 +3015,7 @@ pub const Engine = struct {
     /// back and closed again - darwin discards only accessible pages (oss
     /// R3, BrowserHeap.retire) - and counted as retired.
     fn discardHugeRegion(self: *Engine, p: *Partition, r: *HugeRegion) void {
-        std.debug.assert(r.pending and !r.used);
+        invariant.assert(r.pending and !r.used, @src());
         const length = @as(usize, r.committed) * span_bytes;
         const offset = @as(usize, r.first) * span_bytes;
         self.hugeRange(offset, length, .unprotect) catch {};
@@ -3117,7 +3118,7 @@ pub const Engine = struct {
                 defer std.Io.Threaded.mutexUnlock(&self.objects.mutex);
                 self.freeIn(&self.objects, offset, want, false, size, null);
             },
-            .bytes, .satellite => unreachable,
+            .bytes, .satellite => invariant.fail(@src(), "a State block is in the node or objects partition"),
         }
     }
 
@@ -3304,7 +3305,7 @@ pub const Engine = struct {
         const index = offset / span_bytes;
         const slot = (offset - index * span_bytes) / b.block_bytes;
         const map = self.slotMap(index);
-        std.debug.assert(slotGet(map, slot) == .cached);
+        invariant.assert(slotGet(map, slot) == .cached, @src());
         slotSet(map, slot, .allocated, isSharedPartition(p.id));
         b.live += 1;
         if (b.live > b.live_peak) b.live_peak = b.live;
@@ -3428,7 +3429,7 @@ pub const Engine = struct {
     /// followed by an allocation of its class finds it committed.
     fn emptied(self: *Engine, p: *Partition, index: u32) void {
         const e = self.entry(index);
-        std.debug.assert(e.used == 0 and e.state == .active and e.flags & (SpanEntry.flag_empty_dirty | SpanEntry.flag_in_ring) == 0);
+        invariant.assert(e.used == 0 and e.state == .active and e.flags & (SpanEntry.flag_empty_dirty | SpanEntry.flag_in_ring) == 0, @src());
         p.empty_dirty += @as(usize, e.run) * span_bytes;
         e.flags |= SpanEntry.flag_empty_dirty;
         const ring = self.emptyRing(p) orelse {
@@ -3456,7 +3457,7 @@ pub const Engine = struct {
         }
         if (e.flags & SpanEntry.flag_in_ring != 0) {
             const ring = self.emptyRing(p).?;
-            std.debug.assert(ring[e.hint] != no_span);
+            invariant.assert(ring[e.hint] != no_span, @src());
             ring[e.hint] = no_span;
             e.flags &= ~SpanEntry.flag_in_ring;
             e.hint = 0;
@@ -3502,7 +3503,7 @@ pub const Engine = struct {
     /// run) retire it - discard, then make it inaccessible.
     fn releaseSpan(self: *Engine, p: *Partition, b: *Bucket, index: u32, retire: bool) void {
         const e = self.entry(index);
-        std.debug.assert(e.used == 0 and e.state == .active);
+        invariant.assert(e.used == 0 and e.state == .active, @src());
         const bytes = @as(usize, e.run) * span_bytes;
         if (retire) {
             self.heap.retire(index * span_bytes, bytes) catch return;
@@ -3786,7 +3787,7 @@ pub const Engine = struct {
             const class: usize = if (pid == .bytes) e.bucket else e.bucket - general_objects_base;
             break :blk ((within >> 4) * general_slot_div[class].magic) >> 20;
         } else within / b.block_bytes;
-        std.debug.assert(slotGet(self.slotMap(index), slot) == .quarantined);
+        invariant.assert(slotGet(self.slotMap(index), slot) == .quarantined, @src());
         e.quarantined -= 1;
         self.release(p, b, index, slot);
         return b.block_bytes;

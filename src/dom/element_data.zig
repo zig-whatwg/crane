@@ -69,6 +69,7 @@
 //!
 //! lint-impls: hook for Element
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 
 const infra = @import("infra");
@@ -329,7 +330,7 @@ pub const AttributeList = struct {
     /// takes, with `holders` holders; its ID and class indices are computed
     /// here, once (lane nd2 N3).
     fn createShared(scope: *runtime.BrowserScope, entries: []const Entry, holders: u8) error{OutOfMemory}!*AttributeList {
-        std.debug.assert(entries.len != 0 and holders != 0);
+        invariant.assert(entries.len != 0 and holders != 0, @src());
         if (entries.len > std.math.maxInt(u32)) return error.OutOfMemory;
         const list = try create(scope, try classFor(entries.len));
         @memcpy(list.slots()[0..entries.len], entries);
@@ -343,7 +344,7 @@ pub const AttributeList = struct {
     /// One holder more of shared block `list`, or false when it has
     /// `max_holders` (the count never wraps).
     fn hold(list: *const AttributeList) bool {
-        std.debug.assert(list.isShared());
+        invariant.assert(list.isShared(), @src());
         if (list.holders == max_holders) return false;
         // The count is the one field of a shared block that changes, as
         // Blink's ElementData keeps mutable bits in an immutable block.
@@ -390,7 +391,7 @@ pub const AttributeList = struct {
     /// this one freed (MOVED - nothing holds a pointer into it across this;
     /// a view's bytes are its records', which do not move).
     fn moved(self: *AttributeList, scope: *runtime.BrowserScope, class: u8) error{OutOfMemory}!*AttributeList {
-        std.debug.assert(!self.isShared());
+        invariant.assert(!self.isShared(), @src());
         const list = try create(scope, class);
         const header = self.*;
         @memcpy(list.slots()[0..self.len], self.items());
@@ -685,7 +686,7 @@ pub const ElementData = struct {
     /// attribute in the given token to element") through Element: Blink's
     /// Element::ParserSetAttributes, WebKit's Element::parserSetAttributes.
     pub fn adoptEntries(self: *ElementData, scope: *runtime.BrowserScope, entries: []const Entry, cache: ?*SharingCache) error{OutOfMemory}!void {
-        std.debug.assert(self.attrs == null);
+        invariant.assert(self.attrs == null, @src());
         if (entries.len == 0) return;
         if (cache) |c| {
             self.attrs = try c.share(scope, entries);
@@ -709,7 +710,7 @@ pub const ElementData = struct {
     /// one Browser's, whose tables the ids are. A block at `max_holders`
     /// gives the clone a copy of its own.
     pub fn shareFrom(self: *ElementData, scope: *runtime.BrowserScope, source: *ElementData) error{OutOfMemory}!void {
-        std.debug.assert(self.attrs == null);
+        invariant.assert(self.attrs == null, @src());
         const list = source.attrs orelse return;
         if (!list.isShared()) {
             @constCast(list).holders = 2;
@@ -879,8 +880,8 @@ pub const SharingCache = struct {
     /// takes them. A block found with `max_holders` is replaced in the cache
     /// by a new one, and the cache lets go of its holder on the old.
     pub fn share(self: *SharingCache, scope: *runtime.BrowserScope, entries: []const Entry) error{OutOfMemory}!*const AttributeList {
-        std.debug.assert(entries.len != 0);
-        std.debug.assert(self.scope == null or self.scope == scope);
+        invariant.assert(entries.len != 0, @src());
+        invariant.assert(self.scope == null or self.scope == scope, @src());
         self.scope = scope;
         if ((self.count + 1) * 4 > self.slots().len * 3) try self.grow(scope);
         const table = self.slots();
@@ -1407,7 +1408,7 @@ fn testAppend(scope: *runtime.BrowserScope, data: *ElementData, namespace: ?[]co
 }
 
 fn testRemoveAt(scope: *runtime.BrowserScope, data: *ElementData, index: usize) void {
-    ElementData.releaseEntry(scope, data.takeAttributeAt(scope, index) catch unreachable);
+    ElementData.releaseEntry(scope, data.takeAttributeAt(scope, index) catch |err| invariant.unexpected(err, @src()));
 }
 
 /// `names[i]` = `values[i]` interned in `scope`: entries whose references

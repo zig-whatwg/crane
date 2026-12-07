@@ -93,6 +93,7 @@
 //! element's style and nonce; this module's `destroy` frees any element's
 //! nonce bytes).
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const NodeBase = @import("node_base.zig").NodeBase;
 
@@ -503,7 +504,7 @@ pub fn reserve(ctx: Context, holder: *Holder, comptime field: Field) error{OutOf
 /// Set a field `reserve` gave its bit, in place: never allocates.
 pub fn putReserved(holder: *Holder, comptime field: Field, value: ?Value(field)) void {
     const b = holder.block.?;
-    std.debug.assert(b.present & bit(field) != 0);
+    invariant.assert(b.present & bit(field) != 0, @src());
     b.slots()[indexOf(b.present, field)] = toSlot(field, value);
 }
 
@@ -518,7 +519,7 @@ pub fn clear(holder: *Holder, comptime field: Field) void {
 /// Set a flag of a present field: a flag never makes a block.
 pub fn setFlag(holder: *Holder, comptime which: Flag, value: bool) void {
     const b = holder.block orelse {
-        std.debug.assert(!value);
+        invariant.assert(!value, @src());
         return;
     };
     @field(b.flags, @tagName(which)) = value;
@@ -605,7 +606,7 @@ pub fn takeBytes(holder: *Holder, comptime field: Field) ?*Bytes {
 pub fn restoreBytes(ctx: Context, holder: *Holder, comptime field: Field, saved: *Bytes) void {
     if (get(holder.*, field)) |since| since.destroy(ctx.allocator);
     const b = holder.block.?;
-    std.debug.assert(b.present & bit(field) != 0);
+    invariant.assert(b.present & bit(field) != 0, @src());
     b.slots()[indexOf(b.present, field)] = @intFromPtr(saved);
 }
 
@@ -666,7 +667,7 @@ pub fn keptReserve(ctx: Context, holder: *Holder, comptime kept: Kept) error{Out
 /// and only here. Never allocates.
 pub fn keptSet(holder: *Holder, comptime kept: Kept, child: *runtime.Instance) void {
     const b = holder.block.?;
-    std.debug.assert(b.present & bit(keptPointer(kept)) != 0);
+    invariant.assert(b.present & bit(keptPointer(kept)) != 0, @src());
     b.slots()[indexOf(b.present, keptPointer(kept))] = @intFromPtr(child);
     b.slots()[indexOf(b.present, keptGeneration(kept))] = runtime.SlabAllocator.generationOf(child);
     if (comptime keptTraced(kept)) |traced| setFlag(holder, traced, false);
@@ -795,7 +796,7 @@ fn releaseField(ctx: Context, holder: *Holder, comptime field: Field) void {
         .registered_observers => {
             // The node's teardown released every entry first
             // (dom.observer_registrations.releaseList).
-            std.debug.assert(value.first == null);
+            invariant.assert(value.first == null, @src());
             destroyOwn(ctx, field, value);
         },
         .node_name => {

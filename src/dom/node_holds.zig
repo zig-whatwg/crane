@@ -46,6 +46,7 @@
 //! Browser.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const log = std.log.scoped(.node_holds);
@@ -147,7 +148,7 @@ pub const MemberHold = struct {
     /// Hold `member` from `owner` and keep its opaque root in `slot`. The
     /// member hold holds nothing yet.
     pub fn take(self: *MemberHold, owner: *runtime.Instance, member: *runtime.Instance, slot: engine.TracedSlot) void {
-        std.debug.assert(self.hold.node == null and self.other == null);
+        invariant.assert(self.hold.node == null and self.other == null, @src());
         const base = instance_bridge.getNodeBase(@ptrCast(member));
         if (base) |node| {
             self.hold.link(member, node);
@@ -263,7 +264,7 @@ pub const CountedRef = struct {
     /// Take one reference on `base`, the tree node of `instance` (nothing
     /// for null: not a node). The ref holds nothing before.
     pub fn take(self: *CountedRef, instance: *runtime.Instance, base: ?*NodeBase) void {
-        std.debug.assert(self.base == null);
+        invariant.assert(self.base == null, @src());
         const node = base orelse return;
         self.* = .{ .base = node, .generation = runtime.SlabAllocator.generationOf(instance) };
         refcount.holderRef(node);
@@ -325,7 +326,7 @@ pub const TaskHold = struct {
 
     /// Hold `member` (a node, or any platform object) until `release`.
     pub fn take(self: *TaskHold, member: *runtime.Instance) void {
-        std.debug.assert(self.state != .held);
+        invariant.assert(self.state != .held, @src());
         if (instance_bridge.getNodeBase(@ptrCast(member))) |base| {
             self.hold.link(member, base);
         } else {
@@ -433,7 +434,7 @@ pub const ReachableHold = struct {
     /// Hold `member` (a node: `base` is its tree node) and keep its wrapper.
     /// The hold holds nothing before.
     pub fn take(self: *ReachableHold, member: *runtime.Instance, base: *NodeBase) void {
-        std.debug.assert(self.hold.node == null and !self.kept);
+        invariant.assert(self.hold.node == null and !self.kept, @src());
         self.hold.link(member, base);
         if (!member.ctx.hasEngine()) return;
         // A keep the engine could not record is not taken (lane traceerr1):
@@ -754,7 +755,7 @@ pub const Holder = struct {
     /// nodes themselves, which spares a lookup each). The holder holds
     /// nothing yet.
     pub fn hold(self: *Holder, comptime T: type, nodes: []const T) Allocator.Error!void {
-        std.debug.assert(self.holds.len == 0);
+        invariant.assert(self.holds.len == 0, @src());
         if (nodes.len == 0) return;
         const holds = try self.allocator.alloc(Hold, nodes.len);
         for (nodes, holds) |item, *slot| {

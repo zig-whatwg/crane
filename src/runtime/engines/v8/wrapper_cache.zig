@@ -43,6 +43,7 @@
 //! - **Scope**: per realm. Not thread-safe: a realm is its agent's thread's.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const v8 = @import("ffi.zig");
 const runtime = @import("runtime");
@@ -522,7 +523,7 @@ pub fn countedBytes(bytes: usize) usize {
 /// the record keeps the amount (`Cell.Stamp.held`). The one place the figure
 /// grows; `takeHeld` is the one place it falls.
 fn noteWrapped(isolate: *v8.Isolate, entry: *Cell, facts: WrapperFacts) void {
-    std.debug.assert(entry.stamp.held == 0);
+    invariant.assert(entry.stamp.held == 0, @src());
     const units = heldUnits(heldBytes(entry.instance, facts));
     entry.stamp.held = units;
     v8.v8_Isolate_NoteWrappedInstance(isolate, @as(usize, units) * held_unit);
@@ -1036,7 +1037,7 @@ fn armWeak(entry: *Cell) void {
         v8.v8_WrapperCell_ArmWeak(entry.cache().isolate.?, entry.raw());
         return;
     }
-    std.debug.assert(entry.bits.boxed);
+    invariant.assert(entry.bits.boxed, @src());
     v8.v8_Global_SetWeakFinalizer(@ptrCast(entry.wrapper.?), @ptrCast(entry), unlinkCollected, finalizeCollected);
 }
 
@@ -1762,7 +1763,7 @@ pub const WrapperCache = struct {
     }
 
     fn endWalk(self: *Self) void {
-        std.debug.assert(self.walks != 0);
+        invariant.assert(self.walks != 0, @src());
         self.walks -= 1;
     }
 
@@ -1825,7 +1826,7 @@ pub const WrapperCache = struct {
     /// allocate a chunk each time; and not while a walk stands on the chunks
     /// (`pool_walks`: the walk's end gives the empty ones back).
     fn releaseIfSpare(self: *Self, chunk: *Chunk) void {
-        std.debug.assert(chunk.live == 0);
+        invariant.assert(chunk.live == 0, @src());
         if (self.pool_walks != 0) {
             self.pool_release_owed = true;
             return;
@@ -1847,7 +1848,7 @@ pub const WrapperCache = struct {
     /// The walk ends; the last one's end gives back the chunks the walks
     /// emptied.
     fn endPoolWalk(self: *Self) void {
-        std.debug.assert(self.pool_walks != 0);
+        invariant.assert(self.pool_walks != 0, @src());
         self.pool_walks -= 1;
         if (self.pool_walks != 0 or !self.pool_release_owed) return;
         self.pool_release_owed = false;
@@ -1886,8 +1887,8 @@ pub const WrapperCache = struct {
     /// chunk goes back to the allocator when this was its last record
     /// (`releaseIfSpare`): `entry` is not read after this.
     fn freeCell(self: *Self, entry: *Cell) void {
-        std.debug.assert(entry.bits.in_use and entry.cache() == self);
-        std.debug.assert(!entry.bits.strong);
+        invariant.assert(entry.bits.in_use and entry.cache() == self, @src());
+        invariant.assert(!entry.bits.strong, @src());
         // A boxed record's Global, emptied by its collection; an anchored
         // record's reference is empty by now (let go of, or collected).
         letGo(entry, .keep);
@@ -2232,7 +2233,7 @@ pub const WrapperCache = struct {
     pub fn forgetMockForTest(self: *Self, instance: *runtime.Instance) bool {
         const kv = self.cache.fetchRemove(instance) orelse return false;
         self.guard.noteRemoval(&self.cache);
-        std.debug.assert(kv.value.bits.boxed);
+        invariant.assert(kv.value.bits.boxed, @src());
         kv.value.wrapper = null;
         self.freeCell(kv.value);
         return true;

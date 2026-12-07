@@ -14,6 +14,7 @@
 //! Spec: https://dom.spec.whatwg.org/#interface-node
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const infra = @import("infra");
 const runtime = @import("runtime");
@@ -283,7 +284,7 @@ pub const NodeBase = extern struct {
     /// word is the caller's (CharacterData keeps its data's word in it:
     /// dom.character_data.Data). Zeroed.
     pub fn claimLeafWord(self: *NodeBase) *usize {
-        std.debug.assert(!self.leaf and self.child_or_leaf.first_child == null);
+        invariant.assert(!self.leaf and self.child_or_leaf.first_child == null, @src());
         self.leaf = true;
         self.child_or_leaf = .{ .leaf_word = 0 };
         return &self.child_or_leaf.leaf_word;
@@ -521,7 +522,7 @@ pub const NodeBase = extern struct {
             self.document_generation = 0;
             return;
         };
-        std.debug.assert(@intFromPtr(named) & document_no_base_tag == 0);
+        invariant.assert(@intFromPtr(named) & document_no_base_tag == 0, @src());
         self.document_word = @intFromPtr(named) | if (has_base) @as(usize, 0) else document_no_base_tag;
         self.document_generation = runtime.SlabAllocator.generationOf(named);
     }
@@ -632,7 +633,7 @@ pub const NodeBase = extern struct {
     /// dom.instance_bridge's register and unregister: the Instance this
     /// node is from now on, or none.
     pub fn setOwnerInstance(self: *NodeBase, registered: ?*runtime.Instance) void {
-        std.debug.assert(@intFromPtr(registered) & not_an_instance_bit == 0);
+        invariant.assert(@intFromPtr(registered) & not_an_instance_bit == 0, @src());
         self.owner = @intFromPtr(registered);
     }
 
@@ -846,9 +847,9 @@ pub const NodeBase = extern struct {
         // data's word. DOM refuses the insert long before (4.2.3 "ensure
         // pre-insert validity" step 1), so this is one predictable test.
         if (self.leaf) @panic("a child linked under a leaf node (a CharacterData node has no children)");
-        std.debug.assert(child.previous_or_last == null and child.next_sibling == null);
+        invariant.assert(child.previous_or_last == null and child.next_sibling == null, @src());
         if (before) |next| {
-            std.debug.assert(next.parent_node == self);
+            invariant.assert(next.parent_node == self, @src());
             child.next_sibling = next;
             if (next.previousSibling()) |previous| {
                 previous.next_sibling = child;
