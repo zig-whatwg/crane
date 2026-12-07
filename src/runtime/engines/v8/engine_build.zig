@@ -579,7 +579,12 @@ fn addLinkInputs(b: *std.Build, module: *std.Build.Module, resolved: *const Reso
 /// libc++ (dynamic). v8_wrapper.cpp compiles with exactly these
 /// (`wrapperFlags`, `addSourceTo`); any other C++ the product compiles does
 /// too - kit/curl's BoringSSL, as Chromium compiles BoringSSL against this
-/// libc++ in Chrome (build/config/c++/BUILD.gn, use_custom_libcxx).
+/// libc++ in Chrome (build/config/c++/BUILD.gn, use_custom_libcxx). With it
+/// the system libraries the archive's link names (system-libs.txt,
+/// `Resolved.system_libs`): on Linux `gcc_s`, whose unwinder (_Unwind_*)
+/// Chromium's libc++abi calls, and `pthread`; an artifact that links the
+/// runtime without V8 (a network test) needs them as much as V8 does. macOS
+/// names only a framework, which is V8's own.
 pub fn cxxLibrary(b: *std.Build, resolved: *const Resolved) ?engine_build.CxxLibrary {
     const cwd_rel = resolved.archives.cwd_relative;
     const include = resolved.archives.chromium.libcxx_include;
@@ -590,7 +595,7 @@ pub fn cxxLibrary(b: *std.Build, resolved: *const Resolved) ?engine_build.CxxLib
         .dynamic => |d| d.libcxx,
     };
     const link_objects = b.allocator.dupe(std.Build.LazyPath, &.{archiveLazyPath(b, runtime, cwd_rel)}) catch @panic("OOM");
-    return .{ .flags = resolved.libcxx_flags, .include_dirs = include_dirs, .link_objects = link_objects };
+    return .{ .flags = resolved.libcxx_flags, .include_dirs = include_dirs, .link_objects = link_objects, .system_libraries = resolved.system_libs };
 }
 
 /// The adapter's V8-facing generator of Crane's heap snapshot, relative to
