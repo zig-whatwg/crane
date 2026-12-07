@@ -652,6 +652,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A browser races its first connections to a host and closes the losers](architecture-a-browser-races-first-contact-connections-and-closes-the-losers.md) - Measure the reference before designing a throttle: on first contact Chrome opens up to six connections and, when the first handshake chooses h2, closes the half-made others and runs every request on that session; it throttles (300 ms) only a host already known to speak HTTP/2.
 
+- [Report a callback's exception after its invocation is over, or its error listeners run as nested script](architecture-report-a-callbacks-exception-after-its-invocation-is-over.md) - every step the spec places after clean up must run after a host's "stack empty" counter comes back down; test by microtask order around a reported exception.
+
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
 - ["If the user agent believes" - read where the shipping browser decides it before changing Crane's answer](spec-compliance-the-user-agent-believes-is-the-browsers-mechanism-read-where-chrome-decides-it.md) - **"The user agent believes" is the browser's mechanism, not a reading to tighten: cite where Chrome decides it, and fix the input Crane gets wrong.**
@@ -1701,6 +1703,8 @@ A lane brief now carries the lessons chosen for its batch.
 - [Triage a real-site error in Chrome, then in an isolated shape, before reading Crane](debugging-triage-a-real-site-error-in-chrome-and-an-isolated-shape-before-reading-crane.md) - Before reading Crane's code for a real site's error, load the page in Chrome over CDP and run the script's isolated shape in all three engines: an error they share is the site's, not Crane's.
 - [Prove each cause of a real-site gap with a causal preload, on main's build](debugging-prove-each-cause-of-a-real-site-gap-with-a-causal-preload-on-mains-build.md) - Split a real site's partial render into causes with one-input preloads run in both Crane and Chrome, and measure on main's own build: the nightly may predate the fix, and a geometry stand-in can masquerade as an engine bug.
 - [Performance: Before moving work off a thread, ask whether anything needs it yet](performance-before-moving-work-off-a-thread-ask-whether-anything-needs-it-yet.md) - When a profile shows a step dominating a thread, list what its consumers need and when: do at the event only what the event needs, and the rest on demand (another thread only for asynchronous consumers).
+
+- [The OS's own crash report says what the process was running, and who started it](debugging-the-os-crash-report-says-what-the-process-was-running.md) - read the `.ips` (launch time, parent, every thread) before choosing what to reproduce.
 
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**

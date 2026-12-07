@@ -393,10 +393,84 @@ const Receiver = struct {
     }
 };
 
+/// WebIDL "invoke a callback function" (3.12) step 14.6.2 and "call a user
+/// object's operation" (3.11) step 15.4.2 under "report": the exception, kept
+/// for its report until the invocation is over.
+///
+/// The spec reports after step 14.1 "clean up after running a callback" and
+/// step 14.2 "clean up after running script" (15.1-15.2): the realm
+/// execution context the invocation pushed is gone when "report an
+/// exception" fires the "error" event, so each of its listeners' own clean
+/// up finds the JavaScript execution context stack empty and performs a
+/// microtask checkpoint (HTML "clean up after running script" step 3). Here
+/// the invocation's DOM-algorithm scope (protocol.zig's
+/// dom_algorithm.enterCallback) is what tells a call's clean up whether the
+/// stack is empty (`outermostCallbackCall`), and reported inside it the
+/// listeners counted as nested script: no checkpoint, so the Long Animation
+/// Frames script entry point each opened kept "script" on its frame's style
+/// and layout stack, and a ResizeObserver callback or a rendering step's
+/// listener that threw left it there for update the rendering steps 20-21
+/// (queue 269: https://vercel.com/ panicked the 2026-12-06 nightly in
+/// "queue a long animation frame entry" step 1, 4 runs of 4). So the
+/// invocation keeps the exception here, with its error information taken
+/// while its context is entered, and protocol.zig reports it (`run`) once
+/// the DOM-algorithm scope has ended too. OWNED until `run`.
+pub const DeferredReport = struct {
+    /// The thrown value (a Global); null while nothing is to be reported.
+    value: ?*ffi.Value = null,
+    /// Its error information: where it was thrown, or - for an exception
+    /// the call did not catch at its throw site, a TypeError made here -
+    /// what the value itself carries.
+    details: ?*ffi.V8ErrorInfo = null,
+    /// The realm whose global the exception is reported for: the
+    /// callback's associated realm (null: the reporter's own choice).
+    realm: ?Context = null,
+    reporter: engine.Reporter = undefined,
+
+    /// Keep `thrown` (taken) for the report, with its error information.
+    fn keep(self: *DeferredReport, thrown: Thrown, context: *ffi.Context, realm: ?Context, reporter: engine.Reporter) void {
+        std.debug.assert(self.value == null);
+        self.* = .{
+            .value = thrown.value,
+            .details = thrown.site orelse ffi.v8_Exception_GetErrorInfo(context, thrown.value),
+            .realm = realm,
+            .reporter = reporter,
+        };
+    }
+
+    /// Step 14.6.2 (15.4.2): report an exception completion.[[Value]] for
+    /// realm's global object; then what was kept goes. Nothing when the
+    /// invocation reported nothing.
+    pub fn run(self: *DeferredReport) void {
+        const value = self.value orelse return;
+        const details = self.details;
+        const reporter = self.reporter;
+        var info: engine.ErrorInfo = .{
+            .message = "Uncaught exception",
+            .filename = "",
+            .lineno = 0,
+            .colno = 0,
+            .error_value = support.borrowed(value),
+            .realm = self.realm,
+        };
+        self.* = .{};
+        defer ffi.v8_Global_Dispose(value);
+        defer ffi.v8_FreeErrorInfo(details);
+        if (details) |d| {
+            if (d.getMessage()) |message| info.message = message;
+            if (d.getResourceName()) |resource| info.filename = resource;
+            if (d.line_number > 0) info.lineno = @intCast(d.line_number);
+            // V8 counts columns from 0; ErrorEvent.colno from 1.
+            if (d.column_number >= 0) info.colno = @intCast(d.column_number + 1);
+        }
+        reporter.report(reporter.host, &info);
+    }
+};
+
 /// Steps 14.3-14.6 of "invoke" (15.3-15.4 of "call a user object's
 /// operation"): the completion as the caller's exception behavior has it.
-/// Takes `thrown`.
-fn abrupt(thrown: Thrown, context: *ffi.Context, realm: ?Context, behavior: engine.ExceptionBehavior) Completion {
+/// Takes `thrown`; under "report", into `deferred`.
+fn abrupt(thrown: Thrown, context: *ffi.Context, realm: ?Context, behavior: engine.ExceptionBehavior, deferred: *DeferredReport) Completion {
     switch (behavior) {
         // 5. If exceptionBehavior is "rethrow", throw completion.[[Value]] -
         //    handed back, for the caller to throw on or handle.
@@ -406,29 +480,9 @@ fn abrupt(thrown: Thrown, context: *ffi.Context, realm: ?Context, behavior: engi
         },
         // 6. Otherwise, if exceptionBehavior is "report":
         .report => |reporter| {
-            defer ffi.v8_Global_Dispose(thrown.value);
             // 2. Report an exception completion.[[Value]] for realm's global
-            //    object, with the error information of where it was thrown -
-            //    or, for an exception the call did not catch at its throw
-            //    site (a TypeError made here), what the value itself carries.
-            const details = thrown.site orelse ffi.v8_Exception_GetErrorInfo(context, thrown.value);
-            defer ffi.v8_FreeErrorInfo(details);
-            var info: engine.ErrorInfo = .{
-                .message = "Uncaught exception",
-                .filename = "",
-                .lineno = 0,
-                .colno = 0,
-                .error_value = support.borrowed(thrown.value),
-                .realm = realm,
-            };
-            if (details) |d| {
-                if (d.getMessage()) |message| info.message = message;
-                if (d.getResourceName()) |resource| info.filename = resource;
-                if (d.line_number > 0) info.lineno = @intCast(d.line_number);
-                // V8 counts columns from 0; ErrorEvent.colno from 1.
-                if (d.column_number >= 0) info.colno = @intCast(d.column_number + 1);
-            }
-            reporter.report(reporter.host, &info);
+            //    object - once the invocation is over (`DeferredReport`).
+            deferred.keep(thrown, context, realm, reporter);
             // 3. Return the unique undefined IDL value.
             return normal_undefined;
         },
@@ -450,11 +504,11 @@ const Thrown = struct {
 };
 
 /// The step labeled "return", after clean up: the completion as the caller's
-/// exception behavior has it.
-fn finish(raw: Raw, context: *ffi.Context, realm: ?Context, behavior: engine.ExceptionBehavior) Completion {
+/// exception behavior has it (a report kept in `deferred`).
+fn finish(raw: Raw, context: *ffi.Context, realm: ?Context, behavior: engine.ExceptionBehavior, deferred: *DeferredReport) Completion {
     return switch (raw) {
         .normal => |value| .{ .normal = support.owned(value) },
-        .thrown => |thrown| abrupt(thrown, context, realm, behavior),
+        .thrown => |thrown| abrupt(thrown, context, realm, behavior, deferred),
     };
 }
 
@@ -564,7 +618,9 @@ fn incumbentRealm(isolate: *ffi.Isolate) ?Context {
 
 /// WebIDL "invoke a callback function" (3.12), `realm` being where the
 /// callback is read: a realm of its agent (untyped / `any` / `undefined` return).
-pub fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: *const engine.CallbackFunction, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!Completion {
+/// Under "report", step 14.6.2 is the caller's, after the invocation is over
+/// (`deferred`, which protocol.zig runs).
+pub fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: *const engine.CallbackFunction, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior, deferred: *DeferredReport) Error!Completion {
     const entered = try support.enter(realm);
     defer entered.leave();
 
@@ -629,7 +685,7 @@ pub fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: 
     callback_realm.leave();
     in_callback_realm = false;
     // 14.3-14.6. The IDL value, or the abrupt completion as `behavior` has it.
-    return finish(try body.result, entered.context(), callback_realm.realm, behavior);
+    return finish(try body.result, entered.context(), callback_realm.realm, behavior, deferred);
 }
 
 /// WebIDL "construct a callback function" (3.12), `realm` as for
@@ -692,7 +748,9 @@ pub fn constructCallbackFunction(realm: Context, identifier: []const u8, callbac
     in_callback_realm = false;
     // 13.3. If completion is an abrupt completion, throw completion.[[Value]]
     //       - handed back, for the caller to throw. 13.4. Return completion.
-    return finish(try body.result, entered.context(), callback_realm.realm, .rethrow);
+    //       ("rethrow": nothing is kept for a report.)
+    var no_report: DeferredReport = .{};
+    return finish(try body.result, entered.context(), callback_realm.realm, .rethrow, &no_report);
 }
 
 /// Step 3's TypeError, made in the entered realm before any script runs.
@@ -717,8 +775,9 @@ fn constructRaw(isolate: *ffi.Isolate, context: *ffi.Context, function: *ffi.Val
 }
 
 /// WebIDL "call a user object's operation" (3.11), `realm` as for
-/// invokeCallbackFunction.
-pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback: *const engine.CallbackInterface, operation: []const u8, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!Completion {
+/// invokeCallbackFunction. Under "report", step 15.4.2 is the caller's, after
+/// the invocation is over (`deferred`, which protocol.zig runs).
+pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback: *const engine.CallbackInterface, operation: []const u8, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior, deferred: *DeferredReport) Error!Completion {
     const entered = try support.enter(realm);
     defer entered.leave();
 
@@ -814,7 +873,7 @@ pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback:
     callback_realm.leave();
     in_callback_realm = false;
     // 15.3-15.4. The IDL value, or the abrupt completion as `behavior` has it.
-    return finish(try body.result, entered.context(), callback_realm.realm, behavior);
+    return finish(try body.result, entered.context(), callback_realm.realm, behavior, deferred);
 }
 
 /// Outcome of a typed callback invocation before clean-up and exception
@@ -831,29 +890,6 @@ fn newRangeError(isolate: *ffi.Isolate, context: *ffi.Context, message: []const 
     const text = try support.newString(isolate, message);
     defer ffi.v8_String_Dispose(text);
     return ffi.v8_Exception_RangeErrorInContext(context, text) orelse error.OperationFailed;
-}
-
-/// Report a thrown exception via `reporter` and dispose it and its throw site.
-fn reportThrown(thrown: Thrown, context: *ffi.Context, realm: ?Context, reporter: engine.Reporter) void {
-    defer ffi.v8_Global_Dispose(thrown.value);
-    const details = thrown.site orelse ffi.v8_Exception_GetErrorInfo(context, thrown.value);
-    defer ffi.v8_FreeErrorInfo(details);
-    var info: engine.ErrorInfo = .{
-        .message = "Uncaught exception",
-        .filename = "",
-        .lineno = 0,
-        .colno = 0,
-        .error_value = support.borrowed(thrown.value),
-        .realm = realm,
-    };
-    if (details) |d| {
-        if (d.getMessage()) |message| info.message = message;
-        if (d.getResourceName()) |resource| info.filename = resource;
-        if (d.line_number > 0) info.lineno = @intCast(d.line_number);
-        // V8 counts columns from 0; ErrorEvent.colno from 1.
-        if (d.column_number >= 0) info.colno = @intCast(d.column_number + 1);
-    }
-    reporter.report(reporter.host, &info);
 }
 
 /// Value returned after reporting an exception under `.report` (WebIDL 3.12
@@ -873,13 +909,17 @@ fn reportedFallback(comptime R: type) Error!engine.Held(R) {
     };
 }
 
-/// Finalize a `Converted(R)` after clean-up according to `behavior`.
+/// Finalize a `Converted(R)` after clean-up according to `behavior` (steps
+/// 14.3-14.6; 15.3-15.4): under "report", the exception is kept in
+/// `deferred` for step 14.6.2, which runs once the invocation is over
+/// (`DeferredReport`), and step 14.6.3's undefined is converted to `R`.
 fn finishTyped(
     comptime R: type,
     converted: Converted(R),
     context: *ffi.Context,
     realm: ?Context,
     behavior: engine.ExceptionBehavior,
+    deferred: *DeferredReport,
 ) Error!engine.Returned(R) {
     return switch (converted) {
         .normal => |held| .{ .normal = held },
@@ -889,7 +929,7 @@ fn finishTyped(
                 return .{ .throw = support.owned(thrown.value) };
             },
             .report => |reporter| {
-                reportThrown(thrown, context, realm, reporter);
+                deferred.keep(thrown, context, realm, reporter);
                 return .{ .normal = try reportedFallback(R) };
             },
         },
@@ -1035,7 +1075,8 @@ fn settledPromiseInContext(context: *ffi.Context, value: *ffi.Value, fulfilled: 
 
 /// WebIDL "invoke a callback function" (3.12) with typed WebIDL arguments
 /// (step 10) and typed return conversion to `R` (step 13, inside the prepared
-/// realm and callback context).
+/// realm and callback context). Under "report", step 14.6.2 is the caller's,
+/// after the invocation is over (`deferred`, which protocol.zig runs).
 pub fn invokeCallbackFunctionAs(
     comptime R: type,
     comptime return_options: engine.ReturnOptions,
@@ -1045,6 +1086,7 @@ pub fn invokeCallbackFunctionAs(
     args: anytype,
     behavior: engine.ExceptionBehavior,
     allocator: std.mem.Allocator,
+    deferred: *DeferredReport,
 ) Error!engine.Returned(R) {
     const entered = try support.enter(realm);
     defer entered.leave();
@@ -1055,7 +1097,7 @@ pub fn invokeCallbackFunctionAs(
     if (function == null or ffi.v8_Global_IsEmpty(function.?) or !ffi.v8_Value_IsFunction(function.?)) {
         const undef = ffi.v8_Undefined(entered.isolate) orelse return error.OperationFailed;
         const converted = try convertRawAs(R, return_options, allocator, entered.isolate, entered.context(), undef);
-        return finishTyped(R, converted, entered.context(), realm, behavior);
+        return finishTyped(R, converted, entered.context(), realm, behavior, deferred);
     }
 
     // 5-8. Prepare to run script with F's associated realm's settings object.
@@ -1116,7 +1158,7 @@ pub fn invokeCallbackFunctionAs(
     callback_realm.leave();
     in_callback_realm = false;
     // 14.3-14.6. Return value or handle abrupt completion under `behavior`.
-    return finishTyped(R, try body.result, entered.context(), callback_realm.realm, behavior);
+    return finishTyped(R, try body.result, entered.context(), callback_realm.realm, behavior, deferred);
 }
 
 /// WebIDL "invoke a callback function" (3.12) for a callback returning a
@@ -1328,8 +1370,10 @@ pub fn constructCallbackFunctionAs(
     // 13.2. Clean up after running script.
     callback_realm.leave();
     in_callback_realm = false;
-    // 13.3-13.4. Always rethrow on abrupt completion.
-    return finishTyped(R, try body.result, entered.context(), callback_realm.realm, .rethrow);
+    // 13.3-13.4. Always rethrow on abrupt completion (nothing is kept for a
+    // report).
+    var no_report: DeferredReport = .{};
+    return finishTyped(R, try body.result, entered.context(), callback_realm.realm, .rethrow, &no_report);
 }
 
 /// WebIDL "call a user object's operation" (3.11) with typed arguments
@@ -1345,6 +1389,7 @@ pub fn callUserObjectOperationAs(
     args: anytype,
     behavior: engine.ExceptionBehavior,
     allocator: std.mem.Allocator,
+    deferred: *DeferredReport,
 ) Error!engine.Returned(R) {
     const entered = try support.enter(realm);
     defer entered.leave();
@@ -1437,8 +1482,9 @@ pub fn callUserObjectOperationAs(
     // 15.2. Clean up after running script.
     callback_realm.leave();
     in_callback_realm = false;
-    // 15.3-15.4. Return value or handle abrupt completion under `behavior`.
-    return finishTyped(R, try body.result, entered.context(), callback_realm.realm, behavior);
+    // 15.3-15.4. Return value or handle abrupt completion under `behavior`
+    // (15.4.2's report the caller's, after the invocation: `deferred`).
+    return finishTyped(R, try body.result, entered.context(), callback_realm.realm, behavior, deferred);
 }
 
 /// Convert a JavaScript value to WebIDL type `T` in `realm` (for spec prose
@@ -1455,7 +1501,8 @@ pub fn convertFromJS(
 
     const raw = try support.ownGlobal(entered, value);
     const converted = try convertRawAs(T, options, allocator, entered.isolate, entered.context(), raw);
-    return finishTyped(T, converted, entered.context(), realm, .rethrow);
+    var no_report: DeferredReport = .{};
+    return finishTyped(T, converted, entered.context(), realm, .rethrow, &no_report);
 }
 
 /// Release what a `Held(R)` owns: the converted value's allocations/handles
