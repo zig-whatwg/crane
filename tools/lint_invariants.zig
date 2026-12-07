@@ -360,7 +360,7 @@ pub fn scanDir(arena: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, current: *
         std.mem.replaceScalar(u8, path, '\\', '/');
         if (!isScanned(path)) continue;
         const text = try dir.readFileAllocOptions(io, path, arena, .limited(64 << 20), .of(u8), 0);
-        var found = scan(arena, text) catch |err| switch (err) {
+        const found = scan(arena, text) catch |err| switch (err) {
             error.ParseError => {
                 std.debug.print("lint-invariants: {s} does not parse\n", .{path});
                 return err;
