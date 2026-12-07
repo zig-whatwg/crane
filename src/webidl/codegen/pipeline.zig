@@ -126,6 +126,22 @@ fn freeSourceFiles(allocator: std.mem.Allocator, files: []const SourceFile) void
     for (files) |file| allocator.free(file.name);
 }
 
+/// A copy of `name` on `names`, which owns it from then on (`freeNames`):
+/// the copy is freed here if it cannot be added, so a run that fails at any
+/// point leaks no name (queue 296 follow-up: a run that errored part of the
+/// way left every copy made so far).
+fn appendName(allocator: std.mem.Allocator, names: *std.ArrayList([]const u8), name: []const u8) !void {
+    const copy = try allocator.dupe(u8, name);
+    errdefer allocator.free(copy);
+    try names.append(allocator, copy);
+}
+
+/// Free `names`' copies and the list: on every way out of the run.
+fn freeNames(allocator: std.mem.Allocator, names: *std.ArrayList([]const u8)) void {
+    for (names.items) |name| allocator.free(name);
+    names.deinit(allocator);
+}
+
 /// Delete the `.zig` files directly in `dir_path` that are neither root.zig
 /// nor `<name>.zig` for a name in `lists` - the files this run generated
 /// there. Only `.zig` files, only in the directory itself. How many it
@@ -377,7 +393,7 @@ pub fn processFilesWith(
 
     // Collect interface names for root.zig generation
     var interface_names = std.ArrayList([]const u8).empty;
-    defer interface_names.deinit(allocator);
+    defer freeNames(allocator, &interface_names);
 
     var iface_iter = ir.interfaces.iterator();
     var generated_count: usize = 0;
@@ -396,8 +412,7 @@ pub fn processFilesWith(
         }
 
         // Collect interface name for root.zig
-        const name_copy = try allocator.dupe(u8, types_iface.name);
-        try interface_names.append(allocator, name_copy);
+        try appendName(allocator, &interface_names, types_iface.name);
 
         // Get primary source file (the one with the non-partial definition)
         const sources = ir.source_map.get(entry.key_ptr.*).?;
@@ -418,7 +433,7 @@ pub fn processFilesWith(
 
     // Stage 3.5: Generate typedefs
     var typedef_names = std.ArrayList([]const u8).empty;
-    defer typedef_names.deinit(allocator);
+    defer freeNames(allocator, &typedef_names);
 
     if (try cfg.getTypedefsPath()) |typedefs_path| {
         var typedef_iter = ir.typedefs.iterator();
@@ -427,8 +442,7 @@ pub fn processFilesWith(
         while (typedef_iter.next()) |entry| {
             const typedef = entry.value_ptr.*;
 
-            const name_copy = try allocator.dupe(u8, typedef.name);
-            try typedef_names.append(allocator, name_copy);
+            try appendName(allocator, &typedef_names, typedef.name);
 
             // The buffer source typedefs re-export the hand-written unions in
             // webidl/types/buffer_sources.zig instead of being generated from
@@ -448,7 +462,7 @@ pub fn processFilesWith(
         // whether or not an IDL file declares them (generator.string_typedef_names).
         for (generator.string_typedef_names) |name| {
             if (ir.typedefs.contains(name)) continue;
-            try typedef_names.append(allocator, try allocator.dupe(u8, name));
+            try appendName(allocator, &typedef_names, name);
             try generator.generateStringTypedef(allocator, name, typedefs_path);
         }
 
@@ -459,7 +473,7 @@ pub fn processFilesWith(
 
     // Stage 3.6: Generate dictionaries
     var dictionary_names = std.ArrayList([]const u8).empty;
-    defer dictionary_names.deinit(allocator);
+    defer freeNames(allocator, &dictionary_names);
 
     if (try cfg.getDictionariesPath()) |dictionaries_path| {
         var dict_iter = ir.dictionaries.iterator();
@@ -469,8 +483,7 @@ pub fn processFilesWith(
             const dict = entry.value_ptr.*;
             try generator.generateDictionary(allocator, dict, dictionaries_path, &ir);
 
-            const name_copy = try allocator.dupe(u8, dict.name);
-            try dictionary_names.append(allocator, name_copy);
+            try appendName(allocator, &dictionary_names, dict.name);
 
             dict_count += 1;
         }
@@ -482,7 +495,7 @@ pub fn processFilesWith(
 
     // Stage 3.7: Generate enums
     var enum_names = std.ArrayList([]const u8).empty;
-    defer enum_names.deinit(allocator);
+    defer freeNames(allocator, &enum_names);
 
     if (try cfg.getEnumsPath()) |enums_path| {
         var enum_iter = ir.enums.iterator();
@@ -492,8 +505,7 @@ pub fn processFilesWith(
             const enum_type = entry.value_ptr.*;
             try generator.generateEnum(allocator, enum_type, enums_path);
 
-            const name_copy = try allocator.dupe(u8, enum_type.name);
-            try enum_names.append(allocator, name_copy);
+            try appendName(allocator, &enum_names, enum_type.name);
 
             enum_count += 1;
         }
@@ -505,7 +517,7 @@ pub fn processFilesWith(
 
     // Stage 3.8: Generate callbacks
     var callback_names = std.ArrayList([]const u8).empty;
-    defer callback_names.deinit(allocator);
+    defer freeNames(allocator, &callback_names);
 
     if (try cfg.getCallbacksPath()) |callbacks_path| {
         var callback_iter = ir.callbacks.iterator();
@@ -515,8 +527,7 @@ pub fn processFilesWith(
             const callback = entry.value_ptr.*;
             try generator.generateCallback(allocator, callback, callbacks_path, &ir);
 
-            const name_copy = try allocator.dupe(u8, callback.name);
-            try callback_names.append(allocator, name_copy);
+            try appendName(allocator, &callback_names, callback.name);
 
             callback_count += 1;
         }
@@ -528,11 +539,11 @@ pub fn processFilesWith(
 
     // Stage 3.9: Generate namespaces
     var namespace_names = std.ArrayList([]const u8).empty;
-    defer namespace_names.deinit(allocator);
+    defer freeNames(allocator, &namespace_names);
 
     // Stage 3.10: Generate mixins
     var mixin_names = std.ArrayList([]const u8).empty;
-    defer mixin_names.deinit(allocator);
+    defer freeNames(allocator, &mixin_names);
 
     if (try cfg.getNamespacesPath()) |namespaces_path| {
         var namespace_iter = ir.namespaces.iterator();
@@ -551,8 +562,7 @@ pub fn processFilesWith(
                 try generator.generateNamespaceImpl(allocator, namespace, impls_path_for_ns, &ir);
             }
 
-            const name_copy = try allocator.dupe(u8, namespace.name);
-            try namespace_names.append(allocator, name_copy);
+            try appendName(allocator, &namespace_names, namespace.name);
 
             namespace_count += 1;
         }
@@ -578,8 +588,7 @@ pub fn processFilesWith(
                 if (ir.interfaces.get(type_name)) |mixin| {
                     try generator.generateMixin(allocator, mixins_path, mixin, &ir);
 
-                    const name_copy = try allocator.dupe(u8, type_name);
-                    try mixin_names.append(allocator, name_copy);
+                    try appendName(allocator, &mixin_names, type_name);
 
                     mixin_count += 1;
                 }
@@ -655,29 +664,6 @@ pub fn processFilesWith(
         removed += try removeStale(allocator, try cfg.getNamespacesPath(), &.{namespace_names.items});
         removed += try removeStale(allocator, try cfg.getMixinsPath(), &.{mixin_names.items});
         if (removed > 0) std.debug.print("  ✓ Removed {d} files no longer generated\n", .{removed});
-    }
-
-    // Clean up all names
-    for (interface_names.items) |name| {
-        allocator.free(name);
-    }
-    for (typedef_names.items) |name| {
-        allocator.free(name);
-    }
-    for (dictionary_names.items) |name| {
-        allocator.free(name);
-    }
-    for (enum_names.items) |name| {
-        allocator.free(name);
-    }
-    for (callback_names.items) |name| {
-        allocator.free(name);
-    }
-    for (namespace_names.items) |name| {
-        allocator.free(name);
-    }
-    for (mixin_names.items) |name| {
-        allocator.free(name);
     }
 
     // Note: V8 bindings are generated at comptime (no files generated)
