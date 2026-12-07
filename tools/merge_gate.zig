@@ -1120,10 +1120,10 @@ pub fn suiteCounts(arena: Allocator, text: []const u8) ![]const SuiteCount {
             }
         }
         if (!any) continue;
-        for (list.items) |*s| if (mem.eql(u8, s.name, name)) {
-            s.tests += tests;
-            break;
-        } else try list.append(arena, .{ .name = name, .tests = tests });
+        const seen = for (list.items) |*s| {
+            if (mem.eql(u8, s.name, name)) break s;
+        } else null;
+        if (seen) |s| s.tests += tests else try list.append(arena, .{ .name = name, .tests = tests });
     }
     return list.items;
 }
@@ -1242,12 +1242,6 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                         for ([_][]const u8{ "-Dspec=", "-Dtest-filter=", "-Dtest-file=" }) |narrow| if (inv.argPrefixed(narrow) != null) {
                             problem = try std.fmt.allocPrint(arena, "`zig build test` narrowed by {s}: not the whole suite", .{narrow});
                         };
-                        // Queue 284: with any other seed a suite whose binary
-                        // already ran in that cache is a cache hit, neither
-                        // run nor counted.
-                        if (problem == null and !inv.hasArg("-Dlaunch-seed=random")) {
-                            problem = "`zig build test` without -Dlaunch-seed=random: on a warm cache every suite whose test binary already ran there is a cache hit, neither run nor counted (infra1's batch 2 gate ran 38 of 175 suites and passed)";
-                        }
                         if (problem == null) {
                             const gs = findLine(sec.text, sec.first_line, isGlobalStateLine);
                             const br = findLine(sec.text, sec.first_line, isByRuleLine);
@@ -1257,6 +1251,12 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                                 try shown.append(arena, try shownLine(arena, file, br.?));
                                 try shown.append(arena, try shownLine(arena, file, eb.?));
                             }
+                        }
+                        // Queue 284: with any other seed a suite whose binary
+                        // already ran in that cache is a cache hit, neither
+                        // run nor counted.
+                        if (problem == null and !inv.hasArg("-Dlaunch-seed=random")) {
+                            problem = "`zig build test` without -Dlaunch-seed=random: on a warm cache every suite whose test binary already ran there is a cache hit, neither run nor counted (infra1's batch 2 gate ran 38 of 175 suites and passed)";
                         }
                     },
                     .verify_plain, .verify_tsan => {
@@ -3274,6 +3274,12 @@ test "fixture, lane bindfix2's native gate as crane-remote prints it now: one co
     try testing.expectEqual(@as(usize, 4), items.len);
     for (items, [_]NativeKind{ .test_all, .test_browser, .wpt_runner, .verify_plain }) |it, kind| {
         try testing.expectEqual(kind, it.kind);
+        // That gate ran `zig build test` with the fixed seed: since queue
+        // 284 it no longer counts (everything else in it still reads).
+        if (kind == .test_all) {
+            try testing.expect(mem.indexOf(u8, it.problem.?, "-Dlaunch-seed=random") != null);
+            continue;
+        }
         if (it.problem) |p| std.debug.print("{t}: {s}\n", .{ kind, p });
         try testing.expect(it.problem == null);
     }
