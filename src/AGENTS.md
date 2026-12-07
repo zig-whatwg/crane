@@ -71,8 +71,9 @@ keeps std.debug.assert's semantics (ReleaseFast: the optimizer's assumption, the
   first frame reads invariant.zig's `assert`. `fail` and `unexpected` are a direct call at the
   site, exact in the trace too; the distinct pc of an assert resolves with an inline-aware
   symbolizer (atos -i, llvm-symbolizer, the panic-sites tool).
-- A check in a comptime block or a test stays as it is; a prong only a comptime-known operand
-  could choose is `@compileError`.
+- Outside every function body (a container-level initializer, a field default, a comptime block)
+  a check runs at compile time: there it is `@compileError("<what>")`, never counted; so is a prong
+  only a comptime-known operand could choose. A check in a test stays as it is.
 - **Checked by `zig build lint-invariants`** (part of `zig build test`; tools/lint_invariants.zig):
   the std.debug.assert and run-time `unreachable` left, per file and kind, against
   `tools/invariants_baseline.txt`, which only goes down; an alias of std.debug.assert fails.
