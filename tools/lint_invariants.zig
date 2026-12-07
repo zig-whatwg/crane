@@ -15,6 +15,12 @@
 //!   `@import("std").debug.assert(`, `d.assert(` for a `const d = std.debug;`;
 //! - `unreachable`: every `unreachable` keyword.
 //! Not counted:
+//! - outside every function body: a container-level const or var
+//!   initializer, a field default, a container-level comptime block all run
+//!   at compile time, so a failed check there is a compile error at its own
+//!   line and no run-time code ([ruling assert1-3]); `@src()` does not even
+//!   compile there - write `@compileError("<what>")`. A method of a
+//!   `const T = struct { ... }` is a function body, and counted;
 //! - inside a test declaration: not product code, and a failing test names
 //!   itself;
 //! - inside a `comptime` block or expression: no run-time code; a failed
@@ -147,12 +153,17 @@ pub fn scan(gpa: std.mem.Allocator, source: [:0]const u8) !FileScan {
 
     var exempt: std.ArrayList([2]u32) = .empty;
     defer exempt.deinit(gpa);
+    // Function declarations, bodies included: everything outside them runs at
+    // compile time.
+    var functions: std.ArrayList([2]u32) = .empty;
+    defer functions.deinit(gpa);
     const node_count = tree.nodes.len;
     var i: u32 = 0;
     while (i < node_count) : (i += 1) {
         const node: Ast.Node.Index = @fromBackingInt(@intCast(i));
         switch (tree.nodeTag(node)) {
             .test_decl, .@"comptime" => try exempt.append(gpa, .{ tree.firstToken(node), tree.lastToken(node) }),
+            .fn_decl => try functions.append(gpa, .{ tree.firstToken(node), tree.lastToken(node) }),
             else => {},
         }
     }
@@ -199,6 +210,10 @@ pub fn scan(gpa: std.mem.Allocator, source: [:0]const u8) !FileScan {
             kind = .assert;
             alias = !(t + 3 < token_count and tree.tokenTag(t + 3) == .l_paren);
         } else continue;
+        // Outside every function body a check runs at compile time (a
+        // container-level initializer, a field default, a comptime block); an
+        // alias is refused wherever it is.
+        if (!alias and !inRanges(functions.items, t)) continue;
         if (inRanges(exempt.items, t)) continue;
         // A site is placed at its `unreachable` or its `assert`.
         const location = tree.tokenLocation(0, if (kind == .assert) t + 2 else t);
@@ -551,6 +566,29 @@ test "tests and comptime code are not counted; a comptime condition's unreachabl
         \\    unreachable;
         \\}
     , &.{.{ .line = 10, .column = 21, .kind = .@"unreachable" }}, 0);
+}
+
+test "outside every function body is compile time: a container const's catch unreachable is not counted, a struct method's is" {
+    try expectScan(
+        \\const seed = std.fmt.parseInt(usize, "157", 10) catch unreachable;
+        \\var table: [4]u8 = blk: {
+        \\    std.debug.assert(true);
+        \\    break :blk .{ 0, 1, 2, 3 };
+        \\};
+        \\const Thing = struct {
+        \\    width: u32 = if (false) unreachable else 1,
+        \\    fn half(self: Thing) u32 {
+        \\        std.debug.assert(self.width != 0);
+        \\        return self.width / 2;
+        \\    }
+        \\};
+        \\pub fn f(x: ?u8) u8 {
+        \\    return x orelse unreachable;
+        \\}
+    , &.{
+        .{ .line = 9, .column = 19, .kind = .assert },
+        .{ .line = 14, .column = 21, .kind = .@"unreachable" },
+    }, 0);
 }
 
 test "every spelling of std.debug.assert is counted, and an alias is refused" {
