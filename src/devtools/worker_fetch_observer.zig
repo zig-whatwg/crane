@@ -889,5 +889,50 @@ fn interceptResponse(context: *anyopaque, request: *const InternalRequest, netwo
 }
 
 fn interceptionDropped(context: *anyopaque, request_id: u64) void {
-    relayOf(context).holds.table.dropRequest(request_id);
+    const relay = relayOf(context);
+    // A hold the network lets go of as its worker closes is noted for its
+    // browser session first. WorkerLink.terminate sets the closing flag
+    // BEFORE its listener (`workerTerminated`) notes the browser sessions'
+    // holds, and the worker's thread can see the flag first and cancel the
+    // fetch - a script fetch's hand loop does (html.worker_host
+    // ThreadHost.fetchScript) - so the hold leaves the table here before the
+    // listener reads it. Noted here too, a later decision on it answers ok
+    // whichever thread got there first ([ruling cdp2-9] Q2; [ruling
+    // cdp2-10]: the Linux gate's F3c2c 16 flake; red: worker_relay.zig "a
+    // hold its fetch drops as its worker closes").
+    if (workerClosing(relay)) noteBrowserHold(relay, request_id);
+    relay.holds.table.dropRequest(request_id);
+}
+
+/// Whether `relay`'s worker is closing or has ended: its link's closing
+/// flag, which WorkerLink.terminate and the worker's close() set first. Any
+/// thread; the relay's link lock for a few instructions (Target.closeTarget
+/// holds it across the terminate: this then waits for its listener).
+fn workerClosing(relay: *WorkerRelay) bool {
+    std.Io.Threaded.mutexLockUncancelable(&relay.link_lock);
+    defer std.Io.Threaded.mutexUnlock(&relay.link_lock);
+    const link = relay.link orelse return true;
+    return !link.runsTasks();
+}
+
+/// Note the hold of request `request_id` for its browser session, as
+/// `noteBrowserHolds` notes each hold as the worker ends: the list's lock,
+/// then the table's (the lock order). A hold noted already stays noted once.
+fn noteBrowserHold(relay: *WorkerRelay, request_id: u64) void {
+    const browser_fetch = relay.door.browser_fetch;
+    if (browser_fetch.count.load(.acquire) == 0) return;
+    browser_fetch.lock();
+    defer browser_fetch.unlock();
+    relay.holds.table.lock();
+    defer relay.holds.table.unlock();
+    var it = relay.holds.table.paused.iterator();
+    while (it.next()) |e| {
+        if (e.value_ptr.interception.request_id != request_id) continue;
+        for (browser_fetch.entries.items) |*entry| {
+            if (entry.session != e.value_ptr.holder) continue;
+            entry.noteAborted(e.key_ptr.*);
+            break;
+        }
+        return;
+    }
 }
