@@ -19,6 +19,8 @@ const std = @import("std");
 const codegen = @import("codegen");
 const testing = std.testing;
 
+const fixture_idl_dir = "tests/codegen/fixtures/two_sources/idl";
+const fixture_supplementary_dir = "tests/codegen/fixtures/two_sources/supplementary";
 const fixture_idl = "tests/codegen/fixtures/two_sources/idl/window.idl";
 const fixture_supplementary = "tests/codegen/fixtures/two_sources/supplementary/window_proxy.idl";
 
@@ -186,13 +188,14 @@ test "a one-line change to a source rewrites only the files it affects" {
     var before = try listFiles(tree.out);
     defer freeFiles(&before);
 
-    // A member added to Options: its own file, and ExtraOptions', which
-    // inherits it. Nothing else names a member of either.
+    // A member added to Options: its own file, and only it - ExtraOptions,
+    // which inherits from it, names its parent rather than copying its
+    // members (measured: the one file).
     try tree.edit("idl/window.idl", "  boolean flag = false;\n", "  boolean flag = false;\n  long count = 0;\n");
     try tree.generate(.keep);
     const changes = try changesSince(&before, tree.out);
     defer changes.deinit();
-    try testing.expectEqualStrings("dictionaries/ExtraOptions.zig\ndictionaries/Options.zig\n", changes.written);
+    try testing.expectEqualStrings("dictionaries/Options.zig\n", changes.written);
     try testing.expectEqualStrings("", changes.deleted);
 }
 
@@ -264,13 +267,15 @@ test "a run over some of the sources into a copy of the committed tree deletes n
     defer freeFiles(&before);
     try testing.expect(before.count() > 3000);
 
-    // processSources over the webref snapshot alone: not every source, so
-    // what it does not generate - the supplementary IDL's definitions -
-    // stays.
+    // processSources over sources that are not the default ones - the
+    // fixture's two, a complete model - into the committed tree's copy: it
+    // generates a handful of files there, and what it did not generate
+    // stays. (The default sources' halves alone do not make a model: a run
+    // over specs/idl or specs/supplementary alone ends in an error.)
     {
         var cfg = codegen.config.CodegenConfig{ .allocator = testing.allocator, .dest_root = root };
         defer cfg.deinit();
-        try codegen.processSources(testing.allocator, &.{"specs/idl"}, &cfg);
+        try codegen.processSources(testing.allocator, &.{ fixture_idl_dir, fixture_supplementary_dir }, &cfg);
     }
     var after = try listFiles(root);
     defer freeFiles(&after);
