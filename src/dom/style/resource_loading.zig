@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const ResourceSelection = @import("engine.zig").ResourceSelection;
 const runtime = @import("runtime");
 const fetch = @import("fetch");
 const interfaces = @import("interfaces");
@@ -343,6 +344,9 @@ pub const State = struct {
     font_set_generation: u64 = 0,
     font_interested: bool = false,
     pending: bool = false,
+    /// The styles the last rendering step's selection read (tests: GitHub
+    /// #119, engine.ResourceSelection).
+    last_selection_reads: usize = 0,
     cache: Cache,
     svg: svg_resources.Cache,
     fonts: ?*font_loading.ResourceCache = null,
@@ -613,6 +617,16 @@ pub fn childrenChanged(parent: *NodeBase, _: @import("../mutation.zig").Children
     if (engine.resourceState()) |state| state.invalidate();
 }
 
+/// Tests: the styles the last rendering step's resource selection of
+/// `document` read (State.last_selection_reads); null with no selection
+/// state.
+pub fn lastSelectionReadsForTest(document: *runtime.Instance) ?usize {
+    if (!@import("builtin").is_test) @compileError("lastSelectionReadsForTest is for tests");
+    const style_engine = hooks.engineOf(document) orelse return null;
+    const state = style_engine.resourceState() orelse return null;
+    return state.last_selection_reads;
+}
+
 /// The browser's existing native-rendering scheduler asks this without
 /// allocating. A document with no resource interest requests no extra frame.
 pub fn hasPending(document: *runtime.Instance) bool {
@@ -635,12 +649,14 @@ fn renderingSteps(context: ?*anyopaque) void {
     const state = style_engine.resourceState() orelse return;
     if (!state.pending or !document_activity.fullyActive(document, state.document_generation)) return;
     state.pending = false;
-    if (state.css_interested) selectDocumentResources(state) catch {
+    var selection: ResourceSelection = .{};
+    defer state.last_selection_reads = selection.style_reads;
+    if (state.css_interested) selectDocumentResources(state, &selection) catch {
         // Allocation failure must not permanently consume the invalidation.
         state.invalidate();
         return;
     };
-    selectDocumentFonts(state) catch {
+    selectDocumentFonts(state, &selection) catch {
         state.invalidate();
         return;
     };
@@ -648,7 +664,7 @@ fn renderingSteps(context: ?*anyopaque) void {
     if (state.fontSet()) |set| set.environmentReady();
 }
 
-fn selectDocumentFonts(state: *State) !void {
+fn selectDocumentFonts(state: *State, selection: *ResourceSelection) !void {
     var set = state.fontSet();
     if (set == null and state.css_interested) {
         const Find = struct {
@@ -667,23 +683,24 @@ fn selectDocumentFonts(state: *State) !void {
     }
     if (set) |fonts| {
         try fonts.reconcile();
-        try font_loading.selectUsedFonts(fonts);
+        try font_loading.selectUsedFonts(fonts, selection);
     }
 }
 
 /// Q5's browser-majority image policy differs from font eligibility.
-fn eligibleOrigin(element: *runtime.Instance) Allocator.Error!bool {
-    return @import("engine.zig").isCssImageResourceOrigin(element);
+fn eligibleOrigin(selection: *ResourceSelection, element: *runtime.Instance) Allocator.Error!bool {
+    return @import("engine.zig").isCssImageResourceOriginIn(selection, element);
 }
 
-fn selectDocumentResources(state: *State) Allocator.Error!void {
+fn selectDocumentResources(state: *State, selection: *ResourceSelection) Allocator.Error!void {
     const root = instance_bridge.getNodeBase(state.document) orelse return;
     var nodes = try @import("../tree_helpers.zig").getShadowIncludingInclusiveDescendants(state.allocator, root);
     defer nodes.deinit();
     for (nodes.items()) |node| {
         if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) continue;
         const element: *runtime.Instance = @ptrCast(@alignCast(instance_bridge.getInstance(node) orelse continue));
-        if (!try eligibleOrigin(element)) continue;
+        if (!try eligibleOrigin(selection, element)) continue;
+        selection.style_reads += 1;
         const style_hold = (try @import("engine.zig").computedStyle(element, null)) orelse continue;
         defer style_hold.release();
         const style = style_hold.style;
@@ -695,6 +712,7 @@ fn selectDocumentResources(state: *State) Allocator.Error!void {
         // non-none content. Their originating display:contents element
         // need not generate its own box for a pseudo-element to exist.
         for ([_][]const u8{ "before", "after" }) |pseudo| {
+            selection.style_reads += 1;
             const generated_hold = (try @import("engine.zig").computedStyle(element, pseudo)) orelse continue;
             defer generated_hold.release();
             const generated = generated_hold.style;
