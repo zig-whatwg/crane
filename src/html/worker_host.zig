@@ -464,7 +464,12 @@ pub fn fetchClassicWorkerImportedScriptWithEntry(ctx: runtime.Context, url: []co
     // "client is settingsObject": what Fetch reads from it.
     script_request.populateRequestFromClient(request, ctx) catch return error.OutOfMemory;
 
-    var fetched = fetch_mod.algorithms.fetch(allocator, request, .{}) catch |err| return switch (err) {
+    // The worker agent's own fetch observer: its DevTools hear of the
+    // import, and its page's sessions may hold it (Chrome pauses a dedicated
+    // worker's importScripts on its page's session: lane cdp2 F3c2b, probe7
+    // step 3), as a service worker's (Service Workers' hook, F3c2a).
+    const agent_observer: ?*const ?fetch_mod.network.observer.Observer = if (@import("dom").agent_fetches.of(ctx)) |fetches| &fetches.observer else null;
+    var fetched = fetch_mod.algorithms.fetch(allocator, request, .{ .agent_observer = agent_observer }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.NetworkError,
     };
@@ -4573,6 +4578,11 @@ const ThreadHost = struct {
             return false;
         };
         while (true) {
+            // Its DevTools inspector channel, which the worker's loop runs
+            // from its first turn on: a decision on its held script reaches it
+            // here (ruling cdp2-2 (F): Chrome pauses a dedicated worker's
+            // script on its page's session, probe7 step 1).
+            _ = thread.loop.runInspectorTasks();
             const progressed = fetches.pump();
             if (outcome.over) break;
             if (!outcome.delivered and !thread.link.runsTasks()) {
