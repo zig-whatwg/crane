@@ -7,7 +7,7 @@ test "permission query support is an allowlist with unsupported default" {
         const supported = permissions.query.supportedName(name) orelse return error.TestExpectedSupportedName;
         try std.testing.expectEqualStrings(name, supported.toString());
     }
-    for ([_][]const u8{ "", "not-a-permission", "accelerometer", "clipboard-read", "device-info", "bluetooth", "xr-spatial-tracking", "local-network", "loopback-network", "Geolocation", "geolocation\x00" }) |name| {
+    for ([_][]const u8{ "", "not-a-permission", "accelerometer", "clipboard-read", "clipboard-write", "device-info", "bluetooth", "xr-spatial-tracking", "local-network", "loopback-network", "Geolocation", "geolocation\x00" }) |name| {
         try std.testing.expectEqual(null, permissions.query.supportedName(name));
     }
 }
