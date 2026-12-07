@@ -37,6 +37,7 @@
 //! - Feature Policy (predecessor): https://w3c.github.io/webappsec-feature-policy/
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const origins = @import("dom").origin_record;
 const fetch = @import("fetch");
@@ -302,7 +303,7 @@ pub const Allowlist = struct {
             // current length, and separators at 0; bounds cannot fail (Q53).
             const serialized = parsed_origin.serialize(self.allocator) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
-                error.IndexOutOfBounds => unreachable,
+                error.IndexOutOfBounds => invariant.fail(@src(), "serializing an origin indexes only within its length (Q53)"),
             };
             defer self.allocator.free(serialized);
             if (!std.mem.eql(u8, serialized, "null")) try self.addExactOrigin(serialized);
@@ -599,7 +600,7 @@ pub const PermissionsPolicy = struct {
                         // current length, and separators at 0; bounds cannot fail (Q53).
                         const serialized = parsed_origin.serialize(allocator) catch |err| switch (err) {
                             error.OutOfMemory => return error.OutOfMemory,
-                            error.IndexOutOfBounds => unreachable,
+                            error.IndexOutOfBounds => invariant.fail(@src(), "serializing an origin indexes only within its length (Q53)"),
                         };
                         defer allocator.free(serialized);
                         if (!std.mem.eql(u8, serialized, "null")) try allowlist.addExactOrigin(serialized);

@@ -2,6 +2,7 @@
 //! Spec: https://html.spec.whatwg.org/multipage/dom.html#the-innertext-and-outertext-properties
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const infra = @import("infra");
@@ -472,7 +473,7 @@ const Collector = struct {
                     switch (frame.suffix) {
                         .cell => self.frames.items[frame.suffix_context].last_cell_end = value,
                         .row => self.frames.items[frame.suffix_context].last_row_end = value,
-                        .none => unreachable,
+                        .none => invariant.fail(@src(), "a frame with a suffix is a cell or a row"),
                     }
                 }
                 if (frame.atomic) try self.emitForRange(bounded, .close_atomic);

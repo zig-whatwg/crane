@@ -14,6 +14,7 @@
 //! children.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const engine = @import("engine");
@@ -40,7 +41,7 @@ pub const WorkerRegistry = struct {
     /// registered is let go.
     pub fn deinit(self: *WorkerRegistry) void {
         for (self.links.items) |link| {
-            std.debug.assert(!link.hasThread());
+            invariant.assert(!link.hasThread(), @src());
             link.release();
         }
         self.links.deinit(self.allocator);

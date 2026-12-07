@@ -20,6 +20,7 @@
 //! `dom.element_attributes` (Element).
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 const log = std.log.scoped(.script_execution);
 const runtime = @import("runtime");
@@ -2677,7 +2678,7 @@ fn prepareInlineModuleScript(script_element: *runtime.Instance, document: *runti
     // script it is given until the document goes. (A process-wide counter
     // numbered them, read and bumped from every Browser's thread.)
     var key_buf: [32]u8 = undefined;
-    const key = std.fmt.bufPrint(&key_buf, "inline:{x}", .{@intFromPtr(script)}) catch unreachable;
+    const key = std.fmt.bufPrint(&key_buf, "inline:{x}", .{@intFromPtr(script)}) catch |err| invariant.unexpected(err, @src());
     if (!env.map.putFn(env.map.context, key, @ptrCast(script))) {
         script.destroy();
         return false;
@@ -5404,7 +5405,7 @@ pub const delivery_drop_test_cases = if (@import("builtin").is_test) struct {
                 1 => try lists.appendInOrder(fixture.element),
                 2 => try lists.addWhenParsingFinished(fixture.element),
                 3 => lists.pending_parsing_blocking_script = fixture.element,
-                else => unreachable,
+                else => invariant.fail(@src(), "the list kind is 0 to 3"),
             }
             const owner = try std.testing.allocator.create(ClassicScriptFetch);
             owner.* = .{

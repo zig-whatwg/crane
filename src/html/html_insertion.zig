@@ -18,6 +18,7 @@
 //! Spec: https://html.spec.whatwg.org/#html-parsing-and-insertion-methods
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
@@ -168,7 +169,7 @@ pub fn filterAndReplaceWith(parent: *runtime.Instance, node: *runtime.Instance, 
 /// `mode` (Safe or Unsafe): a DocumentFragment not yet inserted (the
 /// caller's, destroyUninserted), or null.
 pub fn parseForInsertion(target: *runtime.Instance, html: []const u8, options: *const ParserOptions, mode: Mode) !?*runtime.Instance {
-    std.debug.assert(mode != .legacy);
+    invariant.assert(mode != .legacy, @src());
     // 1. In Safe mode, a script context parses nothing: return null.
     if (mode == .safe) {
         const context = try contextElementFor(target);
@@ -189,7 +190,7 @@ fn fragmentParsingAlgorithmSteps(target: *runtime.Instance, markup: []const u8, 
     defer if (config) |*held| held.deinit();
     // 4-5. runScripts, which Safe never passes.
     const run_scripts = options.runScripts();
-    std.debug.assert(!run_scripts or mode != .safe);
+    invariant.assert(!run_scripts or mode != .safe, @src());
     // 6. allowDeclarativeShadowRoots: true outside Legacy.
     // 7. The HTML fragment parsing algorithm given target, markup,
     // allowDeclarativeShadowRoots, runScripts and sanitizerConfig. Its

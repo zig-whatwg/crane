@@ -16,6 +16,7 @@
 //! Spec: https://w3c.github.io/trusted-types/dist/spec/#get-trusted-type-compliant-parser-options
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const engine = @import("engine");
@@ -99,7 +100,7 @@ pub const ParserOptions = struct {
                 return fromDictionary(realm, arm.sanitizer, if (@hasField(field_type, "runScripts")) arm.runScripts else null);
             }
         }
-        unreachable;
+        invariant.fail(@src(), "a union value has one of its arms active");
     }
 
     /// A TrustedHTMLParserOptions object's values, copied; null when
@@ -152,7 +153,7 @@ pub const ParserOptions = struct {
             // null (2.1.1 asserts a safe method never passes one without).
             .trusted => |t| blk: {
                 const held = t.configuration orelse {
-                    std.debug.assert(!safe);
+                    invariant.assert(!safe, @src());
                     return null;
                 };
                 // 9-12: configure a new Sanitizer with that dictionary.
@@ -325,7 +326,7 @@ fn createCallbackArgument(realm: runtime.Context, options: *const ParserOptions)
         .dictionary => |*d| d,
         // 3.6 step 1 returns a TrustedHTMLParserOptions before this runs,
         // and 3.3 step 4's value is a dictionary.
-        .trusted => unreachable,
+        .trusted => invariant.fail(@src(), "a TrustedHTMLParserOptions returned before this (3.6 step 1)"),
     };
     // 1-2. «[ "runScripts" -> dictionary["runScripts"] with default false ]».
     var dict: dictionaries.SetHTMLUnsafeOptions = .{

@@ -4,6 +4,7 @@
 //! work. Payload.deinit releases the data owned by one successful enqueue.
 //! This module does not enter script, select an agent, or schedule microtasks.
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 
 pub fn Reactions(comptime Element: type, comptime Payload: type) type {
@@ -91,7 +92,7 @@ pub fn Reactions(comptime Element: type, comptime Payload: type) type {
         /// frame grows while it is invoked: it is read by index, and no pointer
         /// into the frames or the pending map survives a script call.
         pub fn end(self: *Self, context: anytype, comptime invoke: anytype) void {
-            std.debug.assert(self.depth != 0);
+            invariant.assert(self.depth != 0, @src());
             const depth = self.depth;
             defer self.depth -= 1;
             if (self.frames.len == 0 or self.frames.get(self.frames.len - 1).?.depth != depth) return;
@@ -103,7 +104,7 @@ pub fn Reactions(comptime Element: type, comptime Payload: type) type {
                 const element = self.frames.get(index).?.elements.get(next).?;
                 self.invokeElement(element, context, invoke);
             }
-            var frame = self.frames.remove(index) catch unreachable;
+            var frame = self.frames.remove(index) catch |err| invariant.unexpected(err, @src());
             frame.elements.deinit();
         }
 
@@ -112,11 +113,11 @@ pub fn Reactions(comptime Element: type, comptime Payload: type) type {
         /// invoke its elements after the exception has unwound. True asks the
         /// owner to schedule the backup microtask; payload ownership never moves.
         pub fn deferCurrent(self: *Self) !bool {
-            std.debug.assert(self.depth != 0);
+            invariant.assert(self.depth != 0, @src());
             const depth = self.depth;
             self.depth -= 1;
             if (self.frames.len == 0 or self.frames.get(self.frames.len - 1).?.depth != depth) return false;
-            var frame = self.frames.remove(self.frames.len - 1) catch unreachable;
+            var frame = self.frames.remove(self.frames.len - 1) catch |err| invariant.unexpected(err, @src());
             defer frame.elements.deinit();
             if (self.backup.len == 0) {
                 // Transfer the entire queue without allocating in the common
@@ -149,14 +150,14 @@ pub fn Reactions(comptime Element: type, comptime Payload: type) type {
                 if (self.pending.remove(element)) self.guard.noteRemoval(&self.pending);
             };
             try entry.value_ptr.items.append(payload);
-            errdefer _ = entry.value_ptr.items.remove(entry.value_ptr.items.len - 1) catch unreachable;
+            errdefer _ = entry.value_ptr.items.remove(entry.value_ptr.items.len - 1) catch |err| invariant.unexpected(err, @src());
 
             if (self.depth != 0) {
                 // Appropriate-queue step 2. Materialise only a nonempty frame.
                 const new_frame = self.frames.len == 0 or self.frames.get(self.frames.len - 1).?.depth != self.depth;
                 if (new_frame) try self.frames.append(.{ .depth = self.depth, .elements = ElementQueue.init(self.allocator) });
                 errdefer if (new_frame) {
-                    var frame = self.frames.remove(self.frames.len - 1) catch unreachable;
+                    var frame = self.frames.remove(self.frames.len - 1) catch |err| invariant.unexpected(err, @src());
                     frame.elements.deinit();
                 };
                 try self.frames.toSliceMut()[self.frames.len - 1].elements.append(element);

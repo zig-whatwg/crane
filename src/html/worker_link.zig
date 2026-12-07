@@ -21,6 +21,7 @@
 //! end, posted to the owner).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const engine = @import("engine");
@@ -135,7 +136,7 @@ pub const WorkerLink = struct {
         if (self.refs.fetchSub(1, .acq_rel) != 1) return;
         if (self.thread) |thread| thread.detach();
         self.thread = null;
-        std.debug.assert(self.agent == null);
+        invariant.assert(self.agent == null, @src());
         if (self.state.load(.acquire) != .ended) {
             // A worker that never started (its thread was never spawned):
             // it posts nothing.
@@ -299,7 +300,7 @@ pub const WorkerLink = struct {
     pub fn setThread(self: *WorkerLink, thread: std.Thread) void {
         std.Io.Threaded.mutexLockUncancelable(&self.thread_lock);
         defer std.Io.Threaded.mutexUnlock(&self.thread_lock);
-        std.debug.assert(self.thread == null);
+        invariant.assert(self.thread == null, @src());
         self.thread = thread;
     }
 

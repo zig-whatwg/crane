@@ -28,6 +28,7 @@
 //! Spec: https://html.spec.whatwg.org/#html-streaming-methods
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const engine = @import("engine");
@@ -157,7 +158,7 @@ fn streamHTML(
     errdefer if (config) |*held| held.deinit();
     // 5-6. runScripts, never in Safe mode.
     const run_scripts = options.runScripts();
-    std.debug.assert(!run_scripts or !safe);
+    invariant.assert(!run_scripts or !safe, @src());
     // 7-8. The parser, its Document and its fragment case.
     const self = try StreamParser.create(realm_ctx, target, reference_child, context, config, run_scripts);
     config = null; // moved

@@ -1,6 +1,7 @@
 //! HTML 4.10.11: the textarea's submission value, distinct from its API value.
 //! https://html.spec.whatwg.org/multipage/form-elements.html#textarea-wrapping-transformation
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 
@@ -25,7 +26,7 @@ pub fn submissionValue(allocator: std.mem.Allocator, textarea: *runtime.Instance
 /// the already newline-normalized API value; cols is the positive character
 /// width (the reflected getter supplies its default of 20).
 pub fn hardWrap(allocator: std.mem.Allocator, value: []const u8, cols: u32) ![]u8 {
-    std.debug.assert(cols > 0);
+    invariant.assert(cols > 0, @src());
     var out = std.ArrayList(u8).empty;
     errdefer out.deinit(allocator);
     try out.ensureTotalCapacity(allocator, value.len);

@@ -33,6 +33,7 @@
 //!     a browser keeps what sanitization strips (visible value vs value).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const dictionaries = @import("dictionaries");
@@ -2104,7 +2105,7 @@ fn defaultKeyDownAction(keyboard: *Keyboard, target: *Instance, key: Key, modifi
             @import("execcommand/root.zig").selectAllByKey(target);
             return;
         },
-        .copy, .cut, .paste => unreachable,
+        .copy, .cut, .paste => invariant.fail(@src(), "the clipboard shortcuts returned above"),
     };
     // Backspace and Delete in an editing host (Editing spec, "Additional
     // requirements": the key runs the delete / forwardDelete command).
@@ -2613,7 +2614,7 @@ fn insertText(target: *Instance, kind: TextControl, text_in: []const u8, input_t
         switch (kind) {
             .selection => setRangeText(target, text, selection[0], selection[1]),
             .value_only => setValue(target, joined),
-            .none => unreachable,
+            .none => invariant.fail(@src(), "a text control with no kind returned above"),
         }
     }
     _ = fireInputEvent(target, "input", input_type, if (carriesData(input_type)) text else null);
@@ -2912,7 +2913,7 @@ fn deleteContent(target: *Instance, kind: TextControl, direction: DeleteDirectio
         switch (kind) {
             .selection => setRangeText(target, "", range[0], range[1]),
             .value_only => setValue(target, joined),
-            .none => unreachable,
+            .none => invariant.fail(@src(), "a text control with no kind returned above"),
         }
     }
     _ = fireInputEvent(target, "input", input_type, null);

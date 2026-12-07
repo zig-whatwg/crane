@@ -18,6 +18,7 @@
 //! - Scripting flag, frameset-ok flag
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const infra = @import("infra");
@@ -3751,7 +3752,7 @@ pub const TreeBuilder = struct {
 
     /// A structure no longer names `node`.
     fn releaseNode(self: *TreeBuilder, node: *TreeNode) void {
-        std.debug.assert(node.structure_refs != 0);
+        invariant.assert(node.structure_refs != 0, @src());
         node.structure_refs -= 1;
         if (node.structure_refs != 0) return;
         if (self.dom_adapter_on_structure_release) |callback| callback(node, self.dom_adapter_context);
@@ -5612,7 +5613,7 @@ pub const TreeBuilder = struct {
     }
 
     fn removeFormattingAt(self: *TreeBuilder, index: usize) void {
-        var entry = self.active_formatting_elements.remove(index) catch unreachable;
+        var entry = self.active_formatting_elements.remove(index) catch |err| invariant.unexpected(err, @src());
         if (entry == .element) {
             entry.element.token.deinit();
             self.releaseNode(entry.element.node);
@@ -5857,15 +5858,15 @@ pub const TreeBuilder = struct {
                 },
             }
             // Step 25: transfer token ownership without copying or freeing it.
-            const entry = self.active_formatting_elements.remove(current_index) catch unreachable;
+            const entry = self.active_formatting_elements.remove(current_index) catch |err| invariant.unexpected(err, @src());
             if (current_index < bookmark) bookmark -= 1;
             // Removal leaves enough capacity for this insertion.
-            self.active_formatting_elements.insert(bookmark, .{ .element = .{ .node = replacement, .token = entry.element.token } }) catch unreachable;
+            self.active_formatting_elements.insert(bookmark, .{ .element = .{ .node = replacement, .token = entry.element.token } }) catch |err| invariant.unexpected(err, @src());
             self.holdNode(replacement);
             self.releaseNode(entry.element.node);
             // Step 26.
             _ = self.removeOpenElementAt(self.openIndex(formatting).?);
-            self.insertOpenElement(self.openIndex(furthest).? + 1, replacement) catch unreachable;
+            self.insertOpenElement(self.openIndex(furthest).? + 1, replacement) catch |err| invariant.unexpected(err, @src());
             // Steps 31-32: replaced elements below newElement on the stack
             // now have it between them and furthestBlock.
             if (self.treeSanitizer() != null) {

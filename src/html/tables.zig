@@ -2,6 +2,7 @@
 //! HTMLTableRowsCollection in WebKit uses the same three traversal phases:
 //! https://github.com/WebKit/WebKit/blob/main/Source/WebCore/html/HTMLTableRowsCollection.cpp
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
@@ -87,7 +88,7 @@ pub fn forEach(root: *runtime.Instance, filter: Filter, context: anytype, compti
             .bodies => isNamed(current, "tbody"),
             .section_rows => current.stateAs(interfaces.HTMLTableRowElement.State) != null,
             .row_cells => current.stateAs(interfaces.HTMLTableCellElement.State) != null,
-            .table_rows => unreachable,
+            .table_rows => invariant.fail(@src(), "table_rows walks its own way (above)"),
         };
         if (matches) try visit(context, current);
     }

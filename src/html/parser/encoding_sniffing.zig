@@ -31,6 +31,7 @@
 //! three (whatwg/html#6962, open, describes the shared behaviour).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const encoding_mod = @import("encoding");
 const mimesniff = @import("mimesniff");
 
@@ -499,7 +500,7 @@ fn appendUtf16(allocator: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), u
         }
         if (cp >= 0xDC00 and cp <= 0xDFFF) cp = 0xFFFD;
         var buf: [4]u8 = undefined;
-        const n = std.unicode.utf8Encode(cp, &buf) catch unreachable;
+        const n = std.unicode.utf8Encode(cp, &buf) catch |err| invariant.unexpected(err, @src());
         try out.appendSlice(allocator, buf[0..n]);
     }
 }

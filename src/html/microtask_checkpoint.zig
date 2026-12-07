@@ -1,11 +1,12 @@
 //! HTML 8.1.7 "perform a microtask checkpoint", host steps 4 and 5.
 const std = @import("std");
+const invariant = @import("invariant");
 const engine = @import("engine");
 const AgentHost = @import("html_core").agent_host.AgentHost;
 const rejected_promises = @import("rejected_promises.zig");
 
 pub fn afterMicrotaskCheckpoint(host: ?*anyopaque, agent: *engine.Agent) void {
-    std.debug.assert(host != null);
+    invariant.assert(host != null, @src());
     const state: *AgentHost = @ptrCast(@alignCast(host.?));
     // Step 4: notify about rejected promises before deactivating transactions.
     rejected_promises.afterMicrotaskCheckpoint(host, agent);

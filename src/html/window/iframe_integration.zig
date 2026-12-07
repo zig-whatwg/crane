@@ -20,6 +20,7 @@
 //! - WindowProxy (the cross-origin access control)
 
 const std = @import("std");
+const invariant = @import("invariant");
 const log = std.log.scoped(.iframe);
 const Allocator = std.mem.Allocator;
 const browsing_context = @import("browsing_context.zig");
@@ -1131,7 +1132,7 @@ pub const IFrameIntegration = struct {
             .text => try self.commitTextDocument(body, response.content_type, computed),
             .media => try self.commitMediaDocument(final_url, document_type.mediaHostElement(computed), computed),
             .xml => try self.commitXmlDocument(body, .{ .content_type = response.content_type, .type = computed }),
-            .multipart, .external, .pdf_viewer => unreachable,
+            .multipart, .external, .pdf_viewer => invariant.fail(@src(), "multipart, external and PDF viewer documents returned above"),
         }
         // Nothing of the commit follows the parse: script ran in it, and its
         // load listeners may have destroyed this navigable (markCommitted).
