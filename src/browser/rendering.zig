@@ -1145,14 +1145,20 @@ const OrderStats = struct {
     visits: usize = 0,
 };
 
-/// The sort's context: the Browser's navigables, and what it counts.
+/// The sort's context: what it counts.
 const OrderContext = struct {
-    navigables: *const html_mod.Navigables,
     stats: ?*OrderStats,
 
     fn visit(self: OrderContext) void {
         if (self.stats) |stats| stats.visits += 1;
     }
+};
+
+/// A document being ordered, with its navigable: read once, when collected,
+/// so no comparison looks it up among the Browser's navigables.
+const OrderEntry = struct {
+    document: FrameDocument,
+    navigable: *const html_mod.window.BrowsingContext,
 };
 
 /// `collectDocuments`, counting what ordering them read into `stats`.
@@ -1167,6 +1173,9 @@ fn collectDocumentsCounting(
     var documents: std.ArrayListUnmanaged(FrameDocument) = .empty;
     errdefer documents.deinit(allocator);
     try documents.ensureTotalCapacity(allocator, contexts.len);
+    var entries: std.ArrayListUnmanaged(OrderEntry) = .empty;
+    defer entries.deinit(allocator);
+    try entries.ensureTotalCapacity(allocator, contexts.len);
     const loop = seed.getOptionalEventLoop();
     for (contexts) |navigable| {
         if (navigable.is_closed or navigable.orphaned) continue;
@@ -1182,26 +1191,27 @@ fn collectDocumentsCounting(
         } else if (document_loop != null or realm.agent != seed.agent) continue;
         if (disposition(realm) != .ready) continue;
         const document: *runtime.Instance = @ptrCast(@alignCast(navigable.active_document orelse continue));
-        documents.appendAssumeCapacity(.{
+        entries.appendAssumeCapacity(.{ .navigable = navigable, .document = .{
             .navigable_id = navigable.id,
             .window = window,
             .window_generation = runtime.SlabAllocator.generationOf(window),
             .document = document,
             .document_generation = runtime.SlabAllocator.generationOf(document),
             .realm = realm,
-        });
+        } });
     }
-    // No script runs while sorting, so the live navigable tree is stable.
-    std.mem.sort(FrameDocument, documents.items, OrderContext{ .navigables = navigables, .stats = stats }, documentLessThan);
+    // No script runs while sorting, so the live navigable tree and every
+    // container's node tree are stable.
+    std.mem.sort(OrderEntry, entries.items, OrderContext{ .stats = stats }, documentLessThan);
+    for (entries.items) |entry| documents.appendAssumeCapacity(entry.document);
     return documents;
 }
 
 /// Step 2's order: a document after its container document, and siblings in
 /// the shadow-including tree order of their navigable containers.
-fn documentLessThan(order: OrderContext, a: FrameDocument, b: FrameDocument) bool {
-    const navigables = order.navigables;
-    var left = navigables.byId(a.navigable_id) orelse return false;
-    var right = navigables.byId(b.navigable_id) orelse return false;
+fn documentLessThan(order: OrderContext, a: OrderEntry, b: OrderEntry) bool {
+    var left = a.navigable;
+    var right = b.navigable;
     var left_depth: usize = 0;
     var right_depth: usize = 0;
     var left_root = left;
@@ -1226,9 +1236,95 @@ fn documentLessThan(order: OrderContext, a: FrameDocument, b: FrameDocument) boo
     return shadowIncludingContainerOrder(order, document, left_container, right_container) orelse (left.id < right.id);
 }
 
-/// Visit a host's shadow tree (including closed roots) before its light tree.
-/// Pure IDL getters and the owning Element hook; no JS getters or allocations.
+/// The deepest shadow-including ancestor chain `shadowIncludingContainerOrder`
+/// compares on its stack; a deeper container takes the walk from the root.
+const max_container_depth = 256;
+
+/// Whether `a` comes before `b` in shadow-including tree order (DOM 4.2.2:
+/// the shadow-including preorder, depth-first traversal, which visits a
+/// host's shadow root before its children), both in `root`'s tree; null when
+/// either is not. Compared where their shadow-including ancestor chains part,
+/// as Blink's Node::compareDocumentPosition does (core/dom/node.cc: both
+/// ancestor chains, then a scan of the siblings where they part): the cost
+/// is the two depths and the siblings between them, not the document.
 fn shadowIncludingContainerOrder(order: OrderContext, root: *runtime.Instance, a: *runtime.Instance, b: *runtime.Instance) ?bool {
+    var a_chain: [max_container_depth]*runtime.Instance = undefined;
+    var b_chain: [max_container_depth]*runtime.Instance = undefined;
+    const a_ancestors = ancestorChain(order, a, &a_chain) orelse return walkContainerOrder(order, root, a, b);
+    const b_ancestors = ancestorChain(order, b, &b_chain) orelse return walkContainerOrder(order, root, a, b);
+    // Both chains end at their shadow-including root.
+    if (a_ancestors[a_ancestors.len - 1] != root or b_ancestors[b_ancestors.len - 1] != root) return null;
+    // From the root down, while the chains agree: then a_ancestors[i] (=
+    // b_ancestors[j]) is the closest common ancestor.
+    var i = a_ancestors.len - 1;
+    var j = b_ancestors.len - 1;
+    while (i > 0 and j > 0 and a_ancestors[i - 1] == b_ancestors[j - 1]) {
+        i -= 1;
+        j -= 1;
+    }
+    // An inclusive ancestor comes first (an iframe in an object's fallback
+    // content after the object).
+    if (i == 0) return true;
+    if (j == 0) return false;
+    // Where they part: the children of the common ancestor on each side, a
+    // host's shadow root before its light children.
+    const x = a_ancestors[i - 1];
+    const y = b_ancestors[j - 1];
+    if (isShadowRoot(x)) return true;
+    if (isShadowRoot(y)) return false;
+    return siblingPrecedes(order, x, y);
+}
+
+/// `node` and its shadow-including ancestors, nearest first, in `buffer`;
+/// null when the chain is deeper than the buffer.
+fn ancestorChain(order: OrderContext, node: *runtime.Instance, buffer: *[max_container_depth]*runtime.Instance) ?[]const *runtime.Instance {
+    var len: usize = 0;
+    var current: ?*runtime.Instance = node;
+    while (current) |n| : (current = shadowIncludingParent(n)) {
+        if (len == buffer.len) return null;
+        order.visit();
+        buffer[len] = n;
+        len += 1;
+    }
+    return buffer[0..len];
+}
+
+/// DOM "shadow-including parent" as far as order needs it: a node's parent,
+/// or a shadow root's host.
+fn shadowIncludingParent(node: *runtime.Instance) ?*runtime.Instance {
+    if (interfaces.Node.get_parentNode(node) catch null) |parent| return parent;
+    if (isShadowRoot(node)) return interfaces.ShadowRoot.get_host(node) catch null;
+    return null;
+}
+
+fn isShadowRoot(node: *runtime.Instance) bool {
+    return std.mem.eql(u8, node.vtable.name, "ShadowRoot");
+}
+
+/// Whether sibling `x` comes before sibling `y`: both scanned forward one
+/// step at a time, so the cost is the siblings between them (or after the
+/// later one, whichever is fewer) - a body with thousands of children costs
+/// what separates the two.
+fn siblingPrecedes(order: OrderContext, x: *runtime.Instance, y: *runtime.Instance) bool {
+    var from_x: ?*runtime.Instance = x;
+    var from_y: ?*runtime.Instance = y;
+    while (true) {
+        order.visit();
+        from_x = interfaces.Node.get_nextSibling(from_x.?) catch null;
+        const after_x = from_x orelse return false;
+        if (after_x == y) return true;
+        order.visit();
+        from_y = interfaces.Node.get_nextSibling(from_y.?) catch null;
+        const after_y = from_y orelse return true;
+        if (after_y == x) return false;
+    }
+}
+
+/// The order of `a` and `b` found by walking `root`'s tree in shadow-including
+/// tree order until one of them: for containers deeper than
+/// `max_container_depth`. Pure IDL getters and the owning Element hook; no
+/// JS getters or allocations.
+fn walkContainerOrder(order: OrderContext, root: *runtime.Instance, a: *runtime.Instance, b: *runtime.Instance) ?bool {
     var node = root;
     while (true) {
         order.visit();
@@ -1250,7 +1346,7 @@ fn shadowIncludingContainerOrder(order: OrderContext, root: *runtime.Instance, a
             }
             if (interfaces.Node.get_parentNode(node) catch null) |parent| {
                 node = parent;
-            } else if (std.mem.eql(u8, node.vtable.name, "ShadowRoot")) {
+            } else if (isShadowRoot(node)) {
                 const host = interfaces.ShadowRoot.get_host(node) catch return null;
                 if (interfaces.Node.get_firstChild(host) catch null) |child| {
                     node = child;
