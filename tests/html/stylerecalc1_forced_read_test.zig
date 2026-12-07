@@ -1188,7 +1188,14 @@ const exactness_fixture =
     \\  // slots are what light children assigned to a slot inherit through.
     \\  const shadow = rand(3) === 0;
     \\  const e = shadow ? pick(shadowTargets) : pick(targets);
-    \\  const k = rand(31);
+    \\  const k = rand(32);
+    \\  // 'anc' on an element with spans under it: a class only ancestor-position
+    \\  // rules name, whose change reaches its descendant set alone.
+    \\  if (k === 31) {
+    \\    const holders = lightTargets.filter((h) => h.isConnected && h.querySelector('span, em'));
+    \\    if (holders.length) pick(holders).classList.toggle('anc');
+    \\    return;
+    \\  }
     \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd', 'inh', 'zz'] : names); return; }
     \\  if (k >= 15) { structural(k); return; }
     \\  // A change the invalidation does not model: the document's styles.
