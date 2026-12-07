@@ -668,7 +668,8 @@ test "an inserted element's CSS animation starts at the geometry read that follo
 // ---------------------------------------------------------------------------
 
 /// openCards(250) - about 3,250 elements and their pseudo-elements - with
-/// `rules` added, a `#feed` container after the cards, and `extra` markup
+/// `rules` added (a card's opacity transitions: its rules here set other
+/// properties, which a read sees at once), a `#feed` container after the cards, and `extra` markup
 /// appended to the body; read once.
 fn openHasCards(rules: []const u8, extra: []const u8) !helpers.Page {
     const page = try openCards(250);
@@ -691,7 +692,7 @@ fn hasArgumentsReachTheirAnchors() !void {
     const page = try openHasCards(
         \\.card:has(.badge) { border-top-color: rgb(1, 2, 3); }
         \\ul:has(> li.sel) { color: rgb(4, 5, 6); }
-        \\.card:has([data-state="on"]) { opacity: 0.5; }
+        \\.card:has([data-state="on"]) { background-color: rgb(7, 7, 7); }
     , "");
     defer page.close();
     // A news page's churn (apnews): rows no :has() argument names, appended
@@ -722,7 +723,7 @@ fn hasArgumentsReachTheirAnchors() !void {
     try expectResolutions(page, "a li given class sel", "$('card11').querySelector('li').classList.add('sel'); $('card20').clientHeight;", 1, 40);
     try page.run(
         \\if (getComputedStyle($('card7')).borderTopColor !== 'rgb(1, 2, 3)') throw new Error('card7: ' + getComputedStyle($('card7')).borderTopColor);
-        \\if (getComputedStyle($('card9')).opacity !== '0.5') throw new Error('card9: ' + getComputedStyle($('card9')).opacity);
+        \\if (getComputedStyle($('card9')).backgroundColor !== 'rgb(7, 7, 7)') throw new Error('card9: ' + getComputedStyle($('card9')).backgroundColor);
         \\if (getComputedStyle($('card11').querySelector('ul')).color !== 'rgb(4, 5, 6)') throw new Error('card11 ul: ' + getComputedStyle($('card11').querySelector('ul')).color);
         \\if (getComputedStyle($('card12').querySelector('ul')).color === 'rgb(4, 5, 6)') throw new Error('card12 ul matched');
     );
@@ -775,7 +776,7 @@ test "a :has() whose argument starts with + or ~ is reached through the earlier 
 fn hasNonSubjectAndStructural() !void {
     const page = try openHasCards(
         \\.card:has(.flag) .title { color: rgb(11, 12, 13); }
-        \\.card:has(.flag) + .card { opacity: 0.75; }
+        \\.card:has(.flag) + .card { background-color: rgb(8, 8, 8); }
         \\ul:has(> li:first-child.sel) { background-color: rgb(14, 15, 16); }
     , "");
     defer page.close();
@@ -784,7 +785,7 @@ fn hasNonSubjectAndStructural() !void {
     try expectResolutions(page, "class flag set", "$('card5').querySelector('.meta').classList.add('flag'); $('card20').clientHeight;", 1, 70);
     try page.run(
         \\if (getComputedStyle($('title5')).color !== 'rgb(11, 12, 13)') throw new Error('title5: ' + getComputedStyle($('title5')).color);
-        \\if (getComputedStyle($('card6')).opacity !== '0.75') throw new Error('card6: ' + getComputedStyle($('card6')).opacity);
+        \\if (getComputedStyle($('card6')).backgroundColor !== 'rgb(8, 8, 8)') throw new Error('card6: ' + getComputedStyle($('card6')).backgroundColor);
         \\if (getComputedStyle($('title6')).color === 'rgb(11, 12, 13)') throw new Error('title6 matched');
     );
     // A position a :has() argument reads: the first li given the class, then
