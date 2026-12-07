@@ -241,6 +241,9 @@ pub const Features = struct {
     subject_keys: std.StringHashMapUnmanaged(void) = .empty,
     /// The subject feature of the rule being added (`addContents`).
     subject: Subject = .whole,
+    /// How many descendant walks (`invalidateDescendants`) changes of this
+    /// document have made: a count tests read.
+    descendant_walks: u64 = 0,
     /// How the compounds that read each part of the tree's structure
     /// (ElementStyle.Structure) relate to their selector's subject: empty
     /// for a subject compound alone, so an element whose structural state
@@ -815,7 +818,7 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // An element of a use element's shadow tree matches another tree's
     // sheets (svg_use_shadow.ruleSourceOf): not modelled.
     if (inUseShadowTree(node)) return;
-    const features = (engine.invalidationFeatures() catch return) orelse return;
+    const features = featuresOf(engine) orelse return;
     if (features.opaque_selector) return;
     const relation = relationOf(features, which, local_name, old, new);
     if (relation.document) return;
@@ -844,9 +847,19 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     var own = relation;
     if (by_sets) own.ancestor = false;
     if (!invalidate(node, own.subjectOnly() and !node.is_shadow_host)) return;
-    if (by_sets and !invalidateDescendants(node, sets.items[0..sets.len])) return;
+    if (by_sets and !invalidateDescendants(features, node, sets.items[0..sets.len])) return;
     if (!invalidateSiblings(node, relation)) return;
     engine.domChangeHandled();
+}
+
+/// The engine's Features for the active sheets (`invalidationFeatures`),
+/// writable: the engine keeps it as `StyleEngine.Rare.invalidation.features`
+/// and hands it out read-only, and its walk count and walk memos change with
+/// every walk.
+fn featuresOf(engine: *engine_mod.StyleEngine) ?*Features {
+    _ = (engine.invalidationFeatures() catch return null) orelse return null;
+    const rare = engine.rare orelse return null;
+    return rare.invalidation.features;
 }
 
 fn sameValue(old: ?[]const u8, new: ?[]const u8) bool {
@@ -902,7 +915,8 @@ fn collectSets(features: *const Features, out: *SetList, which: Modelled, local_
 /// one of its classes, ids, attributes or tag names), each as a subject. A
 /// :host() argument's rules style the host's shadow tree; a descendant
 /// combinator's the light tree: both are walked.
-fn invalidateDescendants(root: *NodeBase, sets: []const *const Subjects) bool {
+fn invalidateDescendants(features: *Features, root: *NodeBase, sets: []const *const Subjects) bool {
+    features.descendant_walks +%= 1;
     var at: ?*NodeBase = nextInSubtree(root, root, true);
     while (at) |node| : (at = nextInSubtree(node, root, true)) {
         if (node.node_type != NodeBase.ELEMENT_NODE) continue;
@@ -1004,9 +1018,9 @@ fn inUseShadowTree(node: *NodeBase) bool {
 /// first, before any lookup: a document whose style was never read, or a
 /// realm with no animation registry (main's condition for every mutation's
 /// hook; tests/perf's dom.* rows mutate documents never read).
-fn styledDocument(node: *NodeBase) ?struct { engine: *engine_mod.StyleEngine, features: *const Features } {
+fn styledDocument(node: *NodeBase) ?struct { engine: *engine_mod.StyleEngine, features: *Features } {
     const engine = readEngine(node) orelse return null;
-    const features = (engine.invalidationFeatures() catch return null) orelse return null;
+    const features = featuresOf(engine) orelse return null;
     if (features.opaque_selector) return null;
     return .{ .engine = engine, .features = features };
 }
@@ -1316,7 +1330,7 @@ fn elementHasArgumentNames(features: *const Features, node: *NodeBase) bool {
 /// change to the document: an ancestor with no style state, whose flag
 /// may have been lost (selector_matching.recordHas), or one `invalidate`
 /// cannot mark.
-fn walkHasAnchors(features: *const Features, from: *NodeBase, before: ?*NodeBase) bool {
+fn walkHasAnchors(features: *Features, from: *NodeBase, before: ?*NodeBase) bool {
     var parent = from;
     var scan = before;
     while (true) {
@@ -1354,7 +1368,7 @@ fn shadowHostOf(node: *NodeBase) ?*NodeBase {
 /// subtree (through its serial), its next or later siblings (Blink's
 /// StyleEngine::InvalidateElementAffectedByHas: SetNeedsStyleRecalc for a
 /// subject :has(), the :has() invalidation sets for a non-subject one).
-fn invalidateHasAnchor(features: *const Features, anchor: *NodeBase) bool {
+fn invalidateHasAnchor(features: *Features, anchor: *NodeBase) bool {
     const outer = features.has_outer;
     // A :has() in an ancestor position: the anchor as a subject, and the
     // descendants its rules' subjects can match (queue 233), unless one of
@@ -1364,7 +1378,7 @@ fn invalidateHasAnchor(features: *const Features, anchor: *NodeBase) bool {
         own.ancestor = false;
         if (!invalidate(anchor, own.subjectOnly())) return false;
         const sets = [_]*const Subjects{&features.has_subjects};
-        if (!invalidateDescendants(anchor, &sets)) return false;
+        if (!invalidateDescendants(features, anchor, &sets)) return false;
         return invalidateSiblings(anchor, outer);
     }
     return invalidateStructural(anchor, outer);
@@ -1391,7 +1405,7 @@ pub fn childListChanged(parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase
     if (childListInvalidation(styled.features, parent, node, previous, next, inserted)) styled.engine.domChangeHandled();
 }
 
-fn childListInvalidation(features: *const Features, parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase, next: ?*NodeBase, inserted: bool) bool {
+fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase, next: ?*NodeBase, inserted: bool) bool {
     // Document-wide, by what the change reaches (each a reason above):
     // a :has() whose argument can match above its anchor;
     if (features.has_opaque) return false;
