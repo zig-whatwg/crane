@@ -54,15 +54,19 @@
             .lazy = true,
         },
         // libcurl - HTTP client library for Fetch network requests. Crane's
-        // fork, zig-whatwg/curl branch crane/8.18.0: curl 8.18.0 with the Zig
-        // packaging of allyourcodebase/curl 5184bb9 (building its own tree),
-        // CURLOPT_HTTP_LENIENT (HTTP/1 responses read as browsers read them)
-        // and a CONNECT_ONLY connection left raw when ALPN says h2 (the
-        // WebSocket transport speaks RFC 8441 itself). Both are drafted for
-        // upstream curl (THIRD_PARTY_NOTICES.md).
+        // fork, zig-whatwg/curl branch crane/8.18.0-net2-h2: curl 8.18.0 with
+        // the Zig packaging of allyourcodebase/curl 5184bb9 (building its own
+        // tree), CURLOPT_HTTP_LENIENT (HTTP/1 responses read as browsers read
+        // them), a CONNECT_ONLY connection left raw when ALPN says h2 (the
+        // WebSocket transport speaks RFC 8441 itself), and the HTTP/2
+        // connection and stream priority options a browser's connection
+        // needs (CURLOPT_HTTP2_SETTINGS, _CONNECTION_WINDOW,
+        // _PSEUDO_HEADER_ORDER, CURLOPT_STREAM_URGENCY,
+        // CURLOPT_HTTP1_CONNECTION_IN_PLACE; queue 248-H2). All are drafted
+        // for upstream curl (THIRD_PARTY_NOTICES.md).
         .curl = .{
-            .url = "git+https://github.com/zig-whatwg/curl#8300fa889e5e2177068328fcf14eec240375cbc1",
-            .hash = "curl-8.18.0-mFDAWBgwYAB4EgZYstPNBgx259yfzbzdyxj4Ybex-lkT",
+            .url = "git+https://github.com/zig-whatwg/curl#44979c1c0845e46dae263a58b31bc171f2465e42",
+            .hash = "curl-8.18.0-mFDAWCJfYAB6CcLMEXptSOPRXojFFNH7Azjzh_cmCAoi",
             .lazy = true, // Only fetch when fetch module is used
         },
         // mbedTLS - TLS for libcurl, and WebCrypto's PSA/RSA/NIST-KW: the
@@ -75,11 +79,16 @@
             .hash = "N-V-__8AAJiVmgK8m52FlgB-3nQfNv4JiOPOA4rdnbtfFuq8",
             .lazy = true,
         },
-        // nghttp2 - HTTP/2 for libcurl, compiled from this release tarball
-        // by build.zig (buildNghttp2, lib/ only). Never a system library.
+        // nghttp2 - HTTP/2 for libcurl and the WebSocket transport. Crane's
+        // fork, zig-whatwg/nghttp2 branch crane/1.70.0: nghttp2 1.70.0 (tag
+        // v1.70.0) with nghttp2_option_set_send_rfc7540_priorities - a
+        // request's HEADERS frame carries its priority fields again, as
+        // Chrome's do (queue 248-H2; written for upstream nghttp2). Compiled
+        // by kit/curl's curl_build.zig (buildNghttp2, lib/ only). Never a
+        // system library.
         .nghttp2 = .{
-            .url = "https://github.com/nghttp2/nghttp2/releases/download/v1.70.0/nghttp2-1.70.0.tar.xz",
-            .hash = "N-V-__8AACay2gDbHrByjNGWvyH8G9Gp30uRgZqobYOF1nhb",
+            .url = "git+https://github.com/zig-whatwg/nghttp2#f170e6778baaec6522e2680369f410815d097c16",
+            .hash = "N-V-__8AAMxYWQC-4bnlAWgpepBUIP7Zs6Qacbtz1fzCnlGp",
             .lazy = true,
         },
         // SQLite - kit/sqlite's storage engine, compiled in by
