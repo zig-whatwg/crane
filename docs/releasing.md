@@ -8,7 +8,8 @@ A build is for one channel, `-Dchannel=release|nightly` (default `release`; [`to
 
 | | release | nightly |
 | :--- | :--- | :--- |
-| binary (and its macOS `.dSYM`) | `bin/crane` | `bin/crane-nightly` |
+| binary (stripped; its `.dSYM` or `.debug` in the `-symbols` asset) | `bin/crane` | `bin/crane-nightly` |
+| the C ABI library's release | `libcrane-<version>` | `libcrane-nightly-YYYY-MM-DD` |
 | `--version` and the startup banner | `crane 0.1.0 (<commit>)` | `crane-nightly 2026-12-03 (<commit>)` |
 | snapshot fallback in a packaged install | `<prefix>/share/crane/` | `<prefix>/share/crane-nightly/` |
 | default profile directory name (macOS / XDG) | `Crane` / `crane` | `Crane Nightly` / `crane-nightly` |
@@ -21,7 +22,7 @@ The one-line installer at the repository's root ([`install`](../install)) instal
 
 The macOS nightlies are not signed with a Developer ID or notarized today, so Gatekeeper refuses a copy that a browser downloaded (README, "macOS"). This is the step `build-target` will run for the macOS targets once there is an account; none of it is implemented yet.
 
-After the smoke run passes, and before the archive is written:
+After the smoke run passes, and before the archive is written (the program is already stripped and ad-hoc signed by then - `strip -S -x` invalidates a signature, so stripping always comes first):
 
 1. **Sign** the one Mach-O executable in the asset - `bin/crane-nightly` (`bin/crane` for a release). `lib/libcrane.a` is a static archive, which is not signed, and the `.dSYM` bundle is debug information, which is not signed either.
 
