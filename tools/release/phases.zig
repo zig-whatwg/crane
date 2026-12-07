@@ -90,7 +90,9 @@ fn macPhase(runner: Runner, builders: []const Builder, failed: *usize) void {
 /// published nightly is always main). The commit is a full SHA, which the
 /// macOS host fetches by name too.
 pub fn sourceRef(dry_run: bool, commit: ?[]const u8) error{ CommitNeedsDryRun, NotACommit }![]const u8 {
-    _ = dry_run;
-    _ = commit;
-    return "main";
+    const sha = commit orelse return "main";
+    if (!dry_run) return error.CommitNeedsDryRun;
+    if (sha.len != 40) return error.NotACommit;
+    for (sha) |ch| if (!std.ascii.isDigit(ch) and !(ch >= 'a' and ch <= 'f')) return error.NotACommit;
+    return sha;
 }

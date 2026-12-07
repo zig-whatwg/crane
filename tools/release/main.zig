@@ -6,7 +6,7 @@
 //! lived in ~/crane-release-assets/bin on server1 (tools/AGENTS.md, "Tools
 //! are Zig").
 //!
-//!     crane_release nightly [--dry-run] [--targets=<t>,...]
+//!     crane_release nightly [--dry-run [--commit=<full sha>]] [--targets=<t>,...]
 //!     crane_release nightly-hold
 //!     crane_release nightly-end
 //!     crane_release build-target <target> --tag=<tag> --sha=<short> --out=<dir> [--repo=<dir>]
@@ -291,7 +291,7 @@ const SlotLog = struct {
 };
 
 const usage =
-    \\usage: crane_release nightly [--dry-run] [--targets=<target>,...]
+    \\usage: crane_release nightly [--dry-run [--commit=<full sha>]] [--targets=<target>,...]
     \\       crane_release nightly-hold
     \\       crane_release nightly-end
     \\       crane_release build-target <target> --tag=<tag> --sha=<short sha> --out=<dir> [--repo=<dir>]
@@ -352,6 +352,7 @@ pub fn main(init: std.process.Init) !u8 {
     var positional: ?[]const u8 = null;
     var source: ?[]const u8 = null;
     var engine: ?[]const u8 = null;
+    var commit: ?[]const u8 = null;
     for (args[2..]) |arg| {
         if (std.mem.eql(u8, arg, "--dry-run")) {
             c.dry_run = true;
@@ -369,6 +370,8 @@ pub fn main(init: std.process.Init) !u8 {
             source = arg["--source=".len..];
         } else if (std.mem.startsWith(u8, arg, "--engine=")) {
             engine = arg["--engine=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--commit=")) {
+            commit = arg["--commit=".len..];
         } else if (positional == null and !std.mem.startsWith(u8, arg, "-")) {
             positional = arg;
         } else {
@@ -377,7 +380,13 @@ pub fn main(init: std.process.Init) !u8 {
             return 2;
         }
     }
-    if (std.mem.eql(u8, command, "nightly")) return nightly(&c, target_list);
+    if (std.mem.eql(u8, command, "nightly")) {
+        const ref = phases.sourceRef(c.dry_run, commit) catch |err| {
+            log.line("crane_release: --commit=<full sha> builds that commit in a dry run only ({t})", .{err});
+            return 2;
+        };
+        return nightly(&c, target_list, ref);
+    }
     if (std.mem.eql(u8, command, "build-target")) {
         const t = targets.byName(positional orelse "") orelse {
             log.line("crane_release: build-target needs one of the targets", .{});
@@ -440,7 +449,7 @@ pub fn main(init: std.process.Init) !u8 {
 }
 
 /// The nightly: see the file's comment.
-fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
+fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
     const io = c.io;
     try Io.Dir.cwd().createDirPath(io, c.paths.logs);
     try Io.Dir.cwd().createDirPath(io, c.paths.builds);
@@ -485,9 +494,13 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
     if (Io.Dir.cwd().access(io, try std.fs.path.join(c.arena, &.{ c.paths.repo, ".git" }), .{})) |_| {} else |_| {
         try c.exec(null, &.{ "git", "clone", "--depth", "1", repo_url, c.paths.repo });
     }
-    try c.exec(c.paths.repo, &.{ "git", "fetch", "--depth", "1", "origin", "main" });
+    try c.exec(c.paths.repo, &.{ "git", "fetch", "--depth", "1", "origin", ref });
     try c.exec(c.paths.repo, &.{ "git", "reset", "--hard", "FETCH_HEAD" });
     const full_sha = try c.capture(c.paths.repo, &.{ "git", "rev-parse", "HEAD" });
+    if (!std.mem.eql(u8, ref, "main") and !std.mem.eql(u8, ref, full_sha)) {
+        c.log.line("crane_release: fetched {s}, not --commit={s}", .{ full_sha, ref });
+        return 1;
+    }
     const short_sha = try c.capture(c.paths.repo, &.{ "git", "rev-parse", "--short=9", "HEAD" });
     c.log.line("main is {s} ({s})", .{ short_sha, full_sha });
 
