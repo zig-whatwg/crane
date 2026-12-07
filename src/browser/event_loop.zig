@@ -910,10 +910,13 @@ pub const EventLoop = struct {
         // first, and a worker's reply waited up to a millisecond for its task
         // (perf_bench workers.start-stop, lane rep2). It is bounded by step
         // 3's wake-ups and the caller's bound, and by a millisecond
-        // (native_timer.zig max_block_ms) only while something the turn
-        // moves may be ready without a word to the sink (`waitCapMs`: the
-        // fetches in flight, the engine's background work). Otherwise the
-        // loop sleeps until its next wake-up, as Chromium's pump sleeps with
+        // (native_timer.zig max_block_ms) after a turn that worked - its
+        // caller, which may be waiting for what that work did, hears of it
+        // within the millisecond it always did - and while something the
+        // turn moves may be ready without a word to the sink (`waitCapMs`:
+        // the fetches in flight, the engine's background work). A turn that
+        // found nothing to do otherwise sleeps until its next wake-up, as
+        // Chromium's pump sleeps with
         // no delayed work (MessagePumpDefault::Run: event_.Wait()) and as
         // this Browser's workers' loops sleep (html/worker_event_loop.zig
         // `waitBound`). Capped always, an idle Browser - one whose tabs
@@ -937,7 +940,7 @@ pub const EventLoop = struct {
         // just burned a millisecond, so a task posted to this loop right
         // after one of its timers waited for it while the poster's thread
         // ran at once (tests/html/rep2_window_wake_test.zig).
-        const wait_cap_ms = self.waitCapMs();
+        const wait_cap_ms = if (did_work) TimerManager.max_block_ms else self.waitCapMs();
         if (self.timer_manager) |mgr| {
             const after_each: TimerManager.AfterEach = .{ .context = self, .run = checkpointAfterTimer };
             var start = self.nowNs();
