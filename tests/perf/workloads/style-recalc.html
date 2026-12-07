@@ -209,5 +209,50 @@ nav ul li a { padding: 1px; }
     },
     teardown() { clear(); },
   });
+  // Lane stylerecalc1 batch 5 (queue 233; LAST on the page, so the rows before them keep their
+  // collections where they were): `-ancestor-toggle-` toggles a class a rule names in an ancestor
+  // position (`.section.zone .title`) on the cards' section - the titles resolve, not the
+  // section's subtree (Blink's descendant invalidation sets); `-same-class-` sets a card's class
+  // to the value it has, which reaches no style (Blink's Element::AttributeChanged).
+  function ancestorToggle(elements, ops) {
+    return {
+      ops,
+      setup() {
+        this.sheet = document.createElement('style');
+        this.sheet.textContent = '.section.zone .title { color: rgb(0, 120, 0); }';
+        document.head.append(this.sheet);
+        this.cards = build(elements);
+        this.section = this.cards[0].parentNode;
+        this.cards[0].clientHeight;
+      },
+      run(n) {
+        const cards = this.cards;
+        let k = 0;
+        for (let i = 0; i < n; i++) {
+          this.section.classList.toggle('zone');
+          k += cards[(i * 7) % cards.length].clientHeight;
+        }
+        this.sink = k;
+      },
+      teardown() { clear(); this.sheet.remove(); },
+    };
+  }
+  perf.add('style.geometry-read-ancestor-toggle-100', ancestorToggle(100, 2000));
+  perf.add('style.geometry-read-ancestor-toggle-3000', ancestorToggle(3000, 200));
+  perf.add('style.geometry-read-same-class-3000', {
+    ops: 2000,
+    setup() { this.cards = build(3000); this.cards[0].clientHeight; },
+    run(n) {
+      const cards = this.cards;
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        const card = cards[(i * 3) % cards.length];
+        card.className = card.className;
+        k += cards[(i * 7) % cards.length].clientHeight;
+      }
+      this.sink = k;
+    },
+    teardown() { clear(); },
+  });
 })();
 </script>
