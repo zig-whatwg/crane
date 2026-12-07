@@ -448,14 +448,45 @@ test "a tab of a created context closed before it was made, then the context dis
     try testing.expect(!making_gate.timed_out.load(.acquire));
 }
 
-test "a tab of a created context closed, then the context disposed at once: the close's abort watch renews nothing through the freed Browser host" {
+/// Opens `gate` after `ms` (a thread of its own).
+const OpenLater = struct {
+    fn run(gate: *Gate, ms: u64) void {
+        sleepMs(ms);
+        gate.open.store(true, .release);
+    }
+};
+
+/// Server.stop on a thread of its own, with a watchdog: a stop that has not
+/// returned in 15 s is a hang the test cannot clean up after - it ends the
+/// process, naming it.
+const WatchedStop = struct {
+    done: std.atomic.Value(bool) = .init(false),
+
+    fn run(self: *WatchedStop, server: *devtools.Server) void {
+        server.stop();
+        self.done.store(true, .release);
+    }
+
+    fn stop(self: *WatchedStop, server: *devtools.Server) !void {
+        const thread = try std.Thread.spawn(.{}, run, .{ self, server });
+        const deadline = nowMs() + 15_000;
+        while (!self.done.load(.acquire)) {
+            if (nowMs() >= deadline) @panic("Server.stop has not returned in 15 s: the DevTools thread is stuck (a renewal through a freed Browser host locks a freed mutex)");
+            sleepMs(5);
+        }
+        thread.join();
+    }
+};
+
+test "a tab of a created context closed while its Browser is busy, then the server stopped: the close's abort watch renews nothing through the context's stopped Browser host" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
     const host = try BrowserHost.start(allocator, .{});
     defer host.stop();
     const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
-    defer server.stop();
+    var server_stopped = false;
+    defer if (!server_stopped) server.stop();
     const client = try connectBrowser(allocator, server);
     defer client.close();
 
@@ -468,15 +499,20 @@ test "a tab of a created context closed, then the context disposed at once: the 
     // The tab is made, and the DevTools thread knows it (its CreatedTab ran).
     try context.host.call(null, noop);
     try expectNoError(try client.call("Browser.getVersion", "{}", ""));
-    // Closed (its script's abort watched for abort_renew_for_ms), then
-    // disposed before the watch's first renewal.
+
+    // The context's Browser is busy: the close's abort stays undecided, so
+    // its watch renews it every abort_renew_ms (Server.watchAbort).
+    var busy: Gate = .{};
+    defer busy.open.store(true, .release);
+    try busy.hold(context.host);
     try expectNoError(try client.call("Target.closeTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\"}}", .{page_id}), ""));
-    try expectNoError(try client.call("Target.disposeBrowserContext", try std.fmt.bufPrint(&params_buffer, "{{\"browserContextId\":\"{s}\"}}", .{context.id}), ""));
-    // Past the renewal interval, twice over: the DevTools thread checks its
-    // watches between round trips.
-    const until = nowMs() + 3 * devtools.Server.abort_renew_ms;
-    while (nowMs() < until) {
-        try expectNoError(try client.call("Browser.getVersion", "{}", ""));
-        sleepMs(10);
-    }
+    // The server's stop waits on that Browser for its uninstall, then stops
+    // and frees its host; the watch is still listed when StopTask's batch
+    // ends and the DevTools thread checks it.
+    const opener = try std.Thread.spawn(.{}, OpenLater.run, .{ &busy, 300 });
+    var stop: WatchedStop = .{};
+    try stop.stop(server);
+    server_stopped = true;
+    opener.join();
+    try testing.expect(!busy.timed_out.load(.acquire));
 }
