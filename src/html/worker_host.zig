@@ -4398,6 +4398,14 @@ const ThreadHost = struct {
         /// id, read on the owner's thread (`ownerDevtools`): which sessions
         /// auto-attach it (worker_inspection.Opening).
         devtools: OwnerDevtools = .{},
+        /// A shared worker's creator's frame, read on the creator's thread
+        /// (`ownerDevtools`): the frame its script's held request names in
+        /// DevTools (worker_inspection.Opening.frame), as Chrome's names the
+        /// frame its WorkerScriptFetcher fetched the script for (probe9 row
+        /// 0: the creating page's main frame). Not the worker's own
+        /// `devtools_frame`, which a dedicated worker it starts would take.
+        /// 0 for other workers.
+        shared_creator_frame: u64 = 0,
     };
 
     fn create(allocator: Allocator, start: *const WorkerStart) !*ThreadHost {
@@ -4483,6 +4491,7 @@ const ThreadHost = struct {
                 .owner_upgrades_insecure_requests = owner_upgrades_insecure_requests,
                 .user_agent_override = user_agent_override,
                 .devtools = devtools,
+                .shared_creator_frame = if (start.shared != null) ownerDevtools(start.owner_realm).frame else 0,
             },
         };
         return self;
@@ -4577,7 +4586,7 @@ const ThreadHost = struct {
             .kind = if (worker_host.shared != null) .shared else .dedicated,
             .script_url = self.start.script_url,
             .tab = self.start.devtools.tab,
-            .frame = self.start.devtools.frame,
+            .frame = if (worker_host.shared != null) self.start.shared_creator_frame else self.start.devtools.frame,
             .parent = self.start.devtools.parent,
             .link = thread.link,
         });

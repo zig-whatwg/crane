@@ -572,3 +572,33 @@ test "F3c2c 15: stress - the browser session's Fetch.enable races shared workers
     _ = try fx.sendOnly("Fetch.continueRequest", try requestIdParams(&params_buffer, cdp.stringAt(closing.value, "params.requestId").?), "");
     try fx.expectEvaluate("2 + 2", "{\"type\":\"number\",\"value\":4}");
 }
+
+test "F3c2c 16: Target.closeTarget on a shared worker whose script the browser session holds ends it before it started: no error at its SharedWorker, nothing reaches the network, and a later continueRequest answers ok" {
+    // Queue 294: the script is fetched on the worker's own thread, so the
+    // worker - and its target - exist while the browser session holds it. A
+    // worker ended before it started tells its SharedWorkers nothing, as
+    // Firefox (RemoteWorkerController::Shutdown while pending calls no
+    // observer) and Safari (WebSharedWorkerServer::shutDownSharedWorker
+    // notifies no object) do; only Chrome's ~SharedWorkerHost sends
+    // OnScriptLoadFailed then (golden rule 2, the majority).
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{ .browser_auto_attach = false });
+    defer fx.close();
+    try enableBrowser(&fx, "{\"patterns\":[{\"urlPattern\":\"*shared.js*\"}]}");
+
+    fx.allocator.free(try fx.evaluate("window.answers = []; window.sw = new SharedWorker('/shared.js?closed-16'); sw.onerror = () => answers.push('error'); sw.port.onmessage = (e) => answers.push(e.data); 0"));
+    var worker: Worker = .{};
+    try attachedShared(&fx, &worker);
+    const paused = try pausedOn(&fx, "", "/shared.js?closed-16");
+    defer paused.deinit();
+    var params_buffer: [128]u8 = undefined;
+    try fx.ok("Target.closeTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\"}}", .{worker.target()}), "");
+    const detached = try fx.awaitEvent("Target.detachedFromTarget", "", null);
+    detached.deinit();
+    try expectStillWaiting(&fx, 0, 300);
+    var continue_buffer: [128]u8 = undefined;
+    try fx.ok("Fetch.continueRequest", try requestIdParams(&continue_buffer, cdp.stringAt(paused.value, "params.requestId").?), "");
+    try expectStillWaiting(&fx, 0, 100);
+    try testing.expectEqual(@as(usize, 0), fx.site.countOf("/shared.js?closed-16"));
+}

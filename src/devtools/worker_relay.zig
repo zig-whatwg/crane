@@ -399,7 +399,9 @@ pub const WorkerRelay = struct {
     id: u64 = 0,
     kind: inspection.Kind,
     tab: u64,
-    /// A dedicated worker's frame (Chrome's parentFrameId).
+    /// A dedicated worker's frame (Chrome's parentFrameId), or a shared
+    /// worker's creator's frame, which its script's held request names
+    /// (worker_fetch_observer frameIdOf).
     frame: u64,
     parent: u64,
     /// The URL the worker was made with. OWNED.
