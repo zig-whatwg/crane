@@ -1428,9 +1428,9 @@ const has_rules_a =
     \\globalThis.hostHasRules = ':host(:has(> .b)) .in2 { color: rgb(47, 0, 0); }';
 ;
 
-/// The :has() shapes that walk up on every child-list change - a `+`
-/// argument, a position (:first-child) and a sibling combinator inside an
-/// argument, :not() in one (any element) - all in subject position, so an
+/// The :has() shapes that read positions and so walk up on every
+/// child-list change - a `+` argument, a position (:first-child) and a
+/// sibling combinator inside an argument - all in subject position, so an
 /// anchor whose style the change leaves equal keeps its subtree cached; and a
 /// featureless shadow host's :host:has(), which reads the host's shadow tree.
 const has_rules_b =
@@ -1438,8 +1438,18 @@ const has_rules_b =
     \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
     \\  .c:has(+ .h) { border-top-color: rgb(26, 0, 0); }
     \\  ul:has(> li:first-child.c) { background-color: rgb(93, 0, 0); }
-    \\  div:has(.b + .c) { opacity: 0.9; }
-    \\  p:has(> :not(b, u, s, q)) { color: rgb(94, 0, 0); }`;
+    \\  div:has(.b + .c) { opacity: 0.9; }`;
+    \\globalThis.hostHasRules = ':host:has(.in.c) { background-color: rgb(46, 0, 0); }';
+;
+
+/// An argument matching any element (:not()), which walks up on every
+/// insertion and removal whatever it carries, beside a child argument, all
+/// in subject position; and the featureless host's :host:has().
+const has_rules_c =
+    \\globalThis.hasRules = `
+    \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
+    \\  p:has(> :not(b, u, s, q)) { color: rgb(94, 0, 0); }
+    \\  li:has(> :not(.a)) { opacity: 0.8; }`;
     \\globalThis.hostHasRules = ':host:has(.in.c) { background-color: rgb(46, 0, 0); }';
 ;
 
@@ -1451,14 +1461,17 @@ const has_rules_b =
 fn exactness(first: u32, last: u32) !void {
     const page = try helpers.Page.open();
     defer page.close();
-    // A third of the tests' sheets use no :has(); a third the :has() shapes
-    // whose changes walk up only when a :has() argument names what changed
-    // (`has_rules_a`), a third those that walk up on every child-list change
-    // (`has_rules_b`).
-    try page.run(switch ((first / 4) % 3) {
+    // A quarter of the tests' sheets use no :has(); a quarter the :has()
+    // shapes whose changes walk up only when a :has() argument names what
+    // changed (`has_rules_a`), a quarter those that read positions
+    // (`has_rules_b`), a quarter one that matches any element
+    // (`has_rules_c`) - so each drop-one probe of the walk has seeds that
+    // only its part reaches.
+    try page.run(switch ((first / 4) % 4) {
         0 => has_rules_a,
         1 => "globalThis.hasRules = ''; globalThis.hostHasRules = '';",
-        else => has_rules_b,
+        2 => has_rules_b,
+        else => has_rules_c,
     });
     try page.run(exactness_fixture);
     const document = documentOf(page);
