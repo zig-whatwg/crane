@@ -200,7 +200,26 @@ pub const TaskSink = struct {
     pub fn waitForWork(self: *TaskSink, timeout_ns: ?u64) void {
         // Read the word before looking at the inbox: a post that lands after
         // the look has bumped it, and the wait below returns at once.
-        const seen = self.wake.load(.acquire);
+        self.waitForWorkSince(self.wakeWord(), timeout_ns);
+    }
+
+    /// The wake word now: what a loop reads BEFORE it looks at what it has
+    /// to do, to hand to `waitForWorkSince` once it found nothing.
+    pub fn wakeWord(self: *TaskSink) u32 {
+        return self.wake.load(.acquire);
+    }
+
+    /// `waitForWork`, ending at once when the wake word has moved since
+    /// `seen` - read by `wakeWord` before the caller's look. A bare `notify`
+    /// carries no task for the look to find (the network's news of a fetch,
+    /// the engine's posted tasks): one that lands after the look and before
+    /// the wait is seen here, where `waitForWork`, reading the word itself,
+    /// would sleep through it (GH #138: the window loop's wait is no longer
+    /// capped at a millisecond). Chromium's pump has the same guarantee from
+    /// its WaitableEvent, which stays signalled until the pump consumes it
+    /// (base/message_loop/message_pump_default.cc, ScheduleWork ->
+    /// event_.Signal()).
+    pub fn waitForWorkSince(self: *TaskSink, seen: u32, timeout_ns: ?u64) void {
         if (self.hasPosted() or self.isClosed()) return;
         if (builtin.is_test) self.probe.waits += 1;
         const timeout: std.Io.Timeout = if (timeout_ns) |ns| .{ .duration = .{

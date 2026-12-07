@@ -779,6 +779,10 @@ pub const EventLoop = struct {
         self.in_run_once = true;
         defer self.in_run_once = false;
         self.turns +%= 1;
+        // The sink's wake word before the turn looks at anything: a bare
+        // notify that lands after the look - the network's news, an engine
+        // task - ends step 4's wait at once (TaskSink.waitForWorkSince).
+        const wake_seen = self.sink.wakeWord();
         // Debug: no native frame holds a computed style across a turn
         // (runtime.native_holds; lane cs1).
         runtime.native_holds.assertNone(self.agent, "an event-loop turn");
@@ -963,7 +967,7 @@ pub const EventLoop = struct {
                         !(self.runnableQueued() or self.deferredPending())) wait_ns = untilNextTimerNs(mgr);
                     if (wait_ns > 0) {
                         self.cpu_throttle_debt_ns = 0;
-                        self.waitForWork(wait_ns);
+                        self.waitForWork(wake_seen, wait_ns);
                         start = self.nowNs();
                         const wake_start = realMonotonicNs();
                         if (mgr.pollEach(after_each)) {
@@ -989,7 +993,7 @@ pub const EventLoop = struct {
                 if (wait_ns == 0 and timer_within_ms and self.browser_clock.isReal() and
                     !(self.runnableQueued() or self.deferredPending())) wait_ns = untilNextTimerNs(mgr);
                 if (wait_ns > 0) {
-                    self.waitForWork(wait_ns);
+                    self.waitForWork(wake_seen, wait_ns);
                     // The wait is no work; the callbacks after it are.
                     start = self.nowNs();
                     if (mgr.pollEach(after_each)) did_work = true;
@@ -1139,10 +1143,11 @@ pub const EventLoop = struct {
         run: *const fn (context: *anyopaque, wait_ns: u64) void,
     };
 
-    /// Step 4's wait on the loop's sink, for `wait_ns` at most.
-    fn waitForWork(self: *Self, wait_ns: u64) void {
+    /// Step 4's wait on the loop's sink, for `wait_ns` at most - or none, when
+    /// the sink was posted to or notified since the turn read `wake_seen`.
+    fn waitForWork(self: *Self, wake_seen: u32, wait_ns: u64) void {
         if (self.before_wait) |hook| hook.run(hook.context, wait_ns);
-        self.sink.waitForWork(wait_ns);
+        self.sink.waitForWorkSince(wake_seen, wait_ns);
     }
 
     /// How soon an idle loop asks the process's gate again while another
