@@ -949,6 +949,49 @@ test "a class in a :host() argument restyles the host's shadow tree to exact val
     try helpers.onFreshThread(hostArgumentReachesItsSubjects);
 }
 
+/// A descendant set's walk reads, of each element, only the kinds of name
+/// its subjects hold (Blink's InvalidationSet::InvalidatesElement), and one
+/// name alone is compared rather than hashed: an id, an attribute name, a
+/// local name and two kinds together each reach exactly their subjects.
+fn subjectKindsReachTheirElements() !void {
+    const page = try openHasCards(
+        \\.zone4 #title7 { color: rgb(70, 71, 72); }
+        \\.zone5 [href] { color: rgb(73, 74, 75); }
+        \\.zone6 time { color: rgb(76, 77, 78); }
+        \\.zone7 .meta, .zone7 time { background-color: rgb(79, 80, 81); }
+    , "");
+    defer page.close();
+    // An id: the section and title7 (its ::before, and its link through its
+    // new serial).
+    try expectResolutions(page, "class zone4 on the section", "$('section').classList.add('zone4'); $('card20').clientHeight;", 2, 10);
+    try page.run(
+        \\if (getComputedStyle($('title7')).color !== 'rgb(70, 71, 72)') throw new Error('title7: ' + getComputedStyle($('title7')).color);
+        \\if (getComputedStyle($('title8')).color === 'rgb(70, 71, 72)') throw new Error('title8 matched');
+    );
+    // An attribute name: the 250 headline links, not the buttons.
+    try expectResolutions(page, "class zone5 on the section", "$('section').classList.add('zone5'); $('card20').clientHeight;", 250, 600);
+    try page.run(
+        \\if (getComputedStyle($('title9').firstChild).color !== 'rgb(73, 74, 75)') throw new Error('link9: ' + getComputedStyle($('title9').firstChild).color);
+        \\if (getComputedStyle($('card9').querySelector('.btn')).color === 'rgb(73, 74, 75)') throw new Error('btn matched');
+    );
+    // A local name: the 250 times.
+    try expectResolutions(page, "class zone6 on the section", "$('section').classList.add('zone6'); $('card20').clientHeight;", 250, 600);
+    try page.run(
+        \\if (getComputedStyle($('card11').querySelector('time')).color !== 'rgb(76, 77, 78)') throw new Error('time11: ' + getComputedStyle($('card11').querySelector('time')).color);
+    );
+    // A class and a local name in one set: the 250 metas and their times.
+    try expectResolutions(page, "class zone7 on the section", "$('section').classList.add('zone7'); $('card20').clientHeight;", 500, 1500);
+    try page.run(
+        \\if (getComputedStyle($('card13').querySelector('.meta')).backgroundColor !== 'rgb(79, 80, 81)') throw new Error('meta13: ' + getComputedStyle($('card13').querySelector('.meta')).backgroundColor);
+        \\if (getComputedStyle($('card13').querySelector('time')).backgroundColor !== 'rgb(79, 80, 81)') throw new Error('time13: ' + getComputedStyle($('card13').querySelector('time')).backgroundColor);
+        \\if (getComputedStyle($('card13').querySelector('span')).backgroundColor === 'rgb(79, 80, 81)') throw new Error('span13 matched');
+    );
+}
+
+test "a descendant set reaches its subjects by id, attribute name, local name and two kinds at once, to exact values" {
+    try helpers.onFreshThread(subjectKindsReachTheirElements);
+}
+
 fn unchangedValuesReachNoStyle() !void {
     const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
     defer page.close();
