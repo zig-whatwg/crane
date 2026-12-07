@@ -200,7 +200,8 @@ pub fn scan(gpa: std.mem.Allocator, source: [:0]const u8) !FileScan {
             alias = !(t + 3 < token_count and tree.tokenTag(t + 3) == .l_paren);
         } else continue;
         if (inRanges(exempt.items, t)) continue;
-        const location = tree.tokenLocation(0, t);
+        // A site is placed at its `unreachable` or its `assert`.
+        const location = tree.tokenLocation(0, if (kind == .assert) t + 2 else t);
         const found: Found = .{ .line = @intCast(location.line + 1), .column = @intCast(location.column + 1), .kind = kind };
         if (alias) try result.aliases.append(gpa, found) else try result.sites.append(gpa, found);
     }
@@ -566,8 +567,8 @@ test "every spelling of std.debug.assert is counted, and an alias is refused" {
         \\}
     , &.{
         .{ .line = 4, .column = 26, .kind = .assert },
-        .{ .line = 5, .column = 5, .kind = .assert },
-        .{ .line = 6, .column = 5, .kind = .assert },
+        .{ .line = 5, .column = 7, .kind = .assert },
+        .{ .line = 6, .column = 11, .kind = .assert },
     }, 1);
 }
 
