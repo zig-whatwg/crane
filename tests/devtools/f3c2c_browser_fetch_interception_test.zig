@@ -588,14 +588,16 @@ test "F3c2c 16: Target.closeTarget on a shared worker whose script the browser s
     try enableBrowser(&fx, "{\"patterns\":[{\"urlPattern\":\"*shared.js*\"}]}");
 
     fx.allocator.free(try fx.evaluate("window.answers = []; window.sw = new SharedWorker('/shared.js?closed-16'); sw.onerror = () => answers.push('error'); sw.port.onmessage = (e) => answers.push(e.data); 0"));
-    var worker: Worker = .{};
-    try attachedShared(&fx, &worker);
+    // Its target exists while its script is fetched (the browser session
+    // auto-attaches it only as its script is about to run).
+    const created = try fx.awaitEvent("Target.targetCreated", "", "shared_worker");
+    defer created.deinit();
     const paused = try pausedOn(&fx, "", "/shared.js?closed-16");
     defer paused.deinit();
     var params_buffer: [128]u8 = undefined;
-    try fx.ok("Target.closeTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\"}}", .{worker.target()}), "");
-    const detached = try fx.awaitEvent("Target.detachedFromTarget", "", null);
-    detached.deinit();
+    try fx.ok("Target.closeTarget", try std.fmt.bufPrint(&params_buffer, "{{\"targetId\":\"{s}\"}}", .{cdp.stringAt(created.value, "params.targetInfo.targetId").?}), "");
+    const destroyed = try fx.awaitEvent("Target.targetDestroyed", "", null);
+    destroyed.deinit();
     try expectStillWaiting(&fx, 0, 300);
     var continue_buffer: [128]u8 = undefined;
     try fx.ok("Fetch.continueRequest", try requestIdParams(&continue_buffer, cdp.stringAt(paused.value, "params.requestId").?), "");
