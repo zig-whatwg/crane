@@ -13,6 +13,7 @@
 //! Spec: https://w3c.github.io/touch-events/#touchlist-interface
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -39,7 +40,7 @@ pub const InternalState = struct {
 
 /// The slot that keeps the touch at `index`.
 fn touchSlot(buffer: []u8, index: usize) engine.TracedSlot {
-    return .{ .name = std.fmt.bufPrint(buffer, "touch.{d}", .{index}) catch unreachable };
+    return .{ .name = std.fmt.bufPrint(buffer, "touch.{d}", .{index}) catch |err| invariant.unexpected(err, @src()) };
 }
 
 const Accessor = InternalStateAccessor(InternalState, State, *runtime.Instance);

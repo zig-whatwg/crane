@@ -85,7 +85,7 @@ const crane_full_version = "0.1";
 /// the major version): "Not" GREASE-char "A" GREASE-char "Brand".
 const grease_chars = [_][]const u8{ " ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_" };
 const grease_versions = [_][]const u8{ "8", "99", "24" };
-const seed = std.fmt.parseInt(usize, chrome_major, 10) catch unreachable;
+const seed = std.fmt.parseInt(usize, chrome_major, 10) catch @compileError("chrome_major is a decimal number");
 const grease_brand = "Not" ++ grease_chars[seed % grease_chars.len] ++ "A" ++ grease_chars[(seed + 1) % grease_chars.len] ++ "Brand";
 const grease_version = grease_versions[seed % grease_versions.len];
 

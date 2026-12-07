@@ -1,6 +1,7 @@
 //! WebCrypto §§25–26: Ed25519 signatures and X25519 key agreement.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Id = @import("registry.zig").Id;
 const Ed25519 = std.crypto.sign.Ed25519;
 const X25519 = std.crypto.dh.X25519;
@@ -56,7 +57,7 @@ pub fn derive(allocator: std.mem.Allocator, secret: []const u8, peer: []const u8
 
 fn hex(comptime text: []const u8) [text.len / 2]u8 {
     var result: [text.len / 2]u8 = undefined;
-    _ = std.fmt.hexToBytes(&result, text) catch unreachable;
+    _ = std.fmt.hexToBytes(&result, text) catch |err| invariant.unexpected(err, @src());
     return result;
 }
 

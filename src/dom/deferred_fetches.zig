@@ -74,6 +74,7 @@
 //! Spec: https://fetch.spec.whatwg.org/#dom-window-fetchlater
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const fetch = @import("fetch");
@@ -105,7 +106,7 @@ pub const Activated = struct {
 
     /// Let one hold go.
     pub fn release(self: *Activated) void {
-        std.debug.assert(self.holds > 0);
+        invariant.assert(self.holds > 0, @src());
         self.holds -= 1;
         if (self.holds == 0) self.allocator.destroy(self);
     }

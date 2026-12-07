@@ -1,5 +1,6 @@
 //! CSS Masking §5.1 / CSS Shapes §3: clip references and typed basic shapes.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokenizer = @import("tokenizer.zig");
@@ -442,7 +443,7 @@ fn computedExpression(allocator: Allocator, value: Value) Allocator.Error!*math.
         value.calculation.ref();
         return value.calculation;
     }
-    std.debug.assert(value == .length and (value.length.unit == .px or value.length.unit == .percent));
+    invariant.assert(value == .length and (value.length.unit == .px or value.length.unit == .percent), @src());
     return (try math.dimension(allocator, .{
         .value = value.length.value,
         .unit = if (value.length.unit == .percent) .percent else .px,
@@ -545,7 +546,7 @@ fn parseShape(options: properties.ParseOptions, stream: *properties.Stream) Allo
         5 => .{ .polygon = (try parsePolygon(options, stream)) orelse return null },
         6 => .{ .path = (try parsePath(options, stream)) orelse return null },
         7 => .{ .commands = (try @import("shape_commands.zig").parse(options, stream)) orelse return null },
-        else => unreachable,
+        else => invariant.fail(@src(), "kind indexes the eight function names above"),
     };
     const temporary = Shape{ .allocator = options.allocator, .data = data };
     errdefer temporary.releaseData();

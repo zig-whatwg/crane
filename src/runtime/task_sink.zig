@@ -29,6 +29,7 @@
 //! instructions and never across a task's `run` or `drop`.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 
@@ -218,7 +219,7 @@ pub const TaskSink = struct {
     /// A source ended (the worker's end reached this loop).
     pub fn removeSource(self: *TaskSink) void {
         const before = self.sources.fetchSub(1, .monotonic);
-        std.debug.assert(before > 0);
+        invariant.assert(before > 0, @src());
     }
 
     /// How many sources may still post.

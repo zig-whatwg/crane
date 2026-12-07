@@ -1,5 +1,6 @@
 //! Native CustomStateSet backing storage (HTML 4.13.7.5 / WebIDL 3.7.12).
 const std = @import("std");
+const invariant = @import("invariant");
 
 pub const States = struct {
     allocator: std.mem.Allocator,
@@ -52,7 +53,7 @@ pub const States = struct {
         self.iterations += 1;
     }
     pub fn endIteration(self: *States) void {
-        std.debug.assert(self.iterations > 0);
+        invariant.assert(self.iterations > 0, @src());
         self.iterations -= 1;
         self.compact();
     }

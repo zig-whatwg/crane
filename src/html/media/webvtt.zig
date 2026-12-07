@@ -15,6 +15,7 @@
 //! `parseCueText`) run when a cue's DOM fragment is asked for, not here.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const dom = @import("dom");
 const runtime = @import("runtime");
@@ -662,7 +663,7 @@ pub const CueNode = struct {
                 .underline => "u",
                 .ruby => "ruby",
                 .ruby_text => "rt",
-                .list, .text, .timestamp => unreachable,
+                .list, .text, .timestamp => invariant.fail(@src(), "a list, text or timestamp node has no element name"),
             };
         }
     };
@@ -1065,7 +1066,7 @@ fn numericReplacement(code: u32) u21 {
 
 fn appendCodePoint(allocator: Allocator, out: *std.ArrayListUnmanaged(u8), code: u21) Allocator.Error!void {
     var bytes: [4]u8 = undefined;
-    const len = std.unicode.utf8Encode(code, &bytes) catch std.unicode.utf8Encode(0xFFFD, &bytes) catch unreachable;
+    const len = std.unicode.utf8Encode(code, &bytes) catch std.unicode.utf8Encode(0xFFFD, &bytes) catch |err| invariant.unexpected(err, @src());
     try out.appendSlice(allocator, bytes[0..len]);
 }
 
@@ -1144,7 +1145,7 @@ fn cueDomNode(owner: *runtime.Instance, node: *const CueNode) !*runtime.Instance
             var buffer: [32]u8 = undefined;
             return interfaces.Document.call_createProcessingInstruction(owner, runtime.DOMString.initInterned("timestamp"), runtime.DOMString.initInterned(formatTimestamp(&buffer, node.time)));
         },
-        .list => unreachable,
+        .list => invariant.fail(@src(), "a list node is never converted on its own"),
         else => {},
     }
     const element = try interfaces.Document.call_createElementNS(owner, runtime.DOMString.initInterned(html_namespace), runtime.DOMString.initInterned(node.kind.localName()), .notPassed());

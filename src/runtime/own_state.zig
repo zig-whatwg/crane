@@ -43,6 +43,7 @@
 //! counts walk the slab and are for a Browser's end and tests only.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Instance = @import("instance.zig").Instance;
 const BrowserScope = @import("browser_scope.zig").BrowserScope;
 const SlabAllocator = @import("slab_allocator.zig").SlabAllocator;
@@ -122,7 +123,7 @@ pub fn OwnState(comptime State: type, comptime T: type) type {
             const state = stateOf(instance) orelse return error.InvalidStateError;
             const live = liveOf(State, state);
             // Once per instance: a second init would overwrite a live state.
-            std.debug.assert(live.* & bit == 0);
+            invariant.assert(live.* & bit == 0, @src());
             live.* |= bit;
             return &state._embedded;
         }

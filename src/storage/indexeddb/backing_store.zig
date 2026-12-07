@@ -60,6 +60,7 @@
 //!   04 db store index key(index) key(primary)  an index entry (empty)
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const platform = @import("platform");
 const IDBKey = @import("key.zig").IDBKey;
@@ -360,7 +361,7 @@ pub fn indexPrefix(out: *std.ArrayListUnmanaged(u8), allocator: Allocator, db: u
 pub fn prefixEnd(out: *std.ArrayListUnmanaged(u8), allocator: Allocator, prefix: []const u8) Allocator.Error!void {
     var end = prefix.len;
     while (end > 0 and prefix[end - 1] == 0xFF) end -= 1;
-    std.debug.assert(end > 0);
+    invariant.assert(end > 0, @src());
     try out.appendSlice(allocator, prefix[0..end]);
     out.items[out.items.len - 1] += 1;
 }
@@ -623,7 +624,7 @@ pub const CommitJob = struct {
     /// The waiter's answer, once done, and its reference given back: the
     /// store's error, if the write failed. On the waiter's thread.
     pub fn take(self: *CommitJob) platform.StoreError!void {
-        std.debug.assert(self.done.isSet());
+        invariant.assert(self.done.isSet(), @src());
         self.waiter = null;
         const result = self.result;
         self.release();
@@ -850,7 +851,7 @@ pub const Transaction = struct {
     /// Takes `notify` whatever happens. The job's waiter reference is the
     /// caller's.
     pub fn prepareCommit(self: *Transaction, notify: ?server_mod.Endpoint, hold: ?CommitJob.Hold) Allocator.Error!*CommitJob {
-        std.debug.assert(self.backing.sequence != null);
+        invariant.assert(self.backing.sequence != null, @src());
         const job = self.backing.allocator.create(CommitJob) catch |err| {
             if (notify) |endpoint| {
                 var owned = endpoint;

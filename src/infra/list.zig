@@ -28,6 +28,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 
 pub fn List(comptime T: type) type {
@@ -168,7 +169,7 @@ pub fn ListWithCapacity(comptime T: type, comptime inline_capacity: usize) type 
                 return item;
             }
 
-            unreachable;
+            invariant.fail(@src(), "a nonempty list with no inline capacity has heap storage");
         }
 
         pub fn replace(self: *Self, index: usize, item: T) !T {
@@ -188,7 +189,7 @@ pub fn ListWithCapacity(comptime T: type, comptime inline_capacity: usize) type 
                 return old;
             }
 
-            unreachable;
+            invariant.fail(@src(), "a nonempty list with no inline capacity has heap storage");
         }
 
         pub fn get(self: *const Self, index: usize) ?T {
@@ -483,10 +484,10 @@ pub fn ListWithCapacity(comptime T: type, comptime inline_capacity: usize) type 
                 else if (comptime inline_capacity > 0)
                     self.inline_storage[i]
                 else
-                    unreachable;
+                    invariant.fail(@src(), "a nonempty list with no inline capacity has heap storage");
 
                 if (condition(elem)) {
-                    _ = self.remove(i) catch unreachable;
+                    _ = self.remove(i) catch |err| invariant.unexpected(err, @src());
                 } else {
                     i += 1;
                 }
@@ -551,7 +552,7 @@ pub fn ListWithCapacity(comptime T: type, comptime inline_capacity: usize) type 
         /// least the initial heap capacity). Failure-atomic: the block is
         /// installed only after its one allocation succeeded.
         fn moveToHeap(self: *Self, capacity: usize) !void {
-            std.debug.assert(self.heap_storage == null);
+            invariant.assert(self.heap_storage == null, @src());
             const initial_capacity = if (inline_capacity > 0) inline_capacity * 2 else 4;
             var heap = try std.ArrayList(T).initCapacity(self.allocator, @max(capacity, initial_capacity, self.len));
             if (comptime inline_capacity > 0) {

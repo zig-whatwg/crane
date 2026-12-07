@@ -254,14 +254,14 @@ pub fn layoutFor(comptime g: Geometry) Layout {
     const window: u64 = switch (g.profile) {
         .full => @max(64 * GiB, 4 * c),
         .small => 2 * c,
-        .pointer32 => unreachable,
+        .pointer32 => @compileError("layoutFor returns the pointer32 layout before this switch"),
     };
     // The metadata window: a quarter of the cage on desktop, an eighth in the
     // small profile - address space only; H2 commits what it uses.
     const metadata_bytes = switch (g.profile) {
         .full => c / 4,
         .small => c / 8,
-        .pointer32 => unreachable,
+        .pointer32 => @compileError("layoutFor returns the pointer32 layout before this switch"),
     };
     const metadata_offset = c + super_page_bytes;
     // The spans the engine can open lie in the window's lower half: the
@@ -270,7 +270,7 @@ pub fn layoutFor(comptime g: Geometry) Layout {
     const spanned = switch (g.profile) {
         .full => window / 2,
         .small => c,
-        .pointer32 => unreachable,
+        .pointer32 => @compileError("layoutFor returns the pointer32 layout before this switch"),
     };
     const span_table_bytes = std.mem.alignForward(u64, (spanned / span_bytes) * span_entry_bytes, super_page_bytes);
     const bitmap_bytes = std.mem.alignForward(u64, (spanned / span_bytes) * slot_map_bytes, super_page_bytes);
@@ -301,7 +301,7 @@ pub fn layoutFor(comptime g: Geometry) Layout {
             .{ .offset = cage_alone_end + objects_bytes + super_page_bytes, .bytes = pools_bytes - objects_bytes - super_page_bytes },
         },
         .small => .{ .{ .offset = cage_alone_end, .bytes = 0 }, .{ .offset = cage_alone_end, .bytes = 0 } },
-        .pointer32 => unreachable,
+        .pointer32 => @compileError("layoutFor returns the pointer32 layout before this switch"),
     };
     if (cage_alone_end > window / 2 and g.profile == .full) @compileError("the cage and its metadata must fit below the bytes pool");
     if (cage_alone_end > window) @compileError("the cage and its metadata must fit in the window");
@@ -327,7 +327,7 @@ pub fn layoutFor(comptime g: Geometry) Layout {
             .full => 256 * MiB,
             // No halving in the small profile (Z6): one cage size per build.
             .small => c,
-            .pointer32 => unreachable,
+            .pointer32 => @compileError("layoutFor returns the pointer32 layout before this switch"),
         },
     };
 }

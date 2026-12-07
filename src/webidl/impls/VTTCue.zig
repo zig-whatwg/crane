@@ -10,6 +10,7 @@
 //! regions its file made: TextTrack's keep_region), and `exposed` draws the
 //! edge.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -99,11 +100,11 @@ pub fn call_constructor(cue: *runtime.Instance, startTime: f64, endTime: f64, te
     // direction horizontal, snap-to-lines true, line auto, line alignment
     // start, position auto, position alignment auto, size 100, text
     // alignment center (InternalState's and TextTrackCue's initial values).
-    const internal = internalOf(cue) catch unreachable;
+    const internal = internalOf(cue) catch |err| invariant.unexpected(err, @src());
     // 2-3. Its start and end times. Neither setter can fail on a cue in no
     // list.
-    interfaces.TextTrackCue.set_startTime(cue, startTime) catch unreachable;
-    interfaces.TextTrackCue.set_endTime(cue, endTime) catch unreachable;
+    interfaces.TextTrackCue.set_startTime(cue, startTime) catch |err| invariant.unexpected(err, @src());
+    interfaces.TextTrackCue.set_endTime(cue, endTime) catch |err| invariant.unexpected(err, @src());
     // 4. Its cue text (the WebVTT rules for extracting the chapter title
     // are the format's own).
     internal.text = try text.clone(internal.allocator);

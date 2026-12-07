@@ -24,6 +24,7 @@
 //! Circular references are handled via a memory map that tracks already-serialized objects.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const infra = @import("infra");
 const types = @import("types.zig");
@@ -446,7 +447,7 @@ pub fn structuredSerializeInternal(
                         memory,
                     );
                     var key_buf: [20]u8 = undefined;
-                    const key = std.fmt.bufPrint(&key_buf, "{d}", .{i}) catch unreachable;
+                    const key = std.fmt.bufPrint(&key_buf, "{d}", .{i}) catch |err| invariant.unexpected(err, @src());
                     try properties.append(.{
                         .key = try allocator.dupe(u8, key),
                         .value = elem_serialized,

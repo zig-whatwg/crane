@@ -43,6 +43,7 @@
 //! - Storage Standard: https://storage.spec.whatwg.org/
 
 const std = @import("std");
+const invariant = @import("invariant");
 const storage_standard = @import("storage");
 
 /// Error types for Storage operations
@@ -535,11 +536,11 @@ pub fn getSessionStorage(
 /// allocation succeeds; no storage event is generated. The copied shed owns
 /// every string independently.
 pub fn cloneSessionStorage(source: *const storage_standard.StorageShed, target: *storage_standard.StorageShed) std.mem.Allocator.Error!void {
-    std.debug.assert(source != target);
+    invariant.assert(source != target, @src());
     const allocator = target.allocator;
     // HTML's caller supplies an empty new traversable. Reusing a named
     // popup never enters this algorithm or replaces a live shed.
-    std.debug.assert(target.shelves.count() == 0);
+    invariant.assert(target.shelves.count() == 0, @src());
 
     var copy = storage_standard.StorageShed.init(allocator, .session);
     errdefer copy.deinit();

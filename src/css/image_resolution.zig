@@ -8,6 +8,7 @@
 //! the resolution without rounding; no device or image-loader input is used.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const images = @import("image_values.zig");
@@ -151,7 +152,7 @@ pub const Value = union(enum) {
                 // The cascade preflights all three dependency queries. A
                 // strict resolution grammar then has a complete scalar.
                 const number = expression.computedNumber().?;
-                std.debug.assert(number.unit == .dppx);
+                invariant.assert(number.unit == .dppx, @src());
                 break :blk .{ .number = number.value, .unit = .dppx };
             },
         };
@@ -161,9 +162,9 @@ pub const Value = union(enum) {
     // Takes a borrowed operand and retains it only after allocation succeeds.
     // Every failure leaves the caller's reference unchanged.
     fn create(allocator: Allocator, from_image: bool, snap: bool, resolution: ?Component) Allocator.Error!Value {
-        std.debug.assert(from_image or resolution != null);
+        invariant.assert(from_image or resolution != null, @src());
         if (resolution) |component| {
-            if (component == .math) std.debug.assert(component.math == .calculation);
+            if (component == .math) invariant.assert(component.math == .calculation, @src());
             if (!from_image and !snap and component == .literal and
                 component.literal.unit == .dppx and component.literal.number == 1) return .initial;
         }

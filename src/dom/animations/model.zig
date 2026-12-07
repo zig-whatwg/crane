@@ -18,6 +18,7 @@
 //!
 //! Spec: https://drafts.csswg.org/web-animations-1/#animations
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -656,7 +657,7 @@ pub const Animation = struct {
         // 3.
         const limit: f64 = if (self.playback_rate > 0) self.effectEnd() else 0;
         // 4.
-        self.silentlySetCurrentTime(limit) catch unreachable;
+        self.silentlySetCurrentTime(limit) catch |err| invariant.unexpected(err, @src());
         // 5.
         if (self.start_time == null) if (self.timelineTime()) |timeline_time| {
             self.start_time = timeline_time - (limit / self.playback_rate);

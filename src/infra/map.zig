@@ -35,6 +35,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const List = @import("list.zig").List;
 const OrderedSetType = @import("set.zig").OrderedSet;
@@ -111,7 +112,7 @@ pub fn OrderedMap(comptime K: type, comptime V: type) type {
             const items_slice = self.entries.items();
             for (items_slice, 0..) |entry, i| {
                 if (keyEql(entry.key, key)) {
-                    _ = self.entries.remove(i) catch unreachable;
+                    _ = self.entries.remove(i) catch |err| invariant.unexpected(err, @src());
                     return true;
                 }
             }

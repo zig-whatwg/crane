@@ -30,6 +30,7 @@
 //! 5dc8cdbb8): the published page lags it.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const engine = @import("engine");
@@ -268,7 +269,7 @@ pub fn endInputTask(task: ?InputTask) void {
     // The input task's span is closed: no open task stays behind it to
     // count a later one's time twice.
     if (std.debug.runtime_safety) {
-        if (frame_timing.relevantFrameTimingInfo(t.document.instance)) |found| std.debug.assert(!found.info().task_open);
+        if (frame_timing.relevantFrameTimingInfo(t.document.instance)) |found| invariant.assert(!found.info().task_open, @src());
     }
 }
 
@@ -483,7 +484,7 @@ fn finishThePendingScript(found: frame_timing.Relevant, now: i64) void {
     //      end before the read that forced it returns: dom.style.engine
     //      resolvedStyle's defer).
     const popped = info.style_and_layout_stack.pop();
-    std.debug.assert(popped != null and popped.? == .script);
+    invariant.assert(popped != null and popped.? == .script, @src());
     // 6. Let endTime be the unsafe shared current time.
     // 7. Set frameTimingInfo's pending script to null.
     info.pending_script = null;
@@ -576,7 +577,7 @@ pub fn endStyleOrLayoutWork(work: ?StyleWork) void {
     accumulateStyleAndLayoutTime(found.state.allocator, found.root, info, nowNs());
     // 4-5. Pop from the stack; assert: what it pops is `kind`.
     const popped = info.style_and_layout_stack.pop();
-    std.debug.assert(popped != null and popped.? == stackItem(w.kind));
+    invariant.assert(popped != null and popped.? == stackItem(w.kind), @src());
 }
 
 fn stackItem(kind: frame_timing.StyleOrLayoutKind) frame_timing.StackItem {
@@ -611,7 +612,7 @@ fn accumulateStyleAndLayoutTime(allocator: Allocator, root: *Instance, info: *Fr
                     switch (top) {
                         .style => s.info.forced_style_duration_ms += duration_ms,
                         .layout => s.info.forced_layout_duration_ms += duration_ms,
-                        .script => unreachable,
+                        .script => invariant.fail(@src(), "the top of the style and layout stack is style or layout here"),
                     }
                 } else {
                     // 6. A style and layout period, for "record rendering

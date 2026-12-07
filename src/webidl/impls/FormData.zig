@@ -5,6 +5,7 @@
 //! FormData represents an ordered list of entries (name-value pairs).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const webidl = @import("webidl");
@@ -313,7 +314,7 @@ pub fn call_get(instance: *runtime.Instance, name: runtime.USVString) anyerror!?
 
     return switch (entry) {
         .string => |s| .{ .usvstring = s }, // USVString is []const u8
-        .file => unreachable, // Construction materializes every native record.
+        .file => invariant.fail(@src(), "construction materializes every native file record"),
         .blob_instance => |blob| .{ .file = fileOf(blob) }, // The stored File (get dropped gone ones)
     };
 }
@@ -333,7 +334,7 @@ pub fn call_getAll(instance: *runtime.Instance, name: runtime.USVString) anyerro
     for (values, js_values) |entry, *value| value.* = switch (entry) {
         .string => |text| runtime.JSValue.fromStringRef(text),
         .blob_instance => |blob| .{ .instance = fileOf(blob) },
-        .file => unreachable, // Construction materializes every native record.
+        .file => invariant.fail(@src(), "construction materializes every native file record"),
     };
     const array = try engine.createSequenceOfValues(instance.ctx, js_values);
     return array.take();
@@ -399,7 +400,7 @@ pub fn getEntriesForIterable(instance: *runtime.Instance) ?[]const IterableEntry
             .name = entry.name,
             .value = switch (entry.value) {
                 .string => |s| .{ .usvstring = s },
-                .file => unreachable, // Construction materializes every native record.
+                .file => invariant.fail(@src(), "construction materializes every native file record"),
                 // A File the entry keeps (gone ones were just dropped).
                 .blob_instance => |blob| .{ .file = fileOf(blob) },
             },

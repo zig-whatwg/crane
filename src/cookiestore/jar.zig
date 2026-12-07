@@ -7,6 +7,7 @@
 //! with proper domain/path matching, expiration, and access control.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Cookie = @import("cookie.zig").Cookie;
 const SameSite = @import("cookie.zig").SameSite;
 const PartitionKey = @import("cookie.zig").PartitionKey;
@@ -181,7 +182,7 @@ pub const CookieJar = struct {
     /// the jar is empty. A store that cannot be read leaves the jar with
     /// what was read, and is logged; the jar still persists what changes.
     pub fn attachProfile(self: *Self, browser: *platform.BrowserPlatform, timer: ?storage.profile.CommitTimer, sequence: *storage.StorageSequence) std.mem.Allocator.Error!void {
-        std.debug.assert(self.persistence == null and self.cookies.items.len == 0);
+        invariant.assert(self.persistence == null and self.cookies.items.len == 0, @src());
         const persistence = try CookiePersistence.create(self.allocator, browser, timer, sequence, self);
         self.persistence = persistence;
         persistence.load() catch |err| switch (err) {

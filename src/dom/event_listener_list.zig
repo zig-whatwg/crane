@@ -43,6 +43,7 @@
 //! the engine protocol's owned values. It keeps them, frees nothing of them,
 //! and hands each removed listener back BY VALUE for its owner to release.
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const runtime = @import("runtime");
 const RawSource = @import("event_handlers.zig").RawSource;
@@ -464,8 +465,8 @@ pub const List = struct {
     pub fn appendAssumeCapacity(self: *List, listener: Listener) void {
         const header = self.header.?;
         if (builtin.mode == .debug) {
-            std.debug.assert(header.len < header.capacity);
-            if (header.len > 0) std.debug.assert(entries(header)[header.len - 1].bits.id < listener.bits.id);
+            invariant.assert(header.len < header.capacity, @src());
+            if (header.len > 0) invariant.assert(entries(header)[header.len - 1].bits.id < listener.bits.id, @src());
         }
         entries(header)[header.len] = listener;
         header.len += 1;
@@ -487,7 +488,7 @@ pub const List = struct {
     pub fn replaceAt(self: *List, index: usize, listener: Listener) Listener {
         const header = self.header.?;
         const slot = &entries(header)[index];
-        if (builtin.mode == .debug) std.debug.assert(slot.bits.id == listener.bits.id);
+        if (builtin.mode == .debug) invariant.assert(slot.bits.id == listener.bits.id, @src());
         const old = slot.*;
         slot.* = listener;
         return old;

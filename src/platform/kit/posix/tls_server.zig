@@ -11,6 +11,7 @@
 //! touching `mbedtls_ssl_context` from another thread.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const platform = @import("platform");
 const posix_root = @import("root.zig");
@@ -146,7 +147,7 @@ fn appendDerTime(allocator: std.mem.Allocator, out: *std.ArrayList(u8), epoch_se
             day_secs.getHoursIntoDay(),
             day_secs.getMinutesIntoHour(),
             day_secs.getSecondsIntoMinute(),
-        }) catch unreachable;
+        }) catch |err| invariant.unexpected(err, @src());
         try appendDerTlv(allocator, out, 0x17, &buf); // UTCTime
     } else {
         var buf: [15]u8 = undefined;
@@ -157,7 +158,7 @@ fn appendDerTime(allocator: std.mem.Allocator, out: *std.ArrayList(u8), epoch_se
             day_secs.getHoursIntoDay(),
             day_secs.getMinutesIntoHour(),
             day_secs.getSecondsIntoMinute(),
-        }) catch unreachable;
+        }) catch |err| invariant.unexpected(err, @src());
         try appendDerTlv(allocator, out, 0x18, &buf); // GeneralizedTime
     }
 }
