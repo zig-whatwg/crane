@@ -4291,6 +4291,9 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "fetch", .module = retained_fetch },
             },
         });
+        // Its files import `invariant` as the graph's do (#180): the testing
+        // graph's, which its clock and host already import.
+        importInEveryModule(b, &.{old_platform}, "invariant", testing_graph.invariant);
         const retained_old_platform = b.addTest(.{
             .name = "retained_old_platform",
             .root_module = b.createModule(.{
