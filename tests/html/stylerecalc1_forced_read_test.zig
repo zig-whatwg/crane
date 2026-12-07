@@ -655,6 +655,228 @@ test "an inserted element's CSS animation starts at the geometry read that follo
     try helpers.onFreshThread(insertedAnimationStartsAtTheRead);
 }
 
+// ---------------------------------------------------------------------------
+// :has() (queue 219): a change reaches the :has() anchors on its path - the
+// ancestors whose :has() a style match evaluated, and the earlier siblings
+// under a parent whose children's :has() reads their later siblings - and
+// only when the changed element carries a class, id, attribute or tag a
+// :has() argument names (Blink's StyleEngine::
+// ScheduleInvalidationsForHasPseudoAffectedByInsertion and
+// InvalidateAncestorsOrSiblingsAffectedByHas, core/css/style_engine.cc;
+// WebKit's Style::ChildChangeInvalidation::invalidateForChangedElement and
+// Invalidator::invalidateStyleWithMatchElement's :has() walks).
+// ---------------------------------------------------------------------------
+
+/// openCards(250) - about 3,250 elements and their pseudo-elements - with
+/// `rules` added, a `#feed` container after the cards, and `extra` markup
+/// appended to the body; read once.
+fn openHasCards(rules: []const u8, extra: []const u8) !helpers.Page {
+    const page = try openCards(250);
+    errdefer page.close();
+    var buffer: [2048]u8 = undefined;
+    try page.run(try std.fmt.bufPrint(&buffer, "document.head.querySelector('style').textContent += `{s}`; document.body.insertAdjacentHTML('beforeend', '<div id=\"feed\"></div>{s}');", .{ rules, extra }));
+    const first = try resolutionsDuring(page, "$('card3').clientHeight;");
+    try std.testing.expect(first > 3000);
+    return page;
+}
+
+/// The styles `source` (a change and a geometry read) resolved: `least` to `most`.
+fn expectResolutions(page: helpers.Page, what: []const u8, source: []const u8, least: u64, most: u64) !void {
+    const count = try resolutionsDuring(page, source);
+    if (count < least or count > most) std.debug.print("{s} resolved {d} styles (expected {d}..{d})\n", .{ what, count, least, most });
+    try std.testing.expect(count >= least and count <= most);
+}
+
+fn hasArgumentsReachTheirAnchors() !void {
+    const page = try openHasCards(
+        \\.card:has(.badge) { border-top-color: rgb(1, 2, 3); }
+        \\ul:has(> li.sel) { color: rgb(4, 5, 6); }
+        \\.card:has([data-state="on"]) { opacity: 0.5; }
+    , "");
+    defer page.close();
+    // A news page's churn (apnews): rows no :has() argument names, appended
+    // and removed - the rows, not the document.
+    try expectResolutions(page, "50 appended rows",
+        \\for (let i = 0; i < 50; i++) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = '<span>r</span>'; $('feed').append(r); }
+        \\$('card20').clientHeight;
+    , 100, 120);
+    try expectResolutions(page, "50 removed rows", "for (const r of Array.from($('feed').children)) r.remove(); $('card20').clientHeight;", 0, 5);
+    // An element a :has() argument names, inserted: its anchor (card5) and
+    // what follows it through its new serial - card5's subtree - only.
+    try expectResolutions(page, "a .badge inserted",
+        \\const b = document.createElement('span'); b.className = 'badge'; b.id = 'badge'; $('card5').querySelector('.meta').append(b);
+        \\$('card20').clientHeight;
+    , 1, 40);
+    try page.run(
+        \\if (getComputedStyle($('card5')).borderTopColor !== 'rgb(1, 2, 3)') throw new Error('card5: ' + getComputedStyle($('card5')).borderTopColor);
+        \\if (getComputedStyle($('card6')).borderTopColor === 'rgb(1, 2, 3)') throw new Error('card6 matched');
+    );
+    try expectResolutions(page, "a .badge removed", "$('badge').remove(); $('card20').clientHeight;", 1, 40);
+    try page.run(
+        \\if (getComputedStyle($('card5')).borderTopColor === 'rgb(1, 2, 3)') throw new Error('card5 still has a badge');
+    );
+    // A class, an attribute a :has() argument names, set on an element:
+    // the anchors above it.
+    try expectResolutions(page, "class badge added", "$('title7').classList.add('badge'); $('card20').clientHeight;", 1, 40);
+    try expectResolutions(page, "data-state set", "$('title9').setAttribute('data-state', 'on'); $('card20').clientHeight;", 1, 40);
+    try expectResolutions(page, "a li given class sel", "$('card11').querySelector('li').classList.add('sel'); $('card20').clientHeight;", 1, 40);
+    try page.run(
+        \\if (getComputedStyle($('card7')).borderTopColor !== 'rgb(1, 2, 3)') throw new Error('card7: ' + getComputedStyle($('card7')).borderTopColor);
+        \\if (getComputedStyle($('card9')).opacity !== '0.5') throw new Error('card9: ' + getComputedStyle($('card9')).opacity);
+        \\if (getComputedStyle($('card11').querySelector('ul')).color !== 'rgb(4, 5, 6)') throw new Error('card11 ul: ' + getComputedStyle($('card11').querySelector('ul')).color);
+        \\if (getComputedStyle($('card12').querySelector('ul')).color === 'rgb(4, 5, 6)') throw new Error('card12 ul matched');
+    );
+    // A class no :has() argument names: the element and its subtree.
+    try expectResolutions(page, "class other added", "$('title8').classList.add('other'); $('card20').clientHeight;", 1, 15);
+}
+
+test "under sheets that use :has(), a change reaches only the :has() anchors above it, and only when a :has() argument names what changed" {
+    try helpers.onFreshThread(hasArgumentsReachTheirAnchors);
+}
+
+fn hasSiblingAnchors() !void {
+    const page = try openHasCards(
+        \\.label:has(+ .error) { color: rgb(7, 8, 9); }
+        \\.h:has(~ .x) { background-color: rgb(9, 8, 7); }
+        \\.tab:has(~ .panel .active) { opacity: 0.25; }
+    ,
+        \\<div id="sib"><b class="label" id="label"></b><b id="mid"></b><b class="h" id="h"></b><b></b><b></b><b id="far"></b><b class="tab" id="tab"></b><div class="panel"><p><span id="inner"></span></p></div></div>
+    );
+    defer page.close();
+    // `+`: the element right before the change.
+    try expectResolutions(page, "an .error after the label", "const e = document.createElement('b'); e.className = 'error'; e.id = 'error'; $('label').after(e); $('card20').clientHeight;", 1, 20);
+    try page.run(
+        \\if (getComputedStyle($('label')).color !== 'rgb(7, 8, 9)') throw new Error('label: ' + getComputedStyle($('label')).color);
+    );
+    // An element no argument names, put between: the label is no longer
+    // right before the .error.
+    try expectResolutions(page, "a u between", "$('label').after(document.createElement('u')); $('card20').clientHeight;", 1, 20);
+    try page.run(
+        \\if (getComputedStyle($('label')).color === 'rgb(7, 8, 9)') throw new Error('label still matches');
+    );
+    // `~`: an earlier sibling, however far.
+    try expectResolutions(page, "class x on a far sibling", "$('far').classList.add('x'); $('card20').clientHeight;", 1, 20);
+    // `~` then a descendant: an earlier sibling of an ancestor.
+    try expectResolutions(page, "class active deep in a later sibling", "$('inner').classList.add('active'); $('card20').clientHeight;", 1, 20);
+    try page.run(
+        \\if (getComputedStyle($('h')).backgroundColor !== 'rgb(9, 8, 7)') throw new Error('h: ' + getComputedStyle($('h')).backgroundColor);
+        \\if (getComputedStyle($('tab')).opacity !== '0.25') throw new Error('tab: ' + getComputedStyle($('tab')).opacity);
+    );
+    try expectResolutions(page, "the far sibling removed", "$('far').remove(); $('card20').clientHeight;", 1, 20);
+    try page.run(
+        \\if (getComputedStyle($('h')).backgroundColor === 'rgb(9, 8, 7)') throw new Error('h still matches');
+    );
+}
+
+test "a :has() whose argument starts with + or ~ is reached through the earlier siblings of the change and of its ancestors" {
+    try helpers.onFreshThread(hasSiblingAnchors);
+}
+
+fn hasNonSubjectAndStructural() !void {
+    const page = try openHasCards(
+        \\.card:has(.flag) .title { color: rgb(11, 12, 13); }
+        \\.card:has(.flag) + .card { opacity: 0.75; }
+        \\ul:has(> li:first-child.sel) { background-color: rgb(14, 15, 16); }
+    , "");
+    defer page.close();
+    // A :has() left of a descendant and of a `+` combinator: the anchor's
+    // subtree and its next sibling's, not the document.
+    try expectResolutions(page, "class flag set", "$('card5').querySelector('.meta').classList.add('flag'); $('card20').clientHeight;", 1, 70);
+    try page.run(
+        \\if (getComputedStyle($('title5')).color !== 'rgb(11, 12, 13)') throw new Error('title5: ' + getComputedStyle($('title5')).color);
+        \\if (getComputedStyle($('card6')).opacity !== '0.75') throw new Error('card6: ' + getComputedStyle($('card6')).opacity);
+        \\if (getComputedStyle($('title6')).color === 'rgb(11, 12, 13)') throw new Error('title6 matched');
+    );
+    // A position a :has() argument reads: the first li given the class, then
+    // a new first li before it.
+    try expectResolutions(page, "the first li given class sel", "$('card9').querySelector('li').classList.add('sel'); $('card20').clientHeight;", 1, 70);
+    try page.run(
+        \\if (getComputedStyle($('card9').querySelector('ul')).backgroundColor !== 'rgb(14, 15, 16)') throw new Error('card9 ul: ' + getComputedStyle($('card9').querySelector('ul')).backgroundColor);
+    );
+    try expectResolutions(page, "a li put first", "$('card9').querySelector('ul').prepend(document.createElement('li')); $('card20').clientHeight;", 1, 80);
+    try page.run(
+        \\if (getComputedStyle($('card9').querySelector('ul')).backgroundColor === 'rgb(14, 15, 16)') throw new Error('card9 ul still matches');
+    );
+    // Rows appended elsewhere: a position read inside :has() makes every
+    // child-list change walk up for anchors, and there are none above the
+    // feed.
+    try expectResolutions(page, "50 appended rows",
+        \\for (let i = 0; i < 50; i++) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = '<span>r</span>'; $('feed').append(r); }
+        \\$('card20').clientHeight;
+    , 100, 120);
+}
+
+test "a :has() left of a combinator reaches its anchor's subtree and siblings, and a position read in a :has() argument its anchor" {
+    try helpers.onFreshThread(hasNonSubjectAndStructural);
+}
+
+fn hasNotAndOpaqueArguments() !void {
+    {
+        const page = try openHasCards(".box:has(> :not(.hidden)) { color: rgb(17, 18, 19); }",
+            \\<div class="box" id="box"><i class="hidden" id="hidden"></i></div>
+        );
+        defer page.close();
+        try expectResolutions(page, "a b appended to the box", "const b = document.createElement('b'); b.id = 'boxb'; $('box').append(b); $('card20').clientHeight;", 1, 10);
+        try page.run(
+            \\if (getComputedStyle($('box')).color !== 'rgb(17, 18, 19)') throw new Error('box: ' + getComputedStyle($('box')).color);
+        );
+        try expectResolutions(page, "class hidden set", "$('boxb').classList.add('hidden'); $('card20').clientHeight;", 1, 10);
+        try page.run(
+            \\if (getComputedStyle($('box')).color === 'rgb(17, 18, 19)') throw new Error('box still matches');
+        );
+        // :not() in an argument matches any element: every insertion walks
+        // up for anchors - and finds none above the feed.
+        try expectResolutions(page, "50 appended rows",
+            \\for (let i = 0; i < 50; i++) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = '<span>r</span>'; $('feed').append(r); }
+            \\$('card20').clientHeight;
+        , 100, 120);
+    }
+    {
+        // A complex selector inside :is() in an argument can match above the
+        // anchor (Blink's AffectedByLogicalCombinationsInHas; WebKit's
+        // scope-breaking fallback): such a document's changes stay the
+        // whole document's, and its values exact.
+        const page = try openHasCards(".card:has(:is(.zone .badge)) { border-top-color: rgb(20, 21, 22); }", "");
+        defer page.close();
+        try expectResolutions(page, "a row appended under an opaque :has()", "$('feed').append(document.createElement('div')); $('card20').clientHeight;", 3000, 100000);
+        try page.run(
+            \\const b = document.createElement('span'); b.className = 'badge'; $('card5').append(b);
+            \\$('card20').clientHeight;
+            \\if (getComputedStyle($('card5')).borderTopColor === 'rgb(20, 21, 22)') throw new Error('card5 matched without .zone');
+            \\$('section').classList.add('zone');
+            \\$('card20').clientHeight;
+            \\if (getComputedStyle($('card5')).borderTopColor !== 'rgb(20, 21, 22)') throw new Error('card5: ' + getComputedStyle($('card5')).borderTopColor);
+        );
+    }
+}
+
+test "a :not() in a :has() argument walks up on every insertion, and a complex :is() in one leaves the document's changes document-wide" {
+    try helpers.onFreshThread(hasNotAndOpaqueArguments);
+}
+
+fn hasShadowHostAnchor() !void {
+    const page = try openHasCards("", "<div id=\"host\"></div>");
+    defer page.close();
+    try page.run(
+        \\const root = $('host').attachShadow({ mode: 'open' });
+        \\root.innerHTML = '<style>:host:has(.in.on) { background-color: rgb(23, 24, 25); }</style><div id="wrap"><div class="in" id="in"><span></span></div><p></p></div>';
+        \\globalThis.shadowIn = root.getElementById('in');
+    );
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    try expectResolutions(page, "class on in the shadow tree", "shadowIn.classList.add('on'); $('card20').clientHeight;", 1, 10);
+    try page.run(
+        \\if (getComputedStyle($('host')).backgroundColor !== 'rgb(23, 24, 25)') throw new Error('host: ' + getComputedStyle($('host')).backgroundColor);
+    );
+    try expectResolutions(page, "the .in removed", "shadowIn.remove(); $('card20').clientHeight;", 1, 10);
+    try page.run(
+        \\if (getComputedStyle($('host')).backgroundColor === 'rgb(23, 24, 25)') throw new Error('host still matches');
+    );
+}
+
+test "a shadow host's :host:has() is reached from a change in its shadow tree" {
+    try helpers.onFreshThread(hasShadowHostAnchor);
+}
+
 /// Every element's values - its own, and its ::before's and ::after's
 /// content and color - labelled by its data-n, the document's and each
 /// shadow tree's in tree order, as one string.
@@ -680,7 +902,8 @@ const snapshot_script =
 /// and child), the next sibling (a lone `+`, and `+` before a descendant
 /// combinator), the following siblings (`~`, sibling chains, :is(.x + .y)
 /// before a descendant combinator), any sibling (:nth-child(of S),
-/// :nth-last-child(of S)), :has() and @scope (the whole document), :not()
+/// :nth-last-child(of S)), :has() (its anchors: `has_rules_a` and
+/// `has_rules_b`), @scope (the whole document), :not()
 /// and :where() arguments, attribute selectors on data-*, aria-*, class,
 /// id and style, attr() - and two shadow roots, one inside the other, whose
 /// :host(), ::slotted() and sibling rules see a slot assigned to a slot, and
@@ -697,7 +920,7 @@ const exactness_fixture =
     \\  .c ~ .d { background-color: rgb(5, 0, 0); }
     \\  .d + .a .b { border-top-color: rgb(6, 0, 0); }
     \\  :is(.a + .b) .d { color: rgb(7, 0, 0); }
-    \\  ${globalThis.includeHas ? 'div:has(> .e) { background-color: rgb(8, 0, 0); } .c:has(+ .h) { border-top-color: rgb(26, 0, 0); }' : ''}
+    \\  ${globalThis.hasRules || ''}
     \\  :not(.a) > .e { opacity: 0.5; }
     \\  .e:not(.a .b) { border-top-color: rgb(27, 0, 0); }
     \\  li:nth-child(odd of .f) { color: rgb(9, 0, 0); }
@@ -793,6 +1016,7 @@ const exactness_fixture =
     \\  .in.a { color: rgb(41, 0, 0); }
     \\  .in.b > slot { color: rgb(42, 0, 0); }
     \\  #host2.d { color: rgb(44, 0, 0); }
+    \\  ${globalThis.hostHasRules || ''}
     \\</style>` + tag('div', ' class="in"') + tag('slot', ' name="s"') + '</slot></div>' + tag('div', ' class="in2"') + '</div>' +
     \\  tag('div', ' id="host2"') + tag('slot') + '</slot></div>';
     \\const host2 = root1.getElementById('host2');
@@ -1186,6 +1410,39 @@ test "changes in a document before its first style read, and after it, leave eve
     try helpers.onFreshThread(frameDocumentChangedBeforeItsFirstRead);
 }
 
+/// The :has() shapes whose changes walk up for anchors only when a :has()
+/// argument names what changed (a class, an id, an attribute, a tag): a
+/// child and a descendant argument, `~` and `~` before a descendant, :has()
+/// left of a descendant and of a `+` combinator (the anchor's subtree and its
+/// next sibling), and a :host() whose argument's :has() reads the host's
+/// light children, left of a descendant combinator in the shadow tree.
+const has_rules_a =
+    \\globalThis.hasRules = `
+    \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
+    \\  li:has(~ .h) { border-top-color: rgb(26, 0, 0); }
+    \\  .d:has(~ .a .b) { opacity: 0.35; }
+    \\  div:has(.g) span { color: rgb(90, 0, 0); }
+    \\  div:has(> span[data-x="2"]) + div { color: rgb(91, 0, 0); }
+    \\  div:has(> em) { opacity: 0.85; }
+    \\  div:has(#i2) { border-top-color: rgb(92, 0, 0); }`;
+    \\globalThis.hostHasRules = ':host(:has(> .b)) .in2 { color: rgb(47, 0, 0); }';
+;
+
+/// The :has() shapes that walk up on every child-list change - a `+`
+/// argument, a position (:first-child) and a sibling combinator inside an
+/// argument, :not() in one (any element) - all in subject position, so an
+/// anchor whose style the change leaves equal keeps its subtree cached; and a
+/// featureless shadow host's :host:has(), which reads the host's shadow tree.
+const has_rules_b =
+    \\globalThis.hasRules = `
+    \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
+    \\  .c:has(+ .h) { border-top-color: rgb(26, 0, 0); }
+    \\  ul:has(> li:first-child.c) { background-color: rgb(93, 0, 0); }
+    \\  div:has(.b + .c) { opacity: 0.9; }
+    \\  p:has(> :not(b, u, s, q)) { color: rgb(94, 0, 0); }`;
+    \\globalThis.hostHasRules = ':host:has(.in.c) { background-color: rgb(46, 0, 0); }';
+;
+
 /// Seeds `first`..`last`: from each, 24 steps of one to three changes and
 /// some reads, and every second step two proofs. The pull path: every style
 /// read as cached equals one resolved from scratch. The push path
@@ -1194,10 +1451,15 @@ test "changes in a document before its first style read, and after it, leave eve
 fn exactness(first: u32, last: u32) !void {
     const page = try helpers.Page.open();
     defer page.close();
-    // Half the tests' sheets use :has(), which makes every child-list change
-    // the whole document's (until :has() invalidation); the other half's do
-    // not, so their changes take the invalidation's own paths.
-    try page.run(if ((first / 4) % 2 == 0) "globalThis.includeHas = true;" else "globalThis.includeHas = false;");
+    // A third of the tests' sheets use no :has(); a third the :has() shapes
+    // whose changes walk up only when a :has() argument names what changed
+    // (`has_rules_a`), a third those that walk up on every child-list change
+    // (`has_rules_b`).
+    try page.run(switch ((first / 4) % 3) {
+        0 => has_rules_a,
+        1 => "globalThis.hasRules = ''; globalThis.hostHasRules = '';",
+        else => has_rules_b,
+    });
     try page.run(exactness_fixture);
     const document = documentOf(page);
     const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
