@@ -41,7 +41,7 @@ const collected_within_ms = 5_000;
 /// 300,000 objects, a frame with 50,000 more, a 10 ms timer, an animation
 /// frame loop, a dedicated worker, and a 10 ms ticker that fetches
 /// `/page.html?tick-<name>` - the request the site counts after the close.
-fn heavy(arena: std.mem.Allocator, name: []const u8) ![]const u8 {
+fn heavy(arena: std.mem.Allocator, page: u32, name: []const u8) ![]const u8 {
     const function = try std.fmt.allocPrint(arena,
         \\() => {{
         \\  const root = document.body;
@@ -57,7 +57,7 @@ fn heavy(arena: std.mem.Allocator, name: []const u8) ![]const u8 {
         \\  return 'started';
         \\}}
     , .{ name, name });
-    return std.fmt.allocPrint(arena, "{{\"function\":{f}}}", .{std.json.fmt(function, .{})});
+    return std.fmt.allocPrint(arena, "{{\"pageId\":{d},\"function\":{f}}}", .{ page, std.json.fmt(function, .{}) });
 }
 
 const Stats = struct {
@@ -132,7 +132,7 @@ fn openHeavy(h: *Harness, site: *site_mod.Site, name: []const u8) !u32 {
     if (opened.is_error) std.debug.print("new_page {s}: {s}\n", .{ name, opened.text });
     try testing.expect(!opened.is_error);
     const id = try selectedPage(opened.text);
-    const started = try h.tool("evaluate_script", try heavy(a, name));
+    const started = try h.tool("evaluate_script", try heavy(a, id, name));
     if (started.is_error or std.mem.indexOf(u8, started.text, "started") == null) std.debug.print("evaluate_script {s}: {s}\n", .{ name, started.text });
     try testing.expect(!started.is_error);
     return id;
@@ -177,7 +177,7 @@ test "the last tab of a context closed: its Browser gives the page's heap back a
     const host = try hostOf(&h, "a");
     const open = try statsOf(host);
 
-    const started = try h.tool("evaluate_script", try heavy(a, "a"));
+    const started = try h.tool("evaluate_script", try heavy(a, id, "a"));
     try testing.expect(!started.is_error);
     const loaded = try statsOf(host);
     // The page holds what it made: its heap is well above the open page's.
@@ -269,7 +269,8 @@ test "a new page whose tab never attached in time is closed, not left to appear 
     try testing.expect(!opened.is_error);
     // The context's thread is held for 4 s by its page's script, so the tab
     // Target.createTarget announces next is made only after the wait.
-    const armed = try h.tool("evaluate_script", "{\"function\":\"() => { setTimeout(() => { const end = Date.now() + 4000; while (Date.now() < end) {} }, 200); return 'armed'; }\"}");
+    const armed = try h.tool("evaluate_script", try std.fmt.allocPrint(a, "{{\"pageId\":{d},\"function\":\"() => {{ setTimeout(() => {{ const end = Date.now() + 4000; while (Date.now() < end) {{}} }}, 200); return 'armed'; }}\"}}", .{try selectedPage(opened.text)}));
+    if (armed.is_error) std.debug.print("evaluate_script: {s}\n", .{armed.text});
     try testing.expect(!armed.is_error);
     h.settle(400) catch {};
 
