@@ -52,6 +52,8 @@ const PageSession = @import("page_session.zig").PageSession;
 const fetch_domain = @import("domains/fetch.zig");
 const worker_relay = @import("worker_relay.zig");
 const worker_fetch_observer = @import("worker_fetch_observer.zig");
+const outbound = @import("outbound.zig");
+const json_rpc = @import("json_rpc.zig");
 const TombstoneGuard = @import("infra").tombstones.TombstoneGuard;
 
 const BrowserSide = browser_side.BrowserSide;
@@ -536,6 +538,283 @@ pub fn letGoWorkerHolds(side: *BrowserSide, session: *PageSession) void {
 }
 
 // ============================================================================
+// The browser sessions' Fetch.enable (lane cdp2 F3c2c, queue 202)
+// ============================================================================
+
+/// The browser sessions' Fetch.enable, one list for the server ([ruling
+/// cdp2-9]): what a worker's thread reads as it holds a request, in every
+/// browser context. Chrome asks a target's FetchHandlers and then every
+/// browser session's as each URLLoaderFactory is MADE - a frame's, a
+/// dedicated, shared or service worker's (content/browser/devtools/
+/// devtools_instrumentation.cc WillCreateURLLoaderFactoryParams::Run,
+/// Chromium 157.0.8103.78, BSD-3: the design, not the code) - so a browser
+/// session takes the requests of the workers made while it is enabled, after
+/// their own targets' sessions (raw-CDP probes tmp/probes/cdp2/probe9*.mjs).
+/// Here an entry reaches a relay when the entry's `serial` is below the clock
+/// the relay noted as it opened (WorkerRelay.fetch_clock), both read under
+/// this lock: an enable after a worker started does not reach it, and one
+/// that went (Fetch.disable) never comes back for it.
+///
+/// It also holds what the server's every thread names things by: the
+/// interception job counter (one for the server, as Chrome's is one for the
+/// browser process) and the token source a worker's thread makes its target
+/// id from as it opens (`freshToken`). Refcounted: the server and each
+/// context's WorkerDoor hold it.
+pub const BrowserFetch = struct {
+    /// Thread-safe.
+    allocator: Allocator,
+    refs: std.atomic.Value(u32) = .init(1),
+    /// The high half of every token the server makes (ids.fresh).
+    token_high: u64,
+    token_counter: std.atomic.Value(u64) = .init(1),
+    /// The next interception job: one counter for the server ([ruling
+    /// cdp2-9] Q4), so a browser session that spans browser contexts never
+    /// sees two holds with one id.
+    next_job: std.atomic.Value(u64) = .init(1),
+    /// How many entries there are, read without the lock: a worker's fetch
+    /// takes no lock while no browser session has Fetch enabled.
+    count: std.atomic.Value(u32) = .init(0),
+    /// Protects every field below.
+    ///
+    /// Lock order: a WorkerDoor's mutex, then this one, then a Table's (a
+    /// relay's holds). A hold for a browser session is put in its relay's
+    /// table with this lock held, so the removal of the session's entry
+    /// (under this lock) and then a letGo of its holds miss none. Nothing
+    /// takes a door's mutex with this one held, nor this one with a table's.
+    mutex: std.Io.Mutex = .init,
+    /// The entries, in the order their sessions enabled Fetch (Chrome's
+    /// browser handlers are asked in its list's order).
+    entries: std.ArrayListUnmanaged(BrowserInterceptor) = .empty,
+    /// The clock: an enable takes the tick it reads and moves it on; a relay
+    /// notes it as it opens.
+    clock: u64 = 1,
+
+    pub fn create(allocator: Allocator, token_high: u64) Allocator.Error!*BrowserFetch {
+        const self = try allocator.create(BrowserFetch);
+        self.* = .{ .allocator = allocator, .token_high = token_high };
+        return self;
+    }
+
+    pub fn retain(self: *BrowserFetch) *BrowserFetch {
+        _ = self.refs.fetchAdd(1, .monotonic);
+        return self;
+    }
+
+    pub fn release(self: *BrowserFetch) void {
+        if (self.refs.fetchSub(1, .acq_rel) != 1) return;
+        // Every browser session's entry went at its end (`disableBrowser`):
+        // none is left; what is (a session that never ended) goes here.
+        for (self.entries.items) |*e| e.deinit();
+        self.entries.deinit(self.allocator);
+        self.allocator.destroy(self);
+    }
+
+    pub fn lock(self: *BrowserFetch) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+    }
+
+    pub fn unlock(self: *BrowserFetch) void {
+        std.Io.Threaded.mutexUnlock(&self.mutex);
+    }
+
+    /// A token no other the server made has (any thread).
+    pub fn freshToken(self: *BrowserFetch) ids.Token {
+        return ids.fresh(self.token_high, self.token_counter.fetchAdd(1, .monotonic));
+    }
+
+    /// The clock now (locked by the caller): what a relay notes as it opens.
+    pub fn clockLocked(self: *const BrowserFetch) u64 {
+        return self.clock;
+    }
+
+    fn find(self: *BrowserFetch, session: *const anyopaque) ?usize {
+        for (self.entries.items, 0..) |e, i| if (e.session == session) return i;
+        return null;
+    }
+};
+
+/// One browser session's Fetch.enable (BrowserFetch.entries).
+pub const BrowserInterceptor = struct {
+    /// The browser session (targets.Session): compared, never dereferenced
+    /// off the devtools thread.
+    session: *const anyopaque,
+    /// Its link, RETAINED: a worker's thread sends it Fetch.requestPaused
+    /// (SessionLink.send is thread-safe; an ended link drops what it gets).
+    link: *outbound.SessionLink,
+    /// The patterns' allocator (the server's, thread-safe).
+    allocator: Allocator,
+    /// OWNED.
+    patterns: []fetch_domain.Pattern,
+    handle_auth: bool,
+    /// The clock's tick at its enable: it reaches the relays opened after it.
+    serial: u64,
+    /// The jobs a worker's end took from it while they were held ([ruling
+    /// cdp2-9] Q2): Chrome answers a later decision on such a job ok - its
+    /// job outlives the worker it was made for (probe9d: continueRequest
+    /// after Target.closeTarget). A ring of `aborted_capacity`: when it is
+    /// full the oldest goes, and a decision on that one is "Invalid
+    /// InterceptionId.", as for any unknown id.
+    aborted: [aborted_capacity]u64 = @splat(0),
+    aborted_len: usize = 0,
+    aborted_next: usize = 0,
+
+    /// Whether its patterns take `url` of `resource_type` at `stage`.
+    pub fn takes(self: *const BrowserInterceptor, url: []const u8, resource_type: N.ResourceType, stage: fetch_domain.PatternStage) bool {
+        for (self.patterns) |pattern| {
+            if (pattern.stage == stage and patternTakes(pattern, url, resource_type)) return true;
+        }
+        return false;
+    }
+
+    /// Whether it reaches a relay that noted `fetch_clock` as it opened.
+    pub fn reaches(self: *const BrowserInterceptor, fetch_clock: u64) bool {
+        return self.serial < fetch_clock;
+    }
+
+    /// Note `job`, which a worker's end took from it (locked by the caller).
+    pub fn noteAborted(self: *BrowserInterceptor, job: u64) void {
+        for (self.aborted[0..self.aborted_len]) |j| if (j == job) return;
+        self.aborted[self.aborted_next] = job;
+        self.aborted_next = (self.aborted_next + 1) % aborted_capacity;
+        if (self.aborted_len < aborted_capacity) self.aborted_len += 1;
+    }
+
+    /// Take `job` from the ring if it is there (locked by the caller).
+    fn takeAborted(self: *BrowserInterceptor, job: u64) bool {
+        for (self.aborted[0..self.aborted_len], 0..) |j, i| {
+            if (j != job) continue;
+            // The slot keeps its place in the ring; it no longer matches.
+            self.aborted[i] = 0;
+            return true;
+        }
+        return false;
+    }
+
+    /// Send event `E` to the session, from any thread.
+    pub fn emit(self: *const BrowserInterceptor, comptime E: type, params: E.Params) void {
+        const message = json_rpc.encodeEvent(self.link.allocator, E, params, self.link.sessionId()) catch return;
+        self.link.send(message);
+    }
+
+    fn deinit(self: *BrowserInterceptor) void {
+        fetch_domain.freePatterns(self.allocator, self.patterns);
+        self.link.release();
+    }
+};
+
+/// How many jobs a browser session's entry remembers a worker's end took
+/// from it ([ruling cdp2-9] Q2): a client decides the requests it was told of
+/// within a few, so 64 lets the decisions of a burst cut off by a close still
+/// answer ok.
+pub const aborted_capacity = 64;
+
+/// The devtools thread: `session`'s Fetch.enable on the browser target - its
+/// patterns (taken, OWNED by `allocator`) replace any it had, keeping its
+/// serial (Chrome keeps the interceptor and swaps its patterns); a new entry
+/// takes the clock's tick and goes last. `link` is retained by a new entry.
+pub fn enableBrowser(fetch_list: *BrowserFetch, session: *const anyopaque, link: *outbound.SessionLink, allocator: Allocator, patterns: []fetch_domain.Pattern, handle_auth: bool) void {
+    var old: ?[]fetch_domain.Pattern = null;
+    defer if (old) |o| fetch_domain.freePatterns(allocator, o);
+    fetch_list.lock();
+    defer fetch_list.unlock();
+    if (fetch_list.find(session)) |i| {
+        const e = &fetch_list.entries.items[i];
+        old = e.patterns;
+        e.patterns = patterns;
+        e.handle_auth = handle_auth;
+        return;
+    }
+    fetch_list.entries.append(fetch_list.allocator, .{
+        .session = session,
+        .link = link.retain(),
+        .allocator = allocator,
+        .patterns = patterns,
+        .handle_auth = handle_auth,
+        .serial = fetch_list.clock,
+    }) catch {
+        link.release();
+        // No memory: nothing is held for it.
+        old = patterns;
+        return;
+    };
+    fetch_list.clock += 1;
+    _ = fetch_list.count.fetchAdd(1, .release);
+}
+
+/// Whether `session` has Fetch enabled on the browser target (any thread).
+pub fn browserEnabled(fetch_list: *BrowserFetch, session: *const anyopaque) bool {
+    fetch_list.lock();
+    defer fetch_list.unlock();
+    return fetch_list.find(session) != null;
+}
+
+/// The devtools thread: `session`'s Fetch.disable on the browser target, or
+/// its end: its entry goes first, under the list's lock, so no worker holds a
+/// request for it after; then every hold it has in `doors`' relays is let go
+/// as if never held (Table.letGo; the lesson architecture-a-hold-is-put-under-
+/// the-lock-that-removes-its-holder-and-let-go-after-the-removal).
+pub fn disableBrowser(fetch_list: *BrowserFetch, doors: []const *WorkerDoor, session: *const anyopaque) void {
+    var gone: ?BrowserInterceptor = null;
+    fetch_list.lock();
+    if (fetch_list.find(session)) |i| {
+        gone = fetch_list.entries.orderedRemove(i);
+        _ = fetch_list.count.fetchSub(1, .release);
+    }
+    fetch_list.unlock();
+    if (gone) |*e| e.deinit();
+    for (doors) |door| {
+        const relays = door.allRelays() catch {
+            // No memory for the list: let go with the door's lock held (the
+            // door's, then a table's: the lock order).
+            door.lock();
+            defer door.unlock();
+            for (door.relays.items) |relay| relay.holds.table.letGo(relay.allocator, worker_fetch_observer.loopOf(relay), session);
+            continue;
+        };
+        defer door.freeTabRelays(relays);
+        for (relays) |relay| relay.holds.table.letGo(relay.allocator, worker_fetch_observer.loopOf(relay), session);
+    }
+}
+
+/// The relay of `doors` whose table holds `job` now, retained; null when none
+/// does.
+fn relayHolding(doors: []const *WorkerDoor, job: u64) ?*worker_relay.WorkerRelay {
+    for (doors) |door| {
+        door.lock();
+        defer door.unlock();
+        for (door.relays.items) |relay| {
+            if (relay.holds.table.holdsJob(job)) return relay.retain();
+        }
+    }
+    return null;
+}
+
+/// The devtools thread: decide a browser session's hold `id_text` (Table.
+/// decide on the relay that holds it, in any of `doors`). A job a worker's end
+/// took from it answers ok, as Chrome's (Q2).
+pub fn decideBrowser(fetch_list: *BrowserFetch, doors: []const *WorkerDoor, session: *const anyopaque, id_text: []const u8, decision: observer.Decision, intercept_response: ?bool) Outcome {
+    {
+        fetch_list.lock();
+        defer fetch_list.unlock();
+        const i = fetch_list.find(session) orelse return fail(.server_error, not_enabled);
+        if (parseId(id_text)) |id| if (fetch_list.entries.items[i].takeAborted(id.job)) return .ok;
+    }
+    const id = parseId(id_text) orelse return fail(.invalid_params, invalid_id);
+    const relay = relayHolding(doors, id.job) orelse return fail(.invalid_params, invalid_id);
+    defer relay.release();
+    return relay.holds.table.decide(relay.allocator, worker_fetch_observer.loopOf(relay), session, id_text, decision, intercept_response);
+}
+
+/// The devtools thread: Fetch.getResponseBody on a browser session's hold.
+pub fn browserResponseBody(fetch_list: *BrowserFetch, doors: []const *WorkerDoor, session: *const anyopaque, id_text: []const u8, reply: dispatch.Reply(F.getResponseBody)) void {
+    if (!browserEnabled(fetch_list, session)) return reply.fail(.server_error, not_enabled);
+    const id = parseId(id_text) orelse return reply.fail(.invalid_params, invalid_id);
+    const relay = relayHolding(doors, id.job) orelse return reply.fail(.invalid_params, invalid_id);
+    defer relay.release();
+    relay.holds.table.getResponseBody(relay.allocator, worker_fetch_observer.loopOf(relay), session, id_text, reply);
+}
+
+// ============================================================================
 // Holding (the Browser thread: the observer's calls)
 // ============================================================================
 
@@ -556,7 +835,7 @@ pub fn matchedUrl(request: *const InternalRequest) []const u8 {
 /// counter: ruling cdp2-2 (C)) and hop.
 fn jobOf(side: *BrowserSide, door: *WorkerDoor, request: *const InternalRequest) ?Id {
     const info = fetch_observer.requestInfo(side, request.request_id) orelse return null;
-    if (info.job == 0) info.job = door.next_job.fetchAdd(1, .monotonic);
+    if (info.job == 0) info.job = door.browser_fetch.next_job.fetchAdd(1, .monotonic);
     return .{ .job = info.job, .hop = info.hop };
 }
 
