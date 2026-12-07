@@ -1300,11 +1300,16 @@ fn stripBinary(c: *Context, t: targets.Target, zig_out: []const u8, channel: Cha
 }
 
 /// GitHub #116: the library asset links into a C program by itself. The
-/// asset is unpacked; examples/c-consumer/main.c is compiled for the target
-/// with the pinned toolchain against ONLY the unpacked include/ and
-/// lib/libcrane.a plus lib/crane-link.txt's system libraries, then run here,
-/// under Rosetta or under qemu-user as the program's smoke is, and must print
-/// "ran 42".
+/// asset is unpacked; examples/c-consumer/main.c is compiled against ONLY the
+/// unpacked include/ and lib/libcrane.a plus lib/crane-link.txt's system
+/// libraries, then run here, under Rosetta or under qemu-user as the
+/// program's smoke is, and must print "ran 42". The compiler is the one a C
+/// user of that target has: on macOS the system's `cc` (Apple clang and
+/// ld64, the SDK found as Xcode finds it), `-arch` and the macOS floor; on
+/// Linux the pinned toolchain's `zig cc` for the target and its glibc floor
+/// (the arm64 asset is linked on the x86_64 host). `zig cc` with an explicit
+/// macOS target finds no SDK frameworks (12-07 dry run: "unable to find
+/// system framework", --sysroot and -F alike).
 fn libraryConsumerCheck(c: *Context, t: targets.Target, repo: []const u8, out: []const u8, tag: []const u8) !void {
     const a = c.arena;
     const io = c.io;
@@ -1318,12 +1323,20 @@ fn libraryConsumerCheck(c: *Context, t: targets.Target, repo: []const u8, out: [
     const link_text = try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ root, "lib", "crane-link.txt" }), a, .limited(64 << 10));
     const exe = try std.fs.path.join(a, &.{ root, "c-consumer" });
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(a, try c.paths.root.zigEnv(a));
+    switch (t.builder) {
+        .macos => {
+            const arch = if (std.mem.startsWith(u8, t.zig_target, "aarch64")) "arm64" else "x86_64";
+            try argv.appendSlice(a, &.{ "cc", "-arch", arch, try std.fmt.allocPrint(a, "-mmacosx-version-min={s}", .{targets.macos_floor}) });
+        },
+        .linux => {
+            try argv.appendSlice(a, try c.paths.root.zigEnv(a));
+            try argv.appendSlice(a, &.{ c.zig, "cc", "-target", t.zig_target, try std.fmt.allocPrint(a, "-mcpu={s}", .{t.cpu}) });
+        },
+    }
     try argv.appendSlice(a, &.{
-        c.zig,                                                    "cc",
-        "-target",                                                t.zig_target,
-        try std.fmt.allocPrint(a, "-mcpu={s}", .{t.cpu}),         try std.fs.path.join(a, &.{ repo, "examples", "c-consumer", "main.c" }),
-        "-I",                                                     try std.fs.path.join(a, &.{ root, "include" }),
+        try std.fs.path.join(a, &.{ repo, "examples", "c-consumer", "main.c" }),
+        "-I",
+        try std.fs.path.join(a, &.{ root, "include" }),
         try std.fs.path.join(a, &.{ root, "lib", "libcrane.a" }),
     });
     var words = std.mem.tokenizeAny(u8, link_text, " \t\r\n");
