@@ -29,8 +29,10 @@
 //! call through it from the count.
 //!
 //! Not scanned: src/webidl/codegen/ (the build-time WebIDL generator, in no
-//! shipped binary), src/webidl/impls_tmp/ (codegen's stubs, not built) and
-//! src/base/invariant.zig itself (its ReleaseFast path IS `unreachable`).
+//! shipped binary), src/webidl/impls_tmp/ (codegen's stubs, not built),
+//! the build files build.zig imports (`*_build.zig`, `*_build_protocol.zig`,
+//! an engine's `build/`: configure-time code that cannot import the module)
+//! and src/base/invariant.zig itself (its ReleaseFast path IS `unreachable`).
 //!
 //! A ratchet: tools/invariants_baseline.txt (`path kind count`) records what
 //! is left; a count above it, or a key it lacks, fails. `zig build
@@ -57,6 +59,15 @@ const exempt_prefixes = [_][]const u8{
 /// The helper's own file.
 const exempt_files = [_][]const u8{"src/base/invariant.zig"};
 
+/// Whether `path` is build-time code: a build file or protocol that build.zig
+/// imports (an adapter's or the kit's `*_build.zig`, the `*_build_protocol.zig`
+/// files, an engine's `build/` directory). It runs in the configure, ships in
+/// no binary, and cannot import the invariant module.
+pub fn isBuildFile(path: []const u8) bool {
+    if (std.mem.endsWith(u8, path, "_build.zig") or std.mem.endsWith(u8, path, "_build_protocol.zig")) return true;
+    return std.mem.startsWith(u8, path, "src/runtime/engines/") and std.mem.indexOf(u8, path, "/build/") != null;
+}
+
 /// Whether `path` (from the repo root, `/`-separated) is held to the rule.
 pub fn isScanned(path: []const u8) bool {
     if (!std.mem.endsWith(u8, path, ".zig")) return false;
@@ -64,6 +75,7 @@ pub fn isScanned(path: []const u8) bool {
     if (std.mem.indexOf(u8, path, ".zig-cache/") != null) return false;
     for (exempt_prefixes) |prefix| if (std.mem.startsWith(u8, path, prefix)) return false;
     for (exempt_files) |file| if (std.mem.eql(u8, path, file)) return false;
+    if (isBuildFile(path)) return false;
     return true;
 }
 
@@ -572,6 +584,13 @@ test "src/ is scanned except the generator, codegen's stubs and the helper itsel
     try testing.expect(!isScanned("src/dom/notes.md"));
     try testing.expect(!isScanned("tools/lint_invariants.zig"));
     try testing.expect(!isScanned("tests/infra/invariant_sites_test.zig"));
+    // Build-time files build.zig imports.
+    try testing.expect(!isScanned("src/runtime/engines/v8/engine_build.zig"));
+    try testing.expect(!isScanned("src/runtime/engines/v8/build/archives.zig"));
+    try testing.expect(!isScanned("src/platform/kit/kit_build.zig"));
+    try testing.expect(!isScanned("src/platform/platform_build_protocol.zig"));
+    try testing.expect(!isScanned("src/runtime/engine_build_protocol.zig"));
+    try testing.expect(isScanned("src/runtime/engines/v8/builder.zig"));
 }
 
 test "the baseline round-trips sorted; a bad kind, a zero or a repeated key is malformed" {
