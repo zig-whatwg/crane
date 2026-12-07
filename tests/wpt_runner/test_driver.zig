@@ -2239,7 +2239,11 @@ const PermissionParameters = struct {
         if (engine.typeOf(self.realm, value.borrow()) == .undefined) return error.TypeError;
         const name = try engine.convertToDOMString(self.realm, value.borrow(), self.realm.allocator);
         defer self.realm.allocator.free(name);
-        return permissions.query.supportedName(name) orelse error.TypeError;
+        // Step 4's "permission descriptor type matching" the name: the
+        // names a WebDriver remote end sets, which include the clipboard
+        // permissions permissions.query refuses (GitHub #205;
+        // permissions/automation.zig has the browsers' lists).
+        return permissions.automation.setPermissionName(name) orelse error.TypeError;
     }
 
     fn boolean(self: *PermissionParameters, object: JSValue, member: []const u8) engine.Error!bool {
