@@ -553,6 +553,29 @@ test "tests and comptime code are not counted; a comptime condition's unreachabl
     , &.{.{ .line = 10, .column = 21, .kind = .@"unreachable" }}, 0);
 }
 
+test "outside every function body is compile time: a container const's catch unreachable is not counted, a struct method's is" {
+    try expectScan(
+        \\const seed = std.fmt.parseInt(usize, "157", 10) catch unreachable;
+        \\var table: [4]u8 = blk: {
+        \\    std.debug.assert(true);
+        \\    break :blk .{ 0, 1, 2, 3 };
+        \\};
+        \\const Thing = struct {
+        \\    width: u32 = if (false) unreachable else 1,
+        \\    fn half(self: Thing) u32 {
+        \\        std.debug.assert(self.width != 0);
+        \\        return self.width / 2;
+        \\    }
+        \\};
+        \\pub fn f(x: ?u8) u8 {
+        \\    return x orelse unreachable;
+        \\}
+    , &.{
+        .{ .line = 9, .column = 19, .kind = .assert },
+        .{ .line = 14, .column = 21, .kind = .@"unreachable" },
+    }, 0);
+}
+
 test "every spelling of std.debug.assert is counted, and an alias is refused" {
     try expectScan(
         \\const d = std.debug;
