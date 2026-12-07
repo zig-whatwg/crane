@@ -1416,7 +1416,9 @@ test "changes in a document before its first style read, and after it, leave eve
 /// child and a descendant argument, `~` and `~` before a descendant, :has()
 /// left of a descendant and of a `+` combinator (the anchor's subtree and its
 /// next sibling), and a :host() whose argument's :has() reads the host's
-/// light children, left of a descendant combinator in the shadow tree.
+/// light children, left of a descendant combinator in the shadow tree. The
+/// `~` shapes are also on #adjacent's children, which the seeds insert,
+/// remove and class there often (the general targets meet them by chance).
 const has_rules_a =
     \\globalThis.hasRules = `
     \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
@@ -1425,21 +1427,26 @@ const has_rules_a =
     \\  div:has(.g) span { color: rgb(90, 0, 0); }
     \\  div:has(> span[data-x="2"]) + div { color: rgb(91, 0, 0); }
     \\  div:has(> em) { opacity: 0.85; }
-    \\  div:has(#i2) { border-top-color: rgb(92, 0, 0); }`;
+    \\  div:has(#i2) { border-top-color: rgb(92, 0, 0); }
+    \\  u:has(~ .x) { opacity: 0.7; }
+    \\  b:has(~ u > i) { opacity: 0.6; }`;
     \\globalThis.hostHasRules = ':host(:has(> .b)) .in2 { color: rgb(47, 0, 0); }';
 ;
 
 /// The :has() shapes that read positions and so walk up on every
-/// child-list change - a `+` argument, a position (:first-child) and a
-/// sibling combinator inside an argument - all in subject position, so an
-/// anchor whose style the change leaves equal keeps its subtree cached; and a
-/// featureless shadow host's :host:has(), which reads the host's shadow tree.
+/// child-list change - a `+` argument (also on #chain's children, where the
+/// seeds insert plain elements between an s and its .x), a position
+/// (:first-child) and a sibling combinator inside an argument - all in
+/// subject position, so an anchor whose style the change leaves equal keeps
+/// its subtree cached; and a featureless shadow host's :host:has(), which
+/// reads the host's shadow tree.
 const has_rules_b =
     \\globalThis.hasRules = `
     \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
     \\  .c:has(+ .h) { border-top-color: rgb(26, 0, 0); }
     \\  ul:has(> li:first-child.c) { background-color: rgb(93, 0, 0); }
-    \\  div:has(.b + .c) { opacity: 0.9; }`;
+    \\  div:has(.b + .c) { opacity: 0.9; }
+    \\  s:has(+ .x) { opacity: 0.6; }`;
     \\globalThis.hostHasRules = ':host:has(.in.c) { background-color: rgb(46, 0, 0); }';
 ;
 
