@@ -163,3 +163,14 @@ test "no Mac targets: the macOS host is never held; no Linux targets: this host 
     try testing.expect(g.indexOf(.{ .release = .here }).? > g.indexOf(.package_check).?);
     try testing.expect(g.indexOf(.{ .release = .mac }).? > g.indexOf(.{ .build_end = 1 }).?);
 }
+
+test "--commit builds that commit, in a dry run only, named by its full SHA" {
+    const sha = "6d5a675138ce1d57630ab53a534468f407d123ab";
+    try testing.expectEqualStrings("main", try phases.sourceRef(false, null));
+    try testing.expectEqualStrings("main", try phases.sourceRef(true, null));
+    try testing.expectEqualStrings(sha, try phases.sourceRef(true, sha));
+    try testing.expectError(error.CommitNeedsDryRun, phases.sourceRef(false, sha));
+    try testing.expectError(error.NotACommit, phases.sourceRef(true, "6d5a67513"));
+    try testing.expectError(error.NotACommit, phases.sourceRef(true, "6D5A675138CE1D57630AB53A534468F407D123AB"));
+    try testing.expectError(error.NotACommit, phases.sourceRef(true, "main"));
+}

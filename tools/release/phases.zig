@@ -84,3 +84,13 @@ fn macPhase(runner: Runner, builders: []const Builder, failed: *usize) void {
         if (!runner.build(runner.ctx, i)) failed.* += 1;
     }
 }
+
+/// What `nightly` fetches and builds: main, or with `--commit=<sha>` that
+/// commit - a dry run only (a lane's branch proven before it merges; the
+/// published nightly is always main). The commit is a full SHA, which the
+/// macOS host fetches by name too.
+pub fn sourceRef(dry_run: bool, commit: ?[]const u8) error{ CommitNeedsDryRun, NotACommit }![]const u8 {
+    _ = dry_run;
+    _ = commit;
+    return "main";
+}
