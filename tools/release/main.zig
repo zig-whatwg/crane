@@ -502,7 +502,7 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
         return 1;
     }
     const short_sha = try c.capture(c.paths.repo, &.{ "git", "rev-parse", "--short=9", "HEAD" });
-    c.log.line("main is {s} ({s})", .{ short_sha, full_sha });
+    c.log.line("{s} is {s} ({s})", .{ if (std.mem.eql(u8, ref, "main")) "main" else "--commit (dry run)", short_sha, full_sha });
 
     const staging = try std.fmt.allocPrint(c.arena, "{s}/{s}.staging", .{ c.paths.builds, tag });
     Io.Dir.cwd().deleteTree(io, staging) catch {};
