@@ -1706,6 +1706,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [The OS's own crash report says what the process was running, and who started it](debugging-the-os-crash-report-says-what-the-process-was-running.md) - read the `.ips` (launch time, parent, every thread) before choosing what to reproduce.
 
+- [A fault inside a fault handler spins forever on macOS while its signal is blocked](debugging-a-fault-inside-a-fault-handler-spins-forever-on-macos-while-its-signal-is-blocked.md) - a fatal path unblocks its signals and arms a deadline first, or one more fault in it spins at 100% CPU for hours
+
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**
 - [A queued pool job copies the worktree when it is placed, not when it is queued](workflow-a-queued-pool-job-copies-the-worktree-when-placed-not-when-queued.md) - **A queued job reads the worktree at placement, which can be long after you queue it. Gate from a pinned worktree, or keep the lane worktree untouched until the job ends.**
@@ -2039,3 +2041,4 @@ A lane brief now carries the lessons chosen for its batch.
 - [A tentative test may spell it "-tentative." and slip past the blanket rule](workflow-a-tentative-test-may-spell-it-dash-tentative.md) - After a worklist regeneration that adds a directory, grep its new lines for "tentative": the blanket rule only sees the dotted spelling.
 - [Bins the pool may move need a portable CPU target](workflow-bins-the-pool-may-move-need-a-portable-cpu-target.md) - Build pool-run bins -Dcpu=apple_m1 and bound every measurement run with a watchdog that kills its pid.
 - [A slot waiter with no place in the window queue is starved by back-to-back windows](workflow-a-slot-waiter-with-no-place-in-the-window-queue-is-starved-by-back-to-back-windows.md) - A job that must run on time needs a place in the window queue (a leased hold the keeper honours), not just a slot ticket, and every way it can end must say so where someone reads it.
+- [A native CPU default binds every pool binary to the Mac that built it](workflow-a-native-cpu-default-binds-every-pool-binary-to-the-mac-that-built-it.md) - the macOS pool builds for apple_m1 unless a command names a CPU or target; a binary frozen on an M4 dies with SIGILL elsewhere

@@ -111,6 +111,30 @@ pub fn zigArgs(allocator: std.mem.Allocator, t: Target, engine_dir: []const u8, 
     return args.toOwnedSlice(allocator);
 }
 
+/// The arguments `zig build check-cross-links` configures `t` with (lane
+/// infra1, queue 244, [ruling infra1-2]): the nightly's own (`zigArgs`) -
+/// target, CPU, channel, the snapshot generator's emulator - without what
+/// a configure-only check needs not: the V8 archives (the target OS's
+/// default set makes the engine ready, and the graph's shape does not
+/// depend on their architecture), the version stamp, and the emulator's
+/// libc runtimes (a run's, not the configuration's). tools/merge_gate.zig
+/// requires the check with these for each target, on its builder's OS,
+/// when a lane changes a release build's graph.
+pub fn checkArgs(allocator: std.mem.Allocator, t: Target) std.mem.Allocator.Error![]const []const u8 {
+    var args: std.ArrayList([]const u8) = .empty;
+    try args.appendSlice(allocator, &.{
+        try std.fmt.allocPrint(allocator, "-Dtarget={s}", .{t.zig_target}),
+        try std.fmt.allocPrint(allocator, "-Dcpu={s}", .{t.cpu}),
+        try std.fmt.allocPrint(allocator, "-Dchannel={t}", .{Channel.nightly}),
+    });
+    switch (t.run) {
+        .native => {},
+        .rosetta => try args.append(allocator, "-frosetta"),
+        .qemu => try args.append(allocator, "-fqemu"),
+    }
+    return args.toOwnedSlice(allocator);
+}
+
 /// The version a build of `tag` stamps: a nightly's date (the binary's
 /// name says the channel: `crane-nightly 2026-12-03 (<sha>)`), a release's
 /// tag as it is.
