@@ -6,6 +6,7 @@
 //! Each asynchronous continuation carries its load generation. Calling load
 //! again or cancelling makes every older continuation inert.
 const std = @import("std");
+const invariant = @import("invariant");
 
 pub const LoadState = struct {
     pub const Network = enum(u16) { empty = 0, idle = 1, loading = 2, no_source = 3 };
@@ -276,7 +277,7 @@ pub const LoadState = struct {
     /// On allocation failure the previous URL and selection phase stay intact.
     pub fn candidate(self: *LoadState, generation: u64, input: Candidate) std.mem.Allocator.Error!CandidateResult {
         if (generation != self.generation or self.phase != .selecting) return .ignored;
-        std.debug.assert(self.mode == .attribute or self.mode == .children);
+        invariant.assert(self.mode == .attribute or self.mode == .children, @src());
         const url = input.url orelse return self.failCandidate(generation);
         if (url.len == 0) return self.failCandidate(generation);
         if (self.mode == .children and (!input.media_matches or input.known_unsupported_type)) return self.failCandidate(generation);
@@ -300,7 +301,7 @@ pub const LoadState = struct {
             self.phase = .next_candidate;
             return .source_error;
         }
-        std.debug.assert(self.mode == .attribute or self.mode == .object);
+        invariant.assert(self.mode == .attribute or self.mode == .object, @src());
         self.phase = .failure_task;
         return .dedicated_failure;
     }

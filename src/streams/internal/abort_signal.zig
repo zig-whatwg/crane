@@ -6,6 +6,7 @@
 //! Spec: https://dom.spec.whatwg.org/#interface-AbortSignal
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 
 /// Abort event listener callback
@@ -71,7 +72,7 @@ pub const AbortSignal = struct {
         while (i < self.listeners.len) {
             const entry = self.listeners.get(i).?;
             if (entry.callback == callback and entry.context == context) {
-                _ = self.listeners.swapRemove(i) catch unreachable;
+                _ = self.listeners.swapRemove(i) catch |err| invariant.unexpected(err, @src());
                 return;
             }
             i += 1;

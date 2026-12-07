@@ -33,6 +33,7 @@
 //! https://w3c.github.io/IndexedDB/#idbobjectstore
 
 const std = @import("std");
+const invariant = @import("invariant");
 const IDBTransaction = @import("transaction.zig").IDBTransaction;
 const IDBRequest = @import("request.zig").IDBRequest;
 const IDBIndex = @import("index.zig").IDBIndex;
@@ -106,7 +107,7 @@ pub const RecordData = struct {
     }
     pub fn release(self: *RecordData) void {
         const before = self.references.fetchSub(1, .acq_rel);
-        std.debug.assert(before > 0);
+        invariant.assert(before > 0, @src());
         if (before != 1) return;
         var definitions = self.indexes.valueIterator();
         while (definitions.next()) |definition| definition.*.release();
@@ -209,7 +210,7 @@ pub const IDBObjectStore = struct {
     }
 
     pub fn attachRecords(self: *Self, data: *RecordData) void {
-        std.debug.assert(self.record_data == null);
+        invariant.assert(self.record_data == null, @src());
         data.retain();
         self.record_data = data;
     }
@@ -222,7 +223,7 @@ pub const IDBObjectStore = struct {
 
     pub fn snapshotIndexNames(self: *Self) !void {
         const data = self.record_data orelse return;
-        std.debug.assert(self.index_names_view.count() == 0);
+        invariant.assert(self.index_names_view.count() == 0, @src());
         try self.index_names_view.ensureTotalCapacity(self.allocator, data.indexes.count());
         var names = data.indexes.keyIterator();
         while (names.next()) |name| {
@@ -491,7 +492,7 @@ pub const IDBObjectStore = struct {
 
     /// An index/cursor wrapper retains its store independently of GC order.
     pub fn retain(self: *Self) void {
-        std.debug.assert(self.references > 0);
+        invariant.assert(self.references > 0, @src());
         self.references += 1;
     }
     /// A newly created store wrapper transfers heap destruction to its last lease.
@@ -501,7 +502,7 @@ pub const IDBObjectStore = struct {
     }
     /// Clean up resources
     pub fn deinit(self: *Self) void {
-        std.debug.assert(self.references > 0);
+        invariant.assert(self.references > 0, @src());
         self.references -= 1;
         if (self.references != 0) return;
         if (self.owned_name) |name| self.allocator.free(name);

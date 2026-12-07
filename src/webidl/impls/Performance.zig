@@ -10,6 +10,7 @@
 //! other timeline types reach through the hooks this impl installs.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
@@ -380,7 +381,7 @@ fn convertNameToTimestamp(instance: *runtime.Instance, name: []const u8) !f64 {
             return @floatFromInt(@as(i128, end_time) - @as(i128, start_time));
         }
     }
-    unreachable; // convertMarkToTimestamp accepts only an interface attribute.
+    invariant.fail(@src(), "convertMarkToTimestamp accepts only an interface attribute");
 }
 
 /// User Timing 3.1 "convert a mark to a timestamp".

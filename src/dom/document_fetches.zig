@@ -24,6 +24,7 @@
 //!
 //! lint-impls: hook for XMLHttpRequest, WindowOrWorkerGlobalScope, EventSource, HTMLScriptElement, HTMLImageElement, HTMLTrackElement, HTMLMediaElement, HTMLLinkElement, HTMLObjectElement, HTMLInputElement, SVGImageElement, SVGUseElement, FontFace, FontFaceSet
 const std = @import("std");
+const invariant = @import("invariant");
 const Hook = @import("hook.zig").Hook;
 
 const runtime = @import("runtime");
@@ -75,7 +76,7 @@ pub const FetchGroup = struct {
 
     /// A reserved request is done (its done flag is set) or terminated.
     pub fn releaseKeepalive(self: *FetchGroup, length: u64) void {
-        std.debug.assert(length <= self.inflight_keepalive_bytes);
+        invariant.assert(length <= self.inflight_keepalive_bytes, @src());
         self.inflight_keepalive_bytes -|= length;
     }
 };

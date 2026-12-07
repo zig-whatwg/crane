@@ -1,6 +1,7 @@
 //! Owned comma-separated image/property layers, reused by masks/backgrounds.
 //! Each Value keeps its own metadata; the aggregate keeps CSSOM byte ranges.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const resources = @import("resource_values.zig");
@@ -15,7 +16,7 @@ pub const Layers = struct {
 
     /// Retain borrowed components only after all fallible operations succeed.
     pub fn create(allocator: Allocator, longhand: properties.Longhand, items: []const Value) Allocator.Error!*Layers {
-        std.debug.assert(items.len != 0);
+        invariant.assert(items.len != 0, @src());
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(allocator);
         var urls = resources.Builder{ .allocator = allocator };
@@ -90,7 +91,7 @@ pub fn count(value: Value) usize {
 /// USED-list matching, which is a separate image-count-based operation.
 pub fn at(value: Value, index: usize) Value {
     if (value == .layers) return value.layers.items[index];
-    std.debug.assert(index == 0);
+    invariant.assert(index == 0, @src());
     return value;
 }
 

@@ -1,6 +1,7 @@
 //! CSS Backgrounds3 §§2–3 / Backgrounds4 §§2.6–2.12: typed layers.
 //! The image count controls used layers; computed lists retain their lengths.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const layers = @import("image_layers.zig");
@@ -39,7 +40,7 @@ fn parseComponent(options: properties.ParseOptions, longhand: Longhand, stream: 
         .background_origin => if (Keyword.parse(stream, &boxes)) |k| .{ .image_keyword = k } else null,
         .background_clip => parseClip(stream),
         .background_color => properties.parseLonghand(options, .background_color, stream),
-        else => unreachable,
+        else => invariant.fail(@src(), "only background longhands reach this"),
     };
 }
 
@@ -231,7 +232,7 @@ pub fn parsePosition(options: properties.ParseOptions, stream: *properties.Strea
 }
 
 pub fn serializePosition(vs: []const properties.Assigned, out: *std.ArrayList(u8), allocator: Allocator) Allocator.Error!bool {
-    std.debug.assert(vs.len == 2);
+    invariant.assert(vs.len == 2, @src());
     const count = layers.count(vs[0].value);
     if (count != layers.count(vs[1].value)) return false;
     for (0..count) |i| {
@@ -244,7 +245,7 @@ pub fn serializePosition(vs: []const properties.Assigned, out: *std.ArrayList(u8
 /// CSSOM §6.7.2 / Values4 Appendix A: only initial-valued singleton lists
 /// can be omitted; other component lists must agree in their authored count.
 pub fn serialize(vs: []const properties.Assigned, out: *std.ArrayList(u8), allocator: Allocator) Allocator.Error!bool {
-    std.debug.assert(vs.len == longhands.len);
+    invariant.assert(vs.len == longhands.len, @src());
     var length: ?usize = null;
     var initial = @as([8]bool, @splat(false));
     for (longhands[0..8], vs[0..8], 0..) |l, assigned, i| {
@@ -271,7 +272,7 @@ pub fn serialize(vs: []const properties.Assigned, out: *std.ArrayList(u8), alloc
 /// spelling handled above. Q109 case5 preserves border-area text: Chrome156
 /// passes the pinned tests; Safari27 dropping text is a defect.
 pub fn serializeComputed(vs: []const properties.Assigned, out: *std.ArrayList(u8), allocator: Allocator) Allocator.Error!bool {
-    std.debug.assert(vs.len == longhands.len);
+    invariant.assert(vs.len == longhands.len, @src());
     // Q119 FINAL (q119-P1..P5/C6/C7): Chrome/Safari's mechanism matches
     // each column independently to image count, including excess entries.
     // This is CSSOM shorthand text; it never rewrites a stored longhand.
@@ -356,7 +357,7 @@ fn isInitial(l: Longhand, v: Value, allocator: Allocator) Allocator.Error!bool {
         .background_origin => "padding-box",
         .background_clip => "border-box",
         .background_color => "rgba(0, 0, 0, 0)",
-        else => unreachable,
+        else => invariant.fail(@src(), "only background longhands reach this"),
     };
     return std.mem.eql(u8, text.items, expected);
 }

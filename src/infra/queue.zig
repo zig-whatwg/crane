@@ -5,6 +5,7 @@
 //! A queue is a FIFO (first-in, first-out) data structure.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const List = @import("list.zig").List;
 
@@ -30,7 +31,7 @@ pub fn Queue(comptime T: type) type {
 
         pub fn dequeue(self: *Self) ?T {
             if (self.items_list.isEmpty()) return null;
-            return self.items_list.remove(0) catch unreachable;
+            return self.items_list.remove(0) catch |err| invariant.unexpected(err, @src());
         }
 
         pub fn peek(self: *const Self) ?T {

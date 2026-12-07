@@ -3,6 +3,7 @@
 //! Wraps the byte-by-byte EUC-KR decoder/encoder for the slice-based streaming API.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const streaming = @import("../streaming.zig");
 const euc_kr_impl = @import("euc_kr.zig");
 const Decoder = @import("../encoding.zig").Decoder;
@@ -54,7 +55,7 @@ pub fn decode(
     output: []u16,
     is_last: bool,
 ) streaming.DecodeResult {
-    std.debug.assert(decoder.state == .euc_kr or decoder.state == .neutral);
+    invariant.assert(decoder.state == .euc_kr or decoder.state == .neutral, @src());
     if (decoder.state == .neutral) {
         decoder.state = .{ .euc_kr = .{ .euc_kr_lead = 0 } };
     }
@@ -111,7 +112,7 @@ pub fn encode(
     output: []u8,
     is_last: bool,
 ) streaming.EncodeResult {
-    std.debug.assert(encoder.state == .euc_kr or encoder.state == .neutral);
+    invariant.assert(encoder.state == .euc_kr or encoder.state == .neutral, @src());
 
     if (encoder.state == .neutral) {
         encoder.state = .{ .euc_kr = .{ .pending_high_surrogate = null } };
@@ -238,7 +239,7 @@ pub fn decodeToUtf8(
     output: []u8,
     is_last: bool,
 ) streaming.DecodeToUtf8Result {
-    std.debug.assert(decoder.state == .euc_kr or decoder.state == .neutral);
+    invariant.assert(decoder.state == .euc_kr or decoder.state == .neutral, @src());
     if (decoder.state == .neutral) {
         decoder.state = .{ .euc_kr = .{ .euc_kr_lead = 0 } };
     }

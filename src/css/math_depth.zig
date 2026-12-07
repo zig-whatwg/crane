@@ -7,6 +7,7 @@
 //! parsing/math-depth-{valid,invalid,computed}.html: Chrome, Firefox and
 //! Safari pass all).
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
@@ -25,7 +26,7 @@ pub fn parse(options: properties.ParseOptions, stream: *properties.Stream) Alloc
         const n = integerToken(stream) orelse return null;
         if (stream.next().token_type != .right_paren) return null;
         var text: [32]u8 = undefined;
-        return .{ .text = try values.SharedText.create(options.allocator, std.fmt.bufPrint(&text, "add({d})", .{n}) catch unreachable) };
+        return .{ .text = try values.SharedText.create(options.allocator, std.fmt.bufPrint(&text, "add({d})", .{n}) catch |err| invariant.unexpected(err, @src())) };
     }
     if (math_values.isFunction(token)) return properties.mathValue(options, stream, .{ .kind = .integer, .minimum = std.math.minInt(i32), .maximum = std.math.maxInt(i32), .minimum_kind = .representation, .maximum_kind = .representation });
     const n = integerToken(stream) orelse return null;

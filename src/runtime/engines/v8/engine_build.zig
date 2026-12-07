@@ -980,6 +980,8 @@ pub const facts: engine_build.Facts = .{
         "platform",
         // For ES module loading from HTTP URLs.
         "fetch",
+        // Checks that name their own site (src/base/invariant.zig, queue 273).
+        "invariant",
     },
     .engineless = false,
 };

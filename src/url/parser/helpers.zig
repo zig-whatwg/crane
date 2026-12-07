@@ -9,6 +9,7 @@
 //! - Windows drive letter detection
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const URLRecord = @import("url_record").URLRecord;
 const Path = @import("path").Path;
@@ -113,11 +114,11 @@ pub inline fn isSpecialScheme(scheme: []const u8) bool {
 /// 4. Remove path's last item, if any
 pub fn shortenPath(url: *URLRecord) void {
     // Step 1: Assert url does not have opaque path
-    std.debug.assert(!url.hasOpaquePath());
+    invariant.assert(!url.hasOpaquePath(), @src());
 
     // Step 2: Let path be url's path
     switch (url.path) {
-        .opaque_path => unreachable, // Caught by assertion
+        .opaque_path => invariant.fail(@src(), "step 1 asserted the url has no opaque path"),
         .segments => |*segments| {
             // Step 3: Special file: URL handling for Windows drive letters
             const scheme = url.scheme();

@@ -3,6 +3,7 @@
 //! Wraps the byte-by-byte gb18030 decoder/encoder for the slice-based streaming API.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const streaming = @import("../streaming.zig");
 const gb18030_impl = @import("gb18030.zig");
 const Decoder = @import("../encoding.zig").Decoder;
@@ -32,7 +33,7 @@ pub fn decode(
     output: []u16,
     is_last: bool,
 ) streaming.DecodeResult {
-    std.debug.assert(decoder.state == .gb18030 or decoder.state == .neutral);
+    invariant.assert(decoder.state == .gb18030 or decoder.state == .neutral, @src());
     if (decoder.state == .neutral) {
         decoder.state = .{ .gb18030 = .{
             .gb18030_first = 0,
@@ -155,7 +156,7 @@ pub fn encode(
     output: []u8,
     is_last: bool,
 ) streaming.EncodeResult {
-    std.debug.assert(encoder.state == .gb18030 or encoder.state == .neutral);
+    invariant.assert(encoder.state == .gb18030 or encoder.state == .neutral, @src());
 
     // Initialize state if needed
     if (encoder.state == .neutral) {
@@ -301,7 +302,7 @@ pub fn decodeToUtf8(
     output: []u8,
     is_last: bool,
 ) streaming.DecodeToUtf8Result {
-    std.debug.assert(decoder.state == .gb18030 or decoder.state == .neutral);
+    invariant.assert(decoder.state == .gb18030 or decoder.state == .neutral, @src());
     if (decoder.state == .neutral) {
         decoder.state = .{ .gb18030 = .{
             .gb18030_first = 0,

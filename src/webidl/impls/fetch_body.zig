@@ -17,6 +17,7 @@
 //! bytes, which is the same stream: nothing can read or disturb it before.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
@@ -1018,13 +1019,13 @@ fn utf8Decode(allocator: std.mem.Allocator, bytes: []const u8) error{OutOfMemory
     const code_units = encoding.utf8Decode(allocator, bytes) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         // Only the fatal error mode reports one.
-        error.InvalidUtf8Sequence => unreachable,
+        error.InvalidUtf8Sequence => invariant.fail(@src(), "only the fatal error mode reports an invalid sequence"),
     };
     defer allocator.free(code_units);
     // A decoder's output is scalar values: no surrogate is unpaired.
     return std.unicode.utf16LeToUtf8Alloc(allocator, code_units) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
-        else => unreachable,
+        else => invariant.fail(@src(), "a decoder's output has no unpaired surrogate"),
     };
 }
 

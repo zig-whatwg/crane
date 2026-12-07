@@ -26,6 +26,7 @@
 //! would wait for itself).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const platform = @import("platform");
@@ -98,7 +99,7 @@ pub const BrowserHost = struct {
     /// the host. Commands still queued are dropped: a `call` waiting on one
     /// returns error.BrowserGone. Not from the Browser's own thread.
     pub fn stop(self: *BrowserHost) void {
-        std.debug.assert(!self.isBrowserThread());
+        invariant.assert(!self.isBrowserThread(), @src());
         // A CPU throttle's debt being paid ends now (EventLoop.throttleAfterWork).
         if (self.pause) |p| p.interruptThrottle();
         // A script that never returns would hold the stop command forever:

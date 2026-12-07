@@ -1,5 +1,6 @@
 //! CSS Typed OM 1 §4.1: a live list of strings and variable references.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -29,7 +30,7 @@ fn freeSegment(allocator: std.mem.Allocator, segment: Segment) void {
 }
 
 fn slot(index: usize, buffer: *[64]u8) engine.TracedSlot {
-    return .{ .name = std.fmt.bufPrint(buffer, "CSSUnparsedValue:{d}", .{index}) catch unreachable };
+    return .{ .name = std.fmt.bufPrint(buffer, "CSSUnparsedValue:{d}", .{index}) catch |err| invariant.unexpected(err, @src()) };
 }
 
 fn trace(instance: *runtime.Instance, index: usize, value: Segment) void {

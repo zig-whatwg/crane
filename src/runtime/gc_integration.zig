@@ -24,6 +24,7 @@
 //! - Do NOT allocate in finalizer (may cause deadlock)
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Instance = @import("instance.zig").Instance;
 const BrowserScope = @import("browser_scope.zig").BrowserScope;
 const SlabAllocator = @import("slab_allocator.zig").SlabAllocator;
@@ -155,7 +156,7 @@ pub fn releaseFailedConstruction(instance: *Instance) void {
     // DOM's refcount7), which only Node's own teardown ends - a node
     // constructor stays a factory and frees through
     // dom.node_creation.releaseIfUnwrapped.
-    std.debug.assert(instance.vtable.counted == null);
+    invariant.assert(instance.vtable.counted == null, @src());
     const instance_lifecycle = @import("instance_lifecycle.zig");
     const tracked = @import("engine").capabilities.wrap_tracking != .unsupported;
     if (!instance_lifecycle.provablyUnwrapped(tracked, instance)) return;
@@ -727,7 +728,7 @@ pub const DeferredTeardown = struct {
 
     /// The queue is empty by now: its agent's end drained it.
     pub fn deinit(self: *DeferredTeardown) void {
-        std.debug.assert(self.isEmpty());
+        invariant.assert(self.isEmpty(), @src());
         if (prediction_checks) self.predicted_roots.deinit(self.allocator);
         // Whatever a release build still holds goes without its teardown:
         // its instances go with the runtime's pools.
@@ -958,7 +959,7 @@ pub const DeferredTeardown = struct {
     /// exit lets them pass (`finalizer_skip`) unless a collection queued
     /// more since (`Owed.batch`).
     fn runFinalizers(self: *DeferredTeardown) void {
-        std.debug.assert(self.algorithm_depth == 0);
+        invariant.assert(self.algorithm_depth == 0, @src());
         if (self.finalizer_skip != 0 and !self.owed.batch) {
             self.finalizer_skip -= 1;
             return;
@@ -988,7 +989,7 @@ pub const DeferredTeardown = struct {
     /// lane finpile1); the rest of what the queue owes - every other
     /// finalizer, the trees, the relief, the report - waits for depth zero.
     fn runFresh(self: *DeferredTeardown) void {
-        std.debug.assert(self.algorithm_depth != 0 and self.algorithm_depth == self.callback.depth);
+        invariant.assert(self.algorithm_depth != 0 and self.algorithm_depth == self.callback.depth, @src());
         // The pacing of `runFinalizers` holds here too.
         if (self.finalizer_skip != 0 and !self.owed.batch) {
             self.finalizer_skip -= 1;
@@ -1012,7 +1013,7 @@ pub const DeferredTeardown = struct {
     /// run_in_callback), and what a collection found dead is the fresh
     /// steps' at the next return. Owed still when the step could not report.
     fn runReportInCallback(self: *DeferredTeardown) void {
-        std.debug.assert(self.algorithm_depth != 0 and self.algorithm_depth == self.callback.depth);
+        invariant.assert(self.algorithm_depth != 0 and self.algorithm_depth == self.callback.depth, @src());
         const steps = self.report_steps orelse return;
         const run = steps.run_in_callback orelse return;
         // Reported (the figure's `markReported` also ends what was owed), or
@@ -1098,7 +1099,7 @@ pub const DeferredTeardown = struct {
     /// pushes; the slice does not chase it).
     fn runFreshTrees(self: *DeferredTeardown) void {
         if (self.slicing) return;
-        std.debug.assert(self.algorithm_depth != 0 and self.algorithm_depth == self.callback.depth);
+        invariant.assert(self.algorithm_depth != 0 and self.algorithm_depth == self.callback.depth, @src());
         if (!self.overBound()) {
             self.owed.relief = false;
             return;
@@ -1479,7 +1480,7 @@ pub const ExternalMemory = struct {
     /// stops at zero, as it always did.
     noinline fn subDying(self: *ExternalMemory, bytes: usize) void {
         const paid = @min(bytes, self.paying);
-        std.debug.assert(self.dying >= paid);
+        invariant.assert(self.dying >= paid, @src());
         self.paying -= paid;
         self.dying -|= paid;
         if (paid == bytes) return;
@@ -1563,7 +1564,7 @@ pub const ExternalMemory = struct {
     pub fn rescue(self: *ExternalMemory, bytes: usize) void {
         if (bytes == 0) return;
         self.checkThread();
-        std.debug.assert(self.dying >= bytes);
+        invariant.assert(self.dying >= bytes, @src());
         const moved = @min(bytes, self.dying);
         self.dying -= moved;
         self.live += moved;

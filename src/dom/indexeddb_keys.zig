@@ -1,5 +1,6 @@
 //! IndexedDB ED 7.3-7.4: engine-neutral key conversions.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const storage = @import("storage");
@@ -83,7 +84,7 @@ fn convertSeen(realm: runtime.Context, input: runtime.JSValue, seen: *Seen) engi
     var index: u64 = 0;
     while (index < length) : (index += 1) {
         var name: [24]u8 = undefined;
-        const property = std.fmt.bufPrint(&name, "{d}", .{index}) catch unreachable;
+        const property = std.fmt.bufPrint(&name, "{d}", .{index}) catch |err| invariant.unexpected(err, @src());
         if (!try hasOwnProperty(realm, input, property)) return .invalid_value;
         const entry = try engine.getProperty(realm, input, property);
         defer entry.release();
@@ -124,7 +125,7 @@ pub fn multiEntry(realm: runtime.Context, input: runtime.JSValue, allocator: std
     var index: u64 = 0;
     while (index < length) : (index += 1) {
         var name: [24]u8 = undefined;
-        const property = std.fmt.bufPrint(&name, "{d}", .{index}) catch unreachable;
+        const property = std.fmt.bufPrint(&name, "{d}", .{index}) catch |err| invariant.unexpected(err, @src());
         var entry = EntryConversion{ .realm = realm, .input = input, .property = property, .seen = &seen };
         // Steps 1.5.1-2: consume an abrupt Get OR recursive conversion.
         if (try engine.completionOf(realm, EntryConversion.steps, &entry)) |thrown| {

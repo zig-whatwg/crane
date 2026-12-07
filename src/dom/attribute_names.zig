@@ -47,6 +47,7 @@
 //! Spec: https://html.spec.whatwg.org/multipage/parsing.html#adjust-foreign-attributes
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const infra = @import("infra");
 const runtime = @import("runtime");
@@ -683,7 +684,7 @@ pub const Table = struct {
     /// The record dynamic `id` names, checked: a freed slot, or (Debug) a
     /// slot freed and reused since the id was handed out, panics.
     pub fn get(self: *const Table, id: NameId) *const QualifiedName {
-        std.debug.assert(!id.isStatic());
+        invariant.assert(!id.isStatic(), @src());
         const slot = id.slot();
         if (debug_checks and self.ids.generation(slot) & 0x7F != id.generation()) @panic("a stale attribute name id");
         return self.ids.get(slot);
