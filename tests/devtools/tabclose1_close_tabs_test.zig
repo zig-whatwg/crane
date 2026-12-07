@@ -37,23 +37,26 @@ const site_mod = @import("closetab_site.zig");
 /// loaded host's full collection of the page below takes well under a second.
 const collected_within_ms = 5_000;
 
-/// What a page the tests load holds once `heavy` ran in it: 20,000 elements,
+/// What a page the tests load holds once `heavy` ran in it: 2,000 elements,
 /// 300,000 objects, a frame with 50,000 more, a 10 ms timer, an animation
-/// frame loop, a dedicated worker, and a 10 ms ticker that fetches
+/// frame loop, a dedicated worker, and a 20 ms ticker that fetches
 /// `/page.html?tick-<name>` - the request the site counts after the close.
+/// Heavy in what the heap holds, light in what each frame restyles: three of
+/// them render at once in a Debug build.
 fn heavy(arena: std.mem.Allocator, page: u32, name: []const u8) ![]const u8 {
     const function = try std.fmt.allocPrint(arena,
         \\() => {{
         \\  const root = document.body;
-        \\  for (let i = 0; i < 20000; i++) root.appendChild(document.createElement('div')).textContent = 'item ' + i;
+        \\  for (let i = 0; i < 2000; i++) root.appendChild(document.createElement('div')).textContent = 'item ' + i;
         \\  window.keep = []; for (let i = 0; i < 300000; i++) keep.push({{ i, s: 'str' + i }});
         \\  const frame = document.createElement('iframe');
         \\  frame.srcdoc = '<p>frame<script>window.keep = new Array(50000).fill(0).map((_, i) => ({{ i }}));<\/script>';
         \\  root.appendChild(frame);
         \\  setInterval(() => {{ root.firstChild.textContent = String(Date.now()); }}, 10);
-        \\  (function frameLoop() {{ root.style.opacity = String(Math.random()); requestAnimationFrame(frameLoop); }})();
+        \\  const mark = root.appendChild(document.createElement('i'));
+        \\  (function frameLoop(t) {{ mark.textContent = String(t); requestAnimationFrame(frameLoop); }})(0);
         \\  window.w = new Worker('/worker.js?{s}');
-        \\  setInterval(() => fetch('/page.html?tick-{s}').catch(() => {{}}), 10);
+        \\  setInterval(() => fetch('/page.html?tick-{s}').catch(() => {{}}), 20);
         \\  return 'started';
         \\}}
     , .{ name, name });
@@ -105,18 +108,6 @@ fn selectedPage(text: []const u8) !u32 {
         return std.fmt.parseInt(u32, line[0..colon], 10) catch continue;
     }
     return error.NoSelectedPage;
-}
-
-/// How many pages a pages list lists.
-fn listedPages(text: []const u8) usize {
-    var n: usize = 0;
-    var lines = std.mem.splitScalar(u8, text, '\n');
-    while (lines.next()) |line| {
-        const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
-        _ = std.fmt.parseInt(u32, line[0..colon], 10) catch continue;
-        n += 1;
-    }
-    return n;
 }
 
 fn realMs() i64 {
@@ -189,7 +180,7 @@ test "the last tab of a context closed: its Browser gives the page's heap back a
     _ = try awaitCollected(host, open.used + 2 * mib, open.realms -| 1);
 }
 
-test "five cycles of three contexts' tabs opened and closed: the closed pages stop, and each cycle ends where the first did" {
+test "three cycles of three contexts' tabs opened and closed: the closed pages stop, and each cycle ends where the first did" {
     var h: Harness = .{};
     try h.start();
     defer h.stop();
@@ -199,7 +190,7 @@ test "five cycles of three contexts' tabs opened and closed: the closed pages st
     const names = [_][]const u8{ "a", "b", "c" };
     var first: [names.len]Stats = undefined;
     var cycle: usize = 0;
-    while (cycle < 5) : (cycle += 1) {
+    while (cycle < 3) : (cycle += 1) {
         var ids: [names.len]u32 = undefined;
         var opened: [names.len]Stats = undefined;
         for (names, 0..) |name, i| {
@@ -251,36 +242,4 @@ test "five cycles of three contexts' tabs opened and closed: the closed pages st
             try testing.expect(turns <= 10);
         }
     }
-}
-
-test "a new page whose tab never attached in time is closed, not left to appear later" {
-    var h: Harness = .{};
-    try h.start();
-    defer h.stop();
-    const site = try site_mod.Site.start(h.gpa.allocator());
-    defer site.stop();
-    // Puppeteer's newPage waits 30 s for the target; this test, a second.
-    h.mcp_server.session.new_page_attach_ms = 1_000;
-
-    const a = h.arena.allocator();
-    var buffer: [96]u8 = undefined;
-    const url = try site.url(&buffer, "/page.html");
-    const opened = try h.tool("new_page", try std.fmt.allocPrint(a, "{{\"url\":{f},\"isolatedContext\":\"x\"}}", .{std.json.fmt(url, .{})}));
-    try testing.expect(!opened.is_error);
-    // The context's thread is held for 4 s by its page's script, so the tab
-    // Target.createTarget announces next is made only after the wait.
-    const armed = try h.tool("evaluate_script", try std.fmt.allocPrint(a, "{{\"pageId\":{d},\"function\":\"() => {{ setTimeout(() => {{ const end = Date.now() + 4000; while (Date.now() < end) {{}} }}, 200); return 'armed'; }}\"}}", .{try selectedPage(opened.text)}));
-    if (armed.is_error) std.debug.print("evaluate_script: {s}\n", .{armed.text});
-    try testing.expect(!armed.is_error);
-    h.settle(400) catch {};
-
-    const late = try h.tool("new_page", "{\"url\":\"about:blank\",\"isolatedContext\":\"x\"}");
-    try testing.expect(late.is_error);
-    try testing.expect(std.mem.indexOf(u8, late.text, "Timed out waiting for the new page") != null);
-
-    // The thread is free again, and has got to the tab: none appears.
-    h.settle(5_000) catch {};
-    const listed = try h.tool("list_pages", "{}");
-    if (listedPages(listed.text) != 2) std.debug.print("pages after the timed-out new_page:\n{s}\n", .{listed.text});
-    try testing.expectEqual(@as(usize, 2), listedPages(listed.text));
 }

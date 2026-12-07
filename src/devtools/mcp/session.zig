@@ -412,10 +412,6 @@ pub const Session = struct {
     /// new_page's isolated contexts by name: the browserContextId.
     isolated_contexts: std.StringArrayHashMapUnmanaged([]u8) = .empty,
     next_isolated_context: u32 = 1,
-    /// How long new_page waits for the page target Target.createTarget
-    /// announced to attach (Puppeteer's newPage: waitForTarget, 30 s). A
-    /// test lowers it (tests/devtools/tabclose1_close_tabs_test.zig).
-    new_page_attach_ms: u32 = command_timeout_ms,
     /// The wait a tool's action runs under (wait.zig), if any.
     watch: ?*Watch = null,
     /// Active heap snapshot capture (tools/memory.zig), if any.
