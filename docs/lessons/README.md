@@ -1509,6 +1509,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A drop-one probe passes when another invalidation class covers the same fixture](testing-a-drop-one-probe-passes-when-another-invalidation-class-covers-the-same-fixture.md) - give each invalidation class a fixture region no other class reaches and a mutation that targets it; a drop-one probe that passes is a proof gap.
 
+- [To place a rare timeout, make every run print its timeline](testing-to-place-a-rare-timeout-make-every-run-print-its-timeline.md) - the passes of a rare timeout already show where its time goes: fail on purpose after the real asserts, count real failures by a verdict line, and one window places the bound.
+
 ### Debugging
 - [A crash record goes to disk before stderr, because stderr may belong to someone who keeps nothing](debugging-a-crash-record-goes-to-disk-before-stderr.md) - Write the crash record that must survive first, to a file chosen at startup, and test it with stderr closed and with a dead pipe. stderr is a courtesy to whoever is watching, not the record.
 - [Partition-scoped bucket sentinels collide across partitions](debugging-partition-scoped-bucket-sentinels-collide-across-partitions.md) - **Guard every partition-scoped sentinel index with `p.id == .<partition>` (or use a globally out-of-range sentinel), and remember Linux `MADV_DONTNEED` exposes accidental metadata decommits immediately where macOS `MADV_FREE_REUSABLE` masks them.**
