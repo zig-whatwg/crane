@@ -179,7 +179,7 @@ const Command = struct {
         if (self.kind == .close) return;
         try out.appendSlice(allocator, if (self.relative) " by " else " to ");
         switch (self.endpoint) {
-            .none => unreachable,
+            .none => invariant.fail(@src(), "only close has no endpoint, and it returned above"),
             .point => |p| try p.serialize(out, allocator),
             .axis => |p| try p.serialize(out, allocator),
         }

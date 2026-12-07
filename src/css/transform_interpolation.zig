@@ -307,7 +307,7 @@ fn primitive(allocator: Allocator, f: Function, three_d: bool) Allocator.Error!F
             count = 4;
             args = axis_angle;
         },
-        .matrix, .matrix3d, .perspective => unreachable,
+        .matrix, .matrix3d, .perspective => invariant.fail(@src(), "the matrix and perspective families never convert to a primitive"),
     }
     const owned = try allocator.dupe(Number, args[0..count]);
     for (owned) |n| n.ref();
@@ -475,7 +475,7 @@ pub fn identityFunction(allocator: Allocator, like: Function) Allocator.Error!Fu
             // matrix(1, 0, 0, 1, 0, 0) and the 4x4 identity.
             .matrix => Number.scalar(if (index == 0 or index == 3) 1 else 0),
             .matrix3d => Number.scalar(if (index % 5 == 0) 1 else 0),
-            .perspective => unreachable,
+            .perspective => invariant.fail(@src(), "perspective returned above"),
         };
     }
     return .{ .allocator = allocator, .kind = like.kind, .arguments = arguments, .computed = true };

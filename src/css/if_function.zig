@@ -10,6 +10,7 @@
 //! https://drafts.csswg.org/css-values-5/#if-notation
 
 const std = @import("std");
+const invariant = @import("invariant");
 const tokens = @import("tokenizer.zig");
 const rules = @import("rules.zig");
 const properties = @import("properties.zig");
@@ -774,7 +775,7 @@ const Evaluation = struct {
                 const result = (switch (query.kind) {
                     .media => (host.media orelse break :blk .unknown)(host.context, value),
                     .supports => (host.supports orelse break :blk .unknown)(host.context, value, self.resolver.quirks, self.resolver.namespaces),
-                    .style => unreachable,
+                    .style => invariant.fail(@src(), "style queries were evaluated above"),
                 }) catch |err| switch (err) {
                     error.Invalid => break :blk .unknown,
                     else => |e| return e,

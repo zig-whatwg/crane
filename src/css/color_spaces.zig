@@ -2,6 +2,7 @@
 //! Components keep their color space and missingness until a destination
 //! explicitly requests bytes. Matrix coefficients are the §19 colorimetry.
 const std = @import("std");
+const invariant = @import("invariant");
 const tokens = @import("tokenizer.zig");
 
 pub const Space = enum {
@@ -133,7 +134,7 @@ pub const Components = struct {
                 self.setMissing(0);
                 return;
             },
-            else => unreachable,
+            else => invariant.fail(@src(), "only hsl, hwb, lch and oklch have a hue"),
         };
         const colorfulness = self.channel(1);
         if (colorfulness > epsilon) return;
@@ -293,7 +294,7 @@ fn transfer(space: Space, value: f64, encode: bool) f64 {
         // Color 4 §10.8 / CSSWG #12574: display-referred signed gamma 2.4.
         .rec2020 => signedPow(value, if (encode) 1.0 / 2.4 else 2.4),
         .srgb_linear, .display_p3_linear => value,
-        else => unreachable,
+        else => invariant.fail(@src(), "toXyz and fromXyz returned the non-RGB spaces above"),
     };
 }
 
@@ -342,7 +343,7 @@ fn toXyz(space: Space, channels: [3]f64) [3]f64 {
         .a98_rgb => a98_xyz,
         .rec2020 => rec2020_xyz,
         .prophoto_rgb => prophoto_xyz,
-        else => unreachable,
+        else => invariant.fail(@src(), "the non-RGB spaces returned above"),
     }, linear);
     return if (space == .prophoto_rgb) multiply(d50_d65, xyz) else xyz;
 }
@@ -368,7 +369,7 @@ fn fromXyz(space: Space, xyz: [3]f64) [3]f64 {
         .a98_rgb => comptime inverse(a98_xyz),
         .rec2020 => comptime inverse(rec2020_xyz),
         .prophoto_rgb => comptime inverse(prophoto_xyz),
-        else => unreachable,
+        else => invariant.fail(@src(), "the non-RGB spaces returned above"),
     }, if (space == .prophoto_rgb) multiply(comptime inverse(d50_d65), xyz) else xyz);
     for (&result) |*value| value.* = transfer(space, value.*, true);
     return result;
@@ -635,17 +636,17 @@ fn contrastRgb(color: Components) [3]f32 {
                 .a98_rgb => power32(channel.*, 563.0 / 256.0),
                 .prophoto_rgb => if (@abs(channel.*) <= 16.0 / 512.0) channel.* / 16 else power32(channel.*, 1.8),
                 .rec2020 => power32(channel.*, 2.4),
-                else => unreachable,
+                else => invariant.fail(@src(), "only the five RGB spaces of this prong reach this"),
             };
             v = multiply32(switch (space) {
                 .display_p3, .display_p3_linear => contrast_p3_d50,
                 .a98_rgb => contrast_a98_d50,
                 .prophoto_rgb => comptime matrix32(prophoto_xyz),
                 .rec2020 => contrast_rec2020_d50,
-                else => unreachable,
+                else => invariant.fail(@src(), "only the five RGB spaces of this prong reach this"),
             }, v);
         },
-        else => unreachable,
+        else => invariant.fail(@src(), "srgb, srgb-linear, hsl and hwb returned above; lch and oklch became lab and oklab"),
     }
     // One transform preserves the infinity cancellation the browser probes
     // expose; a D50→D65→linear-sRGB sequence has different NaN propagation.

@@ -11,6 +11,7 @@
 //! address (tmp/plans/cdp-part1-design.md 2.1, "Security, as Chrome").
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const platform = @import("platform");
 const tls_server = @import("tls_server.zig");
@@ -188,7 +189,7 @@ fn waitReadableOrWoken(fd: c.fd_t, wake: platform.DevtoolsWake) Error!bool {
     return switch (try waitReadableOrWokenFor(fd, wake, -1)) {
         .readable => true,
         .woken => false,
-        .timed_out => unreachable,
+        .timed_out => invariant.fail(@src(), "a wait with no timeout never times out"),
     };
 }
 

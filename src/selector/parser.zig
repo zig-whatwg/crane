@@ -2280,7 +2280,7 @@ pub const Parser = struct {
         const attribute: *const AttributeSelector = switch (simple.*) {
             .Attribute => |*plain| plain,
             .NamespacedAttribute => |boxed| &boxed.attribute,
-            else => unreachable,
+            else => invariant.fail(@src(), "parseAttribute makes only attribute selectors"),
         };
         var stream = Stream{ .tokens = contents };
         _ = stream.skipWhitespace();

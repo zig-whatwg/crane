@@ -705,7 +705,7 @@ fn appendTerm(allocator: Allocator, out: *std.ArrayList(u8), v: Value) Allocator
     switch (v) {
         .length => |len| try out.print(allocator, "{d}{s}", .{ len.value, if (len.unit == .percent) "%" else "px" }),
         .calculation => |c| try c.serialize(out, allocator),
-        else => unreachable,
+        else => invariant.fail(@src(), "mixLengths is given only lengths and calculations"),
     }
 }
 

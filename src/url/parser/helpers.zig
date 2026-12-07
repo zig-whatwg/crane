@@ -118,7 +118,7 @@ pub fn shortenPath(url: *URLRecord) void {
 
     // Step 2: Let path be url's path
     switch (url.path) {
-        .opaque_path => unreachable, // Caught by assertion
+        .opaque_path => invariant.fail(@src(), "step 1 asserted the url has no opaque path"),
         .segments => |*segments| {
             // Step 3: Special file: URL handling for Windows drive letters
             const scheme = url.scheme();

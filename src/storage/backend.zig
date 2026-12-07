@@ -50,6 +50,7 @@
 //!
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 // ============================================================================
 // Error Types
@@ -722,7 +723,7 @@ pub fn createBackend(allocator: std.mem.Allocator, backend_type: BackendType) Ba
 
     return switch (effective_type) {
         .memory => backends.MemoryBackend.create(allocator),
-        .auto => unreachable, // Already resolved above
+        .auto => invariant.fail(@src(), "auto was resolved above"),
     };
 }
 

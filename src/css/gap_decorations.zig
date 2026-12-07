@@ -21,6 +21,7 @@
 //! declined it (no negative standards position, no WontFix), so the spec
 //! and the shipping browser decide.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokenizer = @import("tokenizer.zig");
@@ -42,7 +43,7 @@ pub fn kindOf(l: Longhand) Kind {
         .column_rule_color, .row_rule_color => .color,
         .column_rule_style, .row_rule_style => .style,
         .column_rule_width, .row_rule_width => .width,
-        else => unreachable,
+        else => invariant.fail(@src(), "only the column and row rule color, style and width longhands reach this"),
     };
 }
 
@@ -511,7 +512,7 @@ fn shapeOf(s: Shorthand) Shape {
         .rule_inset_cap, .rule_inset_junction => .{ .form = .inset_pair, .both = true },
         .column_rule_inset_start, .column_rule_inset_end, .row_rule_inset_start, .row_rule_inset_end => .{ .form = .inset_same, .both = false },
         .rule_inset_start, .rule_inset_end => .{ .form = .inset_same, .both = true },
-        else => unreachable,
+        else => invariant.fail(@src(), "only the gap decoration shorthands reach this"),
     };
 }
 
@@ -542,7 +543,7 @@ pub fn longhands(s: Shorthand) []const Longhand {
         .row_rule_inset_end => &.{ .row_rule_inset_cap_end, .row_rule_inset_junction_end },
         .rule_inset_start => &.{ .column_rule_inset_cap_start, .column_rule_inset_junction_start, .row_rule_inset_cap_start, .row_rule_inset_junction_start },
         .rule_inset_end => &.{ .column_rule_inset_cap_end, .column_rule_inset_junction_end, .row_rule_inset_cap_end, .row_rule_inset_junction_end },
-        else => unreachable,
+        else => invariant.fail(@src(), "only the gap decoration shorthands reach this"),
     };
 }
 

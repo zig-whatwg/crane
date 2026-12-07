@@ -32,6 +32,7 @@
 //! Spec: https://drafts.csswg.org/cssom-1/#serializing-css-values
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const tokenizer_mod = @import("tokenizer.zig");
 const Tokenizer = tokenizer_mod.Tokenizer;
@@ -667,7 +668,7 @@ pub fn physicalOf(lg: Logical, writing_mode: Keyword, direction: Keyword) Longha
             (if (horizontal == .left) .border_top_left_radius else .border_top_right_radius)
         else
             (if (horizontal == .left) .border_bottom_left_radius else .border_bottom_right_radius),
-        else => unreachable,
+        else => invariant.fail(@src(), "only corner groups have an inline side"),
     };
 }
 
@@ -722,8 +723,7 @@ pub fn physicalLonghand(group: Logical.Group, side: PhysicalSide) Longhand {
             .top, .bottom => .contain_intrinsic_height,
             .left, .right => .contain_intrinsic_width,
         },
-        // A corner has two sides: physicalOf maps it.
-        .corner_shape, .border_radius => unreachable,
+        .corner_shape, .border_radius => invariant.fail(@src(), "a corner has two sides: physicalOf maps it"),
         .scroll_margin => switch (side) {
             .top => .scroll_margin_top,
             .right => .scroll_margin_right,
@@ -2325,7 +2325,7 @@ pub fn parseLonghand(options: ParseOptions, l: Longhand, stream: *Stream) Alloca
                 .translate => .translate,
                 .rotate => .rotate,
                 .scale => .scale,
-                else => unreachable,
+                else => invariant.fail(@src(), "only translate, rotate and scale have this grammar"),
             };
             return .{ .transform = try transforms.parse(options, stream, kind) orelse return null };
         },

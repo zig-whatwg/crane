@@ -183,7 +183,7 @@ fn consume(options: properties.ParseOptions, property: Longhand, stream: *Stream
             defer if (second) |item| item.release();
             return .{ .text_values = try Components.create(options.allocator, property, &.{ first, second orelse first }) };
         },
-        else => unreachable,
+        else => invariant.fail(@src(), "only longhands of the decoration_value grammar reach this"),
     }
 }
 

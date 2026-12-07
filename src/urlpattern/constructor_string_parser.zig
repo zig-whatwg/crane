@@ -22,6 +22,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const tokenizer = @import("tokenizer.zig");
 const Token = tokenizer.Token;
@@ -294,7 +295,7 @@ pub const ConstructorStringParser = struct {
                     // Do nothing, stay in hash state
                 },
                 .done => {
-                    unreachable;
+                    invariant.fail(@src(), "the loop breaks as soon as it changes to done");
                 },
             }
 

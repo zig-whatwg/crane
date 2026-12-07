@@ -11,6 +11,7 @@
 //! CSSTranslate/CSSRotate/CSSScale/CSSSkew*/CSSPerspective/CSSMatrixComponent
 //! classes (third_party/blink/renderer/core/css/cssom/), designs only.
 const std = @import("std");
+const invariant = @import("invariant");
 const values = @import("../style_values.zig");
 const functions = @import("../transform_functions.zig");
 const box_transform_values = @import("../box_transform_values.zig");
@@ -203,7 +204,7 @@ pub fn componentMatrix(component: Component, is_2d: bool, numbers: []const f64) 
         .skew => s.put(.{ deg(numbers[0]), deg(numbers[1]) }),
         .skew_x, .skew_y => s.put(.{deg(numbers[0])}),
         .perspective => if (numbers.len > 0) s.put(.{px(numbers[0])}),
-        .matrix => unreachable, // the caller reads a matrix component's DOMMatrix
+        .matrix => invariant.fail(@src(), "the caller reads a matrix component's DOMMatrix"),
     }
     // matrixOf reads only kind and arguments; this Function is never freed,
     // so its allocator is one that holds nothing.

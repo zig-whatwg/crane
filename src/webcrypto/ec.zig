@@ -19,7 +19,7 @@ fn Implementation(comptime curve: Curve) type {
     return switch (curve) {
         .p256 => std.crypto.ecc.P256,
         .p384 => std.crypto.ecc.P384,
-        .p521 => unreachable,
+        .p521 => @compileError("P-521 has no std.crypto implementation; mbed handles it"),
     };
 }
 

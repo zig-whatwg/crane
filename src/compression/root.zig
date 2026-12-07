@@ -2,6 +2,7 @@
 //! DEFLATE is std.compress; container validation is stricter than the stdlib
 //! reader, which only records trailer checksums. Brotli uses the platform protocol.
 const std = @import("std");
+const invariant = @import("invariant");
 const platform = @import("platform");
 /// Whether the bound platform supports the Brotli format.
 pub const brotli_supported = platform.capabilities.brotli != .unsupported;
@@ -20,7 +21,7 @@ pub const Format = enum {
             .deflate => .zlib,
             .deflate_raw => .raw,
             .gzip => .gzip,
-            .brotli => unreachable,
+            .brotli => invariant.fail(@src(), "a brotli codec never takes the flate path"),
         };
     }
 };
@@ -200,7 +201,7 @@ pub const Decoder = struct {
                             incomplete = true;
                         },
                         error.EndOfStream => {},
-                        error.WriteFailed => unreachable, // at least 516 free bytes
+                        error.WriteFailed => invariant.fail(@src(), "the history has 516 free bytes, twice the 258-byte limit"),
                     }
                     break :blk 0;
                 };
@@ -297,7 +298,7 @@ pub const Decoder = struct {
             const bytes = self.input.buffer[self.input.seek..];
             switch (self.header_stage) {
                 .fixed => switch (self.format) {
-                    .brotli => unreachable,
+                    .brotli => invariant.fail(@src(), "a brotli decoder pushes through pushBrotli, never the flate header"),
                     .deflate_raw => return true,
                     .deflate => {
                         if (bytes.len < 2) return false;

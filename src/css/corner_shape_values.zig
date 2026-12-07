@@ -10,6 +10,7 @@
 //! `round` reads back as `superellipse(1)`, `square` as
 //! `superellipse(infinity)` - Chrome 38/38, the one browser shipping it).
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokenizer = @import("tokenizer.zig");
@@ -87,7 +88,7 @@ pub fn serialize(v: Value, out: *std.ArrayList(u8), allocator: Allocator) Alloca
         else
             try values.appendNumber(n, out, allocator),
         .calculation => |c| try c.serialize(out, allocator),
-        else => unreachable,
+        else => invariant.fail(@src(), "serializeValue passes only a number or a calculation"),
     }
     try out.append(allocator, ')');
 }

@@ -344,8 +344,7 @@ pub fn decode(
 
                 // Encode supplementary plane as surrogate pair (WHATWG Infra §4.5)
                 const pair = code_points.encodeSurrogatePair(code_point) catch {
-                    // This should never happen for valid code points
-                    unreachable;
+                    invariant.fail(@src(), "a decoded supplementary code point is at most U+10FFFF");
                 };
 
                 output[out_pos] = pair.high;

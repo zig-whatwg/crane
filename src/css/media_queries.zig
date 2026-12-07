@@ -33,6 +33,7 @@
 //!   error", same section), which makes the whole query `not all`.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const tokenizer = @import("tokenizer.zig");
 const serialize_mod = @import("serialize.zig");
 const math_values = @import("math_values.zig");
@@ -498,7 +499,7 @@ fn lengthFact(id: FeatureId, values: *const MediaValues) f64 {
         .height => values.height,
         .device_width => values.device_width,
         .device_height => values.device_height,
-        else => unreachable,
+        else => invariant.fail(@src(), "only length features reach this"),
     };
 }
 
@@ -507,7 +508,7 @@ fn integerFact(id: FeatureId, values: *const MediaValues) f64 {
         .color => @floatFromInt(values.color_bits),
         .color_index => @floatFromInt(values.color_index),
         .monochrome => @floatFromInt(values.monochrome_bits),
-        else => unreachable,
+        else => invariant.fail(@src(), "only integer features reach this"),
     };
 }
 
@@ -523,7 +524,7 @@ fn ratioFact(id: FeatureId, values: *const MediaValues) f64 {
     return switch (id) {
         .aspect_ratio => ratioOf(values.width, values.height),
         .device_aspect_ratio => ratioOf(values.device_width, values.device_height),
-        else => unreachable,
+        else => invariant.fail(@src(), "only ratio features reach this"),
     };
 }
 
@@ -574,7 +575,7 @@ fn keywordFact(id: FeatureId, values: *const MediaValues) []const u8 {
             .initial_only => "initial-only",
             .enabled => "enabled",
         },
-        else => unreachable,
+        else => invariant.fail(@src(), "only keyword features reach this"),
     };
 }
 
@@ -611,7 +612,7 @@ fn keywordValues(id: FeatureId) []const []const u8 {
         .dynamic_range => &.{ "standard", "high" },
         .prefers_reduced_data => &.{ "no-preference", "reduce" },
         .scripting => &.{ "none", "initial-only", "enabled" },
-        else => unreachable,
+        else => invariant.fail(@src(), "only keyword features reach this"),
     };
 }
 

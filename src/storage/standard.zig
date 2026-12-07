@@ -128,7 +128,7 @@ pub fn getEndpoint(identifier: StorageIdentifier) StorageEndpoint {
             return endpoint;
         }
     }
-    unreachable;
+    invariant.fail(@src(), "every identifier has a registered endpoint");
 }
 
 // ============================================================================

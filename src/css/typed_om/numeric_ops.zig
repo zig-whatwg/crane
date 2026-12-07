@@ -1,5 +1,6 @@
 //! CSS Typed OM 1 §4.3.1: algebra over live reified objects, no CSS parser.
 const std = @import("std");
+const invariant = @import("invariant");
 const math = @import("../math_values.zig");
 const numeric = @import("numeric.zig");
 const Allocator = std.mem.Allocator;
@@ -72,7 +73,7 @@ fn combine(allocator: Allocator, kind: Kind, children: []const Sum) !Sum {
     var out: Sum = .empty;
     errdefer out.deinit(allocator);
     switch (kind) {
-        .unit => unreachable,
+        .unit => invariant.fail(@src(), "sumValue makes a unit leaf's sum itself"),
         .sum => {
             for (children) |child| for (child.items) |item| try merge(allocator, &out, item);
             var typ: ?math.Type = null;

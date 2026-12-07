@@ -2,6 +2,7 @@
 //! colors survive declaration teardown; a borrowed Context never escapes.
 //! Design references: WebKit CSSRelativeColorResolver and CSSColorMixResolver.
 const std = @import("std");
+const invariant = @import("invariant");
 const values = @import("style_values.zig");
 const properties = @import("properties.zig");
 const math = @import("math_values.zig");
@@ -815,7 +816,7 @@ fn fromBytes(rgba: values.RgbaColor) Components {
 fn symbolIndex(space: Space, symbol: math.Symbol) usize {
     if (symbol == .alpha) return 3;
     for (channelSymbols(space), 0..) |candidate, index| if (candidate == symbol) return index;
-    unreachable; // The relative function's allowlist validated this symbol.
+    invariant.fail(@src(), "the relative function's allowlist validated this symbol");
 }
 fn fillSymbols(origin: Components, function: Function) math.SymbolValues {
     var result = math.SymbolValues{};

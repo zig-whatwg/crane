@@ -116,7 +116,7 @@ pub fn groupOf(longhand: Longhand) ?Group {
 }
 
 pub fn parse(options: properties.ParseOptions, longhand: Longhand, stream: *properties.Stream) Allocator.Error!?Value {
-    const group = groupOf(longhand) orelse unreachable;
+    const group = groupOf(longhand) orelse invariant.fail(@src(), "only font-variant longhands reach this");
     var components = (try parseComponents(options.allocator, stream, group)) orelse return null;
     defer components.deinit(options.allocator);
     return try components.value(options.allocator, group);

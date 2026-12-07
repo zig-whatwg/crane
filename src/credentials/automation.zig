@@ -14,6 +14,7 @@
 //! the JSON text of WebDriver's "success with data", or a WebDriver error.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const json = std.json;
 const authenticator = @import("authenticator.zig");
@@ -435,7 +436,7 @@ pub fn setCredentialProperties(allocator: Allocator, tab: *TabState, random: Ran
     if (sign_count) |c| switch (c) {
         .counter => |n| credential.sign_count = n,
         .none => credential.sign_count = null,
-        .invalid => unreachable,
+        .invalid => invariant.fail(@src(), "an invalid signCount returned above"),
     };
     // 11.
     return successNull(allocator);

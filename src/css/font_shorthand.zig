@@ -53,7 +53,7 @@ pub fn parse(options: properties.ParseOptions, stream: *properties.Stream, out: 
                 1 => if (take(stream, "small-caps")) Value{ .text = try values.SharedText.create(options.allocator, "small-caps") } else null,
                 2 => try properties.parseLonghand(options, .font_weight, stream),
                 3 => if (widths.Keyword.parse(stream)) |k| Value{ .font_width_keyword = k } else null,
-                else => unreachable,
+                else => invariant.fail(@src(), "i counts from 0 to 3"),
             };
             if (next) |v| {
                 parsed[i].release();

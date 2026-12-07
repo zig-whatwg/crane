@@ -6,6 +6,7 @@
 //! that should be sent with a request.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const ReferrerPolicy = @import("policy.zig").ReferrerPolicy;
 
@@ -169,7 +170,7 @@ fn applyPolicy(
 ) !Referrer {
     const is_downgrade = isDowngrade(source, target);
     const chosen: ?[]const u8 = switch (policy) {
-        .empty => unreachable, // Handled by caller
+        .empty => invariant.fail(@src(), "the caller replaced the empty policy with the default"),
 
         // "no-referrer": Return no referrer.
         .no_referrer => null,

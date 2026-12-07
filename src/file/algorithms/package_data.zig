@@ -6,6 +6,7 @@
 //! callers creating an engine ArrayBuffer directly need not copy them here.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const encoding = @import("encoding");
 const mimesniff = @import("mimesniff");
@@ -74,7 +75,7 @@ fn decodeText(allocator: std.mem.Allocator, bytes: []const u8, mime_type: []cons
     // Decoder output consists of scalar values, never unpaired surrogates.
     return std.unicode.utf16LeToUtf8Alloc(allocator, code_units) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
-        else => unreachable,
+        else => invariant.fail(@src(), "decoder output is scalar values, never an unpaired surrogate"),
     };
 }
 

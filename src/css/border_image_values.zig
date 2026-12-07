@@ -26,7 +26,7 @@ pub fn parse(options: properties.ParseOptions, longhand: Longhand, stream: *prop
         .border_image_width => quads.parse(options, stream, .width),
         .border_image_outset => quads.parse(options, stream, .outset),
         .border_image_repeat => if (keywords.Repeat.parse(stream, true)) |v| .{ .image_repeat = v } else null,
-        else => unreachable,
+        else => invariant.fail(@src(), "only border-image longhands reach this"),
     };
 }
 
@@ -96,6 +96,6 @@ pub fn isInitial(longhand: Longhand, value: Value) bool {
             break :blk true;
         },
         .border_image_source, .border_image_repeat => false,
-        else => unreachable,
+        else => invariant.fail(@src(), "only border-image longhands reach this"),
     };
 }

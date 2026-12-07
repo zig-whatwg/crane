@@ -9,6 +9,7 @@
 //! sandbox/disown-opener here, and does not add data:/blob: when expanding *.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const types = @import("types.zig");
 const parsing = @import("parsing.zig");
 const fallback = @import("fallback.zig");
@@ -133,7 +134,7 @@ fn hashChar(c: u8) u8 {
         '0'...'9' => c - '0' + 52,
         '+', '-' => 62,
         '/', '_' => 63,
-        else => unreachable, // isHash validated the unpadded alphabet.
+        else => invariant.fail(@src(), "isHash validated the unpadded alphabet"),
     };
 }
 

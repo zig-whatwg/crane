@@ -666,7 +666,7 @@ pub fn resolveCurrentColors(allocator: Allocator, longhand: properties.Longhand,
         .image => |image| image.resolveColors(allocator, context),
         .layers => |layers| .{ .layers = try layers.compute(allocator, longhand, narrow) },
         .content => |content| .{ .content = try content.computeImages(allocator, narrow) },
-        else => unreachable,
+        else => invariant.fail(@src(), "a value with no current color returned above"),
     };
 }
 

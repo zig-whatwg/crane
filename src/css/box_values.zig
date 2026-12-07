@@ -1,6 +1,7 @@
 //! Box-property grammars independent of layout geometry.
 //! CSS Flexbox 2 §§5–6.1 and CSS Display 4 §§3-4.1.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const math = @import("math_values.zig");
@@ -47,7 +48,7 @@ pub fn consume(options: properties.ParseOptions, longhand: properties.Longhand, 
         .flex_line_count => consumeInteger(options, stream, 1),
         // Display 4 §4.1 reading-order: <integer>.
         .order, .reading_order => consumeInteger(options, stream, null),
-        else => unreachable,
+        else => invariant.fail(@src(), "only longhands of the box grammar reach this"),
     };
 }
 

@@ -40,6 +40,7 @@
 //!   ADAM7 interpolation shows a progressive load).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const platform = @import("platform");
 const inflate = @import("kit_inflate");
 
@@ -302,8 +303,7 @@ fn decodeDatastream(comptime walk: Walk, allocator: std.mem.Allocator, bytes: []
     // at an invalid chunk.
     const datastream: platform.ImageDecodeStatus = ended orelse if (saw_iend) .complete else .truncated;
     return switch (walk) {
-        // The header walk returned at the first IDAT.
-        .header => unreachable,
+        .header => invariant.fail(@src(), "the header walk returned at the first IDAT"),
         .pixels => decodeImageData(allocator, h, image_data.items, palette, transparency, datastream),
     };
 }

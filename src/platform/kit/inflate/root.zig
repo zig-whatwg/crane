@@ -26,6 +26,7 @@
 //! bytes.
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 /// zlib's own inflate, for the platform's deflate_decoding capability (HTTP
 /// content codings; why it sits beside this one: zlib.zig's comment).
@@ -189,7 +190,7 @@ const Inflater = struct {
             error.Full => .complete,
             error.Ended => .ended,
         };
-        unreachable;
+        invariant.fail(@src(), "stream returns only through one of Error's ends");
     }
 
     /// The stream, until one of `Error`'s ends: it returns no other way.

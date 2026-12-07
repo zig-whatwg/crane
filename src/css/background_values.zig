@@ -40,7 +40,7 @@ fn parseComponent(options: properties.ParseOptions, longhand: Longhand, stream: 
         .background_origin => if (Keyword.parse(stream, &boxes)) |k| .{ .image_keyword = k } else null,
         .background_clip => parseClip(stream),
         .background_color => properties.parseLonghand(options, .background_color, stream),
-        else => unreachable,
+        else => invariant.fail(@src(), "only background longhands reach this"),
     };
 }
 
@@ -357,7 +357,7 @@ fn isInitial(l: Longhand, v: Value, allocator: Allocator) Allocator.Error!bool {
         .background_origin => "padding-box",
         .background_clip => "border-box",
         .background_color => "rgba(0, 0, 0, 0)",
-        else => unreachable,
+        else => invariant.fail(@src(), "only background longhands reach this"),
     };
     return std.mem.eql(u8, text.items, expected);
 }

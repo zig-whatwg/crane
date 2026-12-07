@@ -527,7 +527,7 @@ pub const Browser = struct {
                 .direct => .direct,
                 .manual => |manual| .{ .manual = manual },
                 .rules => |rules| .{ .rules = rules },
-                .pac, .autodetect => unreachable, // refused by init
+                .pac, .autodetect => invariant.fail(@src(), "init refused pac and autodetect proxies"),
             },
             .accept_insecure_certs = config.accept_insecure_certs,
             .http_cache = config.http_cache,

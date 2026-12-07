@@ -126,8 +126,7 @@ pub fn encode(
             if (is_low_surrogate) {
                 // Valid surrogate pair - decode to scalar value (WHATWG Infra §4.5)
                 const code_point = code_points.decodeSurrogatePair(code_unit, next_unit) catch {
-                    // This should never happen if our checks are correct
-                    unreachable;
+                    invariant.fail(@src(), "the units were checked as a high and a low surrogate");
                 };
 
                 // Encode as 4-byte UTF-8

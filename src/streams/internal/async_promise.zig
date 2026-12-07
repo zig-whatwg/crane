@@ -85,6 +85,7 @@
 //! event loop environments, matching JavaScript's execution model.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const event_loop = @import("event_loop");
 const common = @import("common");
@@ -615,7 +616,7 @@ pub fn AsyncPromise(comptime T: type) type {
                         target.reject(error_value);
                     }
                 },
-                .pending => unreachable, // Should never queue a reaction for pending state
+                .pending => invariant.fail(@src(), "a reaction is queued only for a settled promise"),
             }
         }
 
@@ -644,7 +645,7 @@ pub fn AsyncPromise(comptime T: type) type {
                         handler(reaction.context, error_value) catch {};
                     }
                 },
-                .pending => unreachable, // Should never queue a reaction for pending state
+                .pending => invariant.fail(@src(), "a reaction is queued only for a settled promise"),
             }
         }
     };

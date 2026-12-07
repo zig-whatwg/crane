@@ -92,7 +92,7 @@ pub const Decoder = struct {
                         self.state = .trail_byte;
                         return null;
                     },
-                    else => unreachable,
+                    else => invariant.fail(@src(), "only the outer prong's four states reach this"),
                 }
             },
             .trail_byte => {

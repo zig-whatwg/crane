@@ -275,7 +275,7 @@ pub fn Sequence(comptime T: type) type {
 
         /// Returns the item at the given index.
         pub fn get(self: *const Self, index: usize) T {
-            return self.list.get(index) orelse unreachable;
+            return self.list.get(index) orelse invariant.fail(@src(), "the caller indexes within the sequence's length");
         }
 
         /// Returns the number of items.

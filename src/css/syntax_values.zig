@@ -2,6 +2,7 @@
 //! Input has already passed substitution. Existing value owners parse each
 //! component, and every successful result owns its strings and references.
 const std = @import("std");
+const invariant = @import("invariant");
 const syntax = @import("syntax_definitions.zig");
 const properties = @import("properties.zig");
 const style = @import("style_values.zig");
@@ -142,7 +143,7 @@ pub const Value = struct {
             const item = switch (self.data) {
                 .single => |item| item,
                 .list => |list| list.items[0], // A repetition has one base type.
-                .universal => unreachable,
+                .universal => invariant.fail(@src(), "a universal value skips this branch"),
             };
             // Browser ruling Q5: images and colors are not traversed, even
             // when they contain relative lengths or currentcolor.
@@ -256,7 +257,7 @@ fn consumeItem(component: syntax.Component, options: properties.ParseOptions, st
             break :blk .{ .string = try tokens.decode(options.allocator, token.stringContents()) };
         },
         .transform_function, .transform_list => if (try transforms.consume(options, stream)) |function| .{ .transform = function } else null,
-        else => unreachable,
+        else => invariant.fail(@src(), "the numeric data types returned above"),
     };
 }
 

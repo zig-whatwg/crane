@@ -90,7 +90,7 @@ fn parseComponent(options: properties.ParseOptions, longhand: Longhand, stream: 
         .mask_clip => if (Keyword.parse(stream, &.{ .border_box, .padding_box, .content_box, .fill_box, .stroke_box, .view_box, .no_clip })) |k| .{ .image_keyword = k } else null,
         .mask_composite => if (Keyword.parse(stream, &.{ .add, .subtract, .intersect, .exclude })) |k| .{ .image_keyword = k } else null,
         .mask_mode => if (Keyword.parse(stream, &.{ .alpha, .luminance, .match_source })) |k| .{ .image_keyword = k } else null,
-        else => unreachable,
+        else => invariant.fail(@src(), "parse handled mask-border and mask-type; only layer longhands reach this"),
     };
 }
 
@@ -268,7 +268,7 @@ fn isInitial(l: Longhand, v: Value, allocator: Allocator) Allocator.Error!bool {
         .mask_mode => "match-source",
         .mask_border_slice, .mask_border_outset => "0",
         .mask_border_repeat => "stretch",
-        else => unreachable,
+        else => invariant.fail(@src(), "only mask's own longhands reach this"),
     };
     return std.mem.eql(u8, text.items, expected);
 }

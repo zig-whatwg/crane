@@ -202,7 +202,7 @@ fn formatter(printer: *Printer, target: []const u8, args: []const JSValue) Forma
             // applied" - there is nothing to style: it consumes its argument
             // and prints nothing.
             'c' => {},
-            else => unreachable,
+            else => invariant.fail(@src(), "the switch above passed only s, d, i, f, o, O and c"),
         }
         i += 2;
         literal_start = i;

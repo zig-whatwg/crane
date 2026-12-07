@@ -1,6 +1,7 @@
 //! CSS Conditional 5 sections 5.1–5.3: container names and types.
 //! Query evaluation belongs to the container-query owner; these are values.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokenizer = @import("tokenizer.zig");
@@ -112,7 +113,7 @@ pub fn consume(options: properties.ParseOptions, longhand: properties.Longhand, 
     return switch (longhand) {
         .container_name => consumeName(options, stream),
         .container_type => consumeType(options, stream),
-        else => unreachable,
+        else => invariant.fail(@src(), "only longhands of the container grammar reach this"),
     };
 }
 

@@ -3,6 +3,7 @@
 //! Q69: CSSWG #6946/issuecomment-1233190360 makes timeline/ranges reset-only
 //! in animation. Composition is independent of that shorthand.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const math = @import("math_values.zig");
@@ -494,7 +495,7 @@ fn initialItem(l: Longhand) Item {
     return switch (v) {
         .keyword => |k| .{ .keyword = k },
         .number => |n| .{ .number = if (isTimeProperty(l)) .{ .literal = .{ .value = n, .unit = .s } } else Number.scalar(n) },
-        else => unreachable,
+        else => invariant.fail(@src(), "an animation longhand's initial value is a keyword or a number"),
     };
 }
 fn valueCount(v: Value) usize {
@@ -505,7 +506,7 @@ fn valueItem(l: Longhand, v: Value, index: usize) Item {
         .animation_list => |list| list.items.items[index],
         .keyword => |k| .{ .keyword = k },
         .number => |n| .{ .number = if (isTimeProperty(l)) .{ .literal = .{ .value = n, .unit = .s } } else Number.scalar(n) },
-        else => unreachable,
+        else => invariant.fail(@src(), "an animation longhand's value is a list, a keyword or a number"),
     };
 }
 fn omittedEnd(start: Item) Item {

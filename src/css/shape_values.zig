@@ -546,7 +546,7 @@ fn parseShape(options: properties.ParseOptions, stream: *properties.Stream) Allo
         5 => .{ .polygon = (try parsePolygon(options, stream)) orelse return null },
         6 => .{ .path = (try parsePath(options, stream)) orelse return null },
         7 => .{ .commands = (try @import("shape_commands.zig").parse(options, stream)) orelse return null },
-        else => unreachable,
+        else => invariant.fail(@src(), "kind indexes the eight function names above"),
     };
     const temporary = Shape{ .allocator = options.allocator, .data = data };
     errdefer temporary.releaseData();

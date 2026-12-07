@@ -542,7 +542,7 @@ pub const Authenticator = struct {
         // A key generate() made is valid.
         const public_key = credential.key.cosePublicKey(self.allocator) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
-            error.InvalidKey => unreachable,
+            error.InvalidKey => invariant.fail(@src(), "the new credential's key is one generate() made"),
         };
         defer self.allocator.free(public_key);
 
@@ -668,7 +668,7 @@ pub const Authenticator = struct {
                 defer a.free(message);
                 const sig = credential.key.sign(a, message) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
-                    error.InvalidKey => unreachable,
+                    error.InvalidKey => invariant.fail(@src(), "the new credential's key is one generate() made"),
                 };
                 defer a.free(sig);
                 try w.mapHeader(2);
@@ -693,7 +693,7 @@ pub const Authenticator = struct {
                 try signed.appendSlice(a, &point);
                 const sig = attestation.key.sign(a, signed.items) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
-                    error.InvalidKey => unreachable,
+                    error.InvalidKey => invariant.fail(@src(), "the U2F attestation key is one generate() made"),
                 };
                 defer a.free(sig);
                 // { "sig", "x5c" }: same length, bytewise.
@@ -722,7 +722,7 @@ pub const Authenticator = struct {
             random.fill(&serial);
             const certificate = x509.selfSigned(self.allocator, key, &serial, "Crane Virtual U2F Authenticator") catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
-                error.InvalidKey => unreachable,
+                error.InvalidKey => invariant.fail(@src(), "the U2F attestation key is one generate() made"),
             };
             self.u2f_attestation = .{ .key = key, .certificate = certificate };
         }
@@ -897,7 +897,7 @@ fn es256Point(key: PrivateKey) [65]u8 {
             const pair = Es256.KeyPair.fromSecretKey(secret) catch |err| invariant.unexpected(err, @src());
             break :blk pair.public_key.toUncompressedSec1();
         },
-        .eddsa => unreachable,
+        .eddsa => invariant.fail(@src(), "fido-u2f attests only U2F credentials, which are ES256"),
     };
 }
 

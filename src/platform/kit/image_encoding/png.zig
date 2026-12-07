@@ -17,6 +17,7 @@
 //! default level (6) by std.compress.flate.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const flate = std.compress.flate;
 
 pub const Error = error{ OutOfMemory, TooLarge, UnsupportedFormat };
@@ -154,7 +155,7 @@ fn filterRow(into: []u8, filter_type: u8, row: []const u8, previous: ?[]const u8
             2 => b,
             3 => @intCast((@as(u16, a) + b) / 2),
             4 => paeth(a, b, c),
-            else => unreachable,
+            else => invariant.fail(@src(), "the filter types are 0 to 4"),
         };
         const filtered = x -% predictor;
         into[i + 1] = filtered;

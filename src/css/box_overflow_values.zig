@@ -1,6 +1,7 @@
 //! CSS Overflow 3 §§3.1–3.2,5.2 and Overflow 4 §§4–5.
 //! Compound values own numeric trees; used layout geometry stays with the host.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const math = @import("math_values.zig");
@@ -78,7 +79,7 @@ pub fn consume(options: properties.ParseOptions, longhand: properties.Longhand, 
         .max_lines => consumeMaxLines(options, stream),
         .block_ellipsis => consumeEdge(options, stream, &.{ .no_ellipsis, .ellipsis }),
         .text_overflow => consumeTextOverflow(options, stream),
-        else => unreachable,
+        else => invariant.fail(@src(), "only longhands of the box_overflow grammar reach this"),
     };
 }
 
@@ -142,7 +143,7 @@ fn consumeMaxLines(options: properties.ParseOptions, stream: *Stream) Allocator.
     const number: Number = switch (value) {
         .integer => |n| Number.scalar(@floatFromInt(n)),
         .calculation => |expression| .{ .calculation = expression },
-        else => unreachable,
+        else => invariant.fail(@src(), "consumeInteger returns an integer or a calculation"),
     };
     return .{ .box_numeric = try Numeric.create(options.allocator, .max_lines_auto, number) };
 }

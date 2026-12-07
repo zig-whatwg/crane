@@ -169,7 +169,7 @@ pub fn ListWithCapacity(comptime T: type, comptime inline_capacity: usize) type 
                 return item;
             }
 
-            unreachable;
+            invariant.fail(@src(), "a nonempty list with no inline capacity has heap storage");
         }
 
         pub fn replace(self: *Self, index: usize, item: T) !T {
@@ -189,7 +189,7 @@ pub fn ListWithCapacity(comptime T: type, comptime inline_capacity: usize) type 
                 return old;
             }
 
-            unreachable;
+            invariant.fail(@src(), "a nonempty list with no inline capacity has heap storage");
         }
 
         pub fn get(self: *const Self, index: usize) ?T {
@@ -484,7 +484,7 @@ pub fn ListWithCapacity(comptime T: type, comptime inline_capacity: usize) type 
                 else if (comptime inline_capacity > 0)
                     self.inline_storage[i]
                 else
-                    unreachable;
+                    invariant.fail(@src(), "a nonempty list with no inline capacity has heap storage");
 
                 if (condition(elem)) {
                     _ = self.remove(i) catch |err| invariant.unexpected(err, @src());

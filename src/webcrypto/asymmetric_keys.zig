@@ -119,7 +119,7 @@ pub fn importKey(allocator: std.mem.Allocator, format: keys.Format, algorithm: k
             break :blk try allocator.dupe(u8, secret);
         },
         .jwk => try importJwkMaterial(allocator, algorithm, dictionary.?, extractable, usages),
-        .unsupported => unreachable,
+        .unsupported => invariant.fail(@src(), "an unsupported format returned NotSupportedError above"),
     };
     defer erase(allocator, material);
     // Final import steps create internal slots, independent of exported objects.
@@ -139,7 +139,7 @@ pub fn exportKey(allocator: std.mem.Allocator, key: *const keys.Slots, format: k
             .spki => formats.spki(allocator, formats.Oid.rsa, parameters, key.material),
             .pkcs8 => formats.pkcs8(allocator, formats.Oid.rsa, parameters, key.material),
             .jwk => exportRsaJwk(allocator, key),
-            .raw, .unsupported => unreachable,
+            .raw, .unsupported => invariant.fail(@src(), "unsupported and raw RSA formats returned NotSupportedError above"),
         };
     }
     const identifier = if (isEc(key.algorithm.id)) formats.Oid.ec else if (key.algorithm.id == .ed25519) formats.Oid.ed25519 else formats.Oid.x25519;
@@ -157,7 +157,7 @@ pub fn exportKey(allocator: std.mem.Allocator, key: *const keys.Slots, format: k
             break :blk try formats.pkcs8(allocator, identifier, parameters, inner);
         },
         .jwk => exportJwk(allocator, key),
-        .unsupported => unreachable,
+        .unsupported => invariant.fail(@src(), "an unsupported format returned NotSupportedError above"),
     };
 }
 

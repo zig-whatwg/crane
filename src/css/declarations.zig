@@ -892,7 +892,7 @@ pub const DeclarationBlock = struct {
                     const k = y.custom;
                     if (c.important != k.important or !std.mem.eql(u8, c.name.bytes, k.name.bytes) or !sameSpecified(c.value, k.value)) return false;
                 },
-                .unparsed => unreachable,
+                .unparsed => invariant.fail(@src(), "unparsed entries were skipped above"),
             }
             i += 1;
             j += 1;
