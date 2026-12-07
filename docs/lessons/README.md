@@ -1516,6 +1516,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [To place a rare timeout, make every run print its timeline](testing-to-place-a-rare-timeout-make-every-run-print-its-timeline.md) - the passes of a rare timeout already show where its time goes: fail on purpose after the real asserts, count real failures by a verdict line, and one window places the bound.
 
+- [A reply sent from a window that closes itself races that window's destruction](testing-a-reply-sent-from-a-closing-window-races-its-own-destruction.md) - Never await an answer a window sends after close(): HTML queues its destruction for the next task and aborts its fetches, so the answer leaves only if the network wins a race of microseconds - fire the close, and let the runner close leftovers.
+
 ### Debugging
 - [A crash record goes to disk before stderr, because stderr may belong to someone who keeps nothing](debugging-a-crash-record-goes-to-disk-before-stderr.md) - Write the crash record that must survive first, to a file chosen at startup, and test it with stderr closed and with a dead pipe. stderr is a courtesy to whoever is watching, not the record.
 - [Partition-scoped bucket sentinels collide across partitions](debugging-partition-scoped-bucket-sentinels-collide-across-partitions.md) - **Guard every partition-scoped sentinel index with `p.id == .<partition>` (or use a globally out-of-range sentinel), and remember Linux `MADV_DONTNEED` exposes accidental metadata decommits immediately where macOS `MADV_FREE_REUSABLE` masks them.**
