@@ -795,13 +795,17 @@ pub const WorkerHost = struct {
     owner_prohibits_mixed_security_contexts: bool = false,
 
     /// The worker global scope's cross-origin isolated capability, decided
-    /// on the owner's thread (`ScopeSettings.cross_origin_isolated`).
+    /// on the owner's thread (`ScopeSettings.cross_origin_isolated`) - or,
+    /// for a shared worker whose script its own thread fetched, as the
+    /// response arrives (`ThreadHost.adoptScript`).
     cross_origin_isolated: bool = false,
 
     /// Whether the worker's agent cluster has a cross-origin isolation mode
     /// other than "none", decided on the owner's thread
-    /// (`workerAgentClusterIsolated`): HTML "create a new realm" step 5 reads
-    /// it as the worker's realm is made (setupWorkerGlobalScope).
+    /// (`workerAgentClusterIsolated`) - or as a shared worker's fetched
+    /// script arrives (`ThreadHost.adoptScript`): HTML "create a new realm"
+    /// step 5 reads it as the worker's realm is made
+    /// (setupWorkerGlobalScope).
     agent_cluster_cross_origin_isolated: bool = false,
 
     /// The owner's top-level site, for a dedicated worker
@@ -2781,8 +2785,11 @@ const SharedConnect = struct {
             // inside settings of one origin never differ here.
             // 5.4-5.7: associate, a new inside port entangled with
             // outsidePort, and a `connect` event carrying it - as a task of
-            // the worker's own loop, on its thread.
-            postConnect(self.allocator, worker.link, worker.host, self.takeInsideEnd());
+            // the worker's own loop, on its thread. A worker still fetching
+            // its script runs it once its script has run; one whose start
+            // fails fires `error` at this SharedWorker too. Its pending
+            // activity passes to that task (`Connect.owner`).
+            if (postConnect(self.allocator, worker.link, worker.host, self.takeInsideEnd(), self.ownerWorker())) self.hold_passed = true;
             return;
         }
         // 6. Otherwise, run a worker.
@@ -2795,9 +2802,15 @@ const SharedConnect = struct {
         return end;
     }
 
-    /// "Run a worker" with `is shared` true: the script fetched here, on the
-    /// creator's thread (its CSP violations are the outside settings'
-    /// global's to report), then the worker started on a thread of its own.
+    /// "Run a worker" with `is shared` true, in parallel: the worker starts
+    /// on a thread of its own now - a constructor with the same key joins it
+    /// from here on - and that thread fetches its script, as a dedicated
+    /// worker's does (`ThreadHost.fetchScript`), while this loop runs on. Its
+    /// CSP violations come back here, to the outside settings' global
+    /// (`CspRelay`). A data: or blob: script is answered here, with no
+    /// network, and comes with the start. (The creator's thread used to
+    /// fetch it, blocking its loop until the script arrived: a slow script
+    /// stalled the page and its timers, queue 294 / GH #197.)
     fn runSharedWorker(self: *SharedConnect, manager: *SharedWorkerManager, key: SharedWorkerManager.Key) void {
         const allocator = self.allocator;
         // 7. The worker's environment, as its reserved client until its
@@ -2808,7 +2821,7 @@ const SharedConnect = struct {
         // 12. Fetch a classic worker script, or - for a module worker - the
         // root of its module worker script graph (the rest is fetched in the
         // worker's realm). A failed fetch is a null script: onComplete 1.
-        var fetched = workers.fetchWorkerScript(allocator, self.url, .{
+        var fetch_options: workers.script_fetch.WorkerScriptFetchOptions = .{
             .worker_type = self.worker_type,
             // HTML classic-worker fetch step 1 ignores the credentials
             // option; worklet/module-worker graph steps 1-2 forward it.
@@ -2841,29 +2854,21 @@ const SharedConnect = struct {
             // The outside settings' user agent override, which the request
             // copies.
             .user_agent_override = @import("user_agent_override.zig").ofRealm(self.owner_realm),
-        }) catch return self.fireError();
-        defer fetched.deinit();
-
-        // Save enum values before moving the response's policy container.
-        const module_fetch_options: workers.ModuleFetchOptions = .{
-            .credentials = self.credentials,
-            .response_referrer_policy = if (fetched.policy_container) |policy| policy.referrer_policy else .empty,
-            .static_referrer_policy = if (creatorPolicyContainer(self.owner_realm)) |policy| policy.referrer_policy else .empty,
         };
-
-        // The global scope's policy container, from the response - or the
-        // creator's, for a data: or blob: script. Fails closed: a clone that
-        // cannot be made is the start's failure, never a worker without its
-        // creator's policies.
-        const policy_container = workerPolicyContainer(allocator, &fetched, self.owner_realm) catch return self.fireError();
         var start: WorkerStart = .{
-            .source = fetched.source,
-            .script_url = fetched.final_url,
+            // The script's source and the global's URL come with the
+            // response (`ThreadHost.adoptScript`), or below for a local
+            // script.
+            .source = "",
+            .script_url = self.url,
             .worker_type = self.worker_type,
-            .module_fetch_options = module_fetch_options,
+            .module_fetch_options = .{
+                .credentials = self.credentials,
+                .static_referrer_policy = if (creatorPolicyContainer(self.owner_realm)) |policy| policy.referrer_policy else .empty,
+            },
             // 8. The global scope's name (its SharedScope has it too).
             .name = self.name,
-            .policy_container = policy_container,
+            .policy_container = null,
             .cookie_jar = creatorCookieJar(self.owner_realm),
             .owner_realm = self.owner_realm,
             .owner_worker = self.ownerWorker(),
@@ -2875,6 +2880,37 @@ const SharedConnect = struct {
         };
         defer if (start.policy_container) |*container| container.deinit();
         defer if (start.shared) |*shared| shared.deinit(allocator);
+        // What the worker's thread did not take goes with these steps.
+        defer if (start.request) |request| request.deinit();
+        defer if (start.csp_relay) |relay| relay.destroy();
+        var fetched: ?workers.FetchedScript = null;
+        defer if (fetched) |*script| script.deinit();
+        if (workers.script_fetch.fetchesFromNetwork(self.url)) {
+            // The request is made now, from the outside settings; the
+            // worker's thread fetches it, and the violations it finds come
+            // back to this realm's global through a relay. No timing
+            // reporter: a shared worker's script puts no entry in its
+            // creator's timeline (resource-timing/shared-worker-rt-entry.html,
+            // "Shared workers should not generate Resource Timing Entries"),
+            // as none did when this thread fetched it.
+            const sink = self.owner_realm.task_sink orelse return self.fireError();
+            start.csp_relay = CspRelay.create(allocator, sink, self.ownerWorker()) catch return self.fireError();
+            fetch_options.csp_violation_reporter = start.csp_relay.?.reporter();
+            start.request = workers.script_fetch.workerScriptRequest(allocator, self.url, fetch_options) catch |err| {
+                log.debug("the shared worker's script request could not be made: {}", .{err});
+                return self.fireError();
+            };
+        } else {
+            fetched = workers.fetchWorkerScript(allocator, self.url, fetch_options) catch return self.fireError();
+            start.source = fetched.?.source;
+            start.script_url = fetched.?.final_url;
+            start.module_fetch_options.response_referrer_policy = if (fetched.?.policy_container) |policy| policy.referrer_policy else .empty;
+            // The global scope's policy container: the creator's, for a
+            // data: or blob: script. Fails closed: a clone that cannot be
+            // made is the start's failure, never a worker without its
+            // creator's policies.
+            start.policy_container = workerPolicyContainer(allocator, &fetched.?, self.owner_realm) catch return self.fireError();
+        }
         // 10. The constructor key, type and credentials.
         start.shared = sharedScopeOf(allocator, self) catch return self.fireError();
 
@@ -2882,7 +2918,8 @@ const SharedConnect = struct {
             log.debug("the shared worker's thread did not start: {}", .{err});
             return self.fireError();
         };
-        // The worker's thread took the reserved client.
+        // The worker's thread took the reserved client, and the request with
+        // its relay.
         reserved_client = start.service_worker_client;
         // The worker's loop has the inside end now, and the SharedWorker's
         // pending activity is the worker's start's: its outcome - started,
@@ -2932,8 +2969,9 @@ fn sharedScopeOf(allocator: Allocator, connect: *const SharedConnect) !SharedSco
 /// owner set the creator's Document; then its first `connect`, on
 /// `inside_end`, posted to its loop, where it waits until the script has run
 /// ("run a worker" onComplete 13). On success `start.policy_container`,
-/// `start.shared` and `inside_end` are taken; on failure the caller still
-/// holds them, and nothing runs.
+/// `start.shared`, `start.request` with its `start.csp_relay`, and
+/// `inside_end` are taken; on failure the caller still holds them, and
+/// nothing runs.
 fn startSharedWorker(
     allocator: Allocator,
     start: *WorkerStart,
@@ -2967,48 +3005,126 @@ fn startSharedWorker(
     start.policy_container = null;
     start.shared = null;
     start.service_worker_client = null;
-    postConnect(allocator, link, thread_host, inside_end);
+    start.request = null;
+    start.csp_relay = null;
+    // The SharedWorker that started it hears its start's outcome from the
+    // thread itself (`ThreadHost.reportStarted`, `.reportStartFailure`).
+    _ = postConnect(allocator, link, thread_host, inside_end, null);
 }
 
 /// Post the manager's steps 5.5-5.7 (or "run a worker" onComplete 3, 5 and
 /// 13) to the shared worker's loop: a new inside port on `end` (taken) and
-/// `connect` at its global scope. A worker already ending drops it, and the
-/// end is discarded - its SharedWorker's port hears `close`.
-fn postConnect(allocator: Allocator, link: *WorkerLink, host: *anyopaque, end: *anyopaque) void {
-    const task = allocator.create(Connect) catch return message_ports.discard(end);
-    task.* = .{ .allocator = allocator, .thread_host = @ptrCast(@alignCast(host)), .end = end };
-    // A closed sink drops it.
+/// `connect` at its global scope, once its script has run. A worker ending
+/// first drops it, and the end is discarded - its SharedWorker's port hears
+/// `close`. `owner` is a SharedWorker that joined the worker (null: the one
+/// that started it): its pending activity passes to the task, which ends it
+/// when it runs or is dropped - with `error` first when the worker's start
+/// failed (`Connect`). False when the task could not be made: the end is
+/// discarded, and the caller keeps `owner`'s pending activity. Owner's
+/// thread. Pub for tests/html/cdp2_shared_worker_async_start_test.zig: a
+/// connect dropped by a sink that closed after the manager matched the
+/// worker is a race no other path reaches on demand.
+pub fn postConnect(allocator: Allocator, link: *WorkerLink, host: *anyopaque, end: *anyopaque, owner: ?OwnerWorker) bool {
+    const task = allocator.create(Connect) catch {
+        message_ports.discard(end);
+        return false;
+    };
+    task.* = .{ .allocator = allocator, .link = link.retain(), .thread_host = @ptrCast(@alignCast(host)), .end = end, .owner = owner };
+    // A closed sink drops it, on this thread.
     _ = link.worker_sink.post(.{ .run = Connect.run, .drop = Connect.drop, .data = task, .source = .dom_manipulation });
+    return true;
 }
 
 /// A `connect` for a shared worker, as a task of its loop: the channel end
 /// that becomes its inside port.
+///
+/// A SharedWorker that joined the worker before its script ran (the
+/// manager's steps found its global scope, made in "run a worker" before the
+/// fetch) waits for it here, kept alive until this task runs or is dropped,
+/// as Blink keeps a SharedWorker while it is being connected
+/// (SharedWorker::HasPendingActivity: is_being_connected_, cleared by
+/// SharedWorkerClient's OnConnected or OnScriptLoadFailed). When the
+/// worker's start fails, every SharedWorker connected to it gets `error` -
+/// not only the one that started it, which is all "run a worker" onComplete
+/// step 1 names: Chrome 157 (SharedWorkerHost::OnScriptLoadFailed and its
+/// destructor before it started: OnScriptLoadFailed for each client),
+/// Firefox (SharedWorkerManager::CreationFailed and ErrorReceived: SendError
+/// to every actor) and Safari (WebSharedWorkerServer::
+/// didFinishFetchingSharedWorkerScript: the fetch's error to every shared
+/// worker object) all tell each client. A worker that ends before it started
+/// without failing - terminated meanwhile - tells its joiners nothing, as
+/// Firefox (RemoteWorkerController::Shutdown while pending calls no
+/// observer) and Safari (shutDownSharedWorker notifies no object) do; only
+/// Chrome's destructor fires `error` then (golden rule 2, the majority).
 const Connect = struct {
     allocator: Allocator,
+    /// A reference: `drop` reads the worker's start's outcome from it on
+    /// whichever thread drops the task.
+    link: *WorkerLink,
     /// The worker's thread host: read only by `run`, on the worker's thread,
     /// while its loop runs (the host goes after the loop has ended, and a
     /// task never run is dropped, not run).
     thread_host: *ThreadHost,
     end: *anyopaque,
+    /// The SharedWorker that joined the worker, whose pending activity this
+    /// task holds; null for the one that started it.
+    owner: ?OwnerWorker,
 
     fn run(data: ?*anyopaque) void {
         const self: *Connect = @ptrCast(@alignCast(data.?));
+        const allocator = self.allocator;
+        const link = self.link;
         const end = self.end;
         const thread_host = self.thread_host;
-        self.allocator.destroy(self);
-        const host = thread_host.host orelse return message_ports.discard(end);
-        host.connectInsidePort(end);
+        const owner = self.owner;
+        allocator.destroy(self);
+        defer link.release();
+        if (thread_host.host) |host| host.connectInsidePort(end) else message_ports.discard(end);
+        // Connected: no `error` can come from the worker's start any more
+        // (Blink's OnConnected).
+        if (owner) |joined| postStartOutcome(allocator, link, joined, .started);
     }
 
-    /// Never run: the worker is ending. Any thread: the end is discarded
-    /// (thread-safe), no engine touched.
+    /// Never run: the worker is ending - or its start failed. Any thread:
+    /// the worker's, as its loop drops its tasks, or the poster's, whose post
+    /// its closed sink refused. The end is discarded (thread-safe), no engine
+    /// touched; a joined SharedWorker hears its outcome on its own loop.
     fn drop(data: ?*anyopaque) void {
         const self: *Connect = @ptrCast(@alignCast(data.?));
+        const allocator = self.allocator;
+        const link = self.link;
         const end = self.end;
-        self.allocator.destroy(self);
+        const owner = self.owner;
+        allocator.destroy(self);
+        defer link.release();
         message_ports.discard(end);
+        if (owner) |joined| postStartOutcome(allocator, link, joined, if (link.startFailed()) .start_failed else .started);
     }
 };
+
+/// Post a worker's start's outcome for `owner` - the worker object it is for
+/// - to that object's loop (`link.owner_sink`): `error` at it when the start
+/// failed, and in any case the end of the pending activity it holds for the
+/// start (`OwnerSteps.start_failed`, `.started`). A global task of the
+/// object's relevant global (OwnerWorker.global): a closed sink, or a gone
+/// global, drops it. Any thread.
+fn postStartOutcome(allocator: Allocator, link: *WorkerLink, owner: OwnerWorker, kind: enum { started, start_failed }) void {
+    const report = switch (kind) {
+        .started => ErrorReport.started(allocator, owner),
+        .start_failed => ErrorReport.startFailed(allocator, owner),
+    } catch return;
+    _ = link.owner_sink.post(.{
+        .run = ErrorReport.run,
+        .drop = ErrorReport.drop,
+        .data = report,
+        .source = switch (kind) {
+            .started => .internal,
+            .start_failed => .dom_manipulation,
+        },
+        .global = owner.global.global,
+        .global_generation = owner.global.generation,
+    });
+}
 
 /// HTML "initialize a worker global scope's policy container" for a worker
 /// whose script `fetched` is, created by the global whose realm is
@@ -3733,8 +3849,8 @@ const InheritanceViolation = struct {
     }
 };
 
-/// The CSP violation reporter of a dedicated worker's script request, which
-/// the worker's own thread fetches (`ThreadHost.fetchScript`): each violation
+/// The CSP violation reporter of a worker's script request, which the
+/// worker's own thread fetches (`ThreadHost.fetchScript`): each violation
 /// main fetch finds - step 7, and again at every redirect - is copied there
 /// and posted to the worker object's loop, where the owner's global's
 /// reporter (dom.csp_violations) reports it, as it would a request of its
@@ -3765,7 +3881,8 @@ pub const CspRelay = struct {
     /// none, Firefox 160 and Safari 27.2 put the entry in the owner's
     /// timeline (resource-timing/initiator-type/workers.html's classic
     /// worker, resource_nested_dedicated_worker.worker.js: the parent
-    /// worker's).
+    /// worker's). A dedicated worker's request only: a shared worker's
+    /// script makes no entry (resource-timing/shared-worker-rt-entry.html).
     pub fn timingReporter(self: *CspRelay) fetch_mod.internal.TimingReporter {
         return .{ .context = self, .report = relayTiming };
     }
@@ -3962,9 +4079,10 @@ pub const OwnerSteps = struct {
     /// The worker has ended: its thread is joined, its link unregistered.
     ended: *const fn (worker: *runtime.Instance) void,
     /// The manager's steps ended without passing the object's pending
-    /// activity on (SharedConnect.finish): end it. Null for an object whose
+    /// activity on (SharedConnect.finish), or the worker it started ended
+    /// before it started (OwnerEnd.ended): end it. Null for an object whose
     /// steps never hold it (a Worker). The object's own steps end it once,
-    /// whichever of this, its start's outcome or its global's end comes
+    /// whichever of these, its start's outcome or its global's end comes
     /// first.
     release_keep: ?*const fn (worker: *runtime.Instance) void = null,
 };
@@ -4059,11 +4177,11 @@ pub const ErrorReport = struct {
 
 /// "Run a worker", as its worker object's side hands it over: a dedicated
 /// worker's Worker constructor (step 9: "run this step in parallel"), or the
-/// shared worker manager's steps. A dedicated worker's script fetched over
-/// the network is fetched by the worker's own thread (`request`); a data: or
-/// blob: one - its blob URL entry captured as the constructor parsed the
-/// URL, so a blob URL revoked right after `new Worker(url)` still runs - and
-/// a shared worker's come with the start, in hand.
+/// shared worker manager's steps. A script fetched over the network is
+/// fetched by the worker's own thread (`request`); a data: or blob: one - its
+/// blob URL entry captured as the constructor parsed the URL, so a blob URL
+/// revoked right after `new Worker(url)` still runs - comes with the start,
+/// in hand.
 pub const WorkerStart = struct {
     /// The classic script's source, or a module graph's root's. BORROWED
     /// (copied).
@@ -4097,11 +4215,11 @@ pub const WorkerStart = struct {
     /// The worker's reserved client (dom.service_worker_clients), which its
     /// realm adopts as it becomes a service worker client. Taken on success.
     service_worker_client: ?*anyopaque = null,
-    /// A dedicated worker whose script is fetched over the network: the
-    /// request its own thread fetches ("run a worker" step 12; `source` is
-    /// empty and `script_url` the request's URL until the response names
-    /// the global's). Made on the owner's thread from the outside settings;
-    /// its CSP violations go through `csp_relay`. Taken on success.
+    /// A worker whose script is fetched over the network: the request its
+    /// own thread fetches ("run a worker" step 12; `source` is empty and
+    /// `script_url` the request's URL until the response names the
+    /// global's). Made on the owner's thread from the outside settings; its
+    /// CSP violations go through `csp_relay`. Taken on success.
     request: ?*fetch_mod.internal.InternalRequest = null,
     /// The CSP reporter `request` reports through (`CspRelay`). Taken on
     /// success.
@@ -4161,14 +4279,24 @@ const OwnerEnd = struct {
     }
 
     /// The owner's thread: join the worker's thread, forget it, and tell the
-    /// Worker - whose pending activity can end now.
+    /// Worker - whose pending activity can end now. A shared worker that
+    /// ended before it started - terminated while its script was fetched or
+    /// held for the debugger - ends the pending activity of the SharedWorker
+    /// that started it here: no `error` and no start can come any more
+    /// (`release_keep` ends it once). A failed start leaves it to its
+    /// `error` task, which may still wait for a cached page.
     fn ended(data: ?*anyopaque, link: *WorkerLink) void {
         const self: *OwnerEnd = @ptrCast(@alignCast(data.?));
         defer self.allocator.destroy(self);
         link.join();
         if (self.registry) |registry| registry.unregister(link);
         if (self.manager) |manager| manager.remove(link);
-        if (self.owner.live()) |worker| self.owner.steps.ended(worker);
+        if (self.owner.live()) |worker| {
+            if (!link.startFailed()) {
+                if (self.owner.steps.release_keep) |release| release(worker);
+            }
+            self.owner.steps.ended(worker);
+        }
     }
 
     /// The end never reaches the owner: its loop ended first (an outer
@@ -4245,8 +4373,8 @@ const ThreadHost = struct {
         has_cross_site_ancestor: bool = false,
         /// The worker's reserved client, until its realm adopts it.
         service_worker_client: ?*anyopaque,
-        /// A dedicated worker's script request, until `fetchScript` hands it
-        /// to its fetch (WorkerStart.request).
+        /// The worker's script request, until `fetchScript` hands it to its
+        /// fetch (WorkerStart.request).
         request: ?*fetch_mod.internal.InternalRequest = null,
         /// The request's CSP reporter: freed with the start, after the
         /// fetch that reports through it is over.
@@ -4294,9 +4422,11 @@ const ThreadHost = struct {
         errdefer if (storage_partition.top_level_site) |site| allocator.free(site);
         // On the owner's thread: what a dedicated worker's own thread checks
         // its embedder policy against, and the owner's insecure-requests
-        // policy a fetched script's container inherits.
-        const owner_container = if (start.shared == null) creatorPolicyContainer(start.owner_realm) else null;
-        var owner_embedder_policy: fetch_mod.internal.EmbedderPolicy = if (owner_container) |owner| try owner.embedderPolicy().clone(allocator) else .{};
+        // policy a fetched script's container inherits - a shared worker's
+        // too, from its creator (UIR 3.3), as workerPolicyContainer gave it
+        // when the creator's thread fetched the script.
+        const owner_container = creatorPolicyContainer(start.owner_realm);
+        var owner_embedder_policy: fetch_mod.internal.EmbedderPolicy = if (start.shared != null) .{} else if (owner_container) |owner| try owner.embedderPolicy().clone(allocator) else .{};
         errdefer owner_embedder_policy.deinit(allocator);
         const owner_upgrades_insecure_requests = if (owner_container) |owner| owner.upgradesInsecureRequests() else false;
         // On the owner's thread: a dedicated worker's copy of its tab's user
@@ -4650,6 +4780,20 @@ const ThreadHost = struct {
                 result.setEmbedderPolicy(.{}) catch unreachable;
             }
             if (self.start.owner_upgrades_insecure_requests) result.inherited_upgrade_insecure_requests = true;
+            // A shared worker's agent is an agent cluster of its own, whose
+            // cross-origin isolation mode - and its global's capability -
+            // its script's embedder policy decides ("run a worker"
+            // onComplete steps 5 and 7, as `workerAgentClusterIsolated` and
+            // `workerCrossOriginIsolated` decide them on the owner's thread
+            // for a script that came with the start): its realm is made
+            // after this (setupWorkerGlobalScope), and a dedicated worker it
+            // starts takes the mode from its agent host.
+            if (worker_host.shared != null) {
+                const isolated = result.embedderPolicy().value.compatibleWithCrossOriginIsolation();
+                worker_host.cross_origin_isolated = isolated;
+                worker_host.agent_cluster_cross_origin_isolated = isolated;
+                worker_host.agent_host.agent_cluster_cross_origin_isolated = isolated;
+            }
             self.start.module_fetch_options.response_referrer_policy = result.referrer_policy;
             worker_host.module_fetch_options = self.start.module_fetch_options;
             worker_host.setPolicyContainer(result);
@@ -4705,23 +4849,23 @@ const ThreadHost = struct {
         _ = link.owner_sink.post(.{ .run = InheritanceViolation.run, .drop = InheritanceViolation.drop, .data = task, .source = .internal });
     }
 
-    /// Post "run a worker" onComplete 1.1 to the worker object's loop.
+    /// Post "run a worker" onComplete 1.1 to the worker object's loop. The
+    /// link records the failure first, before this thread's loop drops its
+    /// tasks: a shared worker's queued `connect`s fire `error` at the
+    /// SharedWorkers that joined it (`Connect.drop`).
     fn reportStartFailure(self: *ThreadHost, link: *WorkerLink) void {
-        const owner = self.start.owner_worker;
-        const report = ErrorReport.startFailed(self.allocator, owner) catch return;
+        link.markStartFailed();
         // A closed sink - the owner's loop has ended - drops it; so does the
         // owner's loop once the object's Window is gone.
-        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report, .source = .dom_manipulation, .global = owner.global.global, .global_generation = owner.global.generation });
+        postStartOutcome(self.allocator, link, self.start.owner_worker, .start_failed);
     }
 
     /// Post the worker's start - its script has run - to the worker object's
     /// loop.
     fn reportStarted(self: *ThreadHost, link: *WorkerLink) void {
-        const owner = self.start.owner_worker;
-        const report = ErrorReport.started(self.allocator, owner) catch return;
         // A closed sink - the owner's loop has ended - drops it; so does the
         // owner's loop once the object's Window is gone.
-        _ = link.owner_sink.post(.{ .run = ErrorReport.run, .drop = ErrorReport.drop, .data = report, .source = .internal, .global = owner.global.global, .global_generation = owner.global.generation });
+        postStartOutcome(self.allocator, link, self.start.owner_worker, .started);
     }
 
     /// The realm's end, with the agent alive and the loop's tasks dropped

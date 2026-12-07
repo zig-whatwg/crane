@@ -20,10 +20,21 @@
 //! the creator while the fetch is in flight. Each test runs a whole Browser on
 //! a thread of its own (a Browser's agent belongs to the thread that made it),
 //! on std.testing.allocator.
+//!
+//! A SharedWorker that joins a starting worker waits in a `connect` queued on
+//! the worker's loop, which holds a link reference and the SharedWorker's
+//! pending activity: the last tests drop that connect on each path that can -
+//! a sink already closed when it is posted (a failed start, or not), and the
+//! Browser's end with it queued - and std.testing.allocator checks that each
+//! gives back what it held.
 
 const std = @import("std");
 const testing = std.testing;
 const browser_mod = @import("browser");
+const runtime = @import("runtime");
+const engine = @import("engine");
+const html = @import("html");
+const dom = @import("dom");
 const clock = @import("clock");
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
 const helpers = @import("edges_node_holders_helpers.zig");
@@ -239,4 +250,117 @@ fn failureFiresErrorAtEach() !void {
 
 test "a shared worker's script that fails to load fires error at every SharedWorker connected to it, after one fetch" {
     try helpers.onFreshThread(failureFiresErrorAtEach);
+}
+
+fn ignoreReport(_: ?*anyopaque, _: *const engine.ErrorInfo) void {}
+
+/// Record `source`'s effect in the page of `object`, on its thread.
+fn record(object: *runtime.Instance, source: []const u8) void {
+    const got = engine.evaluateClassicScriptToString(object.ctx, .{ .utf8 = source }, "", null, testing.allocator, .{ .report = ignoreReport }) catch return;
+    testing.allocator.free(got);
+}
+
+/// The steps of the object a joined connect is for (an element here), which
+/// the page records: `error` when the worker's start failed, `connected`
+/// when its pending activity ends without one.
+const recording_steps: html.worker_host.OwnerSteps = .{
+    .error_reported = struct {
+        fn f(_: *runtime.Instance, _: *const html.worker_host.ErrorReport.Info) void {}
+    }.f,
+    .start_failed = struct {
+        fn f(object: *runtime.Instance) void {
+            record(object, "state.push('error')");
+        }
+    }.f,
+    .started = struct {
+        fn f(object: *runtime.Instance) void {
+            record(object, "state.push('connected')");
+        }
+    }.f,
+    .ended = struct {
+        fn f(_: *runtime.Instance) void {}
+    }.f,
+};
+
+/// A SharedWorker joins a worker the manager still matched, and the worker's
+/// thread closes its sink before the connect is posted: the connect is
+/// dropped as it is posted, on the poster's thread. It tells the object what
+/// the link recorded - `error` for a failed start, else only the end of its
+/// pending activity - and gives back its link reference and its end, all on
+/// std.testing.allocator. The race (findRunning skips a closing link, and
+/// the post follows the match within the task) has no other path on demand.
+fn connectDroppedByClosedSink(comptime start_failed: bool) !void {
+    var page = try Page.open();
+    defer page.close();
+    try page.run("globalThis.state = []; globalThis.joined = document.createElement('div');");
+    const held = try page.browser.evaluateScript("joined");
+    defer held.release();
+    const realm = page.browser.getRealm() orelse return error.NoRealm;
+    const object = engine.convertToPlatformObject(realm, held.borrow()) orelse return error.NotAPlatformObject;
+    const owner_sink = realm.task_sink orelse return error.NoEventLoop;
+
+    // A shared worker's link whose thread has left its loop: its sink is
+    // closed, its start's outcome recorded first.
+    const link = try html.WorkerLink.create(testing.allocator, owner_sink);
+    defer link.release();
+    if (start_failed) link.markStartFailed();
+    link.worker_sink.close();
+
+    // The inside end the connect takes; its partner is the SharedWorker's
+    // outside port's.
+    const channel = try dom.port_channels.Channel.create(testing.allocator);
+    channel.end(0).discard();
+    // Never read: a connect that never runs never reaches its thread host.
+    var no_thread_host: u8 = 0;
+    try testing.expect(html.worker_host.postConnect(testing.allocator, link, &no_thread_host, channel.end(1), .{
+        .instance = object,
+        .generation = runtime.SlabAllocator.generationOf(object),
+        .steps = &recording_steps,
+        .global = runtime.global_tasks.crossThreadGlobal(object),
+    }));
+    // Dropped as it was posted: its link reference is back.
+    try testing.expectEqual(@as(u32, 1), link.refs.load(.acquire));
+    try page.expectState(if (start_failed) "[\"error\"]" else "[\"connected\"]");
+}
+
+test "a joined SharedWorker's connect that a closed sink drops after a failed start fires error at it, and gives back its link reference" {
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            try connectDroppedByClosedSink(true);
+        }
+    }.f);
+}
+
+test "a joined SharedWorker's connect that a closed sink drops after the worker ended without failing only ends its pending activity" {
+    try helpers.onFreshThread(struct {
+        fn f() !void {
+            try connectDroppedByClosedSink(false);
+        }
+    }.f);
+}
+
+fn browserEndsWhileJoinerWaits() !void {
+    var page = try Page.open();
+    defer page.close();
+    try page.run(
+        \\globalThis.state = [];
+        \\globalThis.first = new SharedWorker('shared.js');
+        \\first.onerror = () => state.push('first error');
+    );
+    try page.awaitRequests(&page.server.shared_requests, 1);
+    try page.run(
+        \\globalThis.second = new SharedWorker('shared.js');
+        \\second.onerror = () => state.push('second error');
+    );
+    for (0..20) |_| _ = try page.browser.runEventLoopBlocking(10);
+    try testing.expect(!page.server.answered.load(.acquire));
+    try page.expectState("[]");
+    // The Browser ends now (`page.close`), its worker terminated in its
+    // script's fetch with the second SharedWorker's connect still queued:
+    // the worker's thread drops it, and its link reference, its end and its
+    // outcome task go - std.testing.allocator says nothing leaked.
+}
+
+test "the Browser ends while a SharedWorker waits to connect to a worker whose script is still loading: nothing hangs or leaks" {
+    try helpers.onFreshThread(browserEndsWhileJoinerWaits);
 }
