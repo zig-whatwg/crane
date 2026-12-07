@@ -936,15 +936,16 @@ fn hostArgumentReachesItsSubjects() !void {
         \\globalThis.shadowX = root.querySelector('.x');
     );
     _ = try resolutionsDuring(page, "$('card3').clientHeight;");
-    // The host and the shadow tree's five .x elements (and their spans
-    // through their new serials), not its hundred elements.
-    try expectResolutions(page, "class hot on the host", "$('host').classList.add('hot'); $('card20').clientHeight;", 1, 15);
+    // A shadow host keeps no subtree across its own change (a ::part
+    // rule's attr() reads the host: engine.attributeOrigin): its shadow
+    // tree resolves, and the values are exact.
+    try expectResolutions(page, "class hot on the host", "$('host').classList.add('hot'); $('card20').clientHeight;", 1, 300);
     try page.run(
         \\if (getComputedStyle(shadowX).color !== 'rgb(60, 61, 62)') throw new Error('x: ' + getComputedStyle(shadowX).color);
     );
 }
 
-test "a class in a :host() argument reaches the shadow tree's elements its rules' subjects name" {
+test "a class in a :host() argument restyles the host's shadow tree to exact values, not the document" {
     try helpers.onFreshThread(hostArgumentReachesItsSubjects);
 }
 
