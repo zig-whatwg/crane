@@ -1,6 +1,7 @@
 # Testing: A drop-one probe passes when another invalidation class covers the same fixture
 
 **Date**: 2026-12-05
+**Status** (2026-12-07, lane stylerecalc1 batch 4, :has() invalidation): the same gap came back. With :has() shapes spread over the general seeded targets, the sibling-scan and position probes failed only the hand-written count test: the random edits that make a `~`/`+` anchor or a :nth-child() argument flip were rare. Rules on #adjacent's and #chain's children (`u:has(~ .x)`, `b:has(~ u > i)`, `s:has(+ .x)`, `p:has(> .x:nth-child(2))`), which the seeds insert into, remove from and class every few steps, made all six probes fail seed tests. The seeds' sheets were also split into quarters (no :has(); argument-filtered shapes; position-reading shapes; an argument matching any element), because one flag that forces a walk (a :not() argument) hides the probes of every other flag.
 **Lesson**: To prove each class of an invalidation is needed, a probe drops one class and the exactness proof must fail - but it passes whenever another class invalidates the same elements in the fixture; each class needs a part of the fixture that only it reaches.
 
 **Why**: Invalidation classes overlap by design: a conservative one (every child of a parent whose children read their position) covers what a precise one (the next sibling of a `+` rule) would. A fixture that mixes them on the same parents can never tell the precise one is missing, so the proof certifies code it never exercises.
