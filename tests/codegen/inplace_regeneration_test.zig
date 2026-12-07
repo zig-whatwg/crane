@@ -29,7 +29,7 @@ const long_ago: std.Io.Timestamp = .{ .nanoseconds = 978_307_200 * std.time.ns_p
 /// it) and an output root.
 const Tree = struct {
     tmp: testing.TmpDir,
-    root: []u8,
+    root: [:0]u8,
     idl: []u8,
     supplementary: []u8,
     out: []u8,
@@ -264,12 +264,13 @@ test "a run over some of the sources into a copy of the committed tree deletes n
     defer freeFiles(&before);
     try testing.expect(before.count() > 3000);
 
-    // processSources over the supplementary source alone: not every source,
-    // so whatever it did not generate stays.
+    // processSources over the webref snapshot alone: not every source, so
+    // what it does not generate - the supplementary IDL's definitions -
+    // stays.
     {
         var cfg = codegen.config.CodegenConfig{ .allocator = testing.allocator, .dest_root = root };
         defer cfg.deinit();
-        try codegen.processSources(testing.allocator, &.{"specs/supplementary"}, &cfg);
+        try codegen.processSources(testing.allocator, &.{"specs/idl"}, &cfg);
     }
     var after = try listFiles(root);
     defer freeFiles(&after);
