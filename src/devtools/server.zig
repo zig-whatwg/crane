@@ -461,6 +461,12 @@ pub const Server = struct {
         var i: usize = 0;
         while (i < self.abort_watches.items.len) {
             const w = &self.abort_watches.items[i];
+            // Its context ended (StopTask: a Browser the server made is
+            // stopped and its host freed; GH #199): nothing to renew.
+            if (w.context.disposed) {
+                _ = self.abort_watches.swapRemove(i);
+                continue;
+            }
             if (now < w.next_ms) {
                 i += 1;
                 continue;
@@ -490,7 +496,12 @@ pub const Server = struct {
         var i: usize = 0;
         while (i < self.navigate_watches.items.len) {
             const w = self.navigate_watches.items[i];
-            if (w.marker.started.load(.acquire)) {
+            // Started, or its context ended: nothing to watch. A guard - no
+            // known path reaches a disposed context's watch here (its marker,
+            // a session message, runs before any uninstall Wait, and dispose
+            // drops the watches), but a StopTask that stopped a Browser the
+            // server made has freed that context's host (GH #199).
+            if (w.marker.started.load(.acquire) or w.context.disposed) {
                 w.marker.release();
                 _ = self.navigate_watches.swapRemove(i);
                 continue;
@@ -552,7 +563,7 @@ pub const Server = struct {
         const door = try worker_relay.WorkerDoor.create(self.allocator, .{ .context = self, .post = postWorkerEvent }, browser_token);
         errdefer door.release();
         const side = try BrowserSide.create(self.allocator, host, browser_token, id.text, .{ .context = self, .post = postTargetEvent });
-        errdefer side.destroy();
+        errdefer side.release();
         side.worker_door = door.retain();
         context.* = .{ .id = id, .host = host, .side = side, .owned = owned, .door = door };
         try self.contexts.append(self.allocator, context);
@@ -616,7 +627,9 @@ pub const Server = struct {
             browser_side.uninstallAndWaitAborting(context.side, stopAbortAfterMs(context));
             if (context.owned) context.host.stop();
         }
-        context.side.destroy();
+        // The server's reference: a task still posted to the Browser's thread
+        // that names the side holds it until it has run (GH #199).
+        context.side.release();
         context.door.release();
         if (context.download_path) |p| self.allocator.free(p);
         self.allocator.destroy(context);
@@ -2032,19 +2045,25 @@ const ReleaseTask = struct {
 
     fn post(side: *BrowserSide, tab: host_bridge.TabId) void {
         const task = side.allocator.create(ReleaseTask) catch return;
-        task.* = .{ .side = side, .tab = tab };
+        task.* = .{ .side = side.retain(), .tab = tab };
         _ = side.host.post(task, run, drop);
     }
 
     fn run(context: ?*anyopaque, b: *host_bridge.Browser) void {
         const task: *ReleaseTask = @ptrCast(@alignCast(context.?));
-        defer task.side.allocator.destroy(task);
-        host_bridge.releaseTab(b, task.tab);
+        // Its side is held until here (BrowserSide.retain; GH #199).
+        const side = task.side;
+        const tab = task.tab;
+        side.allocator.destroy(task);
+        defer side.release();
+        host_bridge.releaseTab(b, tab);
     }
 
     fn drop(context: ?*anyopaque) void {
         const task: *ReleaseTask = @ptrCast(@alignCast(context.?));
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        side.allocator.destroy(task);
+        side.release();
     }
 };
 

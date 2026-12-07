@@ -13,9 +13,26 @@
 //! Made by the devtools thread when it adopts a Browser; `install` and
 //! `uninstall` run on the Browser thread (a posted task, then a blocking
 //! call before the Browser stops), so no session outlives it.
+//!
+//! Reference counted (GH #199): the server holds the record for its
+//! context's life, and every task the devtools thread posts to the Browser's
+//! thread that names it holds it until the task has run or been dropped.
+//! The uninstall is a session message, which a pause of the Browser's
+//! thread (the CPU throttle's debt, the debugger) runs ahead of the tasks
+//! posted before it, and a task the devtools thread runs after the server's
+//! StopTask can post one after it; either then runs after the server has
+//! let go of the record. Blink's InspectorTaskRunner does the same: each
+//! task it posts holds the runner (WrapRefCounted(this)), and once it is
+//! disposed a task that runs does nothing (third_party/blink/renderer/core/
+//! inspector/inspector_task_runner.cc, AppendTask and
+//! TakeNextInterruptingTask; BSD-3, reproduced, not copied). Here a task
+//! that runs after the uninstall (`uninstalled`, read on the Browser's
+//! thread, where the uninstall runs) reaches neither the server nor the
+//! Browser's listeners.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const invariant = @import("invariant");
 const host_bridge = @import("host_bridge.zig");
 const page_domains = @import("domains/page_domains.zig");
 const PageSession = @import("page_session.zig").PageSession;
@@ -66,6 +83,12 @@ pub const TargetSink = struct {
 pub const BrowserSide = struct {
     /// Thread-safe.
     allocator: Allocator,
+    /// The server's reference and one per task posted to the Browser's
+    /// thread that names the record (`retain`, `release`).
+    refs: std.atomic.Value(u32) = .init(1),
+    /// Browser thread only: `uninstall` has run. The server may be gone; a
+    /// task that runs now reaches neither it nor the Browser's listeners.
+    uninstalled: bool = false,
     host: *host_bridge.BrowserHost,
     /// This Browser's half of every frame id (ids.zig).
     token: u64,
@@ -139,9 +162,25 @@ pub const BrowserSide = struct {
         return self;
     }
 
-    /// Free the record; `uninstall` has run (or `install` never did).
-    pub fn destroy(self: *BrowserSide) void {
-        std.debug.assert(self.sessions.items.len == 0);
+    /// Any thread: one more holder of the record - a task posted to its
+    /// Browser's thread that names it, until that task has run or been
+    /// dropped.
+    pub fn retain(self: *BrowserSide) *BrowserSide {
+        _ = self.refs.fetchAdd(1, .monotonic);
+        return self;
+    }
+
+    /// Any thread: a holder lets go, and the last one frees the record -
+    /// the server at its context's end (Server.freeContext), or the last
+    /// task that named it, on the Browser's thread or wherever a dropped
+    /// one is dropped. `uninstall` has run by then (or `install` never did).
+    pub fn release(self: *BrowserSide) void {
+        if (self.refs.fetchSub(1, .acq_rel) != 1) return;
+        self.free();
+    }
+
+    fn free(self: *BrowserSide) void {
+        invariant.assert(self.sessions.items.len == 0, @src());
         self.interceptions.deinit(self.allocator);
         self.sessions.deinit(self.allocator);
         self.dom_agents.deinit(self.allocator);
@@ -179,6 +218,7 @@ pub const BrowserSide = struct {
 
     /// Browser thread: detach every session and stop listening.
     pub fn uninstall(self: *BrowserSide) void {
+        self.uninstalled = true;
         while (self.sessions.items.len > 0) {
             self.sessions.items[self.sessions.items.len - 1].detach();
         }
@@ -195,12 +235,10 @@ pub const BrowserSide = struct {
         }
         self.fetch_state.deinit(self.allocator);
         self.fetch_state = .{};
-        // Every session detached (its holds let go); none is left.
-        // Do NOT deinit `self.interceptions` here on the browser thread:
-        // `uninstallAndWait` on the devtools thread still loops calling
-        // `fetch_interception.release(side, ...)` until `wait.done == 1`, so
-        // `self.interceptions.deinit` runs after `uninstallAndWait` exits the
-        // wait loop (and in `destroy`).
+        // Every session detached (its holds let go); none is left. The
+        // table itself goes with the record (`free`): `uninstallAndWait` on
+        // the devtools thread still lets go of blocking holds until this has
+        // run, and a fetch task this uninstall overtook still looks in it.
         fetch_interception.release(self, null, .any);
         self.log_storage.deinit(self.allocator);
         // The detectors' armed checks are cancelled on this, the timers'
@@ -364,19 +402,26 @@ pub const InstallTask = struct {
 
     pub fn post(side: *BrowserSide) !void {
         const task = try side.allocator.create(InstallTask);
-        task.* = .{ .side = side };
+        task.* = .{ .side = side.retain() };
         if (!side.host.post(task, run, drop)) return error.BrowserGone;
     }
 
     fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
         const task: *InstallTask = @ptrCast(@alignCast(context.?));
-        defer task.side.allocator.destroy(task);
-        task.side.install(browser) catch |err| log.warn("devtools: listening to the Browser's events failed: {t}", .{err});
+        const side = task.side;
+        side.allocator.destroy(task);
+        defer side.release();
+        // Disposed before it got here (its uninstall, a session message,
+        // overtook it in a pause): nothing to listen for.
+        if (side.uninstalled) return;
+        side.install(browser) catch |err| log.warn("devtools: listening to the Browser's events failed: {t}", .{err});
     }
 
     fn drop(context: ?*anyopaque) void {
         const task: *InstallTask = @ptrCast(@alignCast(context.?));
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        side.allocator.destroy(task);
+        side.release();
     }
 };
 
@@ -538,19 +583,25 @@ pub const HoldPopupsTask = struct {
     pub fn post(side: *BrowserSide, hold: bool) void {
         side.wait_for_debugger.store(hold, .release);
         const task = side.allocator.create(HoldPopupsTask) catch return;
-        task.* = .{ .side = side, .hold = hold };
+        task.* = .{ .side = side.retain(), .hold = hold };
         _ = side.host.post(task, run, drop);
     }
 
     fn run(context: ?*anyopaque, browser: *host_bridge.Browser) void {
         const task: *HoldPopupsTask = @ptrCast(@alignCast(context.?));
-        defer task.side.allocator.destroy(task);
-        host_bridge.holdTabsOpenedByPages(browser, task.hold);
+        const side = task.side;
+        const hold = task.hold;
+        side.allocator.destroy(task);
+        defer side.release();
+        // After the uninstall no remote end will release a held popup.
+        host_bridge.holdTabsOpenedByPages(browser, hold and !side.uninstalled);
     }
 
     fn drop(context: ?*anyopaque) void {
         const task: *HoldPopupsTask = @ptrCast(@alignCast(context.?));
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        side.allocator.destroy(task);
+        side.release();
     }
 };
 
@@ -621,9 +672,6 @@ pub fn uninstallAndWaitAborting(side: *BrowserSide, abort_after_ms: u32) void {
         futexIo().futexWaitTimeout(u32, &wait.done.raw, 0, .{ .duration = .{ .raw = .fromMilliseconds(round_ms), .clock = .awake } }) catch {};
         waited_ms +|= round_ms;
     }
-    // Browser thread has finished `uninstall()` and signaled `wait.done`; safe
-    // to destroy the interception table (mutex + maps) without racing `release`.
-    side.interceptions.deinit(side.allocator);
 }
 
 fn futexIo() std.Io {

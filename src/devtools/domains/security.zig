@@ -47,18 +47,24 @@ pub const InsecureCertsTask = struct {
 
     pub fn post(side: *BrowserSide, ignore: bool) void {
         const task = side.allocator.create(InsecureCertsTask) catch return;
-        task.* = .{ .side = side, .ignore = ignore };
+        task.* = .{ .side = side.retain(), .ignore = ignore };
         _ = side.host.post(task, run, drop);
     }
 
     fn run(context: ?*anyopaque, b: *host_bridge.Browser) void {
         const task: *InsecureCertsTask = @ptrCast(@alignCast(context.?));
-        defer task.side.allocator.destroy(task);
-        setIgnore(b, task.ignore) catch {};
+        // Its side is held until here (BrowserSide.retain; GH #199).
+        const side = task.side;
+        const ignore = task.ignore;
+        side.allocator.destroy(task);
+        defer side.release();
+        setIgnore(b, ignore) catch {};
     }
 
     fn drop(context: ?*anyopaque) void {
         const task: *InsecureCertsTask = @ptrCast(@alignCast(context.?));
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        side.allocator.destroy(task);
+        side.release();
     }
 };

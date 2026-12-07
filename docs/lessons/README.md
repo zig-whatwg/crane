@@ -666,6 +666,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [Chromium's libc++ linked without the engine brings the engine's link needs](architecture-chromiums-libcxx-linked-without-the-engine-brings-the-engines-link-needs.md) - When a library starts linking the engine's C++ runtime on its own, give it everything the engine's link gave that runtime: its system libraries and its sanitizer arrangements. Run the Linux gate before trusting a green macOS one, because macOS supplies both silently.
 
+- [A task posted to another thread holds every object it names](architecture-a-task-posted-to-another-thread-holds-every-object-it-names.md) - "The teardown waits for the other thread" protects only what is queued ahead of it; a pause that runs messages out of turn, or a batch that posts after the teardown, breaks that order. Hold what you name, and read what you need before a call that can free its owner.
+
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
 - ["If the user agent believes" - read where the shipping browser decides it before changing Crane's answer](spec-compliance-the-user-agent-believes-is-the-browsers-mechanism-read-where-chrome-decides-it.md) - **"The user agent believes" is the browser's mechanism, not a reading to tighten: cite where Chrome decides it, and fix the input Crane gets wrong.**
