@@ -39,8 +39,9 @@ pub fn deinit(instance: *runtime.Instance) void {
     _ = instance; // GC layer handles slab freeing - do NOT call runtime.Instance.deinit()
 }
 
-/// Getter for userAgentData
+/// Getter for userAgentData (WICG UA-CH 4; queue 247, [ruling net2-7] Q1):
+/// a NavigatorUAData of this navigator's realm. Its brands frozen array is
+/// the relevant global's, so every one reads the same array (NavigatorUAData.zig).
 pub fn get_userAgentData(instance: *runtime.Instance) anyerror!*runtime.Instance {
-    _ = instance;
-    return error.NotImplemented;
+    return interfaces.NavigatorUAData.init(instance.ctx.allocator, instance.ctx);
 }

@@ -40,6 +40,7 @@ const cookies = @import("cookies.zig");
 const cross_origin_policies = @import("../internal/cross_origin_policies.zig");
 const clear_site_data = @import("clear_site_data.zig");
 const fetch_metadata = @import("fetch_metadata.zig");
+const user_agent = @import("../internal/user_agent.zig");
 const http_cache = @import("../cache/transaction.zig");
 
 // URL Standard, for a redirect's location URL. The same three modules `xhr`
@@ -1506,6 +1507,10 @@ fn basicRealmOfValue(allocator: Allocator, header_value: []const u8) !?[]u8 {
 /// a DevTools-changed body again.)
 fn httpRequestHeaders(allocator: Allocator, request: *InternalRequest, added: *std.ArrayListUnmanaged(NetworkRequest.Header)) !void {
     const list = &request.header_list;
+    // Whether this hop's URL is potentially trustworthy, decided once: the
+    // Fetch Metadata headers (8.13), the codings Accept-Encoding offers (8.20)
+    // and the client hints all depend on it.
+    const trustworthy = fetch_metadata.isPotentiallyTrustworthyUrl(request.currentUrl());
     // 8.5. Let contentLength be httpRequest's body's length, if httpRequest's
     //      body is non-null; otherwise null. (A body made from a
     //      ReadableStream has a null length.)
@@ -1544,7 +1549,9 @@ fn httpRequestHeaders(allocator: Allocator, request: *InternalRequest, added: *s
     }
     // 8.13. Append the Fetch metadata headers for httpRequest - to the
     //       request sent, as the headers above: each hop's own.
-    if (try fetch_metadata.headersFor(allocator, fetch_metadata.Input.of(request))) |metadata| {
+    var metadata_input = fetch_metadata.Input.of(request);
+    metadata_input.trustworthy = trustworthy;
+    if (try fetch_metadata.headersFor(allocator, metadata_input)) |metadata| {
         try addHeader(allocator, added, "Sec-Fetch-Dest", metadata.dest);
         try addHeader(allocator, added, "Sec-Fetch-Mode", metadata.mode);
         try addHeader(allocator, added, "Sec-Fetch-Site", metadata.site);
@@ -1591,7 +1598,7 @@ fn httpRequestHeaders(allocator: Allocator, request: *InternalRequest, added: *s
     //       Firefox (network.http.accept-encoding.secure) send them. A Range
     //       request has 8.19's `identity` already.
     if (!list.contains("Accept-Encoding") and !list.contains("Range")) {
-        try addHeader(allocator, added, "Accept-Encoding", content_coding.acceptEncoding(advertisesEveryCoding(request.currentUrl())));
+        try addHeader(allocator, added, "Accept-Encoding", content_coding.acceptEncoding(trustworthy));
     }
     // 8.21. If includeCredentials is true, then:
     if (httpNetworkFetchUsesCookies(request)) {
@@ -1604,12 +1611,62 @@ fn httpRequestHeaders(allocator: Allocator, request: *InternalRequest, added: *s
         }
         // 8.21.2 follows in Start, using its authentication-fetch option.
     }
+    // Client Hints Infrastructure 6: "within step 8, after substep 23, run
+    // append client hints to request".
+    try appendClientHints(allocator, request, added, trustworthy);
+}
+
+/// Client Hints Infrastructure 5 "append client hints to request", for the
+/// low-entropy hints only (7.3: Sec-CH-UA, -Mobile, -Platform; Save-Data's
+/// empty value is omitted; Accept-CH and Critical-CH, which would add a
+/// settings object's hint set, are queue 272). [ruling net2-7] Q1: on
+/// secure-context requests a document makes - not a worker's, as Chrome 157
+/// sent none from a dedicated worker's fetch or for its script
+/// (wpt-results/lanes/net2/probes/headers-247); Firefox and Safari ship no
+/// UA-CH. The values are user_agent.zig's (UA-CH 3.1, 3.7, 3.9). Each hop
+/// computes them again, which is HTTP-redirect fetch's "remove client hints
+/// from redirect if needed": a header step 8 added never follows a redirect.
+fn appendClientHints(allocator: Allocator, request: *InternalRequest, added: *std.ArrayListUnmanaged(NetworkRequest.Header), trustworthy: bool) !void {
+    // 1. A non-subresource request for a "sharedworker" or "worker"
+    //    destination gets none (nor, in Chrome, a worker's own requests).
+    switch (wireInitiator(request)) {
+        .navigation, .document => {},
+        .worker, .worker_script, .preflight => return,
+    }
+    // UA-CH 7.1: "Client Hints will not be delivered to non-secure
+    // endpoints" (RFC 8942 2.2.1).
+    if (!trustworthy) return;
+    // 2-5. The hint set: the low-entropy hint table (3, the settings object's
+    //      Accept-CH cache, is queue 272's).
+    // 6.1. Permissions Policy "should request be allowed to use feature?"
+    //      for ch-ua, ch-ua-mobile and ch-ua-platform: TODO(queue 272) - Crane
+    //      has no ch-* policy-controlled features yet; their default
+    //      allowlist is "*" (Client Hints Infrastructure 7.2), which allows
+    //      every origin unless a policy narrows it.
+    // 6.3-6.5. Append each hint's value.
+    try addHeader(allocator, added, "sec-ch-ua", user_agent.sec_ch_ua);
+    try addHeader(allocator, added, "sec-ch-ua-mobile", user_agent.sec_ch_ua_mobile);
+    try addHeader(allocator, added, "sec-ch-ua-platform", user_agent.sec_ch_ua_platform);
+}
+
+/// Who builds `request`, in Chrome's terms (network/wire_order.zig): a
+/// navigation, a document's renderer, a worker's, or a worker's own script.
+fn wireInitiator(request: *const InternalRequest) network.wire_order.Initiator {
+    if (request.mode == .navigate) return .navigation;
+    switch (request.destination) {
+        .worker, .sharedworker, .serviceworker => return .worker_script,
+        else => {},
+    }
+    // A worker global's requests carry its user agent client (populate
+    // request from client gives it only to a global that is not a Window).
+    if (request.user_agent_client != null) return .worker;
+    return .document;
 }
 
 /// Whether a request to `url` is offered every content coding (see 8.20):
 /// its origin is potentially trustworthy (Secure Contexts 3.1: https, wss, a
 /// loopback address, localhost).
-fn advertisesEveryCoding(url: []const u8) bool {
+pub fn advertisesEveryCoding(url: []const u8) bool {
     const parts = csp_check.urlParts(url);
     return referrer_policy.determine_referrer.isPotentiallyTrustworthyOrigin(parts.scheme, parts.host orelse "");
 }
@@ -1624,7 +1681,7 @@ fn addHeader(allocator: Allocator, added: *std.ArrayListUnmanaged(NetworkRequest
 
 /// The default `User-Agent` value of a Browser that sets none
 /// (internal/user_agent.zig).
-pub const default_user_agent = @import("../internal/user_agent.zig").default_user_agent;
+pub const default_user_agent = user_agent.default_user_agent;
 
 /// The environment default `User-Agent` value of `request`'s client: its
 /// Browser's (its network context's), or the default for a request no
@@ -2054,6 +2111,14 @@ fn buildNetworkRequest(allocator: Allocator, request: *InternalRequest, added: [
         next += 1;
     }
     for (added, 0..) |header, i| headers[next + i] = header;
+    // Chrome's wire order (queue 247): only the request handed to the
+    // network moves; the header list keeps Fetch's.
+    try network.wire_order.order(allocator, NetworkRequest.Header, headers, .{
+        .initiator = wireInitiator(request),
+        .list_len = next,
+        .accept_by_fetch = request.accept_by_fetch,
+        .accept_language_by_fetch = request.accept_language_by_fetch,
+    });
 
     // Get body bytes if present
     const body: ?[]const u8 = if (request.body) |b| switch (b) {
@@ -2254,8 +2319,10 @@ fn buildPreflightRequest(allocator: Allocator, request: *InternalRequest) !Netwo
     // 8.13 runs for the preflight too (Fetch Metadata 3): its mode is
     // "cors"; its destination, origin and URL list are request's. The
     // values are static strings.
+    const trustworthy = fetch_metadata.isPotentiallyTrustworthyUrl(request.currentUrl());
     var preflight_input = fetch_metadata.Input.of(request);
     preflight_input.mode = .cors;
+    preflight_input.trustworthy = trustworthy;
     if (try fetch_metadata.headersFor(allocator, preflight_input)) |metadata| {
         try headers.append(allocator, .{ .name = "Sec-Fetch-Dest", .value = metadata.dest });
         try headers.append(allocator, .{ .name = "Sec-Fetch-Mode", .value = metadata.mode });
@@ -2263,6 +2330,23 @@ fn buildPreflightRequest(allocator: Allocator, request: *InternalRequest) !Netwo
     }
     // 8.15 runs for the preflight too: its header list has no User-Agent.
     try headers.append(allocator, .{ .name = "User-Agent", .value = userAgentOf(request) });
+    // And 8.20's browser-selected headers ([ruling net2-8] c): Connection, as
+    // for every HTTP/1.1 request, and Accept-Encoding and Accept-Language,
+    // which Chrome 157, Firefox 161 and Safari 27 all send on a preflight
+    // (Safari "gzip, deflate"; wpt-results/lanes/net2/probes/headers-247,
+    // out/*-p-plain.jsonl). Fetch's own Accept-Language step is "fetch"'s,
+    // which a preflight skips; 8.20 lets the user agent add it per HTTP.
+    try headers.append(allocator, .{ .name = "Connection", .value = "keep-alive" });
+    try headers.append(allocator, .{ .name = "Accept-Encoding", .value = content_coding.acceptEncoding(trustworthy) });
+    if (try @import("fetch_job.zig").defaultAcceptLanguage(allocator, userAgentOverrideOf(request).accept_language)) |language| {
+        owned.append(allocator, language) catch |err| {
+            allocator.free(language);
+            return err;
+        };
+        try headers.append(allocator, .{ .name = "Accept-Language", .value = language });
+    }
+    // Chrome's wire order for a preflight (network/wire_order.zig).
+    try network.wire_order.order(allocator, NetworkRequest.Header, headers.items, .{ .initiator = .preflight, .list_len = 0 });
 
     const header_slice = try headers.toOwnedSlice(allocator);
     errdefer allocator.free(header_slice);
@@ -2774,20 +2858,26 @@ test "CORS-preflight fetch: an OPTIONS request with the method, the unsafe heade
     defer freeNetworkRequest(allocator, preflight);
     try std.testing.expectEqualStrings("OPTIONS", preflight.method);
     try std.testing.expectEqualStrings("http://b.test/x", preflight.url);
+    // In Chrome 157's order for a preflight (network/wire_order.zig), with
+    // 8.20's Connection and Accept-Encoding (no br/zstd to an http: URL) and
+    // the platform's Accept-Language, if it has one ([ruling net2-8] c).
     const expected = [_][2][]const u8{
+        .{ "Connection", "keep-alive" },
         .{ "Accept", "*/*" },
         .{ "Access-Control-Request-Method", "PUT" },
         // Sorted, lowercased, joined by a bare comma.
         .{ "Access-Control-Request-Headers", "x-a,x-b" },
-        .{ "Referer", "http://a.test/page" },
         .{ "Origin", "http://a.test" },
         .{ "User-Agent", default_user_agent },
+        .{ "Referer", "http://a.test/page" },
+        .{ "Accept-Encoding", "gzip, deflate" },
     };
-    try std.testing.expectEqual(expected.len, preflight.headers.len);
-    for (expected, preflight.headers) |want, got| {
+    try std.testing.expect(preflight.headers.len == expected.len or preflight.headers.len == expected.len + 1);
+    for (expected, preflight.headers[0..expected.len]) |want, got| {
         try std.testing.expectEqualStrings(want[0], got.name);
         try std.testing.expectEqualStrings(want[1], got.value);
     }
+    if (preflight.headers.len > expected.len) try std.testing.expectEqualStrings("Accept-Language", preflight.headers[expected.len].name);
 }
 
 fn preflightAnswer(status: u16, headers: []NetworkResponse.Header) NetworkResponse {
@@ -2931,7 +3021,7 @@ test "HTTP-redirect fetch step 19: a redirect's Referrer-Policy becomes the requ
     try std.testing.expectEqual(internal_request.ReferrerPolicy.origin, (try referrerPolicyOf(allocator, response)).?);
 }
 
-test "HTTP-network-or-cache fetch step 8.11: a URL referrer is sent as Referer, before Origin" {
+test "HTTP-network-or-cache fetch step 8.11: a URL referrer is sent as Referer, after Origin on the wire" {
     const allocator = std.testing.allocator;
     const FetchController = @import("../internal/fetch_controller.zig").FetchController;
     const FetchTimingInfo = @import("../internal/fetch_timing.zig").FetchTimingInfo;
@@ -2961,7 +3051,10 @@ test "HTTP-network-or-cache fetch step 8.11: a URL referrer is sent as Referer, 
         }
         if (std.mem.eql(u8, header.name, "Origin")) origin_at = i;
     }
-    try std.testing.expect(referer_at.? < origin_at.?);
+    // Step 8.11 appends Referer before 8.12's Origin; on the wire they go in
+    // Chrome 157's order, Origin (the network service's CORS step) before
+    // Referer (URLRequestHttpJob) - network/wire_order.zig, queue 247.
+    try std.testing.expect(origin_at.? < referer_at.?);
     try std.testing.expect(!request.header_list.contains("Referer"));
 }
 
@@ -3294,4 +3387,54 @@ test "HTTP-network fetch: a body whose file was never read is a network error, n
         },
         else => return error.TestExpectedNetworkError,
     }
+}
+
+test "wire order: who builds a request, in Chrome's terms (queue 247)" {
+    const allocator = std.testing.allocator;
+    const request = try InternalRequest.init(allocator, "https://a.test/x");
+    defer request.deinit();
+    try std.testing.expectEqual(network.wire_order.Initiator.document, wireInitiator(request));
+    request.mode = .navigate;
+    try std.testing.expectEqual(network.wire_order.Initiator.navigation, wireInitiator(request));
+    request.mode = .same_origin;
+    for ([_]internal_request.Destination{ .worker, .sharedworker, .serviceworker }) |destination| {
+        request.destination = destination;
+        try std.testing.expectEqual(network.wire_order.Initiator.worker_script, wireInitiator(request));
+    }
+    request.destination = .empty;
+    // A worker global's request carries its user agent client (BORROWED;
+    // only its identity is read here).
+    var global_token: u8 = 0;
+    request.user_agent_client = &global_token;
+    try std.testing.expectEqual(network.wire_order.Initiator.worker, wireInitiator(request));
+}
+
+test "client hints: a document's secure request gets the three low-entropy hints, a worker's none ([ruling net2-7] Q1)" {
+    const allocator = std.testing.allocator;
+    const request = try InternalRequest.init(allocator, "https://a.test/x");
+    defer request.deinit();
+    try request.setOrigin("https://a.test");
+    var added: std.ArrayListUnmanaged(NetworkRequest.Header) = .empty;
+    defer {
+        for (added.items) |header| allocator.free(header.value);
+        added.deinit(allocator);
+    }
+    try httpRequestHeaders(allocator, request, &added);
+    var hints: usize = 0;
+    for (added.items) |header| {
+        if (std.mem.eql(u8, header.name, "sec-ch-ua")) {
+            hints += 1;
+            try std.testing.expectEqualStrings(user_agent.sec_ch_ua, header.value);
+        }
+        if (std.mem.eql(u8, header.name, "sec-ch-ua-mobile")) hints += 1;
+        if (std.mem.eql(u8, header.name, "sec-ch-ua-platform")) hints += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 3), hints);
+
+    for (added.items) |header| allocator.free(header.value);
+    added.clearRetainingCapacity();
+    var global_token: u8 = 0;
+    request.user_agent_client = &global_token;
+    try httpRequestHeaders(allocator, request, &added);
+    for (added.items) |header| try std.testing.expect(!std.mem.startsWith(u8, header.name, "sec-ch-ua"));
 }

@@ -26,6 +26,18 @@
 //! redirects it followed (InterceptionJob's id_seq_ and redirect_count_).
 //! Holders chain as Chrome's per-session interceptors do: each session whose
 //! patterns take a request holds it in turn, at the request stage.
+//!
+//! A page session's Fetch.enable takes its dedicated workers' requests too
+//! (lane cdp2 batch F3c2b, ruling cdp2-2; Chrome for Testing 157, raw-CDP
+//! probe tmp/probes/cdp2/probe7.mjs -> result-probe7-chrome-1.txt): the
+//! worker's script, fetch(), importScripts, synchronous XHR and a nested
+//! worker's fetch() pause on the page's session. So a page session's
+//! patterns live on its context's WorkerDoor (`PageInterceptor`), the one
+//! copy, which the Browser's thread reads for its pages' requests and a
+//! dedicated worker's thread for its own; the worker's holds stay in its
+//! relay's table (worker_fetch_observer.zig), where the page session's
+//! decisions find them (`decide`), and one job counter on the door numbers
+//! the page's requests and its workers' alike.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -38,9 +50,12 @@ const browser_side = @import("browser_side.zig");
 const fetch_observer = @import("fetch_observer.zig");
 const PageSession = @import("page_session.zig").PageSession;
 const fetch_domain = @import("domains/fetch.zig");
+const worker_relay = @import("worker_relay.zig");
+const worker_fetch_observer = @import("worker_fetch_observer.zig");
 const TombstoneGuard = @import("infra").tombstones.TombstoneGuard;
 
 const BrowserSide = browser_side.BrowserSide;
+const WorkerDoor = worker_relay.WorkerDoor;
 const observer = fetch.network.observer;
 const InternalRequest = fetch.internal.InternalRequest;
 const N = protocol.Network;
@@ -107,6 +122,13 @@ pub const Table = struct {
         const removed = self.paused.fetchRemove(job) orelse return null;
         self.paused_guard.noteRemoval(&self.paused);
         return removed.value;
+    }
+
+    /// Whether `job` is held here now (any thread).
+    pub fn holdsJob(self: *Table, job: u64) bool {
+        self.lock();
+        defer self.unlock();
+        return self.paused.contains(job);
     }
 
     pub fn deinit(self: *Table, allocator: Allocator) void {
@@ -412,6 +434,108 @@ pub fn parseId(text: []const u8) ?Id {
 }
 
 // ============================================================================
+// A page session's Fetch.enable, on its context's WorkerDoor
+// ============================================================================
+
+/// One page session's Fetch.enable (WorkerDoor.page_fetch, under the door's
+/// lock; ruling cdp2-2 (A)).
+pub const PageInterceptor = struct {
+    /// Compared, and sent Fetch.requestPaused - from a dedicated worker's
+    /// thread only with the door's lock held: the entry goes before the
+    /// session can be freed (`disablePage` runs at its end, on the Browser's
+    /// thread, and at its detach, on the devtools thread).
+    session: *PageSession,
+    /// The session's tab: the requests of its pages and of their dedicated
+    /// workers are the ones it takes.
+    tab: u64,
+    /// The patterns' allocator (the session's, thread-safe).
+    allocator: Allocator,
+    /// OWNED.
+    patterns: []fetch_domain.Pattern,
+    /// Fetch.enable's handleAuthRequests: Fetch.authRequired is raised.
+    handle_auth: bool,
+
+    /// Whether its patterns take `url` of `resource_type` at `stage`.
+    pub fn takes(self: PageInterceptor, url: []const u8, resource_type: N.ResourceType, stage: fetch_domain.PatternStage) bool {
+        for (self.patterns) |pattern| {
+            if (pattern.stage == stage and patternTakes(pattern, url, resource_type)) return true;
+        }
+        return false;
+    }
+};
+
+fn findPage(door: *WorkerDoor, session: *const PageSession) ?usize {
+    for (door.page_fetch.items, 0..) |e, i| if (e.session == session) return i;
+    return null;
+}
+
+/// The Browser's thread: `session`'s Fetch.enable - its patterns (taken,
+/// OWNED by the session's allocator) replace any it had; a new entry goes
+/// last (the chain's order is the order the sessions enabled Fetch). A side
+/// with no door (a test's) holds nothing.
+pub fn enablePage(side: *BrowserSide, session: *PageSession, patterns: []fetch_domain.Pattern, handle_auth: bool) void {
+    var old: ?[]fetch_domain.Pattern = null;
+    defer if (old) |o| fetch_domain.freePatterns(session.allocator, o);
+    const door = side.worker_door orelse {
+        old = patterns;
+        return;
+    };
+    door.lock();
+    defer door.unlock();
+    if (findPage(door, session)) |i| {
+        old = door.page_fetch.items[i].patterns;
+        door.page_fetch.items[i].patterns = patterns;
+        door.page_fetch.items[i].handle_auth = handle_auth;
+        return;
+    }
+    door.page_fetch.append(door.allocator, .{ .session = session, .tab = session.tab, .allocator = session.allocator, .patterns = patterns, .handle_auth = handle_auth }) catch {
+        // No memory: none held for it.
+        old = patterns;
+        return;
+    };
+    _ = door.page_fetch_count.fetchAdd(1, .release);
+}
+
+/// Any thread: `session`'s entry goes - its Fetch.disable or its end on the
+/// Browser's thread, its detach on the devtools thread, whichever comes
+/// first - and then whatever it holds in its tab's dedicated workers is let
+/// go (`letGoWorkerHolds`): removed first, under the door's lock, so no
+/// worker holds a request for it after (a hold is put with that lock held).
+/// Its page holds are its BrowserSide's (`release`).
+pub fn disablePage(side: *BrowserSide, session: *PageSession) void {
+    const door = side.worker_door orelse return;
+    var gone: ?PageInterceptor = null;
+    door.lock();
+    if (findPage(door, session)) |i| {
+        gone = door.page_fetch.orderedRemove(i);
+        _ = door.page_fetch_count.fetchSub(1, .release);
+    }
+    door.unlock();
+    if (gone) |e| fetch_domain.freePatterns(e.allocator, e.patterns);
+    letGoWorkerHolds(side, session);
+}
+
+/// Any thread: every hold `session` has in its tab's dedicated workers, let
+/// go as if never held (Table.letGo: a blocking fetch's here - its worker's
+/// thread waits in it - an event loop fetch's continue carried to the
+/// worker's thread).
+pub fn letGoWorkerHolds(side: *BrowserSide, session: *PageSession) void {
+    const door = side.worker_door orelse return;
+    const relays = door.tabRelays(session.tab) catch {
+        // No memory for the list: let go with the door's lock held (the
+        // lock order is the door's, then a table's).
+        door.lock();
+        defer door.unlock();
+        for (door.relays.items) |relay| {
+            if (relay.tab == session.tab) relay.holds.table.letGo(relay.allocator, worker_fetch_observer.loopOf(relay), session);
+        }
+        return;
+    };
+    defer door.freeTabRelays(relays);
+    for (relays) |relay| relay.holds.table.letGo(relay.allocator, worker_fetch_observer.loopOf(relay), session);
+}
+
+// ============================================================================
 // Holding (the Browser thread: the observer's calls)
 // ============================================================================
 
@@ -421,16 +545,6 @@ pub fn patternTakes(pattern: fetch_domain.Pattern, url: []const u8, resource_typ
     return wildcardMatch(pattern.url_pattern, url);
 }
 
-/// Whether `session`'s patterns take `url` at `stage`.
-fn sessionTakes(session: *PageSession, url: []const u8, resource_type: N.ResourceType, stage: fetch_domain.PatternStage) bool {
-    const state = &session.states.Fetch;
-    if (!state.enabled) return false;
-    for (state.patterns.items) |pattern| {
-        if (pattern.stage == stage and patternTakes(pattern, url, resource_type)) return true;
-    }
-    return false;
-}
-
 /// Chrome matches the URL without its fragment
 /// (NetworkHandler::ExtractFragment before base::MatchPattern).
 pub fn matchedUrl(request: *const InternalRequest) []const u8 {
@@ -438,45 +552,64 @@ pub fn matchedUrl(request: *const InternalRequest) []const u8 {
     return if (std.mem.indexOfScalar(u8, url, '#')) |at| url[0..at] else url;
 }
 
-/// The request's job (assigned at its first hold) and hop.
-fn jobOf(side: *BrowserSide, request: *const InternalRequest) ?Id {
+/// The request's job (assigned at its first hold, from its context's one
+/// counter: ruling cdp2-2 (C)) and hop.
+fn jobOf(side: *BrowserSide, door: *WorkerDoor, request: *const InternalRequest) ?Id {
     const info = fetch_observer.requestInfo(side, request.request_id) orelse return null;
-    if (info.job == 0) {
-        info.job = side.fetch_state.next_job;
-        side.fetch_state.next_job += 1;
-    }
+    if (info.job == 0) info.job = door.next_job.fetchAdd(1, .monotonic);
     return .{ .job = info.job, .hop = info.hop };
 }
 
+/// The door whose page sessions may hold `side`'s requests now: none while
+/// no page session has Fetch enabled - read without its lock, so a fetch
+/// then takes no lock at all (and none with no DevTools: no observer asks).
+fn interceptingDoor(side: *BrowserSide) ?*WorkerDoor {
+    const door = side.worker_door orelse return null;
+    if (door.page_fetch_count.load(.acquire) == 0) return null;
+    return door;
+}
+
+/// A hold just put: its holder and id.
+const Held = struct { session: *PageSession, id: Id };
+
 pub fn interceptRequest(context: *anyopaque, request: *const InternalRequest, network_request: *const fetch.network.NetworkRequest, interception: observer.Interception) bool {
     const side = fetch_observer.sideOf(context) orelse return false;
+    const door = interceptingDoor(side) orelse return false;
     const who = fetch_observer.attributed(side, request) orelse return false;
     const resource_type = fetch_observer.resourceTypeOf(request);
     const url = matchedUrl(request);
-    // The `chain`-th session whose request-stage patterns take it: the ones
-    // before let it go already.
-    var skip = interception.chain;
-    const holder = for (side.sessions.items) |s| {
-        if (s.tab != who.tab or !sessionTakes(s, url, resource_type, .request)) continue;
-        if (skip > 0) {
-            skip -= 1;
-            continue;
-        }
-        break s;
-    } else return false;
-    const id = jobOf(side, request) orelse return false;
-    if (!side.interceptions.put(side.allocator, id.job, .{
-        .interception = interception,
-        .holder = holder,
-        .hop = id.hop,
-        .response_stage_requested = sessionTakes(holder, url, resource_type, .response),
-    })) return false;
-    emitPaused(side, holder, who, request, network_request, id, null);
+    const held: Held = blk: {
+        door.lock();
+        defer door.unlock();
+        // The `chain`-th session whose request-stage patterns take it: the
+        // ones before let it go already.
+        var skip = interception.chain;
+        const entry = for (door.page_fetch.items) |e| {
+            if (e.tab != who.tab or !e.takes(url, resource_type, .request)) continue;
+            if (skip > 0) {
+                skip -= 1;
+                continue;
+            }
+            break e;
+        } else return false;
+        const id = jobOf(side, door, request) orelse return false;
+        // Put with the door's lock held (WorkerDoor's lock order): a removal
+        // of the entry followed by a letGo of its holds finds it.
+        if (!side.interceptions.put(side.allocator, id.job, .{
+            .interception = interception,
+            .holder = entry.session,
+            .hop = id.hop,
+            .response_stage_requested = entry.takes(url, resource_type, .response),
+        })) return false;
+        break :blk .{ .session = entry.session, .id = id };
+    };
+    emitPaused(side, held.session, who, request, network_request, held.id, null);
     return true;
 }
 
 pub fn interceptResponse(context: *anyopaque, request: *const InternalRequest, network_request: *const fetch.network.NetworkRequest, answer: observer.NetworkAnswer, interception: observer.Interception) bool {
     const side = fetch_observer.sideOf(context) orelse return false;
+    const door = interceptingDoor(side) orelse return false;
     const who = fetch_observer.attributed(side, request) orelse return false;
     const resource_type = fetch_observer.resourceTypeOf(request);
     const url = matchedUrl(request);
@@ -484,50 +617,61 @@ pub fn interceptResponse(context: *anyopaque, request: *const InternalRequest, n
     // continueRequest said interceptResponse true; one that said false lets
     // it go (FetchHandler ContinueRequest's interceptResponse override).
     const override = side.interceptions.takeResponseOverride(request.request_id);
-    const holder = for (side.sessions.items) |s| {
-        if (s.tab != who.tab or !s.states.Fetch.enabled) continue;
-        if (override) |o| if (o.holder == @as(*const anyopaque, s)) {
-            if (o.intercept) break s;
-            continue;
-        };
-        if (sessionTakes(s, url, resource_type, .response)) break s;
-    } else return false;
-    const id = jobOf(side, request) orelse return false;
-    if (!side.interceptions.put(side.allocator, id.job, .{
-        .interception = interception,
-        .holder = holder,
-        .hop = id.hop,
-        .response_stage_requested = true,
-    })) return false;
-    emitPaused(side, holder, who, request, network_request, id, answer);
+    const held: Held = blk: {
+        door.lock();
+        defer door.unlock();
+        const entry = for (door.page_fetch.items) |e| {
+            if (e.tab != who.tab) continue;
+            if (override) |o| if (o.holder == @as(*const anyopaque, e.session)) {
+                if (o.intercept) break e;
+                continue;
+            };
+            if (e.takes(url, resource_type, .response)) break e;
+        } else return false;
+        const id = jobOf(side, door, request) orelse return false;
+        if (!side.interceptions.put(side.allocator, id.job, .{
+            .interception = interception,
+            .holder = entry.session,
+            .hop = id.hop,
+            .response_stage_requested = true,
+        })) return false;
+        break :blk .{ .session = entry.session, .id = id };
+    };
+    emitPaused(side, held.session, who, request, network_request, held.id, answer);
     return true;
 }
 
 pub fn interceptAuth(context: *anyopaque, request: *const InternalRequest, challenge: *const observer.AuthChallenge, interception: observer.Interception) bool {
     const side = fetch_observer.sideOf(context) orelse return false;
+    const door = interceptingDoor(side) orelse return false;
     const who = fetch_observer.attributed(side, request) orelse return false;
     const resource_type = fetch_observer.resourceTypeOf(request);
     const url = matchedUrl(request);
     // A session handling auth whose patterns take the request at any stage
     // (Chrome raises authRequired for a job its interceptor made).
-    const holder = for (side.sessions.items) |s| {
-        if (s.tab != who.tab or !s.states.Fetch.enabled or !s.states.Fetch.handle_auth) continue;
-        if (sessionTakes(s, url, resource_type, .request) or sessionTakes(s, url, resource_type, .response)) break s;
-    } else return false;
-    const id = jobOf(side, request) orelse return false;
-    if (!side.interceptions.put(side.allocator, id.job, .{
-        .interception = interception,
-        .holder = holder,
-        .hop = id.hop,
-        .response_stage_requested = false,
-    })) return false;
+    const held: Held = blk: {
+        door.lock();
+        defer door.unlock();
+        const entry = for (door.page_fetch.items) |e| {
+            if (e.tab != who.tab or !e.handle_auth) continue;
+            if (e.takes(url, resource_type, .request) or e.takes(url, resource_type, .response)) break e;
+        } else return false;
+        const id = jobOf(side, door, request) orelse return false;
+        if (!side.interceptions.put(side.allocator, id.job, .{
+            .interception = interception,
+            .holder = entry.session,
+            .hop = id.hop,
+            .response_stage_requested = false,
+        })) return false;
+        break :blk .{ .session = entry.session, .id = id };
+    };
     var arena_state = std.heap.ArenaAllocator.init(side.allocator);
     defer arena_state.deinit();
     const n_request = fetch_observer.requestOf(arena_state.allocator(), request, 0) catch return true;
     var id_buffer: [48]u8 = undefined;
     var frame_buffer: [32]u8 = ids.frameId(side.token, who.frame).text;
-    holder.emit(F.authRequired, .{
-        .requestId = idText(id, &id_buffer),
+    held.session.emit(F.authRequired, .{
+        .requestId = idText(held.id, &id_buffer),
         .request = n_request,
         .frameId = &frame_buffer,
         .resourceType = resource_type,
@@ -653,7 +797,28 @@ pub const not_enabled = "Fetch domain is not enabled";
 /// table, its event loop fetches decided on the Browser thread.
 pub fn decide(side: *BrowserSide, holder: *PageSession, id_text: []const u8, decision: observer.Decision, intercept_response: ?bool) Outcome {
     if (!holder.fetch_enabled.load(.acquire)) return fail(.server_error, not_enabled);
-    return side.interceptions.decide(side.allocator, pageLoop(side), holder, id_text, decision, intercept_response);
+    const id = parseId(id_text) orelse return fail(.invalid_params, invalid_id);
+    if (side.interceptions.holdsJob(id.job)) return side.interceptions.decide(side.allocator, pageLoop(side), holder, id_text, decision, intercept_response);
+    // Not a page's: a job of one of its tab's dedicated workers, decided on
+    // that worker's table (ruling cdp2-2 (D)). Ids are unique in the
+    // context, so at most one table has it; one that went meanwhile answers
+    // as an unknown id does.
+    const relay = workerHolding(side, holder.tab, id.job) orelse return fail(.invalid_params, invalid_id);
+    defer relay.release();
+    return relay.holds.table.decide(relay.allocator, worker_fetch_observer.loopOf(relay), holder, id_text, decision, intercept_response);
+}
+
+/// The dedicated worker of `tab` whose table holds `job` now, retained for
+/// the caller; null when none does.
+fn workerHolding(side: *BrowserSide, tab: u64, job: u64) ?*worker_relay.WorkerRelay {
+    const door = side.worker_door orelse return null;
+    door.lock();
+    defer door.unlock();
+    for (door.relays.items) |relay| {
+        if (relay.tab != tab) continue;
+        if (relay.holds.table.holdsJob(job)) return relay.retain();
+    }
+    return null;
 }
 
 /// An event loop fetch's decision, carried to the fetch's thread.
@@ -705,6 +870,13 @@ const DecisionTask = struct {
 /// Fetch.getResponseBody on a page's hold (Table.getResponseBody).
 pub fn getResponseBody(side: *BrowserSide, holder: *PageSession, id_text: []const u8, reply: dispatch.Reply(F.getResponseBody)) void {
     if (!holder.fetch_enabled.load(.acquire)) return reply.fail(.server_error, not_enabled);
+    // A dedicated worker's hold is read on its own table (`decide`).
+    if (parseId(id_text)) |id| if (!side.interceptions.holdsJob(id.job)) {
+        if (workerHolding(side, holder.tab, id.job)) |relay| {
+            defer relay.release();
+            return relay.holds.table.getResponseBody(relay.allocator, worker_fetch_observer.loopOf(relay), holder, id_text, reply);
+        }
+    };
     side.interceptions.getResponseBody(side.allocator, pageLoop(side), holder, id_text, reply);
 }
 

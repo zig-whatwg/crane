@@ -9,7 +9,9 @@
 //! kit/sqlite under the profile), one record per item, keyed by the
 //! area's storage key (StorageKey.serialize) ++ 0x00 ++ the item's key, so
 //! an area's items are one key range. An area is read from it when its
-//! shelf is first obtained (`load`), and its changes are written back in
+//! shelf is first obtained (`load`) - found empty, with nothing made, while
+//! the profile has no store, which the first commit makes (readInto, as
+//! Firefox and Safari do) - and its changes are written back in
 //! batches, as Chromium's storage service commits (BSD; reproduced, not
 //! copied - components/services/storage/dom_storage/storage_area_impl.cc
 //! and local_storage_impl.cc, Copyright 2016 The Chromium Authors):
@@ -530,7 +532,32 @@ pub const Profile = struct {
     fn readInto(self: *Profile, area: *const Area, map: *std.StringHashMap([]u8)) platform.StoreError!void {
         const upper = try area.upperBound();
         defer self.allocator.free(upper);
-        const store = try platform.openStore(self.browser, platform.Str.from(local_storage_store), .{});
+        // A profile with no localStorage store holds no items: the area
+        // reads as empty and nothing is made here; its first commit makes
+        // the store, on the storage sequence (CommitJob.write). Firefox and
+        // Safari do this. Gecko's PrepareDatastoreOp::DatabaseWork answers a
+        // missing database with an empty datastore (DatabaseNotAvailable),
+        // and Connection::EnsureStorageConnection makes it at the first
+        // flush (dom/localstorage/ActorsParent.cpp, mozilla-firefox/firefox
+        // 3e9b55ee9bf8). WebKit's SQLiteStorageArea reads through
+        // prepareDatabase(ShouldCreateIfNotExists::No) and makes the file at
+        // setItem (Source/WebKit/NetworkProcess/storage/SQLiteStorageArea.cpp,
+        // WebKit 427aea7bf7fd). Chrome makes it at the first connection
+        // instead: LocalStorageImpl::BindStorageArea -> RunWhenConnected ->
+        // InitiateConnection -> AsyncDomStorageDatabase::Open, whose
+        // sqlite::OpenDatabase creates a brand-new database's tables
+        // (components/services/storage/dom_storage/local_storage_impl.cc and
+        // sqlite/sqlite_database_utils.cc, chromium/src 42a796ac7ca3), on its
+        // database sequence while the renderer's first access waits. No page
+        // can tell the two apart; Crane follows the two browsers. Making the
+        // store here - a file, its WAL and its table, each synced, on the
+        // window's thread - took 3.8-38.5 s under write load, and a C API
+        // evaluation that touched localStorage first passed its 30 s (lane
+        // flakes9, queue 195).
+        const store = platform.openStore(self.browser, platform.Str.from(local_storage_store), .{ .create = false }) catch |err| switch (err) {
+            error.NotFound => return,
+            else => return err,
+        };
         defer platform.closeStore(store);
         const transaction = try platform.beginTransaction(store, .read);
         // A read transaction commits nothing: its end.
@@ -834,12 +861,11 @@ test "an area's first read waits for no other store's job on the storage sequenc
     defer sequence.deinit();
     try sequence.start();
     try user_agent_storage.attachProfile(browser, null, &sequence);
-    // The localStorage store exists before the sequence is held: another
-    // area's first read made it, so the read below makes no file. Making
-    // it - a file, its WAL and its table, each synced - took 19-21 s under
+    // The read below makes no file: a first read on a profile with no
+    // localStorage store finds the area empty (readInto). Making the store
+    // - a file, its WAL and its table, each synced - took 19-21 s under
     // write load, and a 10 s bound on the read failed in a gate on that
     // alone (queue 256).
-    _ = (try standard.obtainLocalStorageBottleMap(&user_agent_storage, standard.StorageKey.initBorrowed("https://made-first.test", "https://made-first.test", false), .localStorage)).?;
     // Another store's job holds the sequence (Held is no localStorage job).
     var held: Held = .{};
     sequence.post(&held.job);
@@ -901,6 +927,44 @@ test "an area's first read still waits for the localStorage writes posted before
     try testing.expect(!early);
     if (read.failure) |err| return err;
     try testing.expectEqualStrings("written first", read.value orelse return error.NotRead);
+}
+
+test "a fresh profile's first localStorage read makes no store; the area's first commit makes it" {
+    // A profile with no localStorage store holds no items: the first read
+    // finds the area empty and makes nothing, as Firefox and Safari read a
+    // missing database (see readInto). Making the store inside the read - a
+    // file, its WAL and its table, each synced, on the window's thread -
+    // took 3.8-38.5 s under write load, and a C API evaluation that touched
+    // localStorage first passed its 30 s (lane flakes9, queue 195).
+    const testing = std.testing;
+    const standard = @import("standard.zig");
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const base = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(base);
+    const directory = try std.fs.path.join(testing.allocator, &.{ base, "profile" });
+    defer testing.allocator.free(directory);
+    const key = standard.StorageKey.initBorrowed("https://example.test", "https://example.test", false);
+    const browser = try platform.createBrowserPlatform(testing.allocator, &.{ .profile_dir = platform.Str.from(directory) }, no_events);
+    defer platform.destroyBrowserPlatform(browser);
+    var user_agent_storage = standard.UserAgentStorage.init(testing.allocator);
+    defer user_agent_storage.deinit();
+    var sequence = StorageSequence.init(testing.allocator);
+    defer sequence.deinit();
+    try sequence.start();
+    try user_agent_storage.attachProfile(browser, null, &sequence);
+    const map = (try standard.obtainLocalStorageBottleMap(&user_agent_storage, key, .localStorage)).?;
+    // Read, empty, and still the profile's: its writes go to the store.
+    try testing.expectEqual(@as(usize, 0), map.count());
+    try testing.expect(map.area != null);
+    try testing.expectError(error.NotFound, platform.openStore(browser, platform.Str.from(local_storage_store), .{ .create = false }));
+    // The first commit, on the storage sequence, makes the store.
+    try map.set("kept", "written");
+    user_agent_storage.flushProfile();
+    sequence.barrier();
+    const store = try platform.openStore(browser, platform.Str.from(local_storage_store), .{ .create = false });
+    platform.closeStore(store);
+    try testing.expectEqual(@as(usize, 1), try countRecords(browser));
 }
 
 test "the commit delay: Chrome's 5 s default, longer once the commit rate limit needs it" {
