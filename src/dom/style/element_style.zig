@@ -304,9 +304,10 @@ pub const ElementStyle = struct {
     /// childrenAffectedBy*/styleAffectedByEmpty), set by style matching
     /// (selector_matching.Matcher.recordStructure) and never cleared: a
     /// flag set too often costs a resolution, one missing a stale style.
-    /// The first six are about the element's CHILDREN - some child's match
-    /// read it - `empty` about the element itself.
-    pub const Structure = packed struct(u8) {
+    /// The first six and `sibling_has_anchors` are about the element's
+    /// CHILDREN - some child's match read it - `empty` and `has_anchor`
+    /// about the element itself.
+    pub const Structure = packed struct(u16) {
         /// Whether a child is its parent's first element child
         /// (:first-child, :only-child).
         first_child: bool = false,
@@ -325,10 +326,22 @@ pub const ElementStyle = struct {
         indirect_adjacent: bool = false,
         /// Whether the element itself has no element or text child (:empty).
         empty: bool = false,
-        _: u1 = 0,
+        /// A style match evaluated a :has() on the element itself - its
+        /// anchor (Blink's AffectedBySubjectHas and AffectedByNonSubjectHas,
+        /// set in SelectorChecker::CheckPseudoHas): a change in its
+        /// descendants or later siblings an argument names invalidates it
+        /// (invalidation.walkHasAnchors).
+        has_anchor: bool = false,
+        /// Some child is the anchor of a :has() whose argument starts with
+        /// `+` or `~`: a change at a child, or in a child's subtree, looks
+        /// for anchors among the earlier children (Blink's
+        /// SiblingsAffectedByHas flags; WebKit's
+        /// affectedByHasWith*SiblingRelationship on the parent).
+        sibling_has_anchors: bool = false,
+        _: u7 = 0,
 
         pub fn any(self: Structure) bool {
-            return @as(u8, @bitCast(self)) != 0;
+            return @as(u16, @bitCast(self)) != 0;
         }
     };
 

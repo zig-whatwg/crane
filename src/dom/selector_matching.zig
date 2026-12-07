@@ -427,8 +427,46 @@ noinline fn recordPseudoClassRead(reads: *StateReads, node: *NodeBase, kind: Pse
             recordStructure(node, .backward);
         },
         .Empty => recordStructure(node, .empty),
+        .Has => |list| recordHas(node, list),
         else => {},
     }
+}
+
+/// A style match evaluated `node`'s :has(`list`): `node` is a :has()
+/// anchor, and, for an argument that starts with `+` or `~`, its parent's
+/// children's earlier siblings are where a change looks for anchors (Blink's
+/// SelectorChecker::CheckPseudoHas: SetAffectedBySubjectHas or
+/// SetAffectedByNonSubjectHas on the anchor, SiblingsAffectedByHas flags on
+/// the siblings; WebKit's affectedByHasWith*SiblingRelationship on the
+/// parent). A shadow root's children's parent flag is kept on its host. The
+/// invalidation's walk (invalidation.walkHasAnchors) treats an ancestor with
+/// no style state as one whose flag was lost, and leaves the change to the
+/// whole document.
+noinline fn recordHas(node: *NodeBase, list: *const SelectorList) void {
+    if (node.node_type != ELEMENT_NODE) return;
+    const element = instanceOf(node) orelse return;
+    const state = element_style.of(element) orelse return;
+    state.structure.has_anchor = true;
+    for (list.selectors) |*relative| switch (relative.initial_combinator orelse .Descendant) {
+        .NextSibling, .SubsequentSibling => {
+            const parent = node.parent_node orelse return;
+            const holder = if (parent.node_type == ELEMENT_NODE) parent else if (isShadowRoot(parent)) hostOf(parent) orelse return else return;
+            const holder_element = instanceOf(holder) orelse return;
+            const holder_state = element_style.of(holder_element) orelse return;
+            holder_state.structure.sibling_has_anchors = true;
+            return;
+        },
+        .Descendant, .Child => {},
+    };
+}
+
+/// A featureless shadow host's :host:has() (matchesHostHas), whose
+/// arguments read the host's shadow tree: the host is its anchor.
+noinline fn recordHostHas(host: *NodeBase) void {
+    if (host.node_type != ELEMENT_NODE) return;
+    const element = instanceOf(host) orelse return;
+    const state = element_style.of(element) orelse return;
+    state.structure.has_anchor = true;
 }
 
 /// A style match's sibling combinator from `subject` (`matchCombinators`).
@@ -1233,7 +1271,10 @@ const Matcher = struct {
                 // matches the host and `:not(.foo:host)` never does
                 // (css/selectors/featureless-006.html: Chrome and Firefox).
                 .Not => |list| !self.matchesList(subject, list),
-                .Has => |list| self.matchesHostHas(subject, list),
+                .Has => |list| blk: {
+                    if (self.state_reads != null) recordHostHas(subject.node);
+                    break :blk self.matchesHostHas(subject, list);
+                },
                 // Cascade 6 3.5.1: ":scope ... match[es] the @scope rule's
                 // scoping root, including the featureless shadow host when
                 // that host is the scoping root."

@@ -34,10 +34,13 @@
 //! - its following element siblings, through `~` or a chain of sibling
 //!   combinators (IndirectSibling, AncestorSibling);
 //! - all its element siblings, through :nth-child(An+B of S) (AnySibling);
+//! - the :has() anchors on its path, when a :has() argument names it
+//!   (`in_has`, `walkHasAnchors`, below);
 //! - the whole document - the tree version's move stands, as before - when
-//!   a selector reaches the name inside :has() or an @scope boundary
-//!   (Blink and WebKit invalidate those through :has() traversal this does
-//!   not have yet), and for any attribute but class, id, style, data-* and
+//!   a selector reaches the name inside an @scope boundary, or a :has()
+//!   argument holds a complex :is()/:where()/:not()/:nth-child(of S) that
+//!   can match above its anchor (`has_opaque`), and for any attribute but
+//!   class, id, style, data-* and
 //!   aria-*, whose effects on matching are not all in selectors (a
 //!   pseudo-class an attribute sets - :disabled, :checked, :link, :dir(),
 //!   :lang() - or a presentational hint: Blink's per-element
@@ -69,9 +72,26 @@
 //! siblings, an element's emptiness - style matching records on the
 //! elements (ElementStyle.Structure, selector_matching.recordStructure:
 //! Blink's dynamic restyle flags). The same default: what reaches a style
-//! outside the selectors' tree reads (`DocumentWide`, `textReaders`,
-//! :has()) leaves the change to the whole document. Moves (DOM "move") and
-//! adoption never reach here: their tree version moves stand.
+//! outside the selectors' tree reads (`DocumentWide`, `textReaders`) leaves
+//! the change to the whole document. Moves (DOM "move") and adoption never
+//! reach here: their tree version moves stand.
+//!
+//! :has() (queue 219): style matching records each element whose :has() it
+//! evaluated (its anchor) and, for a `+` or `~` argument, the anchor's
+//! parent (ElementStyle.Structure.has_anchor and sibling_has_anchors: Blink's
+//! AffectedBySubjectHas/AffectedByNonSubjectHas and SiblingsAffectedByHas
+//! flags, set in SelectorChecker::CheckPseudoHas, core/css/
+//! selector_checker.cc). A change an argument can see - a class, id or
+//! attribute it names changed, an element it names or any element (an
+//! argument reading positions or matching any element) inserted or removed
+//! - walks up from the change for anchors: every ancestor, and the earlier
+//! siblings at each level whose parent has `+`/`~` anchors (WebKit's
+//! Invalidator::invalidateStyleWithMatchElement :has() walks, Source/
+//! WebCore/style/StyleInvalidator.cpp; Blink's StyleEngine::
+//! InvalidateAncestorsOrSiblingsAffectedByHas, core/css/style_engine.cc),
+//! invalidating each anchor by how the compounds holding :has() relate to
+//! their subjects (`has_outer`). Read at chromium main 909e76b78e91 and
+//! 91009201191a, WebKit main 4109168d6af9 and c26fd40a5545.
 //!
 //! Read at chromium main 91009201191a and WebKit main c26fd40a5545
 //! (2026-12-04), and for the child-list and text changes chromium main
@@ -104,7 +124,12 @@ pub const Relation = packed struct(u8) {
     /// Parent and Ancestor relations), so their caches cannot outlive its
     /// change even when its own style is unchanged.
     ancestor: bool = false,
-    _: u3 = 0,
+    /// A :has() argument names it: the :has() anchors on the change's path
+    /// (`walkHasAnchors`) may match differently (Blink's
+    /// RuleInvalidationData::NeedsHasInvalidationForClass and its id,
+    /// attribute and tag siblings; WebKit's hasPseudoClassInvalidationRuleSets).
+    in_has: bool = false,
+    _: u2 = 0,
 
     /// Whether the name reaches nothing but the element itself as a subject
     /// (and, through inheritance, its descendants): the condition for an
@@ -140,10 +165,41 @@ pub const Features = struct {
     /// the whole document's.
     opaque_selector: bool = false,
     /// Some selector uses :has(), which reads an element's descendants and
-    /// later siblings: a child-list change may change what an element
-    /// anywhere above or before it matches, so every one is the whole
-    /// document's (queue 219 models it).
+    /// later siblings: a change may change what an element above or before
+    /// it matches - its :has() anchors (`walkHasAnchors`, queue 219).
     uses_has: bool = false,
+    /// What :has() arguments read (Blink's RuleInvalidationDataVisitor::
+    /// CollectValuesInHasArgument and AddValueOfSimpleSelectorInHasArgument,
+    /// core/css/invalidation/rule_invalidation_data_visitor.cc): their
+    /// classes, ids and attribute names are in `names` with `in_has`, their
+    /// type selectors' local names here.
+    has_tags: std.StringHashMapUnmanaged(void) = .empty,
+    /// An argument compound names no class, id, attribute or type (`*`, a
+    /// pseudo-class alone, :not() - Blink's universal_in_has_argument and
+    /// not_pseudo_in_has_argument): any element inserted or removed may
+    /// change what it matches.
+    has_universal: bool = false,
+    /// An argument reads positions or adjacency: a structural pseudo-class
+    /// (:first-child, :nth-child(), :empty and the rest), a sibling
+    /// combinator inside it, or a `+` it starts with - so an element no
+    /// argument names, inserted or removed beside one, may change its match
+    /// (Blink's ChildrenAffectedByDirectAdjacentRules on the anchor's parent,
+    /// and its :has() flags for the positional pseudo-classes).
+    has_structural: bool = false,
+    /// An argument holds a complex selector in :is(), :where(), :not() or
+    /// :nth-child(of S) - which can match an element above the anchor, so
+    /// a change above an anchor can change its match (Blink's
+    /// AffectedByLogicalCombinationsInHas; WebKit's scope-breaking :has()
+    /// that falls back to the whole document) - or a :has() is in an @scope
+    /// boundary: every change of the document is the whole document's.
+    has_opaque: bool = false,
+    /// How the compounds holding a :has() relate to their selector's
+    /// subject, merged: empty when every :has() is in a subject compound
+    /// (an anchor whose style the change leaves equal may keep its serial),
+    /// `ancestor` when the anchor's descendants match on it, a sibling
+    /// relation when its later siblings do (Blink's AffectedByNonSubjectHas
+    /// and its :has() invalidation sets; WebKit's non-subject :has() walks).
+    has_outer: Relation = .{},
     /// How the compounds that read each part of the tree's structure
     /// (ElementStyle.Structure) relate to their selector's subject: empty
     /// for a subject compound alone, so an element whose structural state
@@ -166,19 +222,27 @@ pub const Features = struct {
         var it = self.names.keyIterator();
         while (it.next()) |key| self.allocator.free(key.*);
         self.names.deinit(self.allocator);
+        var tags = self.has_tags.keyIterator();
+        while (tags.next()) |key| self.allocator.free(key.*);
+        self.has_tags.deinit(self.allocator);
     }
 
     /// Every rule of `contents`, and its @scope boundaries.
     pub fn addContents(self: *Features, contents: *const sheet_mod.Contents) Allocator.Error!void {
-        for (contents.rules.items) |*rule| try self.addComplex(rule.complex, .self, false);
+        for (contents.rules.items) |*rule| try self.addComplex(rule.complex, .self, .plain);
         for (contents.scopes.items) |scope| {
-            if (scope.start) |list| try self.addList(list, .self, true);
-            if (scope.end) |list| try self.addList(list, .self, true);
+            if (scope.start) |list| try self.addList(list, .self, .scope);
+            if (scope.end) |list| try self.addList(list, .self, .scope);
         }
     }
 
-    fn addList(self: *Features, list: *const selector.SelectorList, outer: Outer, in_has: bool) Allocator.Error!void {
-        for (list.selectors) |*complex| try self.addComplex(complex, outer, in_has);
+    /// Where a selector is: a rule's own (`plain`), a :has() argument's
+    /// (`has`), or an @scope boundary's (`scope`, whose every name stays
+    /// the whole document's).
+    const Context = enum { plain, has, scope };
+
+    fn addList(self: *Features, list: *const selector.SelectorList, outer: Outer, ctx: Context) Allocator.Error!void {
+        for (list.selectors) |*complex| try self.addComplex(complex, outer, ctx);
     }
 
     /// The relation of a compound to the subject of the whole selector it is
@@ -189,8 +253,8 @@ pub const Features = struct {
     /// `complex`, whose subject relates to the whole selector's subject by
     /// `outer`. `combinators[i]` joins compound i+1 (its `compound`, on the
     /// left) to compound i (the subject for i = 0).
-    fn addComplex(self: *Features, complex: *const selector.ComplexSelector, outer: Outer, in_has: bool) Allocator.Error!void {
-        try self.addCompound(&complex.compound, outer, in_has);
+    fn addComplex(self: *Features, complex: *const selector.ComplexSelector, outer: Outer, ctx: Context) Allocator.Error!void {
+        try self.addCompound(&complex.compound, outer, ctx);
         const pairs = complex.combinators;
         // The relation of the compound right of combinator i (compound i):
         // for a sibling combinator, of the element whose earlier siblings it
@@ -201,7 +265,7 @@ pub const Features = struct {
         var right: Outer = outer;
         for (pairs, 0..) |*pair, i| {
             switch (pair.combinator) {
-                .NextSibling, .SubsequentSibling => self.structural.adjacent = self.structural.adjacent.merge(structuralRelation(right, in_has)),
+                .NextSibling, .SubsequentSibling => self.noteStructural("adjacent", right, ctx),
                 .Descendant, .Child => {},
             }
             // The compound left of combinator i; what joins it to the
@@ -221,16 +285,14 @@ pub const Features = struct {
                     break :blk if (lone_next and (after == .Descendant or after == .Child)) .next else .following;
                 },
             };
-            try self.addCompound(&pair.compound, relation, in_has);
+            try self.addCompound(&pair.compound, relation, ctx);
             right = relation;
         }
     }
 
-    /// The relation a structural read in a compound of relation `outer`
-    /// gives the element it is read on (`note`'s, with the subject's own
-    /// left empty).
-    fn structuralRelation(outer: Outer, in_has: bool) Relation {
-        if (in_has) return .{ .document = true };
+    /// The relation a compound of relation `outer` gives the element it
+    /// matches (`note`'s, with the subject's own left empty).
+    fn relationFor(outer: Outer) Relation {
         return switch (outer) {
             .self => .{},
             .ancestor => .{ .ancestor = true },
@@ -240,57 +302,123 @@ pub const Features = struct {
         };
     }
 
-    fn noteStructural(self: *Features, comptime part: []const u8, outer: Outer, in_has: bool) void {
-        @field(self.structural, part) = @field(self.structural, part).merge(structuralRelation(outer, in_has));
+    /// A structural read (or, for `adjacent`, a sibling combinator) in a
+    /// compound of relation `outer`. Inside a :has() argument it is the
+    /// anchors' (`has_structural`); inside an @scope boundary the
+    /// document's.
+    fn noteStructural(self: *Features, comptime part: []const u8, outer: Outer, ctx: Context) void {
+        const add: Relation = switch (ctx) {
+            .plain => relationFor(outer),
+            .has => {
+                self.has_structural = true;
+                return;
+            },
+            .scope => .{ .document = true },
+        };
+        @field(self.structural, part) = @field(self.structural, part).merge(add);
     }
 
-    fn addCompound(self: *Features, compound: *const selector.CompoundSelector, relation: Outer, in_has: bool) Allocator.Error!void {
+    fn addCompound(self: *Features, compound: *const selector.CompoundSelector, relation: Outer, ctx: Context) Allocator.Error!void {
+        if (ctx == .has and !carriesValue(compound)) self.has_universal = true;
         for (compound.simple_selectors) |*simple| switch (simple.*) {
-            .Class => |class| try self.note(.class, class.class_name, relation, in_has),
-            .Id => |id| try self.note(.id, id.id, relation, in_has),
-            .Attribute => |attribute| try self.note(.attribute, attribute.lower_name, relation, in_has),
-            .NamespacedAttribute => |namespaced| try self.note(.attribute, namespaced.attribute.lower_name, relation, in_has),
+            .Class => |class| try self.note(.class, class.class_name, relation, ctx),
+            .Id => |id| try self.note(.id, id.id, relation, ctx),
+            .Attribute => |attribute| try self.note(.attribute, attribute.lower_name, relation, ctx),
+            .NamespacedAttribute => |namespaced| try self.note(.attribute, namespaced.attribute.lower_name, relation, ctx),
             .Nesting => self.opaque_selector = true,
             .PseudoClass => |pseudo| switch (pseudo.kind) {
-                .Not, .Is, .Where => |list| try self.addList(list, relation, in_has),
+                .Not, .Is, .Where => |list| {
+                    if (ctx == .has and hasComplex(list)) self.has_opaque = true;
+                    try self.addList(list, relation, ctx);
+                },
                 .Has => |list| {
                     self.uses_has = true;
-                    try self.addList(list, relation, true);
+                    switch (ctx) {
+                        .plain => self.has_outer = self.has_outer.merge(relationFor(relation)),
+                        // A :has() in an @scope boundary: its scope's
+                        // elements are no anchors the walk finds. (A
+                        // :has() inside a :has() argument is invalid.)
+                        .has, .scope => self.has_opaque = true,
+                    }
+                    // A `+` argument: an element inserted or removed right
+                    // after an anchor moves what is next to it, whatever it
+                    // is (Blink's ChildrenAffectedByDirectAdjacentRules).
+                    for (list.selectors) |*relative| if ((relative.initial_combinator orelse .Descendant) == .NextSibling) {
+                        self.has_structural = true;
+                    };
+                    try self.addList(list, relation, if (ctx == .scope) .scope else .has);
                 },
-                .FirstChild => self.noteStructural("first_child", relation, in_has),
-                .LastChild => self.noteStructural("last_child", relation, in_has),
+                .FirstChild => self.noteStructural("first_child", relation, ctx),
+                .LastChild => self.noteStructural("last_child", relation, ctx),
                 .OnlyChild => {
-                    self.noteStructural("first_child", relation, in_has);
-                    self.noteStructural("last_child", relation, in_has);
+                    self.noteStructural("first_child", relation, ctx);
+                    self.noteStructural("last_child", relation, ctx);
                 },
-                .FirstOfType, .NthOfType => self.noteStructural("forward", relation, in_has),
-                .LastOfType, .NthLastOfType => self.noteStructural("backward", relation, in_has),
+                .FirstOfType, .NthOfType => self.noteStructural("forward", relation, ctx),
+                .LastOfType, .NthLastOfType => self.noteStructural("backward", relation, ctx),
                 .OnlyOfType => {
-                    self.noteStructural("forward", relation, in_has);
-                    self.noteStructural("backward", relation, in_has);
+                    self.noteStructural("forward", relation, ctx);
+                    self.noteStructural("backward", relation, ctx);
                 },
-                .Empty => self.noteStructural("empty", relation, in_has),
+                .Empty => self.noteStructural("empty", relation, ctx),
                 // WebKit computeSubSelectorMatchElement: AnySibling.
                 .NthChild, .NthLastChild => |pattern| {
-                    if (pseudo.kind == .NthChild) self.noteStructural("forward", relation, in_has) else self.noteStructural("backward", relation, in_has);
-                    if (pattern.of) |list| try self.addList(list, .any, in_has);
+                    if (pseudo.kind == .NthChild) self.noteStructural("forward", relation, ctx) else self.noteStructural("backward", relation, ctx);
+                    if (pattern.of) |list| {
+                        if (ctx == .has and hasComplex(list)) self.has_opaque = true;
+                        try self.addList(list, .any, ctx);
+                    }
                 },
                 // A :host() argument: the host's shadow tree matches on it.
-                .Host => |maybe| if (maybe) |list| try self.addList(list, .ancestor, in_has),
+                .Host => |maybe| if (maybe) |list| try self.addList(list, .ancestor, ctx),
                 else => {},
             },
-            .PseudoElement => |pseudo| if (pseudo.argument) |list| try self.addList(list, relation, in_has),
-            .Universal, .Type, .NamespaceURI => {},
+            .PseudoElement => |pseudo| if (pseudo.argument) |list| try self.addList(list, relation, ctx),
+            .Type => |type_selector| if (ctx == .has) try self.noteHasTag(type_selector.lower_name),
+            .Universal, .NamespaceURI => {},
         };
     }
 
-    fn note(self: *Features, kind: Kind, name: []const u8, relation: Outer, in_has: bool) Allocator.Error!void {
-        const add: Relation = if (in_has) .{ .document = true } else switch (relation) {
-            .self => return,
-            .ancestor => .{ .ancestor = true },
-            .next => .{ .next_sibling = true },
-            .following => .{ .following_siblings = true },
-            .any => .{ .any_siblings = true },
+    /// Whether a :has() argument's compound names a class, id, attribute
+    /// or type - itself, or through an :is() or :where() whose every
+    /// argument is a compound that does (Blink's
+    /// AddValueOfSimpleSelectorInHasArgument returning true). One that does
+    /// not (`*`, a pseudo-class alone, :not()) matches elements no name
+    /// tells apart: `has_universal`.
+    fn carriesValue(compound: *const selector.CompoundSelector) bool {
+        for (compound.simple_selectors) |*simple| switch (simple.*) {
+            .Class, .Id, .Attribute, .NamespacedAttribute, .Type => return true,
+            .PseudoClass => |pseudo| switch (pseudo.kind) {
+                .Is, .Where => |list| {
+                    for (list.selectors) |*complex| {
+                        if (complex.combinators.len != 0 or !carriesValue(&complex.compound)) break;
+                    } else return true;
+                },
+                else => {},
+            },
+            else => {},
+        };
+        return false;
+    }
+
+    /// Whether `list` holds a complex selector (one with a combinator).
+    fn hasComplex(list: *const selector.SelectorList) bool {
+        for (list.selectors) |*complex| if (complex.combinators.len != 0) return true;
+        return false;
+    }
+
+    fn noteHasTag(self: *Features, lower_name: []const u8) Allocator.Error!void {
+        if (self.has_tags.contains(lower_name)) return;
+        const owned = try self.allocator.dupe(u8, lower_name);
+        errdefer self.allocator.free(owned);
+        try self.has_tags.put(self.allocator, owned, {});
+    }
+
+    fn note(self: *Features, kind: Kind, name: []const u8, relation: Outer, ctx: Context) Allocator.Error!void {
+        const add: Relation = switch (ctx) {
+            .plain => if (relation == .self) return else relationFor(relation),
+            .has => .{ .in_has = true },
+            .scope => .{ .document = true },
         };
         var buffer: [key_capacity]u8 = undefined;
         const key = keyOf(&buffer, kind, name) orelse {
@@ -523,6 +651,16 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     if (features.opaque_selector) return;
     const relation = relationOf(features, which, local_name, old, new);
     if (relation.document) return;
+    // A :has() argument names it: the anchors above it and before it
+    // (Blink's StyleEngine::ClassChangedForElement and its id and attribute
+    // siblings -> InvalidateAncestorsOrSiblingsAffectedByHas with
+    // ForAttributeOrPseudoStateChange; WebKit's ClassChangeInvalidation
+    // through the :has() rule sets).
+    if (relation.in_has) {
+        if (features.has_opaque) return;
+        const parent = node.parent_node orelse return;
+        if (!walkHasAnchors(features, parent, elementSibling(node, false))) return;
+    }
     // A shadow host's shadow tree may read its attributes beyond selectors
     // (a ::part rule's attr() reads the host: engine.attributeOrigin), so
     // its descendants never keep their caches across its change.
@@ -802,6 +940,124 @@ fn markInserted(node: *NodeBase) bool {
     return true;
 }
 
+/// Whether inserting or removing `node` (and its subtree) can change what
+/// a :has() argument matches: an argument reads positions or matches any
+/// element, or names a class, id, attribute or type an element of the
+/// subtree has (Blink's RuleInvalidationData::
+/// NeedsHasInvalidationForInsertedOrRemovedElement over the inclusive
+/// descendants, StyleEngine::ScheduleInvalidationsForHasPseudoAffectedBy*;
+/// WebKit's ChildChangeInvalidation::invalidateForChangedElement keyed by
+/// makePseudoClassInvalidationKeys). A text or comment child reaches an
+/// argument only by position (:empty, :first-child and the rest).
+fn hasArgumentsReach(features: *const Features, node: *NodeBase) bool {
+    if (features.has_universal or features.has_structural) return true;
+    var at: ?*NodeBase = node;
+    while (at) |n| {
+        if (n.node_type == NodeBase.ELEMENT_NODE) {
+            if (elementHasArgumentNames(features, n)) return true;
+            if (n.firstChild()) |child| {
+                at = child;
+                continue;
+            }
+        }
+        // The next node in tree order within `node`.
+        var up: ?*NodeBase = n;
+        at = null;
+        while (up) |u| {
+            if (u == node) break;
+            if (u.next_sibling) |next| {
+                at = next;
+                break;
+            }
+            up = u.parent_node;
+        }
+    }
+    return false;
+}
+
+/// Whether a :has() argument names `node`'s type, id, a class of its or an
+/// attribute it has.
+fn elementHasArgumentNames(features: *const Features, node: *NodeBase) bool {
+    const element = node.registeredInstance() orelse return true;
+    const data = element_data.of(element) orelse return true;
+    if (features.has_tags.count() != 0) {
+        var buffer: [key_capacity]u8 = undefined;
+        const name = data.localName();
+        if (name.len > buffer.len) return true;
+        if (features.has_tags.contains(std.ascii.lowerString(buffer[0..name.len], name))) return true;
+    }
+    var index: usize = 0;
+    while (data.attributeAt(index)) |attribute| : (index += 1) {
+        if (attribute.namespace_uri != null) continue;
+        if (features.lookup(.attribute, attribute.local_name).in_has) return true;
+        if (std.mem.eql(u8, attribute.local_name, "class")) {
+            var classes = std.mem.tokenizeAny(u8, attribute.value, ascii_whitespace);
+            while (classes.next()) |class| if (features.lookup(.class, class).in_has) return true;
+        } else if (std.mem.eql(u8, attribute.local_name, "id")) {
+            if (attribute.value.len != 0 and features.lookup(.id, attribute.value).in_has) return true;
+        }
+    }
+    return false;
+}
+
+/// Invalidate the :has() anchors a change at `parent` - after `before`, the
+/// last element before it among `parent`'s children, or null - may reach:
+/// up the ancestors, each one that is an anchor (WebKit's Invalidator::
+/// invalidateStyleWithMatchElement, HasRelation::Descendant: every
+/// ancestor); and at each level whose parent's children are anchors of a
+/// `+` or `~` argument, the earlier siblings that are (HasRelation::
+/// IndirectSibling and SiblingDescendant: every earlier sibling of the
+/// element and of its ancestors) - the flags style matching recorded
+/// bounding the walk, as Blink's StyleEngine::
+/// InvalidateAncestorsOrSiblingsAffectedByHas does by its
+/// AncestorsOrAncestorSiblingsAffectedByHas and SiblingsAffectedByHas
+/// flags. At a shadow root, its host (Blink's IsFirstElementShadowHost:
+/// :host:has() reads the shadow tree), and no further. False to leave the
+/// change to the document: an ancestor with no style state, whose flag
+/// may have been lost (selector_matching.recordHas), or one `invalidate`
+/// cannot mark.
+fn walkHasAnchors(features: *const Features, from: *NodeBase, before: ?*NodeBase) bool {
+    var parent = from;
+    var scan = before;
+    while (true) {
+        const host: ?*NodeBase = if (parent.node_type == NodeBase.ELEMENT_NODE) null else shadowHostOf(parent);
+        if (parent.node_type != NodeBase.ELEMENT_NODE and host == null) return true;
+        const holder = host orelse parent;
+        const holder_state = element_style.existingOf(holder.registeredInstance() orelse return false) orelse return false;
+        if (scan) |first| if (holder_state.structure.sibling_has_anchors) {
+            var at: ?*NodeBase = first;
+            while (at) |sibling| : (at = elementSibling(sibling, false)) {
+                const sibling_element = sibling.registeredInstance() orelse return false;
+                const sibling_state = element_style.existingOf(sibling_element) orelse continue;
+                if (sibling_state.structure.has_anchor and !invalidateHasAnchor(features, sibling)) return false;
+            }
+        };
+        if (holder_state.structure.has_anchor and !invalidateHasAnchor(features, holder)) return false;
+        if (host != null) return true;
+        scan = elementSibling(parent, false);
+        parent = parent.parent_node orelse return true;
+    }
+}
+
+/// A shadow root's host; null for any other node.
+fn shadowHostOf(node: *NodeBase) ?*NodeBase {
+    if (node.node_type != NodeBase.DOCUMENT_FRAGMENT_NODE) return null;
+    const root = node.registeredInstance() orelse return null;
+    if (root.vtable != &interfaces.ShadowRoot.vtable) return null;
+    const host = interfaces.ShadowRoot.get_host(root) catch return null;
+    return instance_bridge.getNodeBase(host);
+}
+
+/// A :has() anchor whose match may have changed: itself - keeping its
+/// serial when every :has() is in a subject compound and the anchor's
+/// style comes out equal - and, by `has_outer`, what matches on it: its
+/// subtree (through its serial), its next or later siblings (Blink's
+/// StyleEngine::InvalidateElementAffectedByHas: SetNeedsStyleRecalc for a
+/// subject :has(), the :has() invalidation sets for a non-subject one).
+fn invalidateHasAnchor(features: *const Features, anchor: *NodeBase) bool {
+    return invalidateStructural(anchor, features.has_outer);
+}
+
 /// DOM insert or remove steps for `node` under `parent`, just after its
 /// node document's tree version moved for the link or unlink
 /// (refcount.linkChild, refcount.unlinkChildHeld): `previous` and `next`
@@ -825,8 +1081,8 @@ pub fn childListChanged(parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase
 
 fn childListInvalidation(features: *const Features, parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase, next: ?*NodeBase, inserted: bool) bool {
     // Document-wide, by what the change reaches (each a reason above):
-    // :has() reads descendants and later siblings anywhere above;
-    if (features.uses_has) return false;
+    // a :has() whose argument can match above its anchor;
+    if (features.has_opaque) return false;
     // a Document's or a shadow root's children carry no flags (the
     // matcher records on elements), and a use element's instances match
     // another tree's sheets;
@@ -852,6 +1108,17 @@ fn childListInvalidation(features: *const Features, parent: *NodeBase, node: *No
     // matcher could not record (selector_matching.recordStructure).
     const parent_state = element_style.existingOf(parent_element) orelse return false;
     const flags = parent_state.structure;
+    // The :has() anchors the change may reach: when an argument reads
+    // positions or any element, or names something in the inserted or
+    // removed subtree (Blink's StyleEngine::
+    // ScheduleInvalidationsForHasPseudoAffectedByInsertion and ...ByRemoval,
+    // filtered by RuleInvalidationData::
+    // NeedsHasInvalidationForInsertedOrRemovedElement; WebKit's
+    // ChildChangeInvalidation::traverseAddedElements and
+    // traverseRemovedElements).
+    if (features.uses_has and hasArgumentsReach(features, node)) {
+        if (!walkHasAnchors(features, parent, elementAtOrBefore(previous))) return false;
+    }
 
     if (readers == .element) if (!invalidate(readers.element, false)) return false;
     if (node.node_type == NodeBase.ELEMENT_NODE and inserted) {
