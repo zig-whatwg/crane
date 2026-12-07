@@ -1,6 +1,7 @@
 //! URLPattern §3.1 encoding callbacks. Delimiter stripping belongs to
 //! URLPatternInit processing, not these callbacks on individual fragments.
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const url = @import("url");
 const basic_parser = url.parser.basic_url_parser;
@@ -18,7 +19,7 @@ pub const CanonicalizationError = error{
 fn createDummyURL(allocator: Allocator) Allocator.Error!URLRecord {
     return basic_parser.parse(allocator, "https://dummy.invalid/", null) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => unreachable,
+        else => invariant.fail(@src(), "the fixed dummy URL parses"),
     };
 }
 
@@ -142,7 +143,7 @@ pub fn canonicalizeSearch(allocator: Allocator, value: []const u8) Canonicalizat
     var record = try createDummyURL(temporary);
     // Steps 3-5: overriding query state initializes an empty query. The dummy
     // is special, so apostrophes use the special-query percent-encode set.
-    _ = basic_parser.parseWithStateOverride(temporary, value, null, .query, &record) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else unreachable;
+    _ = basic_parser.parseWithStateOverride(temporary, value, null, .query, &record) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else invariant.fail(@src(), "the query state never fails");
     return allocator.dupe(u8, record.query() orelse "");
 }
 
@@ -153,7 +154,7 @@ pub fn canonicalizeHash(allocator: Allocator, value: []const u8) Canonicalizatio
     const temporary = arena.allocator();
     var record = try createDummyURL(temporary);
     // Steps 3-5: overriding fragment state initializes an empty fragment.
-    _ = basic_parser.parseWithStateOverride(temporary, value, null, .fragment, &record) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else unreachable;
+    _ = basic_parser.parseWithStateOverride(temporary, value, null, .fragment, &record) catch |err| return if (err == error.OutOfMemory) error.OutOfMemory else invariant.fail(@src(), "the fragment state never fails");
     return allocator.dupe(u8, record.fragment() orelse "");
 }
 

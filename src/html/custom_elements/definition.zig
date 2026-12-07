@@ -2,6 +2,7 @@
 //! Parameters keep the declaration usable through html_core without adding
 //! an engine dependency to that module's engine-free users.
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 
 pub fn Definition(comptime runtime: type, comptime engine: type) type {
@@ -152,7 +153,7 @@ pub fn Definition(comptime runtime: type, comptime engine: type) type {
 
         /// Registry, element and upgrade reactions each release their own hold.
         pub fn deinit(self: *Self) void {
-            std.debug.assert(self.references != 0);
+            invariant.assert(self.references != 0, @src());
             self.references -= 1;
             if (self.references != 0) return;
             if (self.agent_definition_count) |count| count.* -= 1;

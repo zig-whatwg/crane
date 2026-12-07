@@ -3,11 +3,12 @@
 //! encrypt_decrypt/rsa_vectors.js. Test material only, never production keys.
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 fn hex(comptime text: []const u8) [text.len / 2]u8 {
     @setEvalBranchQuota(10000);
     var result: [text.len / 2]u8 = undefined;
-    _ = std.fmt.hexToBytes(&result, text) catch unreachable;
+    _ = std.fmt.hexToBytes(&result, text) catch |err| invariant.unexpected(err, @src());
     return result;
 }
 

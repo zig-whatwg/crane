@@ -1,0 +1,70 @@
+# std.debug.assert and bare `unreachable` left in src/, per file and kind:
+# `path kind count` (tools/lint_invariants.zig; lane assert1, queue 273). Each is a
+# check whose failure in ReleaseSafe shares one merged panic call with the others of
+# its function and names no site; convert it to invariant.assert(ok, @src()),
+# invariant.fail(@src(), "<what>") or invariant.unexpected(err, @src())
+# (src/base/invariant.zig). A ratchet - `zig build lint-invariants`, part of
+# `zig build test`, fails if a count rises or a new key appears. After converting
+# some, lower it with `zig build lint-invariants -- --update`. Never edit it by hand.
+src/devtools/dom_events.zig std.debug.assert 1
+src/devtools/domains/page.zig unreachable 2
+src/devtools/ids.zig unreachable 3
+src/devtools/mcp/client.zig unreachable 1
+src/devtools/mcp/heap_formatter.zig unreachable 1
+src/devtools/mcp/json_error.zig unreachable 1
+src/devtools/network_resources.zig unreachable 1
+src/devtools/node_ids.zig std.debug.assert 1
+src/devtools/outbound.zig std.debug.assert 1
+src/devtools/page_session.zig std.debug.assert 1
+src/devtools/server.zig unreachable 3
+src/devtools/websocket_server.zig unreachable 1
+src/devtools/worker_session.zig std.debug.assert 1
+src/dom/style/available_images.zig std.debug.assert 6
+src/dom/style/engine.zig std.debug.assert 4
+src/dom/style/font_hints.zig unreachable 1
+src/dom/style/font_loading.zig std.debug.assert 10
+src/dom/style/font_loading.zig unreachable 12
+src/dom/style/highlights.zig unreachable 2
+src/dom/style/rules.zig std.debug.assert 3
+src/dom/style/rules.zig unreachable 2
+src/dom/style/svg_hints.zig std.debug.assert 1
+src/dom/style/svg_resources.zig std.debug.assert 2
+src/dom/style/svg_resources.zig unreachable 1
+src/dom/style/typed_om.zig std.debug.assert 1
+src/dom/style/typed_om.zig unreachable 10
+src/dom/style/ua_sheet.zig std.debug.assert 2
+src/fetch/algorithms/async_fetch.zig unreachable 1
+src/fetch/algorithms/data_url.zig unreachable 1
+src/fetch/algorithms/fetch_job.zig std.debug.assert 1
+src/fetch/algorithms/fetch_job.zig unreachable 8
+src/fetch/algorithms/http_fetch.zig unreachable 1
+src/fetch/algorithms/scheme_fetch.zig unreachable 1
+src/fetch/cache/cache_control.zig std.debug.assert 1
+src/fetch/cache/http_cache.zig std.debug.assert 2
+src/fetch/cache/persistence.zig std.debug.assert 1
+src/fetch/cache/transaction.zig std.debug.assert 1
+src/fetch/content_coding/flate.zig unreachable 4
+src/fetch/content_coding/root.zig std.debug.assert 1
+src/fetch/content_coding/root.zig unreachable 3
+src/fetch/internal/body_pipe.zig unreachable 1
+src/fetch/internal/fetch_controller.zig std.debug.assert 3
+src/fetch/internal/fetch_params.zig std.debug.assert 1
+src/fetch/internal/header_list.zig std.debug.assert 1
+src/fetch/internal/parsing.zig std.debug.assert 1
+src/fetch/internal/request.zig std.debug.assert 1
+src/fetch/network/auth_entries.zig std.debug.assert 1
+src/fetch/network/proxy_rules.zig unreachable 1
+src/fetch/network/scheduler.zig std.debug.assert 1
+src/html/worker_host.zig std.debug.assert 4
+src/html/worker_host.zig unreachable 4
+src/platform/kit/curl/websocket.zig std.debug.assert 2
+src/platform/kit/curl/websocket.zig unreachable 1
+src/platform/kit/curl/websocket_deflate.zig std.debug.assert 2
+src/platform/kit/curl/websocket_frames.zig std.debug.assert 1
+src/platform/kit/curl/websocket_h2.zig std.debug.assert 2
+src/platform/kit/curl/websocket_handshake.zig unreachable 1
+src/webidl/impls/XMLHttpRequest.zig unreachable 2
+src/websocket/connection.zig std.debug.assert 1
+src/xhr/algorithms/fetch_integration.zig std.debug.assert 1
+src/xhr/algorithms/response.zig unreachable 1
+src/xhr/algorithms/send.zig unreachable 1

@@ -21,6 +21,7 @@
 //! given when the bytes are not.
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 const lanes = 32;
 const Block = @Vector(lanes, u8);
@@ -224,7 +225,7 @@ pub const Pieces = struct {
             @memcpy(dest[written..][0..rest.len], rest);
             written += rest.len;
         }
-        std.debug.assert(written == dest.len);
+        invariant.assert(written == dest.len, @src());
     }
 
     /// The joined pieces in a new allocation. OWNED.

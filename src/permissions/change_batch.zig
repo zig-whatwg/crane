@@ -2,6 +2,7 @@
 //! platform object or script handle. A delivery's run OR drop returns one
 //! task share; the automation command has its own independent share.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 
 pub const ChangeBatch = struct {
@@ -23,7 +24,7 @@ pub const ChangeBatch = struct {
 
     pub fn finishTask(self: *ChangeBatch) void {
         const before = self.remaining.fetchSub(1, .acq_rel);
-        std.debug.assert(before != 0);
+        invariant.assert(before != 0, @src());
         self.release();
     }
 
@@ -33,7 +34,7 @@ pub const ChangeBatch = struct {
 
     pub fn release(self: *ChangeBatch) void {
         const before = self.refs.fetchSub(1, .acq_rel);
-        std.debug.assert(before != 0);
+        invariant.assert(before != 0, @src());
         if (before == 1) self.allocator.destroy(self);
     }
 };

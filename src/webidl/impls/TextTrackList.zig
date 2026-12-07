@@ -1,5 +1,6 @@
 //! HTML 4.8.11.11: an ordered EventTarget-backed list, with one edge per track.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -14,7 +15,7 @@ fn data(instance: *runtime.Instance) *InternalState {
     return instance.getState(State).own._internal.?;
 }
 fn slot(buffer: []u8, track: *runtime.Instance) engine.TracedSlot {
-    return .{ .name = std.fmt.bufPrint(buffer, "track:{x}", .{@intFromPtr(track)}) catch unreachable };
+    return .{ .name = std.fmt.bufPrint(buffer, "track:{x}", .{@intFromPtr(track)}) catch |err| invariant.unexpected(err, @src()) };
 }
 pub fn installHooks() void {
     dom.media_elements.installTextTrackList(.{ .create = create, .append = append, .remove = remove });

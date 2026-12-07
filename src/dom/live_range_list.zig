@@ -34,6 +34,7 @@
 //! (lane rangeuaf, part 2), not the list's.
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 /// The list of `T`s (an object pointer) that its owner adds to, removes from
 /// and walks; `remove` may run during a walk - one in progress on this list,
@@ -70,7 +71,7 @@ pub fn LiveList(comptime T: type) type {
 
         /// Every walk has ended (the owner's teardown).
         pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
-            std.debug.assert(self.walks == null);
+            invariant.assert(self.walks == null, @src());
             self.entries.deinit(allocator);
             self.* = .empty;
         }
@@ -121,7 +122,7 @@ pub fn LiveList(comptime T: type) type {
 
         /// End `walk`, the innermost walk in progress (walks nest).
         pub fn endWalk(self: *Self, walk: *Walk) void {
-            std.debug.assert(self.walks == walk);
+            invariant.assert(self.walks == walk, @src());
             self.walks = walk.outer;
         }
     };

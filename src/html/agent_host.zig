@@ -1,5 +1,6 @@
 //! Host-side state owned by one agent, freed after the agent is destroyed.
 const std = @import("std");
+const invariant = @import("invariant");
 const dom = @import("dom");
 
 pub const AgentHost = struct {
@@ -105,7 +106,7 @@ pub const AgentHost = struct {
     /// After the agent's end, which emptied and closed the queue.
     pub fn deinit(self: *AgentHost) void {
         // Released while the agent lived: its promises were its handles.
-        std.debug.assert(self.rejections.items.len == 0);
+        invariant.assert(self.rejections.items.len == 0, @src());
         self.classic_scripts.deinit();
         self.module_scripts.deinit();
         self.form_past_names.deinit();
@@ -177,7 +178,7 @@ pub const ScriptRecords = struct {
     };
 
     pub fn add(self: *ScriptRecords, link: *Link) void {
-        std.debug.assert(link.list == null);
+        invariant.assert(link.list == null, @src());
         self.records.prepend(&link.node);
         link.list = self;
     }

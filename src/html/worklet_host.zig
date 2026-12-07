@@ -52,6 +52,7 @@
 //! worklet is [Exposed=Window].
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const engine = @import("engine");
@@ -180,7 +181,7 @@ pub const GlobalScope = struct {
     fn release(self: *GlobalScope) void {
         self.refs -= 1;
         if (self.refs > 0) return;
-        std.debug.assert(self.terminated);
+        invariant.assert(self.terminated, @src());
         self.allocator.destroy(self);
     }
 
@@ -328,8 +329,8 @@ pub const Registry = struct {
     /// first (the unloading document cleanup steps run for every realm before
     /// it ends), so none is left: a realm left here would outlive its agent.
     pub fn deinit(self: *Registry) void {
-        std.debug.assert(self.scopes.items.len == 0);
-        std.debug.assert(self.operations.items.len == 0);
+        invariant.assert(self.scopes.items.len == 0, @src());
+        invariant.assert(self.operations.items.len == 0, @src());
         self.scopes.deinit(self.allocator);
         self.operations.deinit(self.allocator);
     }

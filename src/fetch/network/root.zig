@@ -48,6 +48,9 @@ pub const connection_pool = @import("connection_pool.zig");
 pub const streaming_source = @import("streaming_source.zig");
 pub const scheduler = @import("scheduler.zig");
 pub const network_context = @import("network_context.zig");
+/// Chrome's wire order for a request's header fields (queue 247).
+pub const wire_order = @import("wire_order.zig");
+pub const header_map_order = @import("header_map_order.zig");
 
 // Re-export main types
 pub const NetworkBackend = backend.NetworkBackend;

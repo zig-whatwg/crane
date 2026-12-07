@@ -1,6 +1,7 @@
 //! IndexedDB ED 2.12 and 4.8: an independently owned record snapshot.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const storage = @import("storage");
@@ -52,7 +53,7 @@ pub fn installHooks() void {
 }
 fn attachSnapshot(instance: *runtime.Instance, key: storage.indexeddb.IDBKey, primary_key: storage.indexeddb.IDBKey, bytes: []const u8) !void {
     const internal = instance.getState(State).own._internal orelse return error.InvalidStateError;
-    std.debug.assert(internal.snapshot == null);
+    invariant.assert(internal.snapshot == null, @src());
     internal.snapshot = try storage.indexeddb.RecordSnapshot.init(internal.allocator, key, primary_key, bytes);
 }
 

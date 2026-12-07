@@ -32,6 +32,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 
 /// Push permission state
@@ -182,7 +183,7 @@ pub const PushSubscription = struct {
 
         if (self.expiration_time) |exp| {
             var num_buf: [32]u8 = undefined;
-            const num_str = std.fmt.bufPrint(&num_buf, "{d}", .{exp}) catch unreachable;
+            const num_str = std.fmt.bufPrint(&num_buf, "{d}", .{exp}) catch |err| invariant.unexpected(err, @src());
             try buffer.appendSlice(allocator, num_str);
         } else {
             try buffer.appendSlice(allocator, "null");

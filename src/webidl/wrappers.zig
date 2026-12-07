@@ -43,6 +43,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const infra = @import("infra");
 
@@ -165,7 +166,7 @@ pub fn Optional(comptime T: type) type {
 
         /// Gets the value (undefined behavior if not passed).
         pub fn getValue(self: Self) T {
-            std.debug.assert(self.was_passed);
+            invariant.assert(self.was_passed, @src());
             return self.value;
         }
 
@@ -274,7 +275,7 @@ pub fn Sequence(comptime T: type) type {
 
         /// Returns the item at the given index.
         pub fn get(self: *const Self, index: usize) T {
-            return self.list.get(index) orelse unreachable;
+            return self.list.get(index) orelse invariant.fail(@src(), "the caller indexes within the sequence's length");
         }
 
         /// Returns the number of items.

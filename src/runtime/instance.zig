@@ -7,6 +7,7 @@
 //! - MethodMap: Type-safe mapping from Method to function pointers
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 const brand_log = std.log.scoped(.state_brand);
 const Context = @import("context.zig").Context;
@@ -95,7 +96,7 @@ pub const Instance = struct {
             const bytes: [*]u8 = @ptrCast(self.state);
             break :found @ptrCast(@alignCast(bytes + a.offset));
         };
-        if (@import("builtin").mode == .debug) std.debug.assert(found == self.stateByScan(T));
+        if (@import("builtin").mode == .debug) invariant.assert(found == self.stateByScan(T), @src());
         return found;
     }
 
@@ -172,7 +173,7 @@ pub const Instance = struct {
         // sizes-the-state-by-the-caller-s.md) - and since lane perf2 batch 5
         // a State holds its levels' InternalStates by value, so a parent's
         // State under a child's vtable would cut a node in half.
-        std.debug.assert(vtable.state_size == 0 or vtable.state_size == @sizeOf(StateType));
+        invariant.assert(vtable.state_size == 0 or vtable.state_size == @sizeOf(StateType), @src());
 
         // Steps 1-2: the Instance handle (24 bytes, in a slot of the
         // Browser's slab; a reissued slot starts with no lifecycle flags)

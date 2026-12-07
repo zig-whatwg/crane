@@ -13,6 +13,7 @@
 //! serialization does ("Get"); nothing else of the page runs.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const engine = @import("engine");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -106,7 +107,7 @@ fn write(out: *std.Io.Writer, allocator: std.mem.Allocator, realm: runtime.Conte
         var index_buffer: [24]u8 = undefined;
         for (0..length) |index| {
             if (index > 0) try out.writeByte(',');
-            const key = std.fmt.bufPrint(&index_buffer, "{d}", .{index}) catch unreachable;
+            const key = std.fmt.bufPrint(&index_buffer, "{d}", .{index}) catch |err| invariant.unexpected(err, @src());
             const item = try engine.getProperty(realm, value, key);
             defer item.release();
             try write(out, allocator, realm, item.borrow(), options, depth + 1);

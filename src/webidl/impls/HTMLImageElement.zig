@@ -37,6 +37,7 @@
 //! Spec: https://html.spec.whatwg.org/multipage/images.html#update-the-image-data
 
 const std = @import("std");
+const invariant = @import("invariant");
 const log = std.log.scoped(.img);
 const runtime = @import("runtime");
 const engine = @import("engine");
@@ -1331,7 +1332,7 @@ fn performSynchronousLoad(instance: *runtime.Instance, selection: Selection, url
                 .err => .broken,
             };
         },
-        .select_source => unreachable,
+        .select_source => invariant.fail(@src(), "selectedLoad resolves select-source"),
     };
     defer outcome.deinit(allocator);
 
@@ -1387,7 +1388,7 @@ fn loadMicrotaskCallback(data: ?*anyopaque) void {
                 queueImageTask(instance, generation, .broken, allocator);
             };
         },
-        .select_source => unreachable,
+        .select_source => invariant.fail(@src(), "selectedLoad resolves select-source"),
     }
 }
 

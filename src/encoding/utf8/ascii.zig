@@ -1,6 +1,7 @@
 //! ASCII fast path optimizations
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 
 pub fn countAsciiPrefix(bytes: []const u8) usize {
@@ -141,7 +142,7 @@ pub fn copyAsciiToUtf16(input: []const u8, output: []u16) usize {
     const len = @min(input.len, output.len);
 
     for (input[0..len], 0..) |byte, i| {
-        std.debug.assert(byte < 0x80);
+        invariant.assert(byte < 0x80, @src());
         output[i] = byte;
     }
 
@@ -152,7 +153,7 @@ pub fn copyUtf16ToAscii(input: []const u16, output: []u8) usize {
     const len = @min(input.len, output.len);
 
     for (input[0..len], 0..) |code_unit, i| {
-        std.debug.assert(code_unit < 0x80);
+        invariant.assert(code_unit < 0x80, @src());
         output[i] = @intCast(code_unit);
     }
 

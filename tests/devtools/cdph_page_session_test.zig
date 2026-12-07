@@ -67,7 +67,7 @@ const Harness = struct {
         devtools.browser_side.DetachTask.post(self.side, self.session);
         devtools.browser_side.uninstallAndWait(self.side);
         self.host.stop();
-        self.side.destroy();
+        self.side.release();
         self.link.release();
         self.drain();
         self.queue.release();

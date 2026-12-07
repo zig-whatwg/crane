@@ -7,6 +7,7 @@
 //! that represents the structure of the pattern.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const tokenizer = @import("tokenizer.zig");
 const Token = tokenizer.Token;
@@ -350,7 +351,7 @@ pub const PatternParser = struct {
         } else if (regexp_or_wildcard_token != null) {
             // Auto-generate numeric name
             var buf: [32]u8 = undefined;
-            const name_str = std.fmt.bufPrint(&buf, "{d}", .{self.next_numeric_name}) catch unreachable;
+            const name_str = std.fmt.bufPrint(&buf, "{d}", .{self.next_numeric_name}) catch |err| invariant.unexpected(err, @src());
             name_copy = try self.allocator.alloc(u8, name_str.len);
             @memcpy(name_copy.?, name_str);
             name = name_copy.?;

@@ -1,5 +1,6 @@
 //! Borrowed media-element records owned by one AgentHost, never by a thread.
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 
 /// The element removes its entry when loading ends, fails, is cancelled, or
@@ -29,7 +30,7 @@ pub fn Registry(comptime Instance: type, comptime Realm: type) type {
         pub fn remove(self: *Self, instance: Instance) void {
             for (self.entries.toSlice(), 0..) |entry, index| {
                 if (entry.instance != instance) continue;
-                _ = self.entries.remove(index) catch unreachable;
+                _ = self.entries.remove(index) catch |err| invariant.unexpected(err, @src());
                 return;
             }
         }

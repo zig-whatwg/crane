@@ -7,7 +7,7 @@
 //!
 //! Features:
 //! - HTTP/1.0, HTTP/1.1, HTTP/2 support
-//! - TLS with mbedTLS (certificate validation)
+//! - TLS with BoringSSL, as Chrome's (kit/curl: Chrome's ClientHello and verifier)
 //! - Proxy support with authentication
 //! - Connection and request timeouts
 //! - Response body and header collection
@@ -451,6 +451,24 @@ pub const LibcurlBackend = struct {
         // nothing after its colon is how it is told not to. A header whose
         // value is empty is sent as "Name;", curl's form for an empty value:
         // "Name:" would remove it instead.
+        //
+        // The list arrives in Chrome's wire order (wire_order.zig, queue 247)
+        // and curl sends CURLOPT_HTTPHEADER's lines in list order. Host is
+        // the one field curl places itself: request.headers never holds one,
+        // so on HTTP/1.1 curl writes `Host:` from the URL first, before every
+        // listed line - where Chrome's BuildRequestHeaders puts it - and on
+        // HTTP/2 turns it into :authority. Connection is Fetch's (step 8.20's
+        // `keep-alive`) and wire_order puts it first in the list, where
+        // Chrome sends it (second, after Host) - but curl 8.18 skips a custom
+        // Connection field among the custom headers and writes it in its
+        // last slot, H1_HD_CONNECTION (lib/http.c http_add_connection_hd):
+        // on HTTP/1.1 it goes out last, a known difference until queue 248's
+        // HTTP/2 batch patches Crane's curl fork ([ruling net2-10]); on
+        // HTTP/2 curl drops it as a connection-specific field. Were curl to
+        // add a field of its own among them (an `Accept: */*` for a list
+        // without Accept, a form Content-Type, `Expect`), the order would
+        // break: tests/fetch/net2_header_order_test.zig reads the field names
+        // a server receives, Host's place included.
         var has_content_type = false;
         var has_content_length = false;
         for (request.headers) |header| {
@@ -553,6 +571,8 @@ pub const LibcurlBackend = struct {
             .verify_host = request.cert_options.verify_host,
             .ca_bundle_path = request.cert_options.ca_bundle_path,
             .trust = request.cert_options.trust,
+            // CURL_HTTP_VERSION_2TLS above: ALPN offers h2 (and so ALPS).
+            .offers_http2 = request.http_version == .http_2,
         });
 
         // Content codings are Fetch's: the request's header list says what
@@ -752,8 +772,9 @@ pub const Transfer = struct {
         // Give curl somewhere to explain itself.
         //
         // Without this a transport failure is a bare CURLcode, and
-        // `curl_easy_strerror` only names the category: an mbedTLS entropy
-        // failure and an expired certificate are both "SSL connect error". The
+        // `curl_easy_strerror` only names the category: a TLS library's
+        // internal failure and an expired certificate are both "SSL connect
+        // error". The
         // buffer is where "ssl_handshake returned: (-0x0034) CTR_DRBG - The
         // entropy source failed" comes from. It lives in the transfer, which
         // outlives the handle. curl never clears it, so each attempt zeroes the
@@ -1506,32 +1527,13 @@ fn beforeEachRequest(clientp: ?*anyopaque, _: [*c]u8, _: [*c]u8, _: c_int, _: c_
 
 /// Whether `handle`'s connection negotiated HTTP/2: ALPN chose "h2" in its
 /// TLS handshake. curl does not report the version before a response
-/// arrives (CURLINFO_HTTP_VERSION reads the response's status line), so this
-/// asks the TLS library's own session, which curl hands out through
-/// CURLINFO_TLS_SSL_PTR - a session type per backend. The backends here are
-/// build.zig's `tls_backend`; any other fails closed, as does a connection
-/// with no TLS (it cannot be HTTP/2: there is no h2c here).
+/// arrives (CURLINFO_HTTP_VERSION reads the response's status line), so the
+/// TLS library's own session is asked - kit/curl's tls_session.zig, which
+/// knows the library's types (BoringSSL's since queue 276). A connection
+/// with no TLS cannot be HTTP/2: there is no h2c here.
 fn negotiatedHttp2(handle: *curl.CURL) bool {
-    var info: [*c]curl.c.struct_curl_tlssessioninfo = null;
-    if (curl.easy_getinfo(handle, curl.c.CURLINFO_TLS_SSL_PTR, &info) != curl.CURLE_OK) return false;
-    if (info == null) return false;
-    const session = info.*.internals orelse return false;
-    if (comptime curl_options.mbedtls) {
-        if (info.*.backend == curl.c.CURLSSLBACKEND_MBEDTLS) {
-            const alpn = mbedtls.mbedtls_ssl_get_alpn_protocol(session) orelse return false;
-            return std.mem.eql(u8, std.mem.span(alpn), "h2");
-        }
-    }
-    return false;
+    return kit_curl.tls_session.negotiatedHttp2(handle);
 }
-
-/// mbedTLS's ALPN query, for `negotiatedHttp2`: the protocol the handshake
-/// chose, or null. `ssl` is the mbedtls_ssl_context curl's mbedTLS backend
-/// hands out as CURLINFO_TLS_SSL_PTR. Declared here rather than @cImported:
-/// the vendored mbedTLS's headers are its package's, not ours.
-const mbedtls = struct {
-    extern fn mbedtls_ssl_get_alpn_protocol(ssl: *const anyopaque) ?[*:0]const u8;
-};
 
 test "libcurl speaks HTTP/2 when the build asked for it" {
     // build.zig's -Dhttp2 turns on USE_NGHTTP2 in a libcurl whose own
@@ -1575,8 +1577,10 @@ fn progressCallback(
 ///
 /// RFC 9112 §6.3 case 7: a response carrying neither `Content-Length` nor
 /// `Transfer-Encoding: chunked` runs until the connection closes, and that
-/// close *is* the terminator rather than a failure. curl's mbedTLS backend
-/// surfaces the resulting EOF as `CURLE_RECV_ERROR` instead of a clean
+/// close *is* the terminator rather than a failure. curl's TLS backends - the
+/// mbedTLS one until queue 276, the OpenSSL one over BoringSSL since
+/// (lib/vtls/openssl.c ossl_recv: "Connection closed abruptly") - surface
+/// the resulting EOF as `CURLE_RECV_ERROR` instead of a clean
 /// end-of-stream, so a fully-received response comes back as a transport error.
 /// Only TLS connections are affected - the plain-HTTP path already reads such
 /// responses to completion - which is why `.https.` WPT tests failed against

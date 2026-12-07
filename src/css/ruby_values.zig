@@ -5,6 +5,7 @@
 //! Spec: https://drafts.csswg.org/css-ruby-1/#rubypos
 //! Spec: https://drafts.csswg.org/css-ruby-1/#ruby-overhang
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokenizer = @import("tokenizer.zig");
@@ -30,7 +31,7 @@ pub fn parse(longhand: properties.Longhand, stream: *Stream) ?Value {
     return switch (longhand) {
         .ruby_position => position(stream),
         .ruby_overhang => overhang(stream),
-        else => unreachable,
+        else => invariant.fail(@src(), "only ruby-position and ruby-overhang have the ruby grammar"),
     };
 }
 

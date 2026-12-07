@@ -7,6 +7,7 @@
 //! std-only, like browser_heap.zig.
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 /// How the state arena rounds a request to a block it can recycle.
 ///
@@ -69,7 +70,7 @@ pub fn SizeClasses(comptime scheme: ClassScheme) type {
 
         /// The class of a request of `size` bytes, 1 <= size <= max_size.
         pub inline fn of(size: usize) usize {
-            std.debug.assert(size >= 1 and size <= max_size);
+            invariant.assert(size >= 1 and size <= max_size, @src());
             switch (scheme) {
                 .quantum16 => {
                     if (size <= 4096) return (size + 15) / 16 - 1;
@@ -125,7 +126,7 @@ pub fn SizeClasses(comptime scheme: ClassScheme) type {
 
         /// The bytes a block of `class` holds.
         pub inline fn bytes(class: usize) usize {
-            std.debug.assert(class < count);
+            invariant.assert(class < count, @src());
             switch (scheme) {
                 .quantum16 => {
                     if (class < 256) return (class + 1) * 16;
@@ -192,7 +193,7 @@ pub fn classOf(size: usize, alignment: usize) ?usize {
     const n = requestBytes(size, alignment);
     if (n > Classes.max_size) return null;
     const class = Classes.of(n);
-    std.debug.assert(alignment <= natural_alignment or Classes.bytes(class) % alignment == 0);
+    invariant.assert(alignment <= natural_alignment or Classes.bytes(class) % alignment == 0, @src());
     return class;
 }
 
