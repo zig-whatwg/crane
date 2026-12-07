@@ -1,5 +1,6 @@
 //! Typed scalar and radius components shared by the basic shapes.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokenizer = @import("tokenizer.zig");
@@ -137,7 +138,7 @@ pub const Linear = struct {
     has_px: bool = false,
 
     pub fn from(v: Value) Linear {
-        std.debug.assert(v == .length);
+        invariant.assert(v == .length, @src());
         return if (v.length.unit == .percent) .{ .percentage = v.length.value, .has_percent = true } else .{ .px = v.length.value, .has_px = true };
     }
     pub fn sub(self: *Linear, other: Linear) void {

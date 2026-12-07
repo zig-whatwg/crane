@@ -32,6 +32,7 @@
 //! Spec: https://drafts.csswg.org/css-transforms-1/#interpolation-of-transforms
 //! Spec: https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions
 const std = @import("std");
+const invariant = @import("invariant");
 const values = @import("style_values.zig");
 const math = @import("math_values.zig");
 const functions = @import("transform_functions.zig");
@@ -317,7 +318,7 @@ fn primitive(allocator: Allocator, f: Function, three_d: bool) Allocator.Error!F
 /// p) + b * p, or for accumulation a + b (a one-based scale factor a + b -
 /// 1). OWNED; null when an argument pair does not mix.
 fn combineArguments(allocator: Allocator, kind: Kind, a: []const Number, b: []const Number, p: f64, op: Op) Allocator.Error!?Function {
-    std.debug.assert(a.len == b.len);
+    invariant.assert(a.len == b.len, @src());
     const ka: f64, const kb: f64 = if (op == .interpolate) .{ 1 - p, p } else .{ 1, 1 };
     const one_based = op == .accumulate and family(kind) == .scale;
     const arguments = try allocator.alloc(Number, a.len);

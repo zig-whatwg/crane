@@ -1,5 +1,6 @@
 //! CSS Masking §§7–8: mask layers, component lists, and shorthand resets.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const layers = @import("image_layers.zig");
@@ -34,7 +35,7 @@ pub fn parseBorder(options: properties.ParseOptions, stream: *properties.Stream,
 /// integrator-probes-1023g/results/q89q52-*.json. Design reference:
 /// WebKit ShorthandSerializer::serializeMaskBorder (no code copied).
 pub fn serializeBorder(vs: []const properties.Assigned, mode: properties.ShorthandMode, out: *std.ArrayList(u8), allocator: Allocator) Allocator.Error!bool {
-    std.debug.assert(vs.len == border_longhands.len);
+    invariant.assert(vs.len == border_longhands.len, @src());
     if (mode == .computed) {
         // A none source hides the other computed shorthand components;
         // longhand reads retain their own computed values.
@@ -198,7 +199,7 @@ fn slash(stream: *properties.Stream) bool {
 /// lists. Initial-valued longhands can be omitted; noninitial lists must
 /// have the same length. No repetition/truncation changes computed values.
 pub fn serialize(vs: []const properties.Assigned, mode: properties.ShorthandMode, out: *std.ArrayList(u8), allocator: Allocator) Allocator.Error!bool {
-    std.debug.assert(vs.len == longhands.len);
+    invariant.assert(vs.len == longhands.len, @src());
     for (longhands[8..], vs[8..]) |l, v| if (!try isInitial(l, v.value, allocator)) return false;
     var length: ?usize = null;
     var initial = @as([8]bool, @splat(false));

@@ -1,6 +1,7 @@
 //! WebCrypto §§23–24: NIST elliptic-curve operations on owned native bytes.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Curve = @import("key.zig").Curve;
 const Hash = @import("hash.zig").Hash;
 const mbed = @import("mbed.zig");
@@ -217,7 +218,7 @@ fn decompressP521(bytes: *const [67]u8) ![133]u8 {
     // P-521's domain parameter b, also mbedTLS ecp_curves.c:secp521r1_b.
     const b = comptime F.Fe.fromPrimitive(u521, field, 0x0051953eb9618e1c9a1f929a21a0b68540eea2da725b99b315f3b8b489918ef109e156193951ec7e937b1652c0bd3bb1bf073573df883d2c34f1ef451fd46b503f00) catch unreachable;
     var x = F.Fe.fromBytes(field, bytes[1..], .big) catch return error.DataError;
-    field.toMontgomery(&x) catch unreachable;
+    field.toMontgomery(&x) catch |err| invariant.unexpected(err, @src());
     // Step 2.4.1: y² = x³ - 3x + b (mod p), with allocation-free field
     // arithmetic from std.crypto rather than another retained native context.
     const rhs = field.add(field.sub(field.mul(field.sq(x), x), field.add(field.add(x, x), x)), b);
@@ -227,7 +228,7 @@ fn decompressP521(bytes: *const [67]u8) ![133]u8 {
     var y = rhs;
     for (0..519) |_| y = field.sq(y);
     if (!field.sq(y).eql(rhs)) return error.DataError;
-    field.fromMontgomery(&y) catch unreachable;
+    field.fromMontgomery(&y) catch |err| invariant.unexpected(err, @src());
     if (y.isOdd() != (bytes[0] == 3)) {
         if (y.isZero()) return error.DataError;
         y = field.sub(field.zero, y);
@@ -235,7 +236,7 @@ fn decompressP521(bytes: *const [67]u8) ![133]u8 {
     var public: [133]u8 = undefined;
     public[0] = 4;
     @memcpy(public[1..67], bytes[1..]);
-    y.toBytes(public[67..], .big) catch unreachable;
+    y.toBytes(public[67..], .big) catch |err| invariant.unexpected(err, @src());
     return public;
 }
 
@@ -251,7 +252,7 @@ fn hashMessage(hash: Hash, message: []const u8, buffer: *[64]u8) []const u8 {
 
 fn hex(comptime text: []const u8) [text.len / 2]u8 {
     var result: [text.len / 2]u8 = undefined;
-    _ = std.fmt.hexToBytes(&result, text) catch unreachable;
+    _ = std.fmt.hexToBytes(&result, text) catch |err| invariant.unexpected(err, @src());
     return result;
 }
 

@@ -46,6 +46,7 @@
 //! testing only, matching the JavaScript execution model.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const infra = @import("infra");
 const event_loop = @import("event_loop");
@@ -256,7 +257,7 @@ pub const TestEventLoop = struct {
         // This matches the "perform a microtask checkpoint" algorithm
         while (self.microtasks.len > 0) {
             // Take first microtask
-            const task = self.microtasks.remove(0) catch unreachable;
+            const task = self.microtasks.remove(0) catch |err| invariant.unexpected(err, @src());
             self.stats.microtasks_executed += 1;
 
             // Execute it
@@ -275,7 +276,7 @@ pub const TestEventLoop = struct {
 
         // Step 2: Run one task (if any)
         if (self.tasks.len > 0) {
-            const task = self.tasks.remove(0) catch unreachable;
+            const task = self.tasks.remove(0) catch |err| invariant.unexpected(err, @src());
             self.stats.tasks_executed += 1;
             task.callback(task.context);
 

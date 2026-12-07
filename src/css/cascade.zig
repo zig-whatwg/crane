@@ -37,6 +37,7 @@
 //! Spec: https://drafts.csswg.org/css-cascade-5/#defaulting
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
@@ -597,8 +598,8 @@ pub fn collectCandidates(allocator: Allocator, matched: []const Matched, applies
     var candidates: std.ArrayList(Candidate) = .empty;
     errdefer candidates.deinit(allocator);
     for (matched) |*m| {
-        std.debug.assert(@intFromPtr(&m.source) >= @intFromPtr(matched.ptr));
-        std.debug.assert(@intFromPtr(&m.source) + @sizeOf(Source) <= @intFromPtr(matched.ptr) + matched.len * @sizeOf(Matched));
+        invariant.assert(@intFromPtr(&m.source) >= @intFromPtr(matched.ptr), @src());
+        invariant.assert(@intFromPtr(&m.source) + @sizeOf(Source) <= @intFromPtr(matched.ptr) + matched.len * @sizeOf(Matched), @src());
         var it = m.block.typed();
         while (it.next()) |d| {
             if (applies) |set| if (!set.contains(d.longhand)) continue;
@@ -674,7 +675,7 @@ pub const CandidateIndex = struct {
     declared: LonghandSet = .empty,
 
     fn init(candidates: []const Candidate, links: []usize) CandidateIndex {
-        std.debug.assert(candidates.len == links.len);
+        invariant.assert(candidates.len == links.len, @src());
         var index: CandidateIndex = .{ .links = links };
         // Candidates are already strongest-first. Prepending backwards
         // preserves that order, including equal-priority declarations.
@@ -1576,7 +1577,7 @@ const Builder = struct {
     /// error.Invalid for an `appearance` declaration that asks (the cycle).
     fn autoBaseChoice(self: *const Builder) error{Invalid}!bool {
         if (self.appearance_state == .resolving) return error.Invalid;
-        std.debug.assert(self.ctx.appearance_support == .none or self.appearance_state == .done);
+        invariant.assert(self.ctx.appearance_support == .none or self.appearance_state == .done, @src());
         return self.hasBaseAppearance();
     }
 
@@ -2011,7 +2012,7 @@ const Builder = struct {
             const geometry_length = geometryLength(l);
             if (unavailableContainerInput(note, geometry_length)) {
                 computed.release();
-                std.debug.assert(spec == .value);
+                invariant.assert(spec == .value, @src());
                 // Q97: one indexed candidate, never its whole layer. The
                 // set allocates only on this uncommon retry path.
                 try excluded.positions.append(self.ctx.allocator, spec.value.position);

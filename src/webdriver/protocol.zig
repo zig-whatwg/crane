@@ -4,6 +4,7 @@
 //! Based on W3C WebDriver specification.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const platform = @import("platform");
 const Allocator = std.mem.Allocator;
 
@@ -277,7 +278,7 @@ pub fn generateSessionId(allocator: Allocator) ![]const u8 {
         bytes[4],  bytes[5],  bytes[6],  bytes[7],
         bytes[8],  bytes[9],  bytes[10], bytes[11],
         bytes[12], bytes[13], bytes[14], bytes[15],
-    }) catch unreachable;
+    }) catch |err| invariant.unexpected(err, @src());
 
     return try allocator.dupe(u8, &buf);
 }

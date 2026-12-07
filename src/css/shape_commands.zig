@@ -1,5 +1,6 @@
 //! CSS Shapes §3.1.1: typed shape() commands. No path geometry is evaluated.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const parts = @import("shape_components.zig");
@@ -122,9 +123,9 @@ const Rotation = union(enum) {
                 // tree counts, random base and font inputs from the winner.
                 const result = try context.length(value);
                 defer result.release();
-                std.debug.assert(result == .calculation);
+                invariant.assert(result == .calculation, @src());
                 const number = result.calculation.computedNumber().?;
-                std.debug.assert(number.unit == .deg);
+                invariant.assert(number.unit == .deg, @src());
                 break :blk number.value;
             },
         };

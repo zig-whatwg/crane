@@ -47,6 +47,7 @@
 //! - HTML Standard: Navigation and session history https://html.spec.whatwg.org/multipage/nav-history-apis.html
 
 const std = @import("std");
+const invariant = @import("invariant");
 const log = std.log.scoped(.browser);
 const engine = @import("engine");
 const runtime = @import("runtime");
@@ -703,7 +704,7 @@ pub const Browser = struct {
             // sweep below). The sweep frees what is left of the DOM without
             // teardowns, so a node still queued would be torn down after it.
             self.agent_host.deferred_teardown.drainAll();
-            std.debug.assert(self.agent_host.deferred_teardown.isEmpty());
+            invariant.assert(self.agent_host.deferred_teardown.isEmpty(), @src());
             // Every node the counts could free is freed: what is left is a
             // tree something still holds at the agent's end - a leak the
             // sweep below hides (refcount design step 7, decision D9).

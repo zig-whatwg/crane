@@ -36,6 +36,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const encode_sets = @import("encode_sets");
 
@@ -83,8 +84,8 @@ fn isValidPercentEncoding(input: []const u8, pos: usize) bool {
 
 /// Parse two ASCII hex digits to byte value (helper for percent-decode)
 fn parseHexByte(first: u8, second: u8) u8 {
-    const hi = std.fmt.charToDigit(first, 16) catch unreachable;
-    const lo = std.fmt.charToDigit(second, 16) catch unreachable;
+    const hi = std.fmt.charToDigit(first, 16) catch |err| invariant.unexpected(err, @src());
+    const lo = std.fmt.charToDigit(second, 16) catch |err| invariant.unexpected(err, @src());
     return (@as(u8, hi) << 4) | lo;
 }
 

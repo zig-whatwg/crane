@@ -43,6 +43,7 @@
 //! Spec: https://drafts.csswg.org/cssom-1/#resolved-values
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const properties = @import("properties.zig");
@@ -513,7 +514,7 @@ pub const ComputedStyle = struct {
 
     /// A holder is done; the last one frees the style.
     pub fn release(self: *ComputedStyle) void {
-        std.debug.assert(self.refs > 0);
+        invariant.assert(self.refs > 0, @src());
         self.refs -= 1;
         if (self.refs == 0) self.free();
     }
@@ -798,7 +799,7 @@ pub const ComputedStyle = struct {
     /// when this style does not hold it alone.
     pub fn set(self: *ComputedStyle, l: Longhand, v: Value) Allocator.Error!void {
         const loc = groups.location[@backingInt(l)];
-        std.debug.assert(loc.stored);
+        invariant.assert(loc.stored, @src());
         if (identical(self.slots[loc.group][loc.index], v)) return releaseValue(v);
         const slots = self.mutable(loc.group) catch |err| {
             releaseValue(v);

@@ -52,6 +52,7 @@
 //! 2.8.2 connection queues, 5.1 opening, 5.2 closing, 5.3 deleting).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 pub const StorageKey = @import("../standard.zig").StorageKey;
 
@@ -357,7 +358,7 @@ pub const IDBServer = struct {
     pub fn attachPlatform(self: *IDBServer, browser: *platform.BrowserPlatform) backing_store.Error!void {
         std.Io.Threaded.mutexLockUncancelable(&self.backing_mutex);
         defer std.Io.Threaded.mutexUnlock(&self.backing_mutex);
-        std.debug.assert(self.backing == null);
+        invariant.assert(self.backing == null, @src());
         self.backing = try backing_store.BackingStore.init(self.allocator, browser);
     }
 
@@ -554,7 +555,7 @@ pub const IDBServer = struct {
     pub fn release(self: *IDBServer, database: *UniqueIDBDatabase) void {
         self.lock();
         defer self.unlock();
-        std.debug.assert(database.holders > 0);
+        invariant.assert(database.holders > 0, @src());
         database.holders -= 1;
         self.maybeForget(database);
     }
@@ -796,7 +797,7 @@ pub const IDBServer = struct {
             self.lock();
             defer self.unlock();
             const entry = database.findEntry(id) orelse return;
-            std.debug.assert(entry.pending_acks > 0);
+            invariant.assert(entry.pending_acks > 0, @src());
             entry.pending_acks -= 1;
             if (entry.pending_acks == 0 and entry.awaiting_acks and !entry.abandoned) {
                 entry.awaiting_acks = false;

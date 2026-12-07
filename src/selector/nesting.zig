@@ -4,6 +4,7 @@
 //! an immutable counted parent view replaces & with :is(parent), or
 //! :where(:scope). Matching sees the existing selector shape.
 const std = @import("std");
+const invariant = @import("invariant");
 const p = @import("parser.zig");
 const Allocator = std.mem.Allocator;
 
@@ -54,15 +55,15 @@ pub const SharedList = struct {
 
     /// Borrow under the caller's existing slot/component count.
     pub fn actualList(self: *SharedList) *p.SelectorList {
-        std.debug.assert(self.refs > 0 and self.isUnchanged());
+        invariant.assert(self.refs > 0 and self.isUnchanged(), @src());
         return &self.actual;
     }
 
     /// Copy a component's existing view without copying its parent tree.
     pub fn retainView(self: *SharedList, view: *const p.SelectorList) *p.SelectorList {
-        std.debug.assert(self.refs > 0 and self.isUnchanged());
-        std.debug.assert(view.shared_owner == self);
-        std.debug.assert(view == &self.actual or (self.guarded != null and view == &self.guarded.?));
+        invariant.assert(self.refs > 0 and self.isUnchanged(), @src());
+        invariant.assert(view.shared_owner == self, @src());
+        invariant.assert(view == &self.actual or (self.guarded != null and view == &self.guarded.?), @src());
         self.refs += 1;
         return @constCast(view);
     }
@@ -72,7 +73,7 @@ pub const SharedList = struct {
     }
 
     pub fn unref(self: *SharedList) void {
-        std.debug.assert(self.refs > 0 and self.isUnchanged());
+        invariant.assert(self.refs > 0 and self.isUnchanged(), @src());
         self.refs -= 1;
         if (self.refs != 0) return;
         self.actual.deinitSharedContents(self);
@@ -150,7 +151,7 @@ fn hasPseudoElementBranch(list: *const p.SelectorList) bool {
 }
 
 fn guardPseudoElements(allocator: Allocator, list: *p.SelectorList) Allocator.Error!void {
-    std.debug.assert(list.shared_owner == null);
+    invariant.assert(list.shared_owner == null, @src());
     for (list.selectors) |*complex| {
         if (!pseudoElementBranch(complex)) continue;
         // Nesting 1 section 4: pseudo-element branches contribute their

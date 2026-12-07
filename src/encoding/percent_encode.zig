@@ -15,6 +15,7 @@
 //! matters for ISO-2022-JP, whose state survives an error.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const encoding_mod = @import("encoding.zig");
 const streaming = @import("streaming.zig");
 
@@ -45,7 +46,7 @@ pub fn percentEncodeAfterEncoding(
         var it = ScalarValues{ .bytes = input };
         while (it.next()) |cp| {
             var buf: [4]u8 = undefined;
-            const n = std.unicode.utf8Encode(cp, &buf) catch unreachable;
+            const n = std.unicode.utf8Encode(cp, &buf) catch |err| invariant.unexpected(err, @src());
             for (buf[0..n]) |byte| try appendByte(allocator, output, byte, in_set, space_as_plus);
         }
         return;
@@ -102,7 +103,7 @@ fn appendByte(allocator: std.mem.Allocator, output: *std.ArrayListUnmanaged(u8),
 /// Step 5.4: "%26%23", the shortest decimal digits of the code point, "%3B".
 fn appendErrorReference(allocator: std.mem.Allocator, output: *std.ArrayListUnmanaged(u8), cp: u21) !void {
     var digits: [8]u8 = undefined;
-    const text = std.fmt.bufPrint(&digits, "{d}", .{cp}) catch unreachable;
+    const text = std.fmt.bufPrint(&digits, "{d}", .{cp}) catch |err| invariant.unexpected(err, @src());
     try output.appendSlice(allocator, "%26%23");
     try output.appendSlice(allocator, text);
     try output.appendSlice(allocator, "%3B");

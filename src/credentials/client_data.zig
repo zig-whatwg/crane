@@ -3,6 +3,7 @@
 //! bytes, 5.8.1).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 
 pub const CollectedClientData = struct {
@@ -70,7 +71,7 @@ fn ccdToString(allocator: Allocator, out: *std.ArrayListUnmanaged(u8), text: []c
             },
             else => {
                 var buf: [6]u8 = undefined;
-                _ = std.fmt.bufPrint(&buf, "\\u{x:0>4}", .{cp}) catch unreachable;
+                _ = std.fmt.bufPrint(&buf, "\\u{x:0>4}", .{cp}) catch |err| invariant.unexpected(err, @src());
                 try out.appendSlice(allocator, &buf);
             },
         }

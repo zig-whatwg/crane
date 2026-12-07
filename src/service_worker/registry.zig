@@ -33,6 +33,7 @@
 //! Spec: https://w3c.github.io/ServiceWorker/#algorithms
 
 const std = @import("std");
+const invariant = @import("invariant");
 /// A cookie change subscription (Cookie Store 2.3).
 pub const ChangeSubscription = @import("cookiestore").ChangeSubscription;
 const Allocator = std.mem.Allocator;
@@ -884,7 +885,7 @@ pub const Registry = struct {
     /// Drop a reference; a registration nothing holds and the map no longer
     /// lists goes.
     fn releaseRegistration(self: *Registry, registration: *Registration) void {
-        std.debug.assert(registration.refs > 0);
+        invariant.assert(registration.refs > 0, @src());
         registration.refs -= 1;
         if (registration.refs > 0) return;
         for (self.detached.items, 0..) |listed, i| {
@@ -981,7 +982,7 @@ pub const Registry = struct {
     /// Drop a reference; a worker nothing holds - no slot, no client, not
     /// running - goes, and with it its reference to its registration.
     fn releaseWorker(self: *Registry, worker: *Worker) void {
-        std.debug.assert(worker.refs > 0);
+        invariant.assert(worker.refs > 0, @src());
         worker.refs -= 1;
         self.maybeFreeWorker(worker);
     }
@@ -1153,7 +1154,7 @@ pub const Registry = struct {
         const key = job.queue_key;
         const queue = self.job_queues.getPtr(key) orelse return self.destroyJob(job);
         // 2. Assert: the first item in jobQueue is job.
-        std.debug.assert(queue.items.len > 0 and queue.items[0] == job);
+        invariant.assert(queue.items.len > 0 and queue.items[0] == job, @src());
         // 3. Dequeue from jobQueue.
         _ = queue.orderedRemove(0);
         self.destroyJob(job);
@@ -2278,7 +2279,7 @@ pub const Registry = struct {
     /// Update Worker State.
     pub fn updateWorkerState(self: *Registry, worker: *Worker, state: WorkerState) void {
         // 1. Assert: state is not "parsed".
-        std.debug.assert(state != .parsed);
+        invariant.assert(state != .parsed, @src());
         // 2. Set worker's state.
         worker.state = state;
         // Fetch events waiting for "activated" go on, or fail.

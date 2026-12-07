@@ -14,6 +14,7 @@
 //! 1. `utf8Encode` - standard encoding
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const webidl = @import("webidl");
 const bom = @import("bom.zig");
@@ -87,7 +88,7 @@ pub fn utf8DecodeWithoutBom(allocator: std.mem.Allocator, bytes: []const u8) Dec
     const result = decoder.decodeReplacement(bytes, output_buf, true);
 
     // Verify all bytes consumed
-    std.debug.assert(result.bytes_consumed == bytes.len);
+    invariant.assert(result.bytes_consumed == bytes.len, @src());
 
     // Return only the written portion
     const final_output = try allocator.alloc(u16, result.code_units_written);
@@ -160,7 +161,7 @@ pub fn utf8Encode(allocator: std.mem.Allocator, code_units: []const u16) EncodeE
     const result = utf8_encode_fn(&encoder, code_units, output_buf, true);
 
     // Verify all code units consumed
-    std.debug.assert(result.code_units_consumed == code_units.len);
+    invariant.assert(result.code_units_consumed == code_units.len, @src());
 
     // Return only the written portion
     const final_output = try allocator.alloc(u8, result.bytes_written);
@@ -320,7 +321,7 @@ pub fn encode(
                 .input_empty => break,
                 .output_full => {
                     // The buffer fits the largest indivisible encoder unit.
-                    std.debug.assert(result.bytes_written != 0 or result.code_units_consumed != 0);
+                    invariant.assert(result.bytes_written != 0 or result.code_units_consumed != 0, @src());
                 },
                 .unmappable => {
                     // Process an item, HTML mode: use the handler's error
@@ -342,7 +343,7 @@ pub fn encode(
         try output.appendSlice(tail[0..result.bytes_written]);
         switch (result.status) {
             .input_empty => break,
-            .output_full => std.debug.assert(result.bytes_written != 0),
+            .output_full => invariant.assert(result.bytes_written != 0, @src()),
             .unmappable => {
                 try appendHtmlNumericReference(&output, result.error_code_point);
                 break;
@@ -409,9 +410,9 @@ fn appendHtmlNumericReference(output: *infra.List(u8), code_point: u21) !void {
 /// This is used by encode() and encodeOrFail().
 pub fn getEncoder(encoding: *const encoding_mod.Encoding) ?encoding_mod.Encoder {
     // Step 1: Assert encoding is not replacement or UTF-16BE/LE
-    std.debug.assert(encoding != &encoding_mod.REPLACEMENT);
-    std.debug.assert(encoding != &encoding_mod.UTF_16BE);
-    std.debug.assert(encoding != &encoding_mod.UTF_16LE);
+    invariant.assert(encoding != &encoding_mod.REPLACEMENT, @src());
+    invariant.assert(encoding != &encoding_mod.UTF_16BE, @src());
+    invariant.assert(encoding != &encoding_mod.UTF_16LE, @src());
 
     // Step 2: Return encoder instance
     return encoding.newEncoder();

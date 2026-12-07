@@ -7,6 +7,7 @@
 //! It has NO encoder per WHATWG spec (decode-only).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const streaming = @import("../streaming.zig");
 const shared_decoder = @import("shared_decoder.zig");
 const Decoder = @import("../encoding.zig").Decoder;
@@ -22,7 +23,7 @@ pub fn decode(
     output: []u16,
     is_last: bool,
 ) streaming.DecodeResult {
-    std.debug.assert(decoder.state == .utf16be or decoder.state == .neutral);
+    invariant.assert(decoder.state == .utf16be or decoder.state == .neutral, @src());
 
     if (decoder.state == .neutral) {
         decoder.state = .{ .utf16be = .{

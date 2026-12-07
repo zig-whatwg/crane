@@ -38,6 +38,7 @@
 //! - Storage Spec Model: https://storage.spec.whatwg.org/#model
 
 const std = @import("std");
+const invariant = @import("invariant");
 const fs = @import("fs");
 const platform = @import("platform");
 const profile_mod = @import("profile.zig");
@@ -288,7 +289,7 @@ pub const StorageKey = struct {
     fn nonceText(buf: *[32]u8, nonce: ?u128) []const u8 {
         const value = nonce orelse return "-";
         if (value == 0) return "-";
-        return std.fmt.bufPrint(buf, "{x}", .{value}) catch unreachable;
+        return std.fmt.bufPrint(buf, "{x}", .{value}) catch |err| invariant.unexpected(err, @src());
     }
 
     fn parseNonce(text: []const u8) error{InvalidNonce}!?u128 {
@@ -793,7 +794,7 @@ pub const UserAgentStorage = struct {
     /// (src/browser/profile_stores.zig), before any realm obtains a shelf;
     /// never for a Browser with none.
     pub fn attachProfile(self: *UserAgentStorage, browser: *platform.BrowserPlatform, timer: ?profile_mod.CommitTimer, sequence: *@import("sequence.zig").StorageSequence) std.mem.Allocator.Error!void {
-        std.debug.assert(self.profile == null and self.shed.count() == 0);
+        invariant.assert(self.profile == null and self.shed.count() == 0, @src());
         self.profile = try profile_mod.Profile.create(self.allocator, browser, timer, sequence);
     }
 
@@ -839,7 +840,7 @@ pub const UserAgentStorage = struct {
     fn loadLocalStorage(self: *UserAgentStorage, profile: *profile_mod.Profile, key: StorageKey, shelf: *StorageShelf) !void {
         const bucket = shelf.getDefaultBucket() orelse return;
         const bottle = bucket.getBottle(.localStorage) orelse return;
-        std.debug.assert(bottle.area == null and bottle.map.count() == 0);
+        invariant.assert(bottle.area == null and bottle.map.count() == 0, @src());
         const serialized = try key.serialize(self.allocator);
         defer self.allocator.free(serialized);
         bottle.area = try profile.load(serialized, &bottle.map, bottle.quota orelse FIVE_MEBIBYTES);

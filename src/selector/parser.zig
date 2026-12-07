@@ -20,6 +20,7 @@
 //! lives no longer than the input and the list.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const Allocator = std.mem.Allocator;
 const tokenizer_mod = @import("tokenizer.zig");
@@ -46,7 +47,7 @@ pub const SelectorList = struct {
     shared_owner: ?*@import("nesting.zig").SharedList = null,
 
     pub fn deinit(self: *SelectorList) void {
-        std.debug.assert(self.shared_owner == null);
+        invariant.assert(self.shared_owner == null, @src());
         self.deinitContents();
     }
 
@@ -64,7 +65,7 @@ pub const SelectorList = struct {
 
     /// Only the owner's zero-count path may destroy shared contents.
     pub fn deinitSharedContents(self: *SelectorList, owner: *@import("nesting.zig").SharedList) void {
-        std.debug.assert(self.shared_owner == owner and owner.refs == 0);
+        invariant.assert(self.shared_owner == owner and owner.refs == 0, @src());
         self.deinitContents();
     }
 
@@ -913,12 +914,12 @@ const AnBRewrite = struct {
         if (self.prefix) return "& ";
         var written: usize = 0;
         if (self.a == 0) {
-            written = (std.fmt.bufPrint(buffer, "{d}", .{self.b}) catch unreachable).len;
+            written = (std.fmt.bufPrint(buffer, "{d}", .{self.b}) catch |err| invariant.unexpected(err, @src())).len;
         } else {
-            const first = if (self.a == 1) "n" else if (self.a == -1) "-n" else std.fmt.bufPrint(buffer, "{d}n", .{self.a}) catch unreachable;
+            const first = if (self.a == 1) "n" else if (self.a == -1) "-n" else std.fmt.bufPrint(buffer, "{d}n", .{self.a}) catch |err| invariant.unexpected(err, @src());
             if (self.a == 1 or self.a == -1) @memcpy(buffer[0..first.len], first);
             written = first.len;
-            if (self.b != 0) written += (std.fmt.bufPrint(buffer[written..], "{s}{d}", .{ if (self.b > 0) "+" else "", self.b }) catch unreachable).len;
+            if (self.b != 0) written += (std.fmt.bufPrint(buffer[written..], "{s}{d}", .{ if (self.b > 0) "+" else "", self.b }) catch |err| invariant.unexpected(err, @src())).len;
         }
         if (self.has_of) {
             buffer[written] = ' ';
@@ -2330,7 +2331,7 @@ pub const Parser = struct {
 
     fn recordAnB(self: *Parser, args: []const Token, end: usize, pattern: NthPattern, has_of: bool) ParserError!void {
         const rewrites = self.anb_rewrites orelse return;
-        std.debug.assert(end != 0);
+        invariant.assert(end != 0, @src());
         const rewrite = AnBRewrite{ .start = args[0].start, .end = args[end - 1].end, .a = pattern.a, .b = pattern.b, .has_of = has_of };
         var buffer: [64]u8 = undefined;
         if (std.mem.eql(u8, rewrite.text(&buffer), self.tokenizer.input[rewrite.start..rewrite.end])) return;

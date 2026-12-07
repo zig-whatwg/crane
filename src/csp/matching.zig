@@ -6,6 +6,7 @@
 //! This module implements source list and source expression matching algorithms.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const types = @import("types.zig");
 
 // ============================================================================
@@ -372,7 +373,7 @@ test "scheme-part matching: equal, or the secure upgrade of the expression's" {
 
 fn listOf(expressions: []const types.SourceExpression) types.SourceList {
     var list = types.SourceList.init(std.testing.allocator);
-    for (expressions) |e| list.append(e) catch unreachable;
+    for (expressions) |e| list.append(e) catch |err| invariant.unexpected(err, @src());
     return list;
 }
 

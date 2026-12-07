@@ -1,6 +1,7 @@
 //! CSS UI 4 §5.1.1: ordered image cursors and their mandatory keyword fallback.
 //! URL metadata belongs to the value; this module never loads a resource.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const resources = @import("resource_values.zig");
@@ -124,7 +125,7 @@ pub const Cursor = struct {
                         defer computed.release();
                         // The parser's number grammar and unavailable-input
                         // gate guarantee a scalar here, with the real Source.
-                        std.debug.assert(computed == .number);
+                        invariant.assert(computed == .number, @src());
                         coordinate.* = computed.number;
                     }
                     dest.hotspot = point;

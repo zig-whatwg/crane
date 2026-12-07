@@ -5,6 +5,7 @@
 //! A byte sequence is a sequence of bytes (8-bit unsigned integers).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const String = @import("string.zig").String;
 
@@ -179,7 +180,7 @@ pub fn isomorphicDecodeToUtf8(allocator: Allocator, bytes: ByteSequence) ByteErr
     try text.ensureTotalCapacity(allocator, bytes.len * 2);
     for (bytes) |b| {
         var buf: [2]u8 = undefined;
-        const n = std.unicode.utf8Encode(b, &buf) catch unreachable;
+        const n = std.unicode.utf8Encode(b, &buf) catch |err| invariant.unexpected(err, @src());
         text.appendSliceAssumeCapacity(buf[0..n]);
     }
     return text.toOwnedSlice(allocator);

@@ -45,6 +45,7 @@
 //! deletion's wait is made after it is released).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const platform = @import("platform");
 
 fn lock(mutex: *std.Io.Mutex) void {
@@ -163,7 +164,7 @@ pub const StorageSequence = struct {
     /// read wait for what it runs.
     pub fn start(self: *StorageSequence) platform.Error!void {
         lock(&self.mutex);
-        std.debug.assert(self.state == .idle);
+        invariant.assert(self.state == .idle, @src());
         self.state = .running;
         unlock(&self.mutex);
         self.thread = platform.spawnThread(.{ .name = .from("crane-storage"), .qos = .user_initiated }, threadMain, self) catch |err| {
@@ -218,7 +219,7 @@ pub const StorageSequence = struct {
     /// Wait until every job posted before this call has run. At once when
     /// none is pending. Never on the sequence's own thread.
     pub fn barrier(self: *StorageSequence) void {
-        std.debug.assert(!self.onSequence());
+        invariant.assert(!self.onSequence(), @src());
         lock(&self.mutex);
         const target = self.posted;
         unlock(&self.mutex);
@@ -239,7 +240,7 @@ pub const StorageSequence = struct {
     /// one finishing means every earlier one of it has. At once when none is
     /// pending. Never on the sequence's own thread.
     pub fn barrierFor(self: *StorageSequence, store: Store) void {
-        std.debug.assert(!self.onSequence());
+        invariant.assert(!self.onSequence(), @src());
         const i = @backingInt(store);
         lock(&self.mutex);
         const target = self.posted_of[i];
@@ -259,7 +260,7 @@ pub const StorageSequence = struct {
     /// a post from here on is dropped. Stopping twice, or a sequence never
     /// started, does nothing more. Never on the sequence's own thread.
     pub fn stop(self: *StorageSequence) void {
-        std.debug.assert(!self.onSequence());
+        invariant.assert(!self.onSequence(), @src());
         lock(&self.mutex);
         switch (self.state) {
             .running => self.state = .stopping,

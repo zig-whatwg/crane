@@ -15,6 +15,7 @@
 //! Crane draws nothing, so a damaged optional table harms nothing.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const bytes = @import("bytes.zig");
 const sfnt = @import("sfnt.zig");
 
@@ -277,7 +278,7 @@ fn checkMetrics(data: []const u8, num_metrics: u16, num_glyphs: u16) Error!void 
 /// glyphs past numberOfMetrics.
 pub fn advance(metrics: []const u8, num_metrics: u16, glyph: u16) u16 {
     const index = @min(glyph, num_metrics - 1);
-    return bytes.u16At(metrics, @as(usize, index) * 4) catch unreachable;
+    return bytes.u16At(metrics, @as(usize, index) * 4) catch |err| invariant.unexpected(err, @src());
 }
 
 // ---------------------------------------------------------------------------

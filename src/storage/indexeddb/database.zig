@@ -21,6 +21,7 @@
 //! https://w3c.github.io/IndexedDB/#idbdatabase
 
 const std = @import("std");
+const invariant = @import("invariant");
 const IDBTransaction = @import("transaction.zig").IDBTransaction;
 const IDBTransactionMode = @import("transaction.zig").IDBTransactionMode;
 const IDBTransactionDurability = @import("transaction.zig").IDBTransactionDurability;
@@ -303,7 +304,7 @@ pub const IDBDatabase = struct {
     }
 
     pub fn copyConnectionNames(self: *Self) !void {
-        std.debug.assert(self.connection_names.count() == 0);
+        invariant.assert(self.connection_names.count() == 0, @src());
         try self.connection_names.ensureTotalCapacity(self.allocator, self.schema().count());
         var definitions = self.schema().valueIterator();
         while (definitions.next()) |metadata| {
@@ -348,7 +349,7 @@ pub const IDBDatabase = struct {
 
     pub fn retain(self: *Self) void {
         const before = self.references.fetchAdd(1, .monotonic);
-        std.debug.assert(before > 0);
+        invariant.assert(before > 0, @src());
     }
 
     /// Release a heap-allocated wrapper's owner lease. The final transaction
@@ -360,7 +361,7 @@ pub const IDBDatabase = struct {
 
     pub fn deinit(self: *Self) void {
         const before = self.references.fetchSub(1, .acq_rel);
-        std.debug.assert(before > 0);
+        invariant.assert(before > 0, @src());
         if (before != 1) return;
         // A connection's end closes it in its server, if nothing did yet,
         // and lets go of its database record.

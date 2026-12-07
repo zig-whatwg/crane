@@ -16,6 +16,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const encoding_mod = @import("encoding.zig");
 
@@ -153,7 +154,7 @@ pub fn FastDecoder(comptime fast_encoding: FastEncoding) type {
             // Convert UTF-16 to UTF-8
             for (utf16_buf[0..result.code_units_written]) |cu| {
                 var buf: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(@as(u21, cu), &buf) catch unreachable;
+                const len = std.unicode.utf8Encode(@as(u21, cu), &buf) catch |err| invariant.unexpected(err, @src());
                 try output.appendSlice(buf[0..len]);
             }
 
@@ -180,7 +181,7 @@ pub fn FastDecoder(comptime fast_encoding: FastEncoding) type {
             for (utf16_buf[0..result.code_units_written]) |cu| {
                 // Handle surrogate pairs
                 var buf: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(@as(u21, cu), &buf) catch unreachable;
+                const len = std.unicode.utf8Encode(@as(u21, cu), &buf) catch |err| invariant.unexpected(err, @src());
                 try output.appendSlice(buf[0..len]);
             }
 
@@ -213,7 +214,7 @@ pub fn FastDecoder(comptime fast_encoding: FastEncoding) type {
                 };
 
                 var buf: [4]u8 = undefined;
-                const len = std.unicode.utf8Encode(cp, &buf) catch unreachable;
+                const len = std.unicode.utf8Encode(cp, &buf) catch |err| invariant.unexpected(err, @src());
                 try output.appendSlice(buf[0..len]);
                 i += cp_len;
             }

@@ -4,6 +4,7 @@
 //! Design reference: Blink CSSMathExpressionNode's typed comparison and
 //! arithmetic simplification (independent implementation, not copied).
 const std = @import("std");
+const invariant = @import("invariant");
 const tokens = @import("tokenizer.zig");
 const Allocator = std.mem.Allocator;
 const Error = Allocator.Error || error{Invalid};
@@ -959,7 +960,7 @@ pub fn fromTypedNumeric(allocator: Allocator, source: *const NumericExpression, 
     expression.root = try builder.simplify(root);
     expression.wrapper = !is_unit;
     if (is_unit) {
-        std.debug.assert(root.tag == .numeric);
+        invariant.assert(root.tag == .numeric, @src());
         const raw = root.numeric.value;
         const n = raw * (root.numeric.unit.absoluteScale() orelse 1);
         // Fractions in an <integer> context round only at computed time.

@@ -5,6 +5,7 @@
 //! NOTE: replacement has NO encoder per WHATWG spec.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const streaming = @import("../streaming.zig");
 const replacement_impl = @import("replacement.zig");
 const Decoder = @import("../encoding.zig").Decoder;
@@ -20,7 +21,7 @@ pub fn decode(
     is_last: bool,
 ) streaming.DecodeResult {
     _ = is_last;
-    std.debug.assert(decoder.state == .replacement or decoder.state == .neutral);
+    invariant.assert(decoder.state == .replacement or decoder.state == .neutral, @src());
 
     if (decoder.state == .neutral) {
         decoder.state = .{ .replacement = .{ .replacement_error_returned = false } };

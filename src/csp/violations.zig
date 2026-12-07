@@ -9,6 +9,7 @@
 //! - Trusted Types violation creation
 
 const std = @import("std");
+const invariant = @import("invariant");
 const types = @import("types.zig");
 const fallback = @import("fallback.zig");
 const clock = @import("clock");
@@ -580,7 +581,7 @@ fn appendJsonEscaped(allocator: std.mem.Allocator, buffer: *std.ArrayListUnmanag
                 if (c < 0x20) {
                     // Control character - use \u escape
                     var hex_buf: [6]u8 = undefined;
-                    _ = std.fmt.bufPrint(&hex_buf, "\\u{x:0>4}", .{c}) catch unreachable;
+                    _ = std.fmt.bufPrint(&hex_buf, "\\u{x:0>4}", .{c}) catch |err| invariant.unexpected(err, @src());
                     try buffer.appendSlice(allocator, &hex_buf);
                 } else {
                     try buffer.append(allocator, c);

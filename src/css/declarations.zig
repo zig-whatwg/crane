@@ -14,6 +14,7 @@
 //! Spec: https://drafts.csswg.org/cssom-1/#the-cssstyledeclaration-interface
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const properties = @import("properties.zig");
@@ -160,7 +161,7 @@ pub const DeclarationBlock = struct {
         self.contentChanged();
         for (self.entries.items) |*e| self.freeEntry(e);
         self.entries.clearRetainingCapacity();
-        std.debug.assert(self.custom_count == 0);
+        invariant.assert(self.custom_count == 0, @src());
     }
 
     fn freeEntry(self: *DeclarationBlock, e: *Entry) void {
@@ -530,7 +531,7 @@ pub const DeclarationBlock = struct {
         for (copy[0..assignments.len]) |assignment| {
             // Capacity was reserved for every append, including replacements
             // moved by a logical mapping conflict. No failure remains here.
-            if (self.setDeclaration(assignment.longhand, assignment.value, false) catch unreachable) changed = true;
+            if (self.setDeclaration(assignment.longhand, assignment.value, false) catch |err| invariant.unexpected(err, @src())) changed = true;
         }
         return changed;
     }

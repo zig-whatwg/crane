@@ -48,6 +48,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const infra = @import("infra");
 const List = infra.List;
@@ -940,17 +941,17 @@ fn formatYear(result: *List(u8), year: i32, format: YearFormat) Allocator.Error!
         .two_digit => {
             // Last 2 digits
             const two_digit = @mod(abs_year, 100);
-            const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{two_digit}) catch unreachable;
+            const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{two_digit}) catch |err| invariant.unexpected(err, @src());
             try result.appendSlice(slice);
         },
         .full => {
             // 4+ digits
-            const slice = std.fmt.bufPrint(&buf, "{d:0>4}", .{abs_year}) catch unreachable;
+            const slice = std.fmt.bufPrint(&buf, "{d:0>4}", .{abs_year}) catch |err| invariant.unexpected(err, @src());
             try result.appendSlice(slice);
         },
         .numeric => {
             // Minimum digits
-            const slice = std.fmt.bufPrint(&buf, "{d}", .{abs_year}) catch unreachable;
+            const slice = std.fmt.bufPrint(&buf, "{d}", .{abs_year}) catch |err| invariant.unexpected(err, @src());
             try result.appendSlice(slice);
         },
     }
@@ -960,12 +961,12 @@ fn formatMonth(result: *List(u8), month: u8, format: MonthFormat, locale_data: *
     switch (format) {
         .numeric => {
             var buf: [4]u8 = undefined;
-            const slice = std.fmt.bufPrint(&buf, "{d}", .{month}) catch unreachable;
+            const slice = std.fmt.bufPrint(&buf, "{d}", .{month}) catch |err| invariant.unexpected(err, @src());
             try result.appendSlice(slice);
         },
         .two_digit => {
             var buf: [4]u8 = undefined;
-            const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{month}) catch unreachable;
+            const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{month}) catch |err| invariant.unexpected(err, @src());
             try result.appendSlice(slice);
         },
         .abbreviated => {
@@ -990,11 +991,11 @@ fn formatDay(result: *List(u8), day: u8, format: DayFormat) Allocator.Error!void
     var buf: [4]u8 = undefined;
     switch (format) {
         .numeric => {
-            const slice = std.fmt.bufPrint(&buf, "{d}", .{day}) catch unreachable;
+            const slice = std.fmt.bufPrint(&buf, "{d}", .{day}) catch |err| invariant.unexpected(err, @src());
             try result.appendSlice(slice);
         },
         .two_digit => {
-            const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{day}) catch unreachable;
+            const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{day}) catch |err| invariant.unexpected(err, @src());
             try result.appendSlice(slice);
         },
     }
@@ -1034,10 +1035,10 @@ fn formatHour(result: *List(u8), hour: u8, format: HourFormat) Allocator.Error!v
 
     var buf: [4]u8 = undefined;
     if (format.two_digit) {
-        const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{display_hour}) catch unreachable;
+        const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{display_hour}) catch |err| invariant.unexpected(err, @src());
         try result.appendSlice(slice);
     } else {
-        const slice = std.fmt.bufPrint(&buf, "{d}", .{display_hour}) catch unreachable;
+        const slice = std.fmt.bufPrint(&buf, "{d}", .{display_hour}) catch |err| invariant.unexpected(err, @src());
         try result.appendSlice(slice);
     }
 }
@@ -1046,11 +1047,11 @@ fn formatMinute(result: *List(u8), minute: u8, format: MinuteFormat) Allocator.E
     var buf: [4]u8 = undefined;
     switch (format) {
         .numeric => {
-            const slice = std.fmt.bufPrint(&buf, "{d}", .{minute}) catch unreachable;
+            const slice = std.fmt.bufPrint(&buf, "{d}", .{minute}) catch |err| invariant.unexpected(err, @src());
             try result.appendSlice(slice);
         },
         .two_digit => {
-            const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{minute}) catch unreachable;
+            const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{minute}) catch |err| invariant.unexpected(err, @src());
             try result.appendSlice(slice);
         },
     }
@@ -1060,11 +1061,11 @@ fn formatSecond(result: *List(u8), second: u8, format: SecondFormat) Allocator.E
     var buf: [4]u8 = undefined;
     switch (format) {
         .numeric => {
-            const slice = std.fmt.bufPrint(&buf, "{d}", .{second}) catch unreachable;
+            const slice = std.fmt.bufPrint(&buf, "{d}", .{second}) catch |err| invariant.unexpected(err, @src());
             try result.appendSlice(slice);
         },
         .two_digit => {
-            const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{second}) catch unreachable;
+            const slice = std.fmt.bufPrint(&buf, "{d:0>2}", .{second}) catch |err| invariant.unexpected(err, @src());
             try result.appendSlice(slice);
         },
     }
@@ -1073,7 +1074,7 @@ fn formatSecond(result: *List(u8), second: u8, format: SecondFormat) Allocator.E
 fn formatFractionalSecond(result: *List(u8), nanosecond: u32, format: FractionalSecondFormat) Allocator.Error!void {
     // Convert nanoseconds to the requested precision (always 9 digits, zero-padded)
     var buf: [16]u8 = undefined;
-    const slice = std.fmt.bufPrint(&buf, "{d:0>9}", .{nanosecond}) catch unreachable;
+    const slice = std.fmt.bufPrint(&buf, "{d:0>9}", .{nanosecond}) catch |err| invariant.unexpected(err, @src());
 
     // Take only the requested number of digits
     const digits = @min(format.digits, @as(u8, @intCast(slice.len)));

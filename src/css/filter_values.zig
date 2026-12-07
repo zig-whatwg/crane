@@ -1,5 +1,6 @@
 //! Filter Effects 1 §5–6: owned typed functions and reference ordering.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const resources = @import("resource_values.zig");
@@ -374,7 +375,7 @@ fn parseShadow(options: properties.ParseOptions, stream: *properties.Stream) All
 fn parseShadowColor(options: properties.ParseOptions, stream: *properties.Stream) Allocator.Error!?Color {
     const value = (try properties.parseLonghand(options, .color, stream)) orelse return null;
     defer value.release();
-    std.debug.assert(value == .color);
+    invariant.assert(value == .color, @src());
     value.color.retain();
     return value.color;
 }
@@ -392,9 +393,9 @@ fn computeFunction(f: Function, context: anytype) Allocator.Error!Function {
                 .value => |value| angle_value: {
                     const result = try context.length(value);
                     defer result.release();
-                    std.debug.assert(result == .calculation);
+                    invariant.assert(result == .calculation, @src());
                     const number = result.calculation.computedNumber().?;
-                    std.debug.assert(number.unit == .deg);
+                    invariant.assert(number.unit == .deg, @src());
                     break :angle_value number.value;
                 },
             };
@@ -404,7 +405,7 @@ fn computeFunction(f: Function, context: anytype) Allocator.Error!Function {
             if (f.kind == .blur) break :blk .{ .scalar = try context.length(v) };
             if (v == .calculation) {
                 const result = try context.length(v);
-                std.debug.assert(result == .number);
+                invariant.assert(result == .number, @src());
                 break :blk .{ .scalar = result };
             }
             const n = if (v == .number) v.number else v.length.value / 100;

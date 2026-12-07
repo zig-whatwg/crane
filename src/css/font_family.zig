@@ -1,6 +1,7 @@
 //! CSS Fonts4 §2.1 and CSS Shadow1 §4.2: owned, tree-scoped family names.
 //! CSSOM serialization discards the scope but value equality preserves it.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokenizer = @import("tokenizer.zig");
@@ -63,7 +64,7 @@ pub const Families = struct {
 
     /// Copies every borrowed name. The caller's input is never consumed.
     pub fn create(allocator: Allocator, items: []const FamilyRef) Allocator.Error!*Families {
-        std.debug.assert(items.len > 0);
+        invariant.assert(items.len > 0, @src());
         const owned = try allocator.alloc(FamilyRef, items.len);
         errdefer allocator.free(owned);
         var count: usize = 0;

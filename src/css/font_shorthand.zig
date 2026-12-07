@@ -1,5 +1,6 @@
 //! CSS Fonts4 §2.7: font grammar, pending system fonts and all reset-only arms.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokens = @import("tokenizer.zig");
@@ -94,7 +95,7 @@ pub fn parse(options: properties.ParseOptions, stream: *properties.Stream, out: 
 /// CSSOM §6.7.2: all reset-only values must be initial, and system tokens
 /// must agree on every longhand. Blink FontValue follows this same design.
 pub fn serialize(vs: []const properties.Assigned, mode: properties.ShorthandMode, out: *std.ArrayList(u8), allocator: Allocator) Allocator.Error!bool {
-    std.debug.assert(vs.len == longhands.len);
+    invariant.assert(vs.len == longhands.len, @src());
     if (vs[0].value == .font_system) {
         const system_value = vs[0].value;
         for (vs[1..]) |v| if (!v.value.eql(system_value)) return false;

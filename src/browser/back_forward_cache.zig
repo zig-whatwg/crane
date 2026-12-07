@@ -33,6 +33,7 @@
 //! This module installs dom.bfcache's Cache (`installHooks`, at process
 //! start); the navigation code reaches it only through dom.bfcache.
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const platform = @import("platform");
 const runtime = @import("runtime");
@@ -120,7 +121,7 @@ pub const BackForwardCache = struct {
     /// ended (`evictAll`); what is left - a page whose realm already ended -
     /// is only bookkeeping.
     pub fn deinit(self: *BackForwardCache) void {
-        std.debug.assert(self.queued.items.len == 0);
+        invariant.assert(self.queued.items.len == 0, @src());
         self.entries.deinit(self.allocator);
         self.queued.deinit(self.allocator);
     }

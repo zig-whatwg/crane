@@ -6,6 +6,7 @@
 //! including comptime pattern tables and SIMD-optimized matching.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const mime_type_mod = @import("mime_type.zig");
 const MimeType = mime_type_mod.MimeType;
@@ -38,7 +39,7 @@ pub fn patternMatching(
     ignored: []const u8,
 ) bool {
     // 1. Assert: pattern's length is equal to mask's length
-    std.debug.assert(pattern.len == mask.len);
+    invariant.assert(pattern.len == mask.len, @src());
 
     // 2. If input's length is less than pattern's length, return false
     if (input.len < pattern.len)

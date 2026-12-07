@@ -10,6 +10,7 @@
 //! Reference: https://publicsuffix.org/
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Host = @import("host").Host;
 const psl_data = @import("public_suffix_data.zig");
 
@@ -95,7 +96,7 @@ pub fn getPublicSuffix(allocator: std.mem.Allocator, host: Host) !?[]const u8 {
             const public_suffix = lookupPublicSuffix(domain) orelse return null;
 
             // 4. Assert: publicSuffix is ASCII and doesn't end with "."
-            std.debug.assert(!std.mem.endsWith(u8, public_suffix, "."));
+            invariant.assert(!std.mem.endsWith(u8, public_suffix, "."), @src());
 
             // 5. Return publicSuffix + trailingDot
             if (trailing_dot.len > 0) {
@@ -152,7 +153,7 @@ pub fn getRegistrableDomain(allocator: std.mem.Allocator, host: Host) !?[]const 
             const registrable = lookupRegistrableDomain(domain) orelse return null;
 
             // 4. Assert: registrableDomain is ASCII and doesn't end with "."
-            std.debug.assert(!std.mem.endsWith(u8, registrable, "."));
+            invariant.assert(!std.mem.endsWith(u8, registrable, "."), @src());
 
             // 5. Return registrableDomain + trailingDot
             if (trailing_dot.len > 0) {

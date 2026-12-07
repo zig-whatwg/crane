@@ -43,6 +43,7 @@
 //!   processingInstruction(target, data)
 
 const std = @import("std");
+const invariant = @import("invariant");
 const chars = @import("chars.zig");
 const Allocator = std.mem.Allocator;
 
@@ -1448,7 +1449,7 @@ fn eqlOptional(a: ?[]const u8, b: ?[]const u8) bool {
 
 fn appendCodePoint(list: *std.ArrayList(u8), allocator: Allocator, c: u21) !void {
     var buf: [4]u8 = undefined;
-    const len = std.unicode.utf8Encode(c, &buf) catch unreachable;
+    const len = std.unicode.utf8Encode(c, &buf) catch |err| invariant.unexpected(err, @src());
     try list.appendSlice(allocator, buf[0..len]);
 }
 

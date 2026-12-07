@@ -8,6 +8,7 @@
 //! "unreserved" set read as '_' (OTS name.cc SanitizePsName*).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const bytes = @import("bytes.zig");
 
 pub const id = struct {
@@ -32,7 +33,7 @@ pub const Name = struct {
         var buffer: [4]u8 = undefined;
         var total: usize = 0;
         var it = self.iterator();
-        while (it.next()) |cp| total += std.unicode.utf8Encode(cp, &buffer) catch unreachable;
+        while (it.next()) |cp| total += std.unicode.utf8Encode(cp, &buffer) catch |err| invariant.unexpected(err, @src());
         return total;
     }
 
@@ -40,7 +41,7 @@ pub const Name = struct {
     pub fn writeUtf8(self: Name, out: []u8) []u8 {
         var at: usize = 0;
         var it = self.iterator();
-        while (it.next()) |cp| at += std.unicode.utf8Encode(cp, out[at..]) catch unreachable;
+        while (it.next()) |cp| at += std.unicode.utf8Encode(cp, out[at..]) catch |err| invariant.unexpected(err, @src());
         return out[0..at];
     }
 

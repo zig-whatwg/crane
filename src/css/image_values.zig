@@ -1,6 +1,7 @@
 //! CSS Images4 §2.4 and Color5 §7: owned image choices, never resource loading.
 //! Legacy cross-fade follows Chrome/WebKit (Q21); standard gradients are typed.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const resources = @import("resource_values.zig");
@@ -213,7 +214,7 @@ pub const TypeSupport = struct {
 /// Equal resolutions never replace an earlier supported choice (step 2).
 /// The returned index borrows the ORIGINAL list; nothing is filtered in place.
 pub fn select(candidates: []const Candidate, scale: f64, support: TypeSupport) ?usize {
-    std.debug.assert(std.math.isFinite(scale) and scale > 0);
+    invariant.assert(std.math.isFinite(scale) and scale > 0, @src());
     // Q114: selection consumes a fully computed set, never a partial choice
     // that hides an unresolved descriptor later in the original list.
     for (candidates) |candidate| if (candidate.resolutionDppx() == null) return null;
@@ -585,9 +586,9 @@ pub const Image = struct {
                     const dppx = if (candidate.resolution_value) |value| blk: {
                         const result = try context.length(value);
                         defer result.release();
-                        std.debug.assert(result == .calculation);
+                        invariant.assert(result == .calculation, @src());
                         const number = result.calculation.computedNumber().?;
-                        std.debug.assert(number.unit == .dppx);
+                        invariant.assert(number.unit == .dppx, @src());
                         break :blk number.value;
                     } else candidate.resolutionDppx().?;
                     var computed = candidate;
@@ -606,7 +607,7 @@ pub const Image = struct {
                 const weight = if (cross.weight_value) |value| blk: {
                     const result = try context.length(value);
                     defer result.release();
-                    std.debug.assert(result == .number);
+                    invariant.assert(result == .number, @src());
                     break :blk result.number;
                 } else cross.normalizedWeight().?;
                 const first = try context.component(.list_style_image, cross.inputs[0]);

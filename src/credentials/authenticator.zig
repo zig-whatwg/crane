@@ -28,6 +28,7 @@
 //! - the AAGUID is 16 zero bytes.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 const cbor = @import("cbor.zig");
@@ -892,8 +893,8 @@ fn es256Point(key: PrivateKey) [65]u8 {
     return switch (key) {
         .es256 => |scalar| blk: {
             const Es256 = std.crypto.sign.ecdsa.EcdsaP256Sha256;
-            const secret = Es256.SecretKey.fromBytes(scalar) catch unreachable;
-            const pair = Es256.KeyPair.fromSecretKey(secret) catch unreachable;
+            const secret = Es256.SecretKey.fromBytes(scalar) catch |err| invariant.unexpected(err, @src());
+            const pair = Es256.KeyPair.fromSecretKey(secret) catch |err| invariant.unexpected(err, @src());
             break :blk pair.public_key.toUncompressedSec1();
         },
         .eddsa => unreachable,

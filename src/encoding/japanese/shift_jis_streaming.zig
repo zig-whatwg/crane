@@ -3,6 +3,7 @@
 //! Wraps the byte-by-byte Shift_JIS decoder/encoder for the slice-based streaming API.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const streaming = @import("../streaming.zig");
 const shift_jis_impl = @import("shift_jis.zig");
 const Decoder = @import("../encoding.zig").Decoder;
@@ -54,7 +55,7 @@ pub fn decode(
     output: []u16,
     is_last: bool,
 ) streaming.DecodeResult {
-    std.debug.assert(decoder.state == .shift_jis or decoder.state == .neutral);
+    invariant.assert(decoder.state == .shift_jis or decoder.state == .neutral, @src());
 
     if (decoder.state == .neutral) {
         decoder.state = .{ .shift_jis = .{ .shift_jis_lead = 0x00 } };
@@ -119,7 +120,7 @@ pub fn encode(
     output: []u8,
     is_last: bool,
 ) streaming.EncodeResult {
-    std.debug.assert(encoder.state == .shift_jis or encoder.state == .neutral);
+    invariant.assert(encoder.state == .shift_jis or encoder.state == .neutral, @src());
 
     if (encoder.state == .neutral) {
         encoder.state = .{ .shift_jis = .{ .pending_high_surrogate = null } };
@@ -246,7 +247,7 @@ pub fn decodeToUtf8(
     output: []u8,
     is_last: bool,
 ) streaming.DecodeToUtf8Result {
-    std.debug.assert(decoder.state == .shift_jis or decoder.state == .neutral);
+    invariant.assert(decoder.state == .shift_jis or decoder.state == .neutral, @src());
 
     if (decoder.state == .neutral) {
         decoder.state = .{ .shift_jis = .{ .shift_jis_lead = 0x00 } };

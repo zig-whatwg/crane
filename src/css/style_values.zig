@@ -22,6 +22,7 @@
 //! Spec: https://drafts.csswg.org/cssom-1/#serialize-a-css-component-value
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const length_mod = @import("values/length.zig");
 const color_mod = @import("values/color.zig");
@@ -1045,7 +1046,7 @@ pub const SharedText = struct {
     }
 
     pub fn destroyImmortal(self: *SharedText) void {
-        std.debug.assert(self.refs == immortal);
+        invariant.assert(self.refs == immortal, @src());
         resources.releaseAll(self.allocator, self.resource_urls);
         self.allocator.free(self.bytes);
         self.allocator.destroy(self);
@@ -1582,7 +1583,7 @@ pub fn appendNumber(value: f64, out: *std.ArrayList(u8), allocator: Allocator) A
     // f64's largest finite value has 309 integer digits. Include sign and
     // all six fractional digits: finite overflow must never serialize as 0.
     var buffer: [320]u8 = undefined;
-    const text = std.fmt.bufPrint(&buffer, "{d:.[1]}", .{ value, decimals }) catch unreachable;
+    const text = std.fmt.bufPrint(&buffer, "{d:.[1]}", .{ value, decimals }) catch |err| invariant.unexpected(err, @src());
     var end = text.len;
     if (std.mem.indexOfScalar(u8, text, '.') != null) {
         while (end > 0 and text[end - 1] == '0') end -= 1;

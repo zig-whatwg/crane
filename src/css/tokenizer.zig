@@ -43,6 +43,7 @@
 //! - Position tracking: Line/column for error messages
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 /// CSS token types per CSS Syntax Module Level 3.
 pub const TokenType = enum {
@@ -720,7 +721,7 @@ fn decodedPart(raw: []const u8, index: *usize, buffer: *[4]u8) []const u8 {
             0xFFFD
         else
             @intCast(value);
-        const len = std.unicode.utf8Encode(code_point, buffer) catch unreachable;
+        const len = std.unicode.utf8Encode(code_point, buffer) catch |err| invariant.unexpected(err, @src());
         return buffer[0..len];
     }
     const len = @min(std.unicode.utf8ByteSequenceLength(raw[i]) catch 1, raw.len - i);

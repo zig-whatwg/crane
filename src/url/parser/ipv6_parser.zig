@@ -25,6 +25,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const validation = @import("validation");
 
@@ -150,7 +151,7 @@ pub fn parseIPv6(
             if (cp >= 128) break; // Not ASCII
             const byte = @as(u8, @intCast(cp));
             if (!std.ascii.isHex(byte)) break;
-            const digit = std.fmt.charToDigit(byte, 16) catch unreachable;
+            const digit = std.fmt.charToDigit(byte, 16) catch |err| invariant.unexpected(err, @src());
             value = value * 0x10 + digit;
             pointer.increment();
             length += 1;

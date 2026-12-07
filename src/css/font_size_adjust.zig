@@ -1,5 +1,6 @@
 //! CSS Fonts5 §3.4: typed metric/aspect values and the optional metric input.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokens = @import("tokenizer.zig");
@@ -119,7 +120,7 @@ pub const Adjust = struct {
         const provider = resolver orelse return .unavailable;
         const request_view = font orelse return .unavailable;
         const ratio = provider.resolve(provider.context, request_view, self.metric) orelse return .{ .value = Value.kw(.none) };
-        std.debug.assert(std.math.isFinite(ratio) and ratio >= 0);
+        invariant.assert(std.math.isFinite(ratio) and ratio >= 0, @src());
         return .{ .value = .{ .font_size_adjust = try create(allocator, self.metric, .{ .number = ratio }) } };
     }
 };

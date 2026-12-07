@@ -30,6 +30,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const List = @import("list.zig").List;
 
@@ -594,7 +595,7 @@ pub fn strictlySplit(allocator: Allocator, input: String, delimiter: u16) ![]Str
 
 pub fn codePointSubstring(allocator: Allocator, string: String, start: usize, length: usize) !String {
     // Bounds validation assertions
-    std.debug.assert(start <= std.math.maxInt(usize) - length); // Prevent overflow in start + length
+    invariant.assert(start <= std.math.maxInt(usize) - length, @src()); // Prevent overflow in start + length
 
     var result = List(u16).init(allocator);
     errdefer result.deinit();
@@ -640,7 +641,7 @@ pub fn codePointSubstring(allocator: Allocator, string: String, start: usize, le
 
 pub fn codePointSubstringByPositions(allocator: Allocator, string: String, start: usize, end: usize) !String {
     // Bounds validation: end must be >= start
-    std.debug.assert(end >= start);
+    invariant.assert(end >= start, @src());
     return codePointSubstring(allocator, string, start, end - start);
 }
 

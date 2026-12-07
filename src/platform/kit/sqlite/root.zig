@@ -41,6 +41,7 @@
 //! the library, which the adapters declare (their platform_build.zig, src/platform/
 //! platform_build_protocol.zig).
 const std = @import("std");
+const invariant = @import("invariant");
 const platform = @import("platform");
 const host = @import("host");
 
@@ -474,7 +475,7 @@ pub fn storeDeleteRange(handle: *platform.StoreTransaction, range: platform.KeyR
     if (transaction.mode != .write) return error.Conflict;
     const where = RangeSql.of(range);
     var sql_buffer: [128]u8 = undefined;
-    const sql = std.fmt.bufPrint(&sql_buffer, "DELETE FROM kv WHERE {s};", .{where.clause}) catch unreachable;
+    const sql = std.fmt.bufPrint(&sql_buffer, "DELETE FROM kv WHERE {s};", .{where.clause}) catch |err| invariant.unexpected(err, @src());
     const stmt = try transaction.connection.prepare(sql);
     defer _ = c.sqlite3_finalize(stmt);
     try where.bind(stmt, range);
@@ -493,7 +494,7 @@ pub fn openCursor(handle: *platform.StoreTransaction, range: platform.KeyRange, 
     const transaction = transactionOf(handle);
     const where = RangeSql.of(range);
     var sql_buffer: [160]u8 = undefined;
-    const sql = std.fmt.bufPrint(&sql_buffer, "SELECT key, value FROM kv WHERE {s} ORDER BY key {s};", .{ where.clause, if (direction == .forward) "ASC" else "DESC" }) catch unreachable;
+    const sql = std.fmt.bufPrint(&sql_buffer, "SELECT key, value FROM kv WHERE {s} ORDER BY key {s};", .{ where.clause, if (direction == .forward) "ASC" else "DESC" }) catch |err| invariant.unexpected(err, @src());
     const stmt = try transaction.connection.prepare(sql);
     errdefer _ = c.sqlite3_finalize(stmt);
     // The bounds are bound now, copied by SQLite (SQLITE_TRANSIENT): the

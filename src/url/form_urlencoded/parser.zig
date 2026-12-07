@@ -7,6 +7,7 @@
 //! name-value pairs in URL query strings and HTML form submissions.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const percentDecode = @import("percent_encoding").percentDecode;
 
@@ -186,7 +187,7 @@ fn utf8DecodeWithoutBom(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
         bytes_seen += 1;
         if (bytes_seen != bytes_needed) continue;
         var buffer: [4]u8 = undefined;
-        const len = std.unicode.utf8Encode(code_point, &buffer) catch unreachable;
+        const len = std.unicode.utf8Encode(code_point, &buffer) catch |err| invariant.unexpected(err, @src());
         try out.appendSlice(allocator, buffer[0..len]);
         code_point = 0;
         bytes_needed = 0;

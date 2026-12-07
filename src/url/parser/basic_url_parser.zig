@@ -11,6 +11,7 @@
 //! the comprehensive state machine with 20 states and many edge cases.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const URLRecord = @import("url_record").URLRecord;
 const Host = @import("host").Host;
@@ -782,7 +783,7 @@ fn relativeState(ctx: *ParserContext, c: ?u8) ParseError!void {
     ctx.query.clear();
     ctx.has_query = false;
     if (ctx.path_segments.size() > 0) {
-        const last = ctx.path_segments.remove(ctx.path_segments.size() - 1) catch unreachable;
+        const last = ctx.path_segments.remove(ctx.path_segments.size() - 1) catch |err| invariant.unexpected(err, @src());
         ctx.allocator.free(last);
     }
     ctx.state = .path;
@@ -1108,7 +1109,7 @@ fn fileState(ctx: *ParserContext, c: ?u8) ParseError!void {
                 const remaining_str = ctx.input[ctx.pointer..];
                 if (!windows_drive.startsWithWindowsDriveLetter(remaining_str)) {
                     if (ctx.path_segments.size() > 0) {
-                        const last = ctx.path_segments.remove(ctx.path_segments.size() - 1) catch unreachable;
+                        const last = ctx.path_segments.remove(ctx.path_segments.size() - 1) catch |err| invariant.unexpected(err, @src());
                         ctx.allocator.free(last);
                     }
                 } else {
@@ -1264,7 +1265,7 @@ fn pathState(ctx: *ParserContext, c: ?u8) ParseError!void {
                     break :blk windows_drive.isNormalizedWindowsDriveLetter(first);
                 };
                 if (!should_keep) {
-                    const last = ctx.path_segments.remove(ctx.path_segments.size() - 1) catch unreachable;
+                    const last = ctx.path_segments.remove(ctx.path_segments.size() - 1) catch |err| invariant.unexpected(err, @src());
                     ctx.allocator.free(last);
                 }
             }

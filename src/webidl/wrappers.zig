@@ -43,6 +43,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const infra = @import("infra");
 
@@ -165,7 +166,7 @@ pub fn Optional(comptime T: type) type {
 
         /// Gets the value (undefined behavior if not passed).
         pub fn getValue(self: Self) T {
-            std.debug.assert(self.was_passed);
+            invariant.assert(self.was_passed, @src());
             return self.value;
         }
 

@@ -7,6 +7,7 @@
 //! HTML numeric character references: &#NNNN;
 
 const std = @import("std");
+const invariant = @import("invariant");
 const io_queue = @import("io_queue.zig");
 const ByteQueue = io_queue.ByteQueue;
 
@@ -26,7 +27,7 @@ pub fn encodeAsHtmlEntity(code_point: u21, output: *ByteQueue) !void {
 
     // Convert code point to decimal digits
     var buffer: [10]u8 = undefined;
-    const digits = std.fmt.bufPrint(&buffer, "{d}", .{code_point}) catch unreachable;
+    const digits = std.fmt.bufPrint(&buffer, "{d}", .{code_point}) catch |err| invariant.unexpected(err, @src());
 
     // Push each digit (0x30-0x39)
     for (digits) |digit| {
@@ -53,7 +54,7 @@ pub fn encodeAsHtmlEntityToSlice(code_point: u21, output: []u8) !usize {
 
     // Convert code point to decimal digits
     var buffer: [10]u8 = undefined;
-    const digits = std.fmt.bufPrint(&buffer, "{d}", .{code_point}) catch unreachable;
+    const digits = std.fmt.bufPrint(&buffer, "{d}", .{code_point}) catch |err| invariant.unexpected(err, @src());
 
     if (pos + digits.len + 1 > output.len) return error.OutputBufferTooSmall;
 

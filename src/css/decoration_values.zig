@@ -1,5 +1,6 @@
 //! CSS Text Decoration 3/4 values and shorthand grouping, without layout.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokens = @import("tokenizer.zig");
@@ -19,7 +20,7 @@ pub const Keywords = struct {
     count: u3 = 0,
 
     pub fn init(property: Longhand, items: []const Keyword) Keywords {
-        std.debug.assert(items.len <= 4);
+        invariant.assert(items.len <= 4, @src());
         var result = Keywords{ .property = property, .count = @intCast(items.len) };
         @memcpy(result.items[0..items.len], items);
         return result;
@@ -73,7 +74,7 @@ fn keyword(stream: *Stream, allowed: []const Keyword) ?Keyword {
 
 fn group(property: Longhand, stream: *Stream, order: []const Keyword) ?Keywords {
     var present: [8]bool = @splat(false);
-    std.debug.assert(order.len <= present.len);
+    invariant.assert(order.len <= present.len, @src());
     var count: usize = 0;
     while (keyword(stream, order)) |item| {
         for (order, 0..) |candidate, i| if (candidate == item) {

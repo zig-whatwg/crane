@@ -1,6 +1,7 @@
 //! WebCrypto asymmetric key generation and RFC-defined interchange formats.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const keys = @import("key.zig");
 const jwk = @import("jwk.zig");
 const ec = @import("ec.zig");
@@ -364,7 +365,7 @@ fn erase(allocator: std.mem.Allocator, bytes: []u8) void {
 
 fn hex(comptime text: []const u8) [text.len / 2]u8 {
     var result: [text.len / 2]u8 = undefined;
-    _ = std.fmt.hexToBytes(&result, text) catch unreachable;
+    _ = std.fmt.hexToBytes(&result, text) catch |err| invariant.unexpected(err, @src());
     return result;
 }
 

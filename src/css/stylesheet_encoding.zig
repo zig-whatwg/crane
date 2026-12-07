@@ -2,6 +2,7 @@
 //! https://drafts.csswg.org/css-syntax-3/#input-byte-stream
 //! The returned encoding is also the environment encoding of its imports.
 const std = @import("std");
+const invariant = @import("invariant");
 const encodings = @import("encoding");
 const Allocator = std.mem.Allocator;
 
@@ -72,7 +73,7 @@ pub fn decode(allocator: Allocator, bytes: []const u8, options: Options) Allocat
     errdefer allocator.free(output);
     var decoder = encoding.newDecoder();
     const result = decoder.decodeToUtf8Replacement(input, output, true);
-    std.debug.assert(result.status == .input_empty and result.bytes_consumed == input.len);
+    invariant.assert(result.status == .input_empty and result.bytes_consumed == input.len, @src());
     // 4. Return the scalar values as UTF-8 to the CSS tokenizer.
     return .{ .text = try allocator.realloc(output, result.bytes_written), .encoding = encoding };
 }

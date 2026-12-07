@@ -43,6 +43,7 @@
 //! Spec: https://drafts.csswg.org/web-animations-1/#animating-properties
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
@@ -537,7 +538,7 @@ fn combineItem(allocator: Allocator, a: syntax_values.Item, b: syntax_values.Ite
             const other = [_]syntax_values.Item{b};
             const items = (try combineTransformItems(allocator, &one, &other, p, if (op == .add) .accumulate else op)) orelse return null;
             defer allocator.free(items);
-            std.debug.assert(items.len == 1);
+            invariant.assert(items.len == 1, @src());
             return items[0];
         },
         .image, .url, .ident, .string => return null,

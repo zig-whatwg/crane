@@ -22,6 +22,7 @@
 //! - 0x1B 0x24 0x42: jis0208 mode (alternate)
 
 const std = @import("std");
+const invariant = @import("invariant");
 const jis0208_index = @import("jis0208_index.zig");
 const katakana_index = @import("iso2022jp_katakana_index.zig");
 const reverse_index = @import("../reverse_index.zig");
@@ -56,7 +57,7 @@ pub const Decoder = struct {
     }
 
     fn restore(self: *Decoder, first: u8, second: ?u8) void {
-        std.debug.assert(self.prepended_len == 0);
+        invariant.assert(self.prepended_len == 0, @src());
         self.prepended_bytes = .{ first, second orelse 0 };
         self.prepended_len = if (second != null) 2 else 1;
     }

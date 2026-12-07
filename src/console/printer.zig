@@ -34,6 +34,7 @@
 //! a promise prints as `Promise {}`.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const engine = @import("engine");
 
 const Writer = std.Io.Writer;
@@ -527,7 +528,7 @@ const Printer = struct {
         const scan_end = @min(length, max_scan);
         while (index < scan_end and printed < max_items) : (index += 1) {
             var key_buffer: [24]u8 = undefined;
-            const key = std.fmt.bufPrint(&key_buffer, "{d}", .{index}) catch unreachable;
+            const key = std.fmt.bufPrint(&key_buffer, "{d}", .{index}) catch |err| invariant.unexpected(err, @src());
             if (!typed and !(try self.hasOwn(v, key))) {
                 holes += 1;
                 continue;

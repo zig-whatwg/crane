@@ -8,6 +8,7 @@
 //! - Validation (surrogates must be paired)
 
 const std = @import("std");
+const invariant = @import("invariant");
 const webidl = @import("webidl");
 const streaming = @import("../streaming.zig");
 const ascii = @import("ascii.zig");
@@ -31,7 +32,7 @@ pub fn encode(
     output: []u8,
     is_last: bool,
 ) streaming.EncodeResult {
-    std.debug.assert(encoder.state == .neutral);
+    invariant.assert(encoder.state == .neutral, @src());
 
     var in_pos: usize = 0;
     var out_pos: usize = 0;

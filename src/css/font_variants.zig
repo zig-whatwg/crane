@@ -1,6 +1,7 @@
 //! CSS Fonts4 §§6.4–6.11, 9.3: variant grammars and complete shorthand.
 //! These values compute as specified; canonical text owns decoded names.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokens = @import("tokenizer.zig");
@@ -210,7 +211,7 @@ pub fn parseShorthand(options: properties.ParseOptions, stream: *properties.Stre
 /// same rule: ligatures none cannot combine with another non-normal value.
 /// This implementation uses Crane's owned values, not Blink's code.
 pub fn serialize(vs: []const properties.Assigned, out: *std.ArrayList(u8), allocator: Allocator) Allocator.Error!bool {
-    std.debug.assert(vs.len == longhands.len);
+    invariant.assert(vs.len == longhands.len, @src());
     const none = vs[0].value == .keyword and vs[0].value.keyword == .none;
     if (none) {
         for (vs[1..]) |v| if (!isNormal(v.value)) return false;

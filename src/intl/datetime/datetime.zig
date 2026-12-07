@@ -9,6 +9,7 @@
 //! - Thread-safe (no shared mutable state)
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 /// DateTime represents a calendar date and time.
 ///
@@ -307,7 +308,7 @@ pub const DateTime = struct {
             self.minute,
             self.second,
             self.nanosecond,
-        }) catch unreachable;
+        }) catch |err| invariant.unexpected(err, @src());
         return buf;
     }
 };
