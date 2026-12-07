@@ -843,13 +843,15 @@ const special_typedef_files = std.StaticStringMap([]const u8).initComptime(.{
 /// removal showed that nothing else did.
 pub const string_typedef_names = [_][]const u8{ "DOMString", "USVString", "ByteString" };
 
-/// Write a string typedef's file (see string_typedef_names).
-pub fn generateStringTypedef(name: []const u8, typedefs_path: []const u8) !void {
+/// Write a string typedef's file (see string_typedef_names), unless it
+/// already holds these bytes (format.writeIfChanged).
+pub fn generateStringTypedef(allocator: std.mem.Allocator, name: []const u8, typedefs_path: []const u8) !void {
     const io = host.io();
-    var dir = try host.cwd().createDirPathOpen(io, typedefs_path, .{});
-    defer dir.close(io);
+    try host.cwd().createDirPath(io, typedefs_path);
     var path_buffer: [64]u8 = undefined;
     const file_name = try std.fmt.bufPrint(&path_buffer, "{s}.zig", .{name});
+    const file_path = try std.fs.path.join(allocator, &.{ typedefs_path, file_name });
+    defer allocator.free(file_path);
     var content_buffer: [256]u8 = undefined;
     const content = try std.fmt.bufPrint(&content_buffer,
         \\//! WebIDL typedef: {s}
@@ -861,18 +863,20 @@ pub fn generateStringTypedef(name: []const u8, typedefs_path: []const u8) !void 
         \\pub const {s} = runtime.{s};
         \\
     , .{ name, name, name });
-    try dir.writeFile(io, .{ .sub_path = file_name, .data = content });
+    try format.writeIfChanged(allocator, file_path, content);
 }
 
-/// Write a buffer source typedef's file (see special_typedef_files).
-pub fn generateSpecialTypedef(name: []const u8, typedefs_path: []const u8) !void {
+/// Write a buffer source typedef's file (see special_typedef_files), unless
+/// it already holds these bytes (format.writeIfChanged).
+pub fn generateSpecialTypedef(allocator: std.mem.Allocator, name: []const u8, typedefs_path: []const u8) !void {
     const content = special_typedef_files.get(name) orelse return error.NotASpecialTypedef;
     const io = host.io();
-    var dir = try host.cwd().createDirPathOpen(io, typedefs_path, .{});
-    defer dir.close(io);
+    try host.cwd().createDirPath(io, typedefs_path);
     var file_name_buf: [128]u8 = undefined;
     const file_name = try std.fmt.bufPrint(&file_name_buf, "{s}.zig", .{name});
-    try dir.writeFile(io, .{ .sub_path = file_name, .data = content });
+    const file_path = try std.fs.path.join(allocator, &.{ typedefs_path, file_name });
+    defer allocator.free(file_path);
+    try format.writeIfChanged(allocator, file_path, content);
 }
 
 pub fn isSpecialTypedef(name: []const u8) bool {
@@ -2017,7 +2021,7 @@ pub fn generateFromFile(
             const typedef = entry.value_ptr.*;
             // The buffer source typedefs re-export webidl/types/buffer_sources.zig.
             if (isSpecialTypedef(typedef.name)) {
-                try generateSpecialTypedef(typedef.name, typedefs_path);
+                try generateSpecialTypedef(allocator, typedef.name, typedefs_path);
                 continue;
             }
             try generateTypedef(allocator, typedef, typedefs_path, &ir);

@@ -126,6 +126,49 @@ fn freeSourceFiles(allocator: std.mem.Allocator, files: []const SourceFile) void
     for (files) |file| allocator.free(file.name);
 }
 
+/// Delete the `.zig` files directly in `dir_path` that are neither root.zig
+/// nor `<name>.zig` for a name in `lists` - the files this run generated
+/// there. Only `.zig` files, only in the directory itself. How many it
+/// deleted; nothing when the run writes no such directory.
+fn removeStale(allocator: std.mem.Allocator, dir_path: ?[]const u8, lists: []const []const []const u8) !usize {
+    const path = dir_path orelse return 0;
+    const io = host.io();
+    var generated: std.StringHashMapUnmanaged(void) = .empty;
+    defer {
+        var keys = generated.keyIterator();
+        while (keys.next()) |key| allocator.free(key.*);
+        generated.deinit(allocator);
+    }
+    for (lists) |names| {
+        for (names) |name| {
+            const file_name = try std.fmt.allocPrint(allocator, "{s}.zig", .{name});
+            const entry = generated.getOrPut(allocator, file_name) catch |err| {
+                allocator.free(file_name);
+                return err;
+            };
+            if (entry.found_existing) allocator.free(file_name);
+        }
+    }
+    var dir = host.cwd().openDir(io, path, .{ .iterate = true }) catch |err| switch (err) {
+        error.FileNotFound => return 0,
+        else => return err,
+    };
+    defer dir.close(io);
+    var stale: std.ArrayList([]u8) = .empty;
+    defer {
+        for (stale.items) |name| allocator.free(name);
+        stale.deinit(allocator);
+    }
+    var it = dir.iterate();
+    while (try it.next(io)) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".zig")) continue;
+        if (std.mem.eql(u8, entry.name, "root.zig") or generated.contains(entry.name)) continue;
+        try stale.append(allocator, try allocator.dupe(u8, entry.name));
+    }
+    for (stale.items) |name| try dir.deleteFile(io, name);
+    return stale.items.len;
+}
+
 /// Process a directory of IDL files through the complete pipeline.
 pub fn processDirectory(
     allocator: std.mem.Allocator,
@@ -152,7 +195,24 @@ pub fn processSources(
     source_dirs: []const []const u8,
     cfg: *CodegenConfig,
 ) !void {
-    return processSourcesWith(allocator, source_dirs, cfg, .keep);
+    return processSourcesWith(allocator, source_dirs, cfg, if (isEverySource(source_dirs)) .remove else .keep);
+}
+
+/// Whether `source_dirs` are exactly the default sources (cli.default_sources),
+/// in any order: a run over them makes the whole generated tree, so what it
+/// did not generate is stale. Anything else - a subset, another directory, a
+/// path spelled differently - removes nothing (the safe answer).
+pub fn isEverySource(source_dirs: []const []const u8) bool {
+    const defaults = @import("cli.zig").default_sources;
+    if (source_dirs.len != defaults.len) return false;
+    for (defaults) |default| {
+        var found = false;
+        for (source_dirs) |dir| {
+            if (std.mem.eql(u8, dir, default)) found = true;
+        }
+        if (!found) return false;
+    }
+    return true;
 }
 
 /// `processSources`, with what to do with the files it did not generate.
@@ -162,7 +222,6 @@ pub fn processSourcesWith(
     cfg: *CodegenConfig,
     stale: Stale,
 ) !void {
-    _ = stale;
     std.debug.print("Stage 1: Parsing all IDL files from {d} source(s)\n", .{source_dirs.len});
     for (source_dirs) |source_dir| std.debug.print("    from {s}\n", .{source_dir});
 
@@ -365,7 +424,7 @@ pub fn processFiles(
             // their IDL; their files are still written here, so that a
             // from-scratch regeneration produces every file root.zig imports.
             if (generator.isSpecialTypedef(typedef.name)) {
-                try generator.generateSpecialTypedef(typedef.name, typedefs_path);
+                try generator.generateSpecialTypedef(allocator, typedef.name, typedefs_path);
                 continue;
             }
 
@@ -379,7 +438,7 @@ pub fn processFiles(
         for (generator.string_typedef_names) |name| {
             if (ir.typedefs.contains(name)) continue;
             try typedef_names.append(allocator, try allocator.dupe(u8, name));
-            try generator.generateStringTypedef(name, typedefs_path);
+            try generator.generateStringTypedef(allocator, name, typedefs_path);
         }
 
         if (typedef_count > 0) {
@@ -569,6 +628,22 @@ pub fn processFiles(
         // Always generate mixins root even if empty (required for build)
         try generator.generateMixinsRoot(allocator, mixins_path, mixin_names.items);
         std.debug.print("  ✓ Generated {s}/root.zig\n", .{mixins_path});
+    }
+
+    // A run over every source made the whole tree: each output directory
+    // loses the `.zig` files it did not generate (a definition gone from the
+    // sources), as a regeneration from scratch would not have them.
+    if (stale == .remove) {
+        var removed: usize = 0;
+        removed += try removeStale(allocator, try cfg.getInterfacesPath(), &.{interface_names.items});
+        removed += try removeStale(allocator, try cfg.getImplsPath(), &.{ interface_names.items, namespace_names.items });
+        removed += try removeStale(allocator, try cfg.getTypedefsPath(), &.{typedef_names.items});
+        removed += try removeStale(allocator, try cfg.getDictionariesPath(), &.{dictionary_names.items});
+        removed += try removeStale(allocator, try cfg.getEnumsPath(), &.{enum_names.items});
+        removed += try removeStale(allocator, try cfg.getCallbacksPath(), &.{callback_names.items});
+        removed += try removeStale(allocator, try cfg.getNamespacesPath(), &.{namespace_names.items});
+        removed += try removeStale(allocator, try cfg.getMixinsPath(), &.{mixin_names.items});
+        if (removed > 0) std.debug.print("  ✓ Removed {d} files no longer generated\n", .{removed});
     }
 
     // Clean up all names
