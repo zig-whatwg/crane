@@ -4318,6 +4318,11 @@ pub fn build(b: *std.Build) void {
                 .memory = testing_graph.memory,
                 .mimesniff = testing_graph.mimesniff,
             });
+            // Every module of this binding imports `invariant`, as the
+            // graph's do (queue 273): the testing graph's own, which its
+            // clock, host and mimesniff already import.
+            importInEveryModule(b, &.{bound.facade}, "invariant", testing_graph.invariant);
+            for (bound.kit_tested) |part| importInEveryModule(b, &.{part.module}, "invariant", testing_graph.invariant);
             const conformance = b.addTest(.{
                 .name = b.fmt("platform_protocol_{s}", .{binding.name}),
                 .root_module = b.createModule(.{
@@ -9681,7 +9686,7 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     // module of its own (`addImplModules`).
     addImplModules(b, impls_mod, target, config.impl_names);
 
-    return .{
+    const result: CraneModules = .{
         .whatwg = whatwg_mod,
         .clock = clock_mod,
         .host = host_mod,
@@ -9750,4 +9755,9 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
         .devtools = devtools_mod,
         .intl = intl_mod,
     };
+    // And every other module of the graph (webdriver, devtools and the rest
+    // no root above reaches), with each impl already given it through the
+    // table the impls share.
+    inline for (@typeInfo(CraneModules).@"struct".field_names) |name| importInEveryModule(b, &.{@field(result, name)}, "invariant", invariant_mod);
+    return result;
 }
