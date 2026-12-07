@@ -516,3 +516,101 @@ test "a tab of a created context closed while its Browser is busy, then the serv
     opener.join();
     try testing.expect(!busy.timed_out.load(.acquire));
 }
+
+// ============================================================================
+// One red per task type the side's holders cover
+// ============================================================================
+
+/// The loop throttled 1000x by a host command (what Emulation.
+/// setCPUThrottlingRate sets), then a task of 30 ms: the loop pays a ~10 s
+/// debt as a pause, which runs the session messages posted meanwhile.
+const HostThrottle = struct {
+    fn setRate(_: ?*anyopaque, b: *Browser) void {
+        if (b.event_loop) |loop| loop.setCpuThrottlingRate(1000.0);
+    }
+
+    fn start(host: *BrowserHost) !void {
+        try host.call(null, setRate);
+        var busy: Busy = .{};
+        if (!host.post(&busy, Busy.run, Busy.drop)) return error.BrowserGone;
+        try waitFor(&busy.done);
+    }
+};
+
+test "Runtime.runIfWaitingForDebugger on a held tab's session while the CPU throttle's debt holds the Browser, then the server's stop: the release runs after the context is freed and reads none of it" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const host = try BrowserHost.start(allocator, .{});
+    defer host.stop();
+    const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
+    var server_stopped = false;
+    defer if (!server_stopped) server.stop();
+    const client = try connectBrowser(allocator, server);
+    var client_closed = false;
+    defer if (!client_closed) client.close();
+
+    // Puppeteer's launch: tab targets attached, waiting for the debugger.
+    try expectNoError(try client.call("Target.setAutoAttach", "{\"autoAttach\":true,\"waitForDebuggerOnStart\":true,\"flatten\":true,\"filter\":[{\"type\":\"page\",\"exclude\":true},{}]}", ""));
+    _ = client.dropQueued("Target.attachedToTarget");
+    try expectNoError(try client.call("Target.createTarget", "{\"url\":\"about:blank\"}", ""));
+    const tab = blk: while (true) {
+        const attached = try client.waitEvent("Target.attachedToTarget");
+        if (std.mem.eql(u8, cdp.stringAt(attached.value, "params.targetInfo.type").?, "tab")) break :blk attached;
+        attached.deinit();
+    };
+    defer tab.deinit();
+    try testing.expect(cdp.at(tab.value, "params.waitingForDebugger").?.bool);
+    const tab_session = cdp.stringAt(tab.value, "params.sessionId").?;
+    // The tab is made, held for the debugger.
+    try host.call(null, noop);
+
+    try HostThrottle.start(host);
+    // Answered on the DevTools thread; the release (ReleaseTask) waits out
+    // the debt behind the pause.
+    try expectNoError(try client.call("Runtime.runIfWaitingForDebugger", "{}", tab_session));
+    server.stop();
+    server_stopped = true;
+    client.close();
+    client_closed = true;
+    host.pause.?.interruptThrottle();
+    const after = try host.listTabs(allocator);
+    Browser.freeTabs(allocator, after);
+}
+
+test "a side's install posted while the CPU throttle's debt holds the Browser, overtaken by its uninstall: it installs nothing and reads no freed record" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const host = try BrowserHost.start(allocator, .{});
+    defer host.stop();
+    var context_id: [32]u8 = undefined;
+    @memset(&context_id, 'C');
+    const Sink = struct {
+        posted: usize = 0,
+        fn post(context: *anyopaque, side: *devtools.BrowserSide, event: devtools.browser_side.TargetEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.posted += 1;
+            switch (event) {
+                .navigated => |navigated| side.allocator.free(navigated.url),
+                .title_changed => |changed| side.allocator.free(changed.title),
+                else => {},
+            }
+        }
+    };
+    var sink: Sink = .{};
+    const side = try devtools.BrowserSide.create(allocator, host, 0xC0FFEE, context_id, .{ .context = &sink, .post = Sink.post });
+
+    try HostThrottle.start(host);
+    // The install (an ordinary task, Server.addContext's `.post`) waits out
+    // the debt; the uninstall (a session message) runs inside the pause.
+    try devtools.browser_side.InstallTask.post(side);
+    devtools.browser_side.uninstallAndWait(side);
+    // The server's reference goes (Server.freeContext).
+    side.release();
+    host.pause.?.interruptThrottle();
+    const after = try host.listTabs(allocator);
+    Browser.freeTabs(allocator, after);
+    // Nothing listened: no tab of the Browser was reported.
+    try testing.expectEqual(@as(usize, 0), sink.posted);
+}
