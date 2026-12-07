@@ -878,6 +878,125 @@ test "a shadow host's :host:has() is reached from a change in its shadow tree" {
     try helpers.onFreshThread(hasShadowHostAnchor);
 }
 
+// ---------------------------------------------------------------------------
+// Descendant invalidation sets (queue 233): a name in an ancestor position
+// reaches the descendants its rules' subject compounds can match, not the
+// subtree (Blink's descendant InvalidationSet, core/css/invalidation/
+// rule_invalidation_data_visitor.cc UpdateInvalidationSetsForComplex and
+// core/css/style_invalidator.cc; WebKit's Invalidator::
+// invalidateStyleForDescendants); siblings a subject compound's
+// :nth-child(of S) reads keep their subtrees; and an attribute set to the
+// value it had reaches no style (Blink's Element::AttributeChanged and
+// WillModifyAttribute).
+// ---------------------------------------------------------------------------
+
+fn ancestorNamesReachTheirSubjects() !void {
+    const page = try openHasCards(
+        \\.section.zone .title { color: rgb(30, 31, 32); }
+        \\.section.zone2 * { background-color: rgb(36, 37, 38); }
+        \\.card:nth-child(odd of .flag) { background-color: rgb(40, 41, 42); }
+        \\.card:has(.flag2) .title { color: rgb(50, 51, 52); }
+    , "");
+    defer page.close();
+    // A class the subject `.title` is under: the section and the 250
+    // titles (with their ::before, and their links through the titles' new
+    // serials) - not the section's 3,250 elements.
+    try expectResolutions(page, "class zone on the section", "$('section').classList.add('zone'); $('card20').clientHeight;", 250, 1000);
+    try page.run(
+        \\if (getComputedStyle($('title7')).color !== 'rgb(30, 31, 32)') throw new Error('title7: ' + getComputedStyle($('title7')).color);
+        \\if (getComputedStyle($('card7').querySelector('.meta')).color === 'rgb(30, 31, 32)') throw new Error('meta matched');
+    );
+    // A subject naming nothing (`*`): the whole subtree, as before.
+    try expectResolutions(page, "class zone2 on the section", "$('section').classList.add('zone2'); $('card20').clientHeight;", 3000, 100000);
+    // A class in :nth-child(of S) in the subject compound: the cards, each
+    // keeping its subtree when its own style is unchanged.
+    try expectResolutions(page, "class flag on a card", "$('card5').classList.add('flag'); $('card20').clientHeight;", 1, 400);
+    try page.run(
+        \\if (getComputedStyle($('card5')).backgroundColor !== 'rgb(40, 41, 42)') throw new Error('card5: ' + getComputedStyle($('card5')).backgroundColor);
+    );
+    // A non-subject :has() anchor: the card and its title, not its subtree.
+    try expectResolutions(page, "class flag2 in a card", "$('card9').querySelector('.meta span').classList.add('flag2'); $('card20').clientHeight;", 1, 10);
+    try page.run(
+        \\if (getComputedStyle($('title9')).color !== 'rgb(50, 51, 52)') throw new Error('title9: ' + getComputedStyle($('title9')).color);
+    );
+}
+
+test "a class in an ancestor position reaches the descendants its rules' subjects name, siblings :nth-child(of S) reads keep their subtrees, and a non-subject :has() reaches its subjects" {
+    try helpers.onFreshThread(ancestorNamesReachTheirSubjects);
+}
+
+fn hostArgumentReachesItsSubjects() !void {
+    const page = try openHasCards("", "<div id=\"host\"></div>");
+    defer page.close();
+    try page.run(
+        \\const root = $('host').attachShadow({ mode: 'open' });
+        \\let inner = '<style>:host(.hot) .x { color: rgb(60, 61, 62); }</style>';
+        \\for (let i = 0; i < 50; i++) inner += '<div' + (i % 10 === 0 ? ' class="x"' : '') + '><span>s</span></div>';
+        \\root.innerHTML = inner;
+        \\globalThis.shadowX = root.querySelector('.x');
+    );
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // The host and the shadow tree's five .x elements (and their spans
+    // through their new serials), not its hundred elements.
+    try expectResolutions(page, "class hot on the host", "$('host').classList.add('hot'); $('card20').clientHeight;", 1, 15);
+    try page.run(
+        \\if (getComputedStyle(shadowX).color !== 'rgb(60, 61, 62)') throw new Error('x: ' + getComputedStyle(shadowX).color);
+    );
+}
+
+test "a class in a :host() argument reaches the shadow tree's elements its rules' subjects name" {
+    try helpers.onFreshThread(hostArgumentReachesItsSubjects);
+}
+
+fn unchangedValuesReachNoStyle() !void {
+    const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
+    defer page.close();
+    try page.run(
+        \\$('card5').setAttribute('style', 'outline-color: red');
+        \\$('card6').setAttribute('data-flag', '1');
+        \\globalThis.records = [];
+        \\globalThis.observer = new MutationObserver((list) => records.push(...list));
+        \\observer.observe($('card5'), { attributes: true, attributeOldValue: true });
+        \\globalThis.callbacks = 0;
+        \\customElements.define('sr-same', class extends HTMLElement { static get observedAttributes() { return ['class']; } attributeChangedCallback() { callbacks++; } });
+        \\$('card7').append(document.createElement('sr-same'));
+        \\globalThis.same = $('card7').querySelector('sr-same');
+        \\same.className = 'a';
+        \\callbacks = 0;
+    );
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // The class, id, a data-* attribute and the style attribute set to the
+    // values they have: no style, but the mutation record and the custom
+    // element's callback all the same (DOM "change an attribute").
+    try expectResolutions(page, "unchanged values",
+        \\$('card5').className = $('card5').className;
+        \\$('card5').id = 'card5';
+        \\$('card5').setAttribute('data-kind', $('card5').getAttribute('data-kind'));
+        \\$('card5').setAttribute('style', 'outline-color: red');
+        \\same.className = 'a';
+        \\$('card20').clientHeight;
+    , 0, 0);
+    try page.run(
+        \\if (records.length + observer.takeRecords().length !== 4) throw new Error('records: ' + records.length);
+        \\if (callbacks !== 1) throw new Error('callbacks: ' + callbacks);
+    );
+    // An attribute a selector reads by its presence, removed and added back
+    // with the same value in one task: a removal and an addition, each a
+    // change.
+    try expectResolutions(page, "data-flag removed and added back", "$('card6').removeAttribute('data-flag'); $('card6').setAttribute('data-flag', '1'); $('card20').clientHeight;", 1, 100000);
+    try page.run(
+        \\if (getComputedStyle($('title6')).color !== 'rgb(33, 34, 35)') throw new Error('title6: ' + getComputedStyle($('title6')).color);
+        \\$('card6').removeAttribute('data-flag');
+        \\if (getComputedStyle($('title6')).color === 'rgb(33, 34, 35)') throw new Error('title6 still matches');
+        \\$('card6').setAttribute('data-flag', '1');
+        \\if (getComputedStyle($('title6')).color !== 'rgb(33, 34, 35)') throw new Error('title6 lost its match');
+    );
+}
+
+test "an attribute set to the value it has reaches no style but still queues its mutation record and custom element callback, and a removal and addition back are each a change" {
+    try helpers.onFreshThread(unchangedValuesReachNoStyle);
+}
+
 /// Every element's values - its own, and its ::before's and ::after's
 /// content and color - labelled by its data-n, the document's and each
 /// shadow tree's in tree order, as one string.
@@ -910,7 +1029,10 @@ const snapshot_script =
 /// :host(), ::slotted() and sibling rules see a slot assigned to a slot, and
 /// whose class rules on the wrappers above the slots change what the light
 /// children assigned to them inherit (the gap b9bcabd0b had: they are no
-/// descendants of the element that changed).
+/// descendants of the element that changed). Two rules for queue 233's
+/// descendant sets: `[aria-label] > *`, whose subject names nothing (the
+/// whole subtree), and `div:nth-child(odd of .c) i`, whose sibling compound
+/// has descendants matching on it (the siblings' subtrees).
 const exactness_fixture =
     \\document.head.innerHTML = `<style>
     \\  * { transition: outline-color 1s; }
@@ -975,6 +1097,8 @@ const exactness_fixture =
     \\  b + u + b i { color: rgb(84, 0, 0); }
     \\  s + q + s i { color: rgb(85, 0, 0); }
     \\  s + q { background-color: rgb(86, 0, 0); }
+    \\  [aria-label] > * { opacity: 0.95; }
+    \\  div:nth-child(odd of .c) i { color: rgb(97, 0, 0); }
     \\</style>`;
     \\let n = 0;
     \\const tag = (name, extra) => '<' + name + ' data-n="' + (n++) + '"' + (extra || '') + '>';
