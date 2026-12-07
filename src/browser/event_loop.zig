@@ -269,13 +269,25 @@ pub const EventLoop = struct {
     heap: ?*runtime.heap.Engine = null,
 
     /// When the heap's next empty span is old enough to decommit (the
-    /// engine's ms clock), or null: ask on every idle turn.
+    /// engine's ms clock), or null: none is aging.
     heap_decommit_due_ms: ?u32 = null,
+
+    /// This idle stretch's decommit pass found nothing left to age: none
+    /// runs again until the loop works (`decommitWhenIdle`), and the idle
+    /// loop has no decommit to wake for (`idleStepsWaitMs`).
+    heap_decommit_idle_done: bool = false,
 
     /// How many turns the loop has run (`runOnceBlocking` calls that ran a
     /// turn). Its own record, read by tests: an idle loop's count says
     /// whether it sleeps (tests/html/tabclose1_idle_loop_test.zig, GH #138).
     turns: u64 = 0,
+
+    /// A test's seam between the turn's look and step 4's wait: called with
+    /// the wait the turn is about to make, on the loop's thread, where a
+    /// test makes something land that the look did not see (a bare
+    /// TaskSink.notify, as the network's news and the engine's tasks are).
+    /// Null outside such a test.
+    before_wait: ?BeforeWait = null,
 
     /// CDP Emulation.setCPUThrottlingRate slowdown factor (1.0 = unthrottled).
     /// Checked once per task with `@branchHint(.unlikely)`: zero clock reads,
@@ -827,10 +839,12 @@ pub const EventLoop = struct {
         // "invoke idle callbacks" task, which the next turn runs.
         if (self.startIdlePeriod(now)) did_work = true;
 
-        // Step 3: how long to wait - until the next timer or max_wait_ms.
-        // Whole milliseconds, a timer's rounded down: `timer_within_ms`
-        // says that the wait is nothing ONLY because a timer is due in
-        // under a millisecond, which step 4 waits for exactly.
+        // Step 3: how long to wait - until the loop's next wake-up (a timer,
+        // an idle period, an engine task, the idle steps' next due time) or
+        // max_wait_ms. Whole milliseconds, a timer's rounded down:
+        // `timer_within_ms` says that the wait is nothing ONLY because a
+        // timer is due in under a millisecond, which step 4 waits for
+        // exactly.
         var timer_within_ms = false;
         var wait_time = blk: {
             // A task left for the next turn is work waiting now: poll, but
@@ -840,6 +854,13 @@ pub const EventLoop = struct {
             var wait = max_wait_ms;
             // A window waiting for an idle period: wake when one can start.
             if (self.idleWaitMs(now)) |idle_wait| wait = @min(idle_wait, wait);
+            // The engine's next delayed task (V8's memory reducer, its
+            // incremental marking): a task it posts from another thread
+            // wakes the sink, but one it posts for later only becomes due.
+            // Rounded up: a task is never run early.
+            if (engine.nextEngineTaskDelay(self.agent)) |ns| wait = @min(wait, ceilMs(ns));
+            // Step 6's idle memory release and heap decommit, coming due.
+            if (self.idleStepsWaitMs()) |idle_steps| wait = @min(wait, idle_steps);
             if (wait > 0) {
                 if (self.timer_manager) |mgr| {
                     if (mgr.getNextTimerDeadline()) |deadline| {
@@ -882,10 +903,20 @@ pub const EventLoop = struct {
         // worker's message, a port's, a service worker's answer - ends it at
         // once, where the timer backend's plain sleep ran out its slice
         // first, and a worker's reply waited up to a millisecond for its task
-        // (perf_bench workers.start-stop, lane rep2). It is bounded as that
-        // sleep was: the next timer's deadline, the caller's bound, and a
-        // millisecond (native_timer.zig max_block_ms) - the fetches in
-        // flight, which signal nothing, are moved on each turn.
+        // (perf_bench workers.start-stop, lane rep2). It is bounded by step
+        // 3's wake-ups and the caller's bound, and by a millisecond
+        // (native_timer.zig max_block_ms) only while something the turn
+        // moves may be ready without a word to the sink (`waitCapMs`: the
+        // fetches in flight, the engine's background work). Otherwise the
+        // loop sleeps until its next wake-up, as Chromium's pump sleeps with
+        // no delayed work (MessagePumpDefault::Run: event_.Wait()) and as
+        // this Browser's workers' loops sleep (html/worker_event_loop.zig
+        // `waitBound`). Capped always, an idle Browser - one whose tabs
+        // were all closed, or whose only tab is an idle about:blank - turned
+        // a thousand times a second for as long as it lived, each turn
+        // running the heap's decommit pass: about 2.5% of a core per
+        // Browser, and an MCP session's eight contexts used 9.6% of the CPU
+        // doing nothing (GH #138).
         //
         // A timer due in under a millisecond is waited for too, to the
         // nanosecond (`untilNextTimerNs`), as every browser's loop waits for
@@ -901,6 +932,7 @@ pub const EventLoop = struct {
         // just burned a millisecond, so a task posted to this loop right
         // after one of its timers waited for it while the poster's thread
         // ran at once (tests/html/rep2_window_wake_test.zig).
+        const wait_cap_ms = self.waitCapMs();
         if (self.timer_manager) |mgr| {
             const after_each: TimerManager.AfterEach = .{ .context = self, .run = checkpointAfterTimer };
             var start = self.nowNs();
@@ -923,15 +955,15 @@ pub const EventLoop = struct {
                     var wait_ns: u64 = 0;
                     if (wait_time > 0) {
                         const next = mgr.getNextTimerDeadline() orelse wait_time;
-                        const wait_ms: u64 = @min(@min(next, wait_time), TimerManager.max_block_ms);
-                        wait_ns = wait_ms * std.time.ns_per_ms;
+                        const wait_ms: u64 = @min(@min(next, wait_time), wait_cap_ms);
+                        wait_ns = wait_ms *| std.time.ns_per_ms;
                         if (wait_ms == 0) timer_within_ms = true;
                     }
                     if (wait_ns == 0 and timer_within_ms and self.browser_clock.isReal() and
                         !(self.runnableQueued() or self.deferredPending())) wait_ns = untilNextTimerNs(mgr);
                     if (wait_ns > 0) {
                         self.cpu_throttle_debt_ns = 0;
-                        self.sink.waitForWork(wait_ns);
+                        self.waitForWork(wait_ns);
                         start = self.nowNs();
                         const wake_start = realMonotonicNs();
                         if (mgr.pollEach(after_each)) {
@@ -946,8 +978,8 @@ pub const EventLoop = struct {
                 var wait_ns: u64 = 0;
                 if (wait_time > 0) {
                     const next = mgr.getNextTimerDeadline() orelse wait_time;
-                    const wait_ms: u64 = @min(@min(next, wait_time), TimerManager.max_block_ms);
-                    wait_ns = wait_ms * std.time.ns_per_ms;
+                    const wait_ms: u64 = @min(@min(next, wait_time), wait_cap_ms);
+                    wait_ns = wait_ms *| std.time.ns_per_ms;
                     // Under a millisecond away since step 3 counted.
                     if (wait_ms == 0) timer_within_ms = true;
                 }
@@ -957,7 +989,7 @@ pub const EventLoop = struct {
                 if (wait_ns == 0 and timer_within_ms and self.browser_clock.isReal() and
                     !(self.runnableQueued() or self.deferredPending())) wait_ns = untilNextTimerNs(mgr);
                 if (wait_ns > 0) {
-                    self.sink.waitForWork(wait_ns);
+                    self.waitForWork(wait_ns);
                     // The wait is no work; the callbacks after it are.
                     start = self.nowNs();
                     if (mgr.pollEach(after_each)) did_work = true;
@@ -1034,13 +1066,21 @@ pub const EventLoop = struct {
     /// on this thread - the node partition has no lock - in slices of
     /// `decommit_slice_spans` while `decommit_turn_ns` lasts (Chrome keeps
     /// its foreground reclaim to about a millisecond). Asks again when the
-    /// next empty span comes of age, on any idle turn after it.
+    /// next empty span comes of age, on the idle turn the loop wakes for
+    /// then (`idleStepsWaitMs`); a pass that leaves nothing aging is the
+    /// stretch's last, until the loop works again. It ran on every idle
+    /// turn - a thousand a second while the turn's wait was capped at a
+    /// millisecond - and was most of what an idle Browser's thread did
+    /// (GH #138: decommitAged's drainMagazines in 35 of the 51 samples a
+    /// tab-less Browser was awake in).
     fn decommitWhenIdle(self: *Self, did_work: bool) void {
         const h = self.heap orelse return;
         if (did_work) {
             self.heap_decommit_due_ms = null;
+            self.heap_decommit_idle_done = false;
             return;
         }
+        if (self.heap_decommit_idle_done) return;
         if (self.runnableQueued() or self.sink.hasPosted() or self.deferredPending()) return;
         const since = self.memory_idle.idle_since_ns orelse return;
         const now_ns = realMonotonicNs();
@@ -1059,6 +1099,79 @@ pub const EventLoop = struct {
                 break;
             }
         }
+        if (self.heap_decommit_due_ms == null) self.heap_decommit_idle_done = true;
+    }
+
+    /// When step 6 next has something to do while the loop has nothing to
+    /// run, in ms from now (0: on the next turn), or null: nothing until the
+    /// loop works again. Both halves wait for the idle stretch to be
+    /// memory_release.idle_delay_ns old: the allocator's release once per
+    /// stretch - and, when the process's gate held it off, again once the
+    /// hold-off ends - and the heap's decommit, then when its next span comes
+    /// of age. The stretch begins at the first turn that finds nothing to run
+    /// after the loop worked: due at once. Real time, as step 6 reads it.
+    fn idleStepsWaitMs(self: *Self) ?u64 {
+        const now = realMonotonicNs();
+        const stretch_ripe: i64 = if (self.memory_idle.idle_since_ns) |since| since + memory_release.idle_delay_ns else now;
+        var due: ?i64 = null;
+        if (self.memory_idle.armed) {
+            const not_before = self.memory_gate.hold.not_before_ns.load(.acquire);
+            // A release running now (another Browser's): ask again shortly
+            // after; its end writes the hold-off, which nothing announces.
+            const gate_open = if (not_before == memory_release.HoldOff.releasing) now + release_running_recheck_ns else not_before;
+            due = @max(stretch_ripe, gate_open);
+        }
+        if (self.heap != null and !self.heap_decommit_idle_done) {
+            var at = stretch_ripe;
+            if (self.heap_decommit_due_ms) |due_ms| {
+                const left: i64 = @as(i32, @bitCast(due_ms -% realMonotonicMs()));
+                at = @max(at, now + @max(left, 0) * std.time.ns_per_ms);
+            }
+            due = if (due) |d| @min(d, at) else at;
+        }
+        const at = due orelse return null;
+        if (at <= now) return 0;
+        return ceilMs(@intCast(at - now));
+    }
+
+    pub const BeforeWait = struct {
+        context: *anyopaque,
+        run: *const fn (context: *anyopaque, wait_ns: u64) void,
+    };
+
+    /// Step 4's wait on the loop's sink, for `wait_ns` at most.
+    fn waitForWork(self: *Self, wait_ns: u64) void {
+        if (self.before_wait) |hook| hook.run(hook.context, wait_ns);
+        self.sink.waitForWork(wait_ns);
+    }
+
+    /// How soon an idle loop asks the process's gate again while another
+    /// Browser's release runs.
+    const release_running_recheck_ns: i64 = 100 * std.time.ns_per_ms;
+
+    /// The longest step 4 may wait, whatever its wake-ups (step 3): none
+    /// when work came while the turn ran - a command step 3b ran may have
+    /// queued a task, or the engine a task due now; a millisecond
+    /// (native_timer.zig max_block_ms, the worker loop's busy slice) while
+    /// what the turn moves may be ready with no word to the sink - the
+    /// fetches in flight, pumped each turn, and the engine's background
+    /// work; otherwise no cap: every other source of work posts to the sink
+    /// or is a deadline step 3 counted.
+    fn waitCapMs(self: *Self) u64 {
+        if (self.runnableQueued() or self.sink.hasPosted() or self.deferredPending()) return 0;
+        var cap: u64 = std.math.maxInt(u64);
+        if (engine.nextEngineTaskDelay(self.agent)) |ns| cap = ceilMs(ns);
+        if (self.fetches) |fetches| if (fetches.inFlight() > 0) {
+            cap = @min(cap, TimerManager.max_block_ms);
+        };
+        if (engine.hasPendingEngineWork(self.agent)) cap = @min(cap, TimerManager.max_block_ms);
+        return cap;
+    }
+
+    /// `ns` in whole milliseconds, rounded up: a wait for a deadline never
+    /// ends before it.
+    fn ceilMs(ns: u64) u64 {
+        return ns / std.time.ns_per_ms + @intFromBool(ns % std.time.ns_per_ms != 0);
     }
 
     /// Spans one decommit slice gives back at most (a madvise each: 1-2 us

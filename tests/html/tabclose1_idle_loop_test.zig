@@ -200,3 +200,45 @@ test "a sleeping Browser still gives back the heap spans a task emptied" {
     // Back to within a span (at most 64 KiB, on any host) of the start.
     try testing.expect(read.committed <= churn.committed + 64 * 1024);
 }
+
+test "a bare notify that lands between the turn's look and its wait ends the wait at once" {
+    // The network's news of a fetch (event_loop wireFetches) and the
+    // engine's tasks (V8's foreground runner) reach a sleeping loop as a
+    // bare TaskSink.notify - no task in the inbox for the look to find. One
+    // that lands after the turn looked, before it waits, must end that
+    // wait: with no millisecond cap on the wait any more, a lost one leaves
+    // the loop asleep until its next deadline. The loop's seam
+    // (EventLoop.before_wait) puts the notify exactly there, on the loop's
+    // own thread: no timing decides the order.
+    const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    const loop = browser.event_loop orelse return error.NoEventLoop;
+
+    const Land = struct {
+        loop: @TypeOf(loop),
+        /// The wait the turn was about to make when the notify landed.
+        landed_before_ns: ?u64 = null,
+        landed_at_ns: i64 = 0,
+        fn run(context: *anyopaque, wait_ns: u64) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            // Only a wait of a second or more proves anything: a nearer
+            // deadline would end it anyway.
+            if (self.landed_before_ns != null or wait_ns < std.time.ns_per_s) return;
+            self.landed_before_ns = wait_ns;
+            self.landed_at_ns = @intCast(platform.monotonicNow().ns);
+            self.loop.sink.notify();
+        }
+    };
+    var land: Land = .{ .loop = loop };
+    loop.before_wait = .{ .context = &land, .run = Land.run };
+    defer loop.before_wait = null;
+
+    // Turns until one is about to sleep a second or more - once the page's
+    // start and the idle stretch's release and decommit are behind it.
+    const deadline = realMs() + 15_000;
+    while (land.landed_before_ns == null and realMs() < deadline) _ = loop.runOnceBlocking(2_000);
+    const wait_ns = land.landed_before_ns orelse return error.NeverAboutToSleep;
+    const woke_after_ms = @divTrunc(@as(i64, @intCast(platform.monotonicNow().ns)) - land.landed_at_ns, std.time.ns_per_ms);
+    if (woke_after_ms > 100) std.debug.print("a notify before a {d} ms wait ended it after {d} ms\n", .{ wait_ns / std.time.ns_per_ms, woke_after_ms });
+    try testing.expect(woke_after_ms <= 250);
+}
