@@ -133,6 +133,66 @@ nav ul li a { padding: 1px; }
     },
     teardown() { clear(); },
   });
+  // Under a :has() sheet (lane stylerecalc1 batch 4, queue 219; added in setup, so the other
+  // rows keep their page): `-append-` appends a row no :has() argument names to a feed after the
+  // cards and removes it, reading after each (a news page's churn); `-insert-` puts a `.badge`
+  // into one card's byline and takes it out, reading after each - the card is the :has() anchor
+  // on its path, and one :has() argument matches any element (`:not(span, time)`), so every
+  // insertion walks up for anchors; `-toggle-` toggles a class a :has() argument names on one
+  // card's byline span. `-100` and `-3000` show both ends: the walk against the whole-document
+  // update it replaces, on a small page and a large one.
+  const hasRules = '.card:has(.badge) { border-color: rgb(200, 0, 0); }' +
+    ' .card:has(> .meta :not(span, time)) .title { color: rgb(0, 0, 200); }' +
+    ' ul:has(> li.sel) { background: rgb(250, 250, 250); }';
+  function underHas(elements, ops, op) {
+    return {
+      ops,
+      setup() {
+        this.sheet = document.createElement('style');
+        this.sheet.textContent = hasRules;
+        document.head.append(this.sheet);
+        this.cards = build(elements);
+        this.feed = document.createElement('div');
+        document.getElementById('host').append(this.feed);
+        this.metas = this.cards.map((c) => c.querySelector('.meta'));
+        this.spans = this.cards.map((c) => c.querySelector('.meta span'));
+        this.badge = document.createElement('span');
+        this.badge.className = 'badge';
+        this.cards[0].clientHeight;
+      },
+      run(n) {
+        const cards = this.cards;
+        let k = 0;
+        for (let i = 0; i < n; i++) k += op.call(this, cards, i);
+        this.sink = k;
+      },
+      teardown() { clear(); this.sheet.remove(); },
+    };
+  }
+  function appendRow(cards, i) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = '<span>r</span>';
+    this.feed.append(row);
+    let k = cards[(i * 7) % cards.length].clientHeight;
+    row.remove();
+    return k + cards[(i * 11) % cards.length].clientHeight;
+  }
+  function insertBadge(cards, i) {
+    this.metas[(i * 3) % this.metas.length].append(this.badge);
+    let k = cards[(i * 7) % cards.length].clientHeight;
+    this.badge.remove();
+    return k + cards[(i * 11) % cards.length].clientHeight;
+  }
+  function toggleBadge(cards, i) {
+    this.spans[(i * 3) % this.spans.length].classList.toggle('badge');
+    return cards[(i * 7) % cards.length].clientHeight;
+  }
+  perf.add('style.geometry-read-has-append-100', underHas(100, 2000, appendRow));
+  perf.add('style.geometry-read-has-append-3000', underHas(3000, 200, appendRow));
+  perf.add('style.geometry-read-has-insert-100', underHas(100, 2000, insertBadge));
+  perf.add('style.geometry-read-has-insert-3000', underHas(3000, 200, insertBadge));
+  perf.add('style.geometry-read-has-toggle-3000', underHas(3000, 400, toggleBadge));
   // The same change, then getComputedStyle(...).display of another card: the read resolves
   // that card's lineage only.
   perf.add('style.computed-read-toggle', {
