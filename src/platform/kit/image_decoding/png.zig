@@ -119,6 +119,28 @@ pub fn hasSignature(data: []const u8) bool {
 /// Decode `bytes`, a PNG datastream - whole, or as much of one as the fetch
 /// delivered. The pixels are OWNED by `allocator`.
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.ImageLimits) ImageError!platform.DecodedImage {
+    return decodeDatastream(.pixels, allocator, bytes, limits);
+}
+
+/// decodeImageMetadata's PNG ([ruling imgdecode1-1]): the same chunk walk as
+/// `decode`, ended where the dimensions become known - the first IDAT
+/// chunk's header (the module comment) - so the two fail at exactly the same
+/// places, with the same errors. Nothing is allocated.
+pub fn metadata(bytes: []const u8, limits: platform.ImageLimits) ImageError!platform.ImageMetadata {
+    return decodeDatastream(.header, .failing, bytes, limits);
+}
+
+/// What a walk of the datastream makes: its pixels, or only its header.
+const Walk = enum { pixels, header };
+
+fn WalkResult(comptime walk: Walk) type {
+    return switch (walk) {
+        .pixels => platform.DecodedImage,
+        .header => platform.ImageMetadata,
+    };
+}
+
+fn decodeDatastream(comptime walk: Walk, allocator: std.mem.Allocator, bytes: []const u8, limits: platform.ImageLimits) ImageError!WalkResult(walk) {
     if (!hasSignature(bytes)) return error.Corrupt;
 
     var header: ?Header = null;
@@ -158,6 +180,7 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.
             if (is_idat and idat_state != .after) {
                 const h = header orelse return error.Corrupt;
                 if (h.color == .indexed and palette == null) return error.Corrupt;
+                if (walk == .header) return .{ .width = h.width, .height = h.height };
                 const available = bytes[pos + 8 ..][0..@min(length, bytes.len - pos - 8)];
                 image_data.appendSlice(allocator, available) catch return error.OutOfMemory;
                 idat_state = .in_run;
@@ -182,6 +205,7 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.
             if (is_idat and idat_state != .after) {
                 const h = header orelse return error.Corrupt;
                 if (h.color == .indexed and palette == null) return error.Corrupt;
+                if (walk == .header) return .{ .width = h.width, .height = h.height };
                 image_data.appendSlice(allocator, data) catch return error.OutOfMemory;
                 idat_state = .in_run;
             }
@@ -224,6 +248,8 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.
             }
         } else if (is_idat) {
             if (header.?.color == .indexed and palette == null) return error.Corrupt;
+            // The image data begins: the dimensions are known.
+            if (walk == .header) return .{ .width = header.?.width, .height = header.?.height };
             switch (idat_state) {
                 .before, .in_run => {
                     idat_state = .in_run;
@@ -275,7 +301,11 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, limits: platform.
     // How the datastream ended: whole, at its IEND; truncated, before it; or
     // at an invalid chunk.
     const datastream: platform.ImageDecodeStatus = ended orelse if (saw_iend) .complete else .truncated;
-    return decodeImageData(allocator, h, image_data.items, palette, transparency, datastream);
+    return switch (walk) {
+        // The header walk returned at the first IDAT.
+        .header => unreachable,
+        .pixels => decodeImageData(allocator, h, image_data.items, palette, transparency, datastream),
+    };
 }
 
 /// IHDR's 13 bytes (11.2.1), checked.

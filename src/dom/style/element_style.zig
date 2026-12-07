@@ -264,6 +264,10 @@ pub const ElementStyle = struct {
     /// childNeedsStyleRecalc flags, Blink's NeedsStyleRecalc and
     /// ChildNeedsStyleRecalc. In existing alignment padding.
     walk: Walk = .{},
+    /// What style matching read of the tree's structure around the element
+    /// (`Structure`): the child-list invalidation's flags
+    /// (invalidation.childListChanged). In existing alignment padding.
+    structure: Structure = .{},
     sibling_counts: ?*SiblingCounts = null,
     cached: ?Cached = null,
     /// Typed OM §5.3 method identity. Wrapper edges keep this map live; this
@@ -293,6 +297,39 @@ pub const ElementStyle = struct {
         /// re-resolution keeps its serial (engine.updateInvalidated).
         resolved: bool = false,
         _: u5 = 0,
+    };
+
+    /// Blink's dynamic restyle flags (ContainerNode::
+    /// ChildrenAffectedBy*Rules, Element::StyleAffectedByEmpty; WebKit's
+    /// childrenAffectedBy*/styleAffectedByEmpty), set by style matching
+    /// (selector_matching.Matcher.recordStructure) and never cleared: a
+    /// flag set too often costs a resolution, one missing a stale style.
+    /// The first six are about the element's CHILDREN - some child's match
+    /// read it - `empty` about the element itself.
+    pub const Structure = packed struct(u8) {
+        /// Whether a child is its parent's first element child
+        /// (:first-child, :only-child).
+        first_child: bool = false,
+        /// Whether a child is the last (:last-child, :only-child).
+        last_child: bool = false,
+        /// A child's position counted from the first: :nth-child(),
+        /// :nth-of-type(), :first-of-type, :only-of-type, sibling-index()
+        /// and sibling-count().
+        forward: bool = false,
+        /// Counted from the last: :nth-last-child(), :nth-last-of-type(),
+        /// :last-of-type, :only-of-type, sibling-count().
+        backward: bool = false,
+        /// A child's previous element sibling (the `+` combinator).
+        direct_adjacent: bool = false,
+        /// A child's earlier element siblings (the `~` combinator).
+        indirect_adjacent: bool = false,
+        /// Whether the element itself has no element or text child (:empty).
+        empty: bool = false,
+        _: u1 = 0,
+
+        pub fn any(self: Structure) bool {
+            return @as(u8, @bitCast(self)) != 0;
+        }
     };
 
     pub const InlineState = enum {

@@ -35,6 +35,21 @@ pub fn installHooks() void {
         .view_transition_only_child = &view_transitions.viewTransitionOnlyChild,
     });
     dom.update_the_rendering.installStep(.view_transitions, &view_transitions.performPendingTransitionOperations);
+    // A destroyed document's view transitions end (`endTransitionsOf`).
+    // Document-only: view transitions are a Window's, and the document's
+    // state is the window thread's.
+    dom.unloading_cleanup.installDocumentOnly(&endTransitionsOf);
+}
+
+/// An unloading document cleanup step: `realm`'s document is going, and with
+/// it every view transition of it, as Blink's ViewTransition::ContextDestroyed
+/// and WebKit's ViewTransition::stop() end them
+/// (view_transitions.documentDestroyed says what and why).
+fn endTransitionsOf(realm: runtime.Context) void {
+    const window = dom.global_settings.liveGlobalOf(realm) orelse return;
+    if (window.stateAs(interfaces.Window.State) == null) return;
+    const document = interfaces.Window.get_document(window) catch return;
+    view_transitions.documentDestroyed(document);
 }
 
 /// §6.1.1 step 1's new ViewTransition: its promises are made now (§6.2:
