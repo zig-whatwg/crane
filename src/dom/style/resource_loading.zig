@@ -649,7 +649,10 @@ fn renderingSteps(context: ?*anyopaque) void {
     const state = style_engine.resourceState() orelse return;
     if (!state.pending or !document_activity.fullyActive(document, state.document_generation)) return;
     state.pending = false;
-    var selection: ResourceSelection = .{};
+    // One selection for both passes: the answers the image pass finds, the
+    // font pass shares.
+    var selection = ResourceSelection.init(state.allocator);
+    defer selection.deinit();
     defer state.last_selection_reads = selection.style_reads;
     if (state.css_interested) selectDocumentResources(state, &selection) catch {
         // Allocation failure must not permanently consume the invalidation.

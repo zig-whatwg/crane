@@ -4399,6 +4399,7 @@ fn renderedInFlatTree(selection: ?*ResourceSelection, element: *runtime.Instance
     // Chrome's extra propagation anticipates unmerged WHATWG/html#10956
     // (crbug.com/413291835); the current text and WPT require this rule.
     if (check_interactivity and style.keyword(.interactivity) == .inert) return false;
+    if (ResourceSelection.sharing(selection)) |shared| return sharedLineage(shared, node);
     var current: *NodeBase = node;
     while (true) {
         var slotted = false;
@@ -4454,15 +4455,125 @@ fn resourceFlatParent(node: *NodeBase) FlatParent {
 /// the eligibility helpers below. GitHub #119: on news pages the selection
 /// took 45-74% of the Browser thread, each element's and text's eligibility
 /// reading every flat-tree ancestor's style again.
+///
+/// A selection made with an allocator (`init`) shares answers between the
+/// nodes it asks about: what each node's flat-tree lineage answered is kept
+/// for the step, so N elements and texts read each style a bounded number of
+/// times instead of once per descendant. No script runs during the step and
+/// no node moves, so an answer holds for all of it. Blink and WebKit select a
+/// style's images when that element's style is resolved, each element once
+/// (Blink ElementStyleResources::LoadPendingResources, WebKit
+/// Style::loadPendingResources). A selection with no allocator (`.{}`)
+/// shares nothing.
 pub const ResourceSelection = struct {
+    allocator: ?Allocator = null,
+    /// isCssImageResourceOrigin's answer for a node: its resource flat-tree
+    /// lineage has no display:none and reaches the document.
+    origin: std.AutoHashMapUnmanaged(*NodeBase, bool) = .empty,
+    /// renderedInFlatTree's walk for a node: whether its flat-tree ancestors'
+    /// cached styles let it render (none is display:none or skips its
+    /// contents, and the walk reaches the document).
+    lineage: std.AutoHashMapUnmanaged(*NodeBase, bool) = .empty,
+    /// fontStyleForText's check: whether a node or a DOM ancestor of it is a
+    /// textarea.
+    in_textarea: std.AutoHashMapUnmanaged(*NodeBase, bool) = .empty,
+    /// One walk's nodes, before its answer is known.
+    chain: std.ArrayListUnmanaged(*NodeBase) = .empty,
     /// The styles the selection read: each resolution and each cached style
     /// an eligibility walk looked at (tests).
     style_reads: usize = 0,
 
+    pub fn init(allocator: Allocator) ResourceSelection {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *ResourceSelection) void {
+        const allocator = self.allocator orelse return;
+        self.origin.deinit(allocator);
+        self.lineage.deinit(allocator);
+        self.in_textarea.deinit(allocator);
+        self.chain.deinit(allocator);
+    }
+
     pub fn noteRead(selection: ?*ResourceSelection) void {
         if (selection) |s| s.style_reads += 1;
     }
+
+    /// `selection`, when it shares answers.
+    fn sharing(selection: ?*ResourceSelection) ?*ResourceSelection {
+        const s = selection orelse return null;
+        return if (s.allocator != null) s else null;
+    }
+
+    /// Record `answer` for every node of the walk just made.
+    fn settle(self: *ResourceSelection, map: *std.AutoHashMapUnmanaged(*NodeBase, bool), answer: bool) Allocator.Error!bool {
+        for (self.chain.items) |visited| try map.put(self.allocator.?, visited, answer);
+        return answer;
+    }
 };
+
+/// isCssImageResourceOrigin's lineage walk from `node`, sharing answers: a
+/// node's answer is its own display's and then its resource flat parent's,
+/// so every node a walk passes gets the answer the walk ends with.
+fn sharedOrigin(selection: *ResourceSelection, node: *NodeBase) Error!bool {
+    selection.chain.clearRetainingCapacity();
+    var current = node;
+    const answer = while (true) {
+        if (selection.origin.get(current)) |known| break known;
+        try selection.chain.append(selection.allocator.?, current);
+        const instance = instanceOf(current) orelse break false;
+        ResourceSelection.noteRead(selection);
+        const style = (try resolvedStyle(instance, null)) orelse break false;
+        if (style.display().box == .none) break false;
+        switch (resourceFlatParent(current)) {
+            .root => break true,
+            .none => break false,
+            .element => |parent| current = parent,
+        }
+    };
+    return selection.settle(&selection.origin, answer);
+}
+
+/// renderedInFlatTree's ancestor walk from `node`, sharing answers: a node's
+/// answer is its flat parent's cached style's and then the parent's own
+/// answer, so every node a walk passes gets the answer the walk ends with.
+fn sharedLineage(selection: *ResourceSelection, node: *NodeBase) Error!bool {
+    selection.chain.clearRetainingCapacity();
+    var current = node;
+    const answer = while (true) {
+        if (selection.lineage.get(current)) |known| break known;
+        try selection.chain.append(selection.allocator.?, current);
+        var slotted = false;
+        switch (flatParent(current, &slotted)) {
+            .root => break true,
+            .none => break false,
+            .element => |parent| {
+                const e = instanceOf(parent) orelse break false;
+                ResourceSelection.noteRead(selection);
+                const st = element_style.existingOf(e) orelse break false;
+                const c = st.cached orelse break false;
+                if (c.style.display().box == .none) break false;
+                if (@import("content_visibility.zig").contentsSkipped(e, c.style)) break false;
+                current = parent;
+            },
+        }
+    };
+    return selection.settle(&selection.lineage, answer);
+}
+
+/// fontStyleForText's textarea check from `start` up the DOM parents,
+/// sharing answers: a node is in a textarea when it or any ancestor is one.
+fn sharedInTextarea(selection: *ResourceSelection, start: ?*NodeBase) Error!bool {
+    selection.chain.clearRetainingCapacity();
+    var ancestor = start;
+    const answer = while (ancestor) |current| : (ancestor = current.parent_node) {
+        if (selection.in_textarea.get(current)) |known| break known;
+        try selection.chain.append(selection.allocator.?, current);
+        const instance = instanceOf(current) orelse continue;
+        if (instance.stateAs(interfaces.HTMLTextAreaElement.State) != null) break true;
+    } else false;
+    return selection.settle(&selection.in_textarea, answer);
+}
 
 /// Firefox/Safari fetch descendant CSS images in skipped contents (liaison
 /// Q5 browser probe); all three exclude display:none and absent flat-tree
@@ -4478,6 +4589,7 @@ pub fn isCssImageResourceOriginIn(selection: ?*ResourceSelection, element: *runt
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return false;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return false;
     if ((interfaces.Document.get_defaultView(document) catch null) == null) return false;
+    if (ResourceSelection.sharing(selection)) |shared| return sharedOrigin(shared, node);
     var current = node;
     while (true) {
         const instance = instanceOf(current) orelse return false;
@@ -4501,10 +4613,14 @@ pub fn fontStyleForText(selection: ?*ResourceSelection, node: *NodeBase) Error!?
     if (node.node_type != NodeBase.TEXT_NODE or !node.is_connected) return null;
     // HTML 15.5.17: a textarea renders its current value, not its source
     // children. The control consumer reads that value through the interface.
-    var ancestor = node.parent_node;
-    while (ancestor) |current| : (ancestor = current.parent_node) {
-        const instance = instanceOf(current) orelse continue;
-        if (instance.stateAs(interfaces.HTMLTextAreaElement.State) != null) return null;
+    if (ResourceSelection.sharing(selection)) |shared| {
+        if (try sharedInTextarea(shared, node.parent_node)) return null;
+    } else {
+        var ancestor = node.parent_node;
+        while (ancestor) |current| : (ancestor = current.parent_node) {
+            const instance = instanceOf(current) orelse continue;
+            if (instance.stateAs(interfaces.HTMLTextAreaElement.State) != null) return null;
+        }
     }
     const parent = switch (resourceFlatParent(node)) {
         .element => |element| instanceOf(element) orelse return null,
@@ -4548,7 +4664,8 @@ pub fn resourceEligibilityAgreesForTest(document: *runtime.Instance) !usize {
     const root = instance_bridge.getNodeBase(document) orelse return error.NoDocument;
     var nodes = try @import("../tree_helpers.zig").getShadowIncludingInclusiveDescendants(allocator, root);
     defer nodes.deinit();
-    var selection: ResourceSelection = .{};
+    var selection = ResourceSelection.init(allocator);
+    defer selection.deinit();
     var checked: usize = 0;
     for (nodes.items()) |node| {
         const instance = instanceOf(node) orelse continue;
