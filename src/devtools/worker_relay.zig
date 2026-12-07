@@ -878,3 +878,68 @@ test "terminating a worker - on another thread, as its owner or the Browser's en
     opened.ending();
     opened.release();
 }
+
+test "a hold its fetch drops as its worker closes - before the terminate listener noted the browser sessions' holds - is noted for its browser session: a later decision on it answers ok, whichever thread got there first (F3c2c Q2)" {
+    const observer = @import("fetch").network.observer;
+    const outbound = @import("outbound.zig");
+    const Sink = struct {
+        fn post(_: *anyopaque, event: WorkerEvent) void {
+            event.drop(std.testing.allocator);
+        }
+    };
+    const Never = struct {
+        fn resumed(_: *anyopaque, _: *const observer.Decision) void {
+            invariant.fail(@src(), "a hold its fetch dropped is never resumed");
+        }
+    };
+    var sink: u8 = 0;
+    const browser_fetch = try fetch_interception.BrowserFetch.create(std.testing.allocator, 0xC0FFEE);
+    defer browser_fetch.release();
+    const out = try outbound.Outbound.create(std.testing.allocator);
+    defer out.release();
+    const session_link = try outbound.SessionLink.create(std.testing.allocator, out, "");
+    defer session_link.release();
+    // The browser session: compared, never dereferenced here.
+    var session: u8 = 0;
+    fetch_interception.enableBrowser(browser_fetch, &session, session_link, std.testing.allocator, try std.testing.allocator.alloc(fetch_domain.Pattern, 0), false);
+    defer fetch_interception.disableBrowser(browser_fetch, &.{}, &session);
+    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE, browser_fetch);
+    defer door.release();
+    const owner = try runtime.TaskSink.create(std.testing.allocator);
+    defer owner.release();
+    const link = try html.WorkerLink.create(std.testing.allocator, owner);
+    defer link.release();
+    const opened = door.htmlDoor().vtable.open(door, .{ .kind = .shared, .script_url = "https://a.test/shared.js", .tab = 0, .parent = 0, .link = link }).?;
+    defer {
+        opened.ending();
+        opened.release();
+    }
+    const relay: *WorkerRelay = @ptrCast(@alignCast(opened.ptr));
+
+    // Its script's request, held for the browser session as job 5.
+    var held: u8 = 0;
+    relay.holds.table.lock();
+    try std.testing.expect(relay.holds.table.putLocked(relay.allocator, 5, .{
+        .interception = .{ .context = &held, .resume_fn = Never.resumed, .request_id = 9, .any_thread = false },
+        .holder = &session,
+        .hop = 0,
+        .response_stage_requested = false,
+    }));
+    relay.holds.table.unlock();
+    // Target.closeTarget: WorkerLink.terminate sets the closing flag first.
+    // The worker's thread sees it and cancels its script's fetch - the
+    // network lets go of the hold - before the terminate listener runs.
+    try std.testing.expect(link.requestClose());
+    worker_fetch_observer.observerFor(relay).interception_dropped.?(relay, 9);
+    try std.testing.expectEqual(@as(usize, 0), relay.holds.table.paused.count());
+
+    // Chrome answers a later decision on it ok ([ruling cdp2-9] Q2).
+    const doors = [_]*WorkerDoor{door};
+    switch (fetch_interception.decideBrowser(browser_fetch, &doors, &session, "interception-job-5.0", .{ .@"continue" = .{} }, null)) {
+        .ok => {},
+        .failed => |f| {
+            std.debug.print("the decision on the dropped hold answered {d} '{s}', not ok\n", .{ @backingInt(f.code), f.message });
+            return error.DecisionNotOk;
+        },
+    }
+}
