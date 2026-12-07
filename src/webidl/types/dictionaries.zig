@@ -420,7 +420,7 @@ fn convertIntegerClamped(comptime T: type, comptime info: std.builtin.Type.Int, 
             16 => @as(T, primitives.toShortClamped(value)),
             32 => @as(T, primitives.toLongClamped(value)),
             64 => @as(T, primitives.toLongLongClamped(value)),
-            else => unreachable,
+            else => @compileError("[Clamp] converts only 8-, 16-, 32- and 64-bit integers"),
         };
     } else {
         return switch (info.bits) {
@@ -428,7 +428,7 @@ fn convertIntegerClamped(comptime T: type, comptime info: std.builtin.Type.Int, 
             16 => @as(T, primitives.toUnsignedShortClamped(value)),
             32 => @as(T, primitives.toUnsignedLongClamped(value)),
             64 => @as(T, primitives.toUnsignedLongLongClamped(value)),
-            else => unreachable,
+            else => @compileError("[Clamp] converts only 8-, 16-, 32- and 64-bit integers"),
         };
     }
 }

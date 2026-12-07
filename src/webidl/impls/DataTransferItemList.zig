@@ -32,6 +32,7 @@
 //! majority and the spec text agree.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
@@ -80,7 +81,7 @@ fn storeOf(instance: *runtime.Instance) ?*drag_data_store.Store {
 }
 
 fn itemSlot(buffer: []u8, id: u32) engine.TracedSlot {
-    return .{ .name = std.fmt.bufPrint(buffer, "item.{d}", .{id}) catch unreachable };
+    return .{ .name = std.fmt.bufPrint(buffer, "item.{d}", .{id}) catch |err| invariant.unexpected(err, @src()) };
 }
 
 /// Initialize instance (creates the instance)

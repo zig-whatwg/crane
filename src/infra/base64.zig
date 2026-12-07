@@ -6,6 +6,7 @@
 //! algorithm strips ASCII whitespace before decoding.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 
 pub const Base64Error = error{
@@ -86,8 +87,7 @@ pub fn forgivingBase64Decode(allocator: Allocator, data: []const u8) Base64Error
             output.appendAssumeCapacity(@truncate(buffer >> 10));
             output.appendAssumeCapacity(@truncate(buffer >> 2));
         },
-        // Step 3 left no other remainder.
-        else => unreachable,
+        else => invariant.fail(@src(), "step 3 left no other remainder"),
     }
 
     // Step 10.

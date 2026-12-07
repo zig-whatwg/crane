@@ -27,6 +27,7 @@
 //! wrapper type registry is still built lazily inside the adapter (B2).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const engine = @import("engine");
 const host = @import("host");
 const process_start = @import("dom").process_start;
@@ -155,7 +156,7 @@ pub const Process = struct {
             error.ProcessAlreadyStarted => switch (process_start.waitUntilStarted()) {
                 .running => return,
                 .ended, .not_started => return error.ProcessEnded,
-                .starting => unreachable,
+                .starting => invariant.fail(@src(), "waitUntilStarted returns only once the phase has left starting"),
             },
             else => return err,
         };

@@ -77,6 +77,7 @@
 //!   (v8_wrapper.cpp v8_Isolate_Dispose).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const ffi = @import("ffi.zig");
 const tombstones = @import("webidl").utils.tombstones;
@@ -518,7 +519,7 @@ pub fn adopt(isolate: *ffi.Isolate, instance: *runtime.Instance, box: *ffi.Objec
     const registry = try ensureRegistry(isolate);
     if (registry.ended) return error.AgentEnded;
     // The walk runs inside the collector and makes nothing (design 4.4).
-    std.debug.assert(!registry.in_walk);
+    invariant.assert(!registry.in_walk, @src());
     const node = targetOf(instance) orelse return error.NotANode;
     const slot = runtime.lifetime.slotOf(node);
     if (!slot.isEmpty()) return error.AlreadyWrapped;
@@ -528,7 +529,7 @@ pub fn adopt(isolate: *ffi.Isolate, instance: *runtime.Instance, box: *ffi.Objec
     // 1. The wrapper's reference, before anything can see the wrapper: a
     //    node's first wrapper adopts its creator's.
     const target = runtime.lifetime.wrapperAcquired(instance) orelse return error.NotANode;
-    std.debug.assert(target == node);
+    invariant.assert(target == node, @src());
     // 3-6. The slot's reference is droppable - V8 may reclaim an unmodified
     // wrapper nothing reaches in a young collection - unless the node keeps
     // values for script (a listener, a registered observer: refcount step 8),

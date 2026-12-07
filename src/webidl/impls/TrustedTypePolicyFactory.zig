@@ -11,6 +11,7 @@
 //! Spec: https://w3c.github.io/trusted-types/dist/spec/#trusted-type-policy-factory
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -107,7 +108,7 @@ fn emptyValue(instance: *runtime.Instance, kind: Kind) anyerror!*runtime.Instanc
     const kept = switch (kind) {
         .html => &internal.empty_html,
         .script => &internal.empty_script,
-        .script_url => unreachable,
+        .script_url => invariant.fail(@src(), "there is no empty TrustedScriptURL"),
     };
     if (kept.value) |value| return value;
     const value = try dom.trusted_types.createValue(instance.ctx, kind, "");

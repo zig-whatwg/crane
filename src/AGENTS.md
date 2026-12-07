@@ -54,6 +54,29 @@ generation check is only a teardown net. Collected trees are freed in slices fro
   no direct `.parent_node =` writes outside NodeBase's setter, and no counted reference stored in
   node state (back links stay raw). Its baseline only goes down.
 
+## Checks name their site
+
+**A check in src/ is `invariant.assert(ok, @src())`, `invariant.fail(@src(), "<what>")` or
+`invariant.unexpected(err, @src())` - never `std.debug.assert` or a bare run-time `unreachable`**
+(lane assert1, queue 273, [ruling assert1-1]). In ReleaseSafe, LLVM tail-merges a function's
+identical panic calls: its std.debug.assert and `unreachable` failures share one call whose DWARF
+line is 0, so a crash names no check (Sentry NATIVE-2; codeberg.org/ziglang/zig/issues/37915).
+src/base/invariant.zig calls one function per site, and the panic message names it:
+`assertion failed at dom:frame_timing.zig:734:5 in queueLongAnimationFrameEntry`. Every mode
+keeps std.debug.assert's semantics (ReleaseFast: the optimizer's assumption, the same machine code).
+
+- `fail`'s `what` is the invariant in words, one line, never empty ("absolute units returned
+  above"); `unexpected` replaces `catch unreachable` and names the error.
+- Read an assert crash's MESSAGE first: Zig's own symbolizer drops inline callers, so the trace's
+  first frame reads invariant.zig's `assert`. `fail` and `unexpected` are a direct call at the
+  site, exact in the trace too; the distinct pc of an assert resolves with an inline-aware
+  symbolizer (atos -i, llvm-symbolizer, the panic-sites tool).
+- A check in a comptime block or a test stays as it is; a prong only a comptime-known operand
+  could choose is `@compileError`.
+- **Checked by `zig build lint-invariants`** (part of `zig build test`; tools/lint_invariants.zig):
+  the std.debug.assert and run-time `unreachable` left, per file and kind, against
+  `tools/invariants_baseline.txt`, which only goes down; an alias of std.debug.assert fails.
+
 ## Memory
 
 Four families, four tools:

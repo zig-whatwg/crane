@@ -1,6 +1,7 @@
 //! Fonts4 §§9.2–9.2.3 and 12.3: owned palette descriptors for CSSOM.
 //! Palette selection and painting do not run in the descriptor parser.
 const std = @import("std");
+const invariant = @import("invariant");
 const rules = @import("rules.zig");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
@@ -162,7 +163,7 @@ fn parseDescriptor(allocator: Allocator, descriptor: Descriptor, text: []const u
             .integer => |integer| try out.print(allocator, "{d}", .{integer}),
             .calculation => |expression| try expression.serialize(&out, allocator),
             .color => |color| try color.serializeSpecified(&out, allocator),
-            else => unreachable, // Only the typed parsers above add components.
+            else => invariant.fail(@src(), "only the typed parsers above add components"),
         }
     }
     const canonical = try out.toOwnedSlice(allocator);

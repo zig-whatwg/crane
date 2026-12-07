@@ -2,6 +2,7 @@
 //! (`media_decoding`, html.media_runtime.decoding); without it support is
 //! empty. Every asynchronous continuation is fenced by its load ID.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -268,7 +269,7 @@ pub const InternalState = struct {
         // before any fetch).
         const fetched = self.load.mode == .children and self.load.phase == .fetching;
         switch (self.load.failCandidate(self.load.generation)) {
-            .fetch => unreachable,
+            .fetch => invariant.fail(@src(), "failing a candidate never asks for another fetch"),
             .ignored => {},
             .source_error => {
                 const target = if (self.candidate) |link| (if (link.isLive()) link.instance else null) else null;
@@ -1559,7 +1560,7 @@ fn selection(self: *InternalState) !void {
                 return;
             },
             .children => setCursor(self, null, child(instance, true)),
-            .none => unreachable,
+            .none => invariant.fail(@src(), "a load with no mode returned above"),
         }
     }
     if (self.load.mode != .children) return;
@@ -1641,7 +1642,7 @@ fn runTask(context: *anyopaque, task: *common.Task) void {
     if (task.generation != self.load.generation) return;
     const instance = self.activity.instance orelse return;
     switch (kind) {
-        .track_event, .select_tracks, .track_change => unreachable,
+        .track_event, .select_tracks, .track_change => invariant.fail(@src(), "the track tasks returned above"),
         .progress_tick => {
             if (self.activity.fetching and self.progress.takeProgress()) {
                 self.load.set(.stalled, false);

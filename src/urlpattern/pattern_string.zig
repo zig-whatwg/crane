@@ -1,5 +1,6 @@
 //! URLPattern §2.3: generate and escape a pattern string.
 const std = @import("std");
+const invariant = @import("invariant");
 const parser = @import("parser.zig");
 const regex_generator = @import("regex_generator.zig");
 const identifiers = @import("url").infra.unicode_identifiers;
@@ -77,7 +78,7 @@ pub fn generate(allocator: Allocator, parts: []const parser.Part, options: parse
         // Steps 3.13-3.15: an unnamed wildcard cannot become a modifier on
         // the preceding part; unnamed segment wildcards use their regexp.
         switch (part.type) {
-            .fixed_text => unreachable,
+            .fixed_text => invariant.fail(@src(), "fixed text continued above"),
             .regexp => {
                 try result.append(allocator, '(');
                 try result.appendSlice(allocator, part.value);

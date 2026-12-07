@@ -60,6 +60,7 @@
 //!
 //! lint-impls: hook for Document, ShadowRoot
 const std = @import("std");
+const invariant = @import("invariant");
 const tombstones = @import("infra").tombstones;
 const runtime = @import("runtime");
 const NodeBase = @import("node_base.zig").NodeBase;
@@ -1146,7 +1147,7 @@ pub fn inspectTable(scope_root: *runtime.Instance) ?TableInspection {
 pub fn useAllocatorForTest(scope_root: *runtime.Instance, allocator: std.mem.Allocator) void {
     const root = instance_bridge.getNodeBase(scope_root) orelse return;
     const maps = mapsOfRoot(root) orelse return;
-    std.debug.assert(maps.map.count() == 0 and maps.collections.count() == 0 and maps.query_caches == null);
+    invariant.assert(maps.map.count() == 0 and maps.collections.count() == 0 and maps.query_caches == null, @src());
     maps.map.deinit(maps.allocator);
     maps.map = .empty;
     maps.collections.deinit(maps.allocator);

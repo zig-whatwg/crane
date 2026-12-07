@@ -10,6 +10,7 @@
 //! ComputedStyleUtils::ValueForShadowData preserve typed components and
 //! distinguish computed StyleColor from receiver-time color resolution.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const math = @import("math_values.zig");
@@ -110,11 +111,11 @@ pub const BoxShadow = struct {
     }
 
     fn createInternal(allocator: Allocator, items: []const Shadow, computed: bool) Allocator.Error!*BoxShadow {
-        std.debug.assert(items.len != 0);
+        invariant.assert(items.len != 0, @src());
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(allocator);
         for (items, 0..) |item, index| {
-            std.debug.assert(item.count >= 2 and item.count <= 4);
+            invariant.assert(item.count >= 2 and item.count <= 4, @src());
             if (index != 0) try out.appendSlice(allocator, ", ");
             try item.serialize(&out, allocator, computed, null);
         }
@@ -187,7 +188,7 @@ pub const BoxShadow = struct {
     /// Absolute/selected-away graphs append cached text directly, allowing
     /// a preallocated output buffer to succeed with a failing allocator.
     pub fn serializeResolved(self: *const BoxShadow, current: Color, out: *std.ArrayList(u8), allocator: Allocator) Allocator.Error!void {
-        std.debug.assert(self.computed);
+        invariant.assert(self.computed, @src());
         if (!self.containsCurrentColor()) return out.appendSlice(allocator, self.text.bytes);
         for (self.items, 0..) |item, index| {
             if (index != 0) try out.appendSlice(allocator, ", ");
@@ -273,7 +274,7 @@ fn parseShadow(options: properties.ParseOptions, stream: *properties.Stream) All
 fn parseColor(options: properties.ParseOptions, stream: *properties.Stream) Allocator.Error!?Color {
     const value = try properties.parseLonghand(options, .color, stream) orelse return null;
     // Transfer the owned Color from the temporary tagged Value.
-    std.debug.assert(value == .color);
+    invariant.assert(value == .color, @src());
     return value.color;
 }
 

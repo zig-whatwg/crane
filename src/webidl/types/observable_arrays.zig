@@ -33,6 +33,7 @@
 //! The exotic object/Proxy wrapper will be added when V8 integration is ready.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 
 pub fn ObservableArray(comptime T: type) type {
@@ -132,7 +133,7 @@ pub fn ObservableArray(comptime T: type) type {
             if (length == 0) return null;
 
             const index = length - 1;
-            const value = self.items.remove(index) catch unreachable;
+            const value = self.items.remove(index) catch |err| invariant.unexpected(err, @src());
 
             if (self.handlers.delete_indexed_value) |handler| {
                 handler(index, value);

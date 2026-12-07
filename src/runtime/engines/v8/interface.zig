@@ -28,6 +28,7 @@
 //! - Internal fields for Zig instance storage
 
 const std = @import("std");
+const invariant = @import("invariant");
 const log = std.log.scoped(.v8_interface);
 const debug = @import("debug.zig");
 const v8 = @import("ffi.zig");
@@ -174,7 +175,7 @@ fn defaultInit(comptime T: type) T {
             .optional => null,
             .bool => false,
             .int, .float => 0,
-            else => unreachable, // canDefaultInit should have caught this
+            else => @compileError("defaultInit of " ++ @typeName(T) ++ ", which canDefaultInit refuses"),
         };
     }
 
@@ -193,7 +194,7 @@ fn defaultInit(comptime T: type) T {
             } else if (field_info == .optional) {
                 @field(result, field.name) = null;
             } else {
-                unreachable; // canDefaultInit should have caught this
+                @compileError("defaultInit of " ++ @typeName(field.type) ++ ", which canDefaultInit refuses");
             }
         }
     }
@@ -6304,7 +6305,7 @@ pub fn V8Interface(comptime Interface: type) type {
             buffer: [10]u8 = undefined,
 
             fn of(self: *IndexName, index: u32) []const u8 {
-                return std.fmt.bufPrint(&self.buffer, "{d}", .{index}) catch unreachable;
+                return std.fmt.bufPrint(&self.buffer, "{d}", .{index}) catch |err| invariant.unexpected(err, @src());
             }
         };
 
@@ -8007,7 +8008,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     if (comptime Prim == bool) return v8.v8_Boolean_New(isolate, value);
                     if (comptime @typeInfo(Prim) == .int) return @ptrCast(v8.v8_Number_New(isolate, @floatFromInt(value)));
                     if (comptime @typeInfo(Prim) == .float) return @ptrCast(v8.v8_Number_New(isolate, @floatCast(value)));
-                    unreachable;
+                    invariant.fail(@src(), "a collection primitive is a bool, an integer or a float");
                 },
                 .sequence_primitive => {
                     // WebIDL 3.2.21: converting a sequence to JS creates a new Array every time.
@@ -8130,7 +8131,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
         /// 3.7.12.8 add: append the converted value, then return O.
         fn setlikeAddCallback(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
-            if (comptime Meta.setlike.readonly or declaresOperation("add")) unreachable;
+            if (comptime Meta.setlike.readonly or declaresOperation("add")) invariant.fail(@src(), "a readonly setlike, or one that declares add, installs no add callback");
             const isolate = info.getIsolate();
             const context = setlikeContext(isolate) orelse return;
             defer v8.v8_Context_Dispose(context);
@@ -8155,7 +8156,7 @@ pub fn V8Interface(comptime Interface: type) type {
         /// 3.7.12.9 delete: whether the set contained the converted value,
         /// which it no longer does.
         fn setlikeDeleteCallback(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
-            if (comptime Meta.setlike.readonly or declaresOperation("delete")) unreachable;
+            if (comptime Meta.setlike.readonly or declaresOperation("delete")) invariant.fail(@src(), "a readonly setlike, or one that declares delete, installs no delete callback");
             const isolate = info.getIsolate();
             const context = setlikeContext(isolate) orelse return;
             defer v8.v8_Context_Dispose(context);
@@ -8173,7 +8174,7 @@ pub fn V8Interface(comptime Interface: type) type {
         /// 3.7.12.10 clear: empty the set - the same set, so a suspended
         /// iterator yields what is added afterwards.
         fn setlikeClearCallback(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
-            if (comptime Meta.setlike.readonly or declaresOperation("clear")) unreachable;
+            if (comptime Meta.setlike.readonly or declaresOperation("clear")) invariant.fail(@src(), "a readonly setlike, or one that declares clear, installs no clear callback");
             const isolate = info.getIsolate();
             const context = setlikeContext(isolate) orelse return;
             defer v8.v8_Context_Dispose(context);
@@ -8496,7 +8497,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
         /// 3.7.11.8 set: map[key] = value, then return O.
         fn maplikeSetCallback(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
-            if (comptime Meta.maplike.readonly or declaresOperation("set")) unreachable;
+            if (comptime Meta.maplike.readonly or declaresOperation("set")) invariant.fail(@src(), "a readonly maplike, or one that declares set, installs no set callback");
             const isolate = info.getIsolate();
             const context = setlikeContext(isolate) orelse return;
             defer v8.v8_Context_Dispose(context);
@@ -8523,7 +8524,7 @@ pub fn V8Interface(comptime Interface: type) type {
         /// 3.7.11.9 delete: whether the map contained the converted key,
         /// which it no longer does.
         fn maplikeDeleteCallback(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
-            if (comptime Meta.maplike.readonly or declaresOperation("delete")) unreachable;
+            if (comptime Meta.maplike.readonly or declaresOperation("delete")) invariant.fail(@src(), "a readonly maplike, or one that declares delete, installs no delete callback");
             const isolate = info.getIsolate();
             const context = setlikeContext(isolate) orelse return;
             defer v8.v8_Context_Dispose(context);
@@ -8541,7 +8542,7 @@ pub fn V8Interface(comptime Interface: type) type {
         /// 3.7.11.10 clear: empty the map - the same map, so a suspended
         /// iterator yields what is set afterwards.
         fn maplikeClearCallback(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
-            if (comptime Meta.maplike.readonly or declaresOperation("clear")) unreachable;
+            if (comptime Meta.maplike.readonly or declaresOperation("clear")) invariant.fail(@src(), "a readonly maplike, or one that declares clear, installs no clear callback");
             const isolate = info.getIsolate();
             const context = setlikeContext(isolate) orelse return;
             defer v8.v8_Context_Dispose(context);
@@ -9298,7 +9299,7 @@ pub fn V8Interface(comptime Interface: type) type {
                     // `el.relList = x` leaked the context, the value, both keys
                     // and the forwarded object - and a context handle pins a page.
                     defer v8.v8_Context_Dispose(context);
-                    const new_value_v8 = if (info.length() > 0) info.get(0) else v8.v8_Undefined(isolate_inner) orelse unreachable;
+                    const new_value_v8 = if (info.length() > 0) info.get(0) else v8.v8_Undefined(isolate_inner) orelse invariant.fail(@src(), "an isolate always has undefined");
                     defer v8.v8_Value_Dispose(new_value_v8);
                     // Get 'this' object
                     const this_obj = info.getThis();

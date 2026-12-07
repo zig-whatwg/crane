@@ -2400,6 +2400,39 @@ fn graphModule(b: *std.Build, public: bool, name: []const u8, options: std.Build
     return if (public) b.addModule(name, options) else b.createModule(options);
 }
 
+/// Give every module reachable from `roots` through imports the import
+/// `name` of `module` (queue 273: every Crane module imports `invariant`).
+/// Only modules rooted at a file of this build under src/ - never an
+/// options module, a translate-c output, a dependency's module or `module`
+/// itself - and only those not already importing it, as the engine
+/// adapter's module does from its build file's list. The import goes at the
+/// end of each module's list.
+fn importInEveryModule(b: *std.Build, roots: []const *std.Build.Module, name: []const u8, module: *std.Build.Module) void {
+    const arena = b.graph.arena;
+    var seen: std.array_hash_map.Auto(*std.Build.Module, void) = .empty;
+    var stack: std.ArrayList(*std.Build.Module) = .empty;
+    stack.appendSlice(arena, roots) catch @panic("OOM");
+    while (stack.pop()) |m| {
+        if (m == module) continue;
+        const entry = seen.getOrPut(arena, m) catch @panic("OOM");
+        if (entry.found_existing) continue;
+        stack.appendSlice(arena, m.import_table.values()) catch @panic("OOM");
+        const root = m.root_source_file orelse continue;
+        const in_src = switch (root) {
+            .src_path => |p| p.owner == b and std.mem.startsWith(u8, p.sub_path, "src/"),
+            else => false,
+        };
+        if (!in_src) continue;
+        if (m.import_table.get(name)) |existing| {
+            // A module of two graphs would import two copies of one file
+            // in a compile that reaches both.
+            if (existing != module) std.debug.panic("importInEveryModule: {s} already imports another \"{s}\" (a module shared between two graphs?)", .{ moduleRootName(b, m), name });
+            continue;
+        }
+        m.addImport(name, module);
+    }
+}
+
 /// tools/browser_cli.zig - the command line, first window, Browser
 /// configuration and stdio MCP server the crane CLI and the console share -
 /// as a module of one graph. One per graph: a test executable that joins
@@ -3335,8 +3368,31 @@ pub fn build(b: *std.Build) void {
 
         // tests/infra/: never compiled until lane flakes2 (2026-11-02) - no
         // suite named the directory (checkEveryTestDirectoryIsASuite).
+        // invariant_sites_test.zig (queue 273) runs its fixture built
+        // ReleaseSafe, where LLVM merges std.debug.assert's panic calls, and
+        // ReleaseFast, where invariant.assert must be std.debug.assert's code.
+        const invariant_fixtures = b.addOptions();
+        for ([_]std.builtin.OptimizeMode{ .safe, .fast }) |mode| {
+            const fixture = b.addExecutable(.{
+                .name = b.fmt("invariant_sites_fixture_{s}", .{@tagName(mode)}),
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path("tests/infra/invariant_sites_fixture.zig"),
+                    .target = target,
+                    .optimize = mode,
+                    .strip = false,
+                    .imports = &.{.{ .name = "invariant", .module = b.createModule(.{
+                        .root_source_file = b.path("src/base/invariant.zig"),
+                        .target = target,
+                        .optimize = mode,
+                    }) }},
+                }),
+            });
+            invariant_fixtures.addOptionPath(if (mode == .safe) "release_safe" else "release_fast", fixture.getEmittedBin());
+        }
         const infra_imports = [_]std.Build.Module.Import{
             .{ .name = "infra", .module = testing_graph.infra },
+            .{ .name = "invariant", .module = testing_graph.invariant },
+            .{ .name = "invariant_fixtures", .module = invariant_fixtures.createModule() },
         };
         addTestFilesFromDir(b, test_step, "tests/infra", target, &infra_imports, false, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add infra test files: {}\n", .{err});
@@ -4262,6 +4318,11 @@ pub fn build(b: *std.Build) void {
                 .memory = testing_graph.memory,
                 .mimesniff = testing_graph.mimesniff,
             });
+            // Every module of this binding imports `invariant`, as the
+            // graph's do (queue 273): the testing graph's own, which its
+            // clock, host and mimesniff already import.
+            importInEveryModule(b, &.{bound.facade}, "invariant", testing_graph.invariant);
+            for (bound.kit_tested) |part| importInEveryModule(b, &.{part.module}, "invariant", testing_graph.invariant);
             const conformance = b.addTest(.{
                 .name = b.fmt("platform_protocol_{s}", .{binding.name}),
                 .root_module = b.createModule(.{
@@ -6742,6 +6803,43 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&addSuiteRun(b, launch, lint_traced_edges_tests, "tools-lint_traced_edges", null).step);
 
     // ========================================================================
+    // LINT: checks that name their own site (lane assert1, queue 273)
+    // ========================================================================
+    // In ReleaseSafe LLVM tail-merges a function's identical panic calls, so
+    // its std.debug.assert and `unreachable` failures share one call and name
+    // no site (codeberg.org/ziglang/zig/issues/37915). src/base/invariant.zig's
+    // checks call one function per site. tools/lint_invariants.zig counts the
+    // std.debug.assert and bare `unreachable` left in src/ per file and kind
+    // against tools/invariants_baseline.txt, which only goes down (`zig build
+    // lint-invariants -- --update`; `-- --list` prints every site), and
+    // refuses any alias of std.debug.assert. `zig build test` depends on it.
+    const lint_invariants_module = b.createModule(.{
+        .root_source_file = b.path("tools/lint_invariants.zig"),
+        // Build-time tool: runs on the host, as codegen does.
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    const lint_invariants_exe = b.addExecutable(.{
+        .name = "lint_invariants",
+        .root_module = lint_invariants_module,
+    });
+    const lint_invariants_step = b.step("lint-invariants", "Fail on a std.debug.assert or bare unreachable in src/ above its baseline, or an alias of std.debug.assert (use -- --update after converting some to src/base/invariant.zig's checks, -- --list to see them)");
+    const lint_invariants = b.addRunArtifact(lint_invariants_exe);
+    // It reads src/ and the baseline, which the build graph does not track.
+    lint_invariants.has_side_effects = true;
+    lint_invariants.setCwd(b.path("."));
+    lint_invariants.addPassthruArgs();
+    lint_invariants_step.dependOn(&lint_invariants.step);
+    // Part of `zig build test`: the check itself (never with --update) and the
+    // tool's own tests.
+    const lint_invariants_check = b.addRunArtifact(lint_invariants_exe);
+    lint_invariants_check.has_side_effects = true;
+    lint_invariants_check.setCwd(b.path("."));
+    test_step.dependOn(&lint_invariants_check.step);
+    const lint_invariants_tests = b.addTest(.{ .root_module = lint_invariants_module });
+    test_step.dependOn(&addSuiteRun(b, launch, lint_invariants_tests, "tools-lint_invariants", null).step);
+
+    // ========================================================================
     // LINT: @hasDecl probes that can never see their declaration
     // ========================================================================
     // Zig 0.17's @hasDecl is false for every declaration that is not `pub`,
@@ -7841,6 +7939,8 @@ const CraneModules = struct {
     host: *std.Build.Module,
     memory: *std.Build.Module,
     process: *std.Build.Module,
+    /// src/base/invariant.zig: the checks that name their own site.
+    invariant: *std.Build.Module,
     infra: *std.Build.Module,
     webidl: *std.Build.Module,
     storage: *std.Build.Module,
@@ -8137,6 +8237,17 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     // dom.process_start).
     const process_mod = graphModule(b, public, "process", .{
         .root_source_file = b.path("src/process/root.zig"),
+        .target = target,
+    });
+
+    // Crane's checks that name their own site (src/base/invariant.zig,
+    // queue 273): invariant.assert / fail / unexpected, one panic call per
+    // site, which LLVM cannot tail-merge as it merges std.debug.assert's.
+    // ZERO dependencies for the same reason as clock_mod: every module of
+    // the graph imports it (`importInEveryModule`, below), and a leaf
+    // module cannot form a cycle.
+    const invariant_mod = graphModule(b, public, "invariant", .{
+        .root_source_file = b.path("src/base/invariant.zig"),
         .target = target,
     });
 
@@ -9545,6 +9656,7 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
         .{ .name = "intl", .module = intl_mod },
         .{ .name = "fetch", .module = fetch_mod },
         .{ .name = "platform", .module = platform_mod },
+        .{ .name = "invariant", .module = invariant_mod },
     };
     const options_offered_to_engine = [_]struct { name: []const u8, options: *std.Build.Step.Options }{
         .{ .name = "build_options", .options = build_options },
@@ -9565,16 +9677,22 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
         std.debug.panic("the engine adapter's module imports \"{s}\" (its build file's facts.imports), which is no module this graph offers an adapter: add it to addCraneModules' offered_to_engine", .{name});
     }
 
+    // Every Crane module imports `invariant` (queue 273). After the engine
+    // adapter's own list, which names it, and before the impls share their
+    // imports, so each impl has it too.
+    importInEveryModule(b, &.{ whatwg_mod, engine_impl_mod, impls_mod }, "invariant", invariant_mod);
+
     // Last: every import the impls share is known, so each impl becomes a
     // module of its own (`addImplModules`).
     addImplModules(b, impls_mod, target, config.impl_names);
 
-    return .{
+    const result: CraneModules = .{
         .whatwg = whatwg_mod,
         .clock = clock_mod,
         .host = host_mod,
         .memory = memory_mod,
         .process = process_mod,
+        .invariant = invariant_mod,
         .infra = infra_mod,
         .webidl = webidl_mod,
         .storage = storage_mod,
@@ -9637,4 +9755,9 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
         .devtools = devtools_mod,
         .intl = intl_mod,
     };
+    // And every other module of the graph (webdriver, devtools and the rest
+    // no root above reaches), with each impl already given it through the
+    // table the impls share.
+    inline for (@typeInfo(CraneModules).@"struct".field_names) |name| importInEveryModule(b, &.{@field(result, name)}, "invariant", invariant_mod);
+    return result;
 }

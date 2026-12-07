@@ -2,6 +2,7 @@
 //! Records outlive cancelled elements: a stale element-queue slot never
 //! dereferences an element after its realm has ended or its address is reused.
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const Reactions = @import("reactions.zig").Reactions;
 pub const FormIdObservers = @import("form_observers.zig").FormIdObservers;
@@ -79,7 +80,7 @@ pub fn AgentState(comptime Element: type, comptime Realm: type, comptime Payload
         /// remains valid until AgentHost.deinit; queued microtasks only borrow
         /// that storage. Drop handles even if their realms have already ended.
         pub fn releasePending(self: *Self) void {
-            std.debug.assert(self.invoking == 0 and self.queues.depth == 0);
+            invariant.assert(self.invoking == 0 and self.queues.depth == 0, @src());
             self.queues.deinit();
             self.queues = Reactions(*Record, Payload).init(self.allocator);
             self.releaseRecords();
@@ -197,7 +198,7 @@ pub fn AgentState(comptime Element: type, comptime Realm: type, comptime Payload
         }
 
         pub fn popConstructor(self: *Self) void {
-            var entry = self.active_constructors.remove(self.active_constructors.len - 1) catch unreachable;
+            var entry = self.active_constructors.remove(self.active_constructors.len - 1) catch |err| invariant.unexpected(err, @src());
             entry.release();
         }
 

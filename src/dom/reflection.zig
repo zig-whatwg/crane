@@ -27,6 +27,7 @@
 //! and defaults; the current generated [Reflect*] defaults are not enums.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const element_data = @import("element_data.zig");
@@ -323,7 +324,7 @@ fn setLong(instance: *runtime.Instance, comptime spec: Spec, value: i32) !void {
     if (spec.limit == .non_negative and value < 0) return error.IndexSizeError;
     // Step 2: the shortest valid integer - `{d}` is exactly that.
     var buffer: [16]u8 = undefined;
-    try setContentAttribute(instance, spec.name, std.fmt.bufPrint(&buffer, "{d}", .{value}) catch unreachable);
+    try setContentAttribute(instance, spec.name, std.fmt.bufPrint(&buffer, "{d}", .{value}) catch |err| invariant.unexpected(err, @src()));
 }
 
 // ---------------------------------------------------------------------------
@@ -391,7 +392,7 @@ fn setUnsignedLong(instance: *runtime.Instance, comptime spec: Spec, value: u32)
     if (value >= minimum and value <= max_unsigned_long_reflected) new_value = value;
     // Step 7: the shortest valid non-negative integer.
     var buffer: [16]u8 = undefined;
-    try setContentAttribute(instance, spec.name, std.fmt.bufPrint(&buffer, "{d}", .{new_value}) catch unreachable);
+    try setContentAttribute(instance, spec.name, std.fmt.bufPrint(&buffer, "{d}", .{new_value}) catch |err| invariant.unexpected(err, @src()));
 }
 
 // ---------------------------------------------------------------------------
@@ -634,7 +635,7 @@ pub fn numberToString(buffer: *[32]u8, x: f64) []const u8 {
 
     // Step 5: k digits, and n with x = 0.d1..dk * 10^n.
     var scientific: [std.fmt.float.bufferSize(.scientific, f64)]u8 = undefined;
-    const rendered = std.fmt.float.render(&scientific, @abs(x), .{ .mode = .scientific }) catch unreachable;
+    const rendered = std.fmt.float.render(&scientific, @abs(x), .{ .mode = .scientific }) catch |err| invariant.unexpected(err, @src());
     const e_at = std.mem.indexOfScalar(u8, rendered, 'e').?;
     var digits: [20]u8 = undefined;
     var k: usize = 0;
@@ -644,36 +645,36 @@ pub fn numberToString(buffer: *[32]u8, x: f64) []const u8 {
         k += 1;
     }
     while (k > 1 and digits[k - 1] == '0') k -= 1;
-    const n: i32 = (std.fmt.parseInt(i32, rendered[e_at + 1 ..], 10) catch unreachable) + 1;
+    const n: i32 = (std.fmt.parseInt(i32, rendered[e_at + 1 ..], 10) catch |err| invariant.unexpected(err, @src())) + 1;
 
     var w = std.Io.Writer.fixed(buffer);
     // Step 4.
-    if (x < 0) w.writeByte('-') catch unreachable;
+    if (x < 0) w.writeByte('-') catch |err| invariant.unexpected(err, @src());
     const kk: i32 = @intCast(k);
     if (kk <= n and n <= 21) {
         // Step 6: the digits, then n - k zeros.
-        w.writeAll(digits[0..k]) catch unreachable;
-        w.splatByteAll('0', @intCast(n - kk)) catch unreachable;
+        w.writeAll(digits[0..k]) catch |err| invariant.unexpected(err, @src());
+        w.splatByteAll('0', @intCast(n - kk)) catch |err| invariant.unexpected(err, @src());
     } else if (0 < n and n <= 21) {
         // Step 7: the first n digits, a point, the rest.
         const point: usize = @intCast(n);
-        w.writeAll(digits[0..point]) catch unreachable;
-        w.writeByte('.') catch unreachable;
-        w.writeAll(digits[point..k]) catch unreachable;
+        w.writeAll(digits[0..point]) catch |err| invariant.unexpected(err, @src());
+        w.writeByte('.') catch |err| invariant.unexpected(err, @src());
+        w.writeAll(digits[point..k]) catch |err| invariant.unexpected(err, @src());
     } else if (-6 < n and n <= 0) {
         // Step 8: "0.", -n zeros, the digits.
-        w.writeAll("0.") catch unreachable;
-        w.splatByteAll('0', @intCast(-n)) catch unreachable;
-        w.writeAll(digits[0..k]) catch unreachable;
+        w.writeAll("0.") catch |err| invariant.unexpected(err, @src());
+        w.splatByteAll('0', @intCast(-n)) catch |err| invariant.unexpected(err, @src());
+        w.writeAll(digits[0..k]) catch |err| invariant.unexpected(err, @src());
     } else {
         // Steps 9-10: exponential, with the exponent's sign always written.
         const e = n - 1;
-        w.writeByte(digits[0]) catch unreachable;
+        w.writeByte(digits[0]) catch |err| invariant.unexpected(err, @src());
         if (k > 1) {
-            w.writeByte('.') catch unreachable;
-            w.writeAll(digits[1..k]) catch unreachable;
+            w.writeByte('.') catch |err| invariant.unexpected(err, @src());
+            w.writeAll(digits[1..k]) catch |err| invariant.unexpected(err, @src());
         }
-        w.print("e{c}{d}", .{ @as(u8, if (e < 0) '-' else '+'), @abs(e) }) catch unreachable;
+        w.print("e{c}{d}", .{ @as(u8, if (e < 0) '-' else '+'), @abs(e) }) catch |err| invariant.unexpected(err, @src());
     }
     return w.buffered();
 }

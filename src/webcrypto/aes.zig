@@ -1,6 +1,7 @@
 //! WebCrypto §27-30: AES modes and key wrapping.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const mbed = @import("mbed.zig");
 const c = mbed.c;
 const core = std.crypto.core.aes;
@@ -118,7 +119,7 @@ pub fn gcm(allocator: std.mem.Allocator, direction: Direction, key: []const u8, 
                 return result;
             }
         }
-        unreachable;
+        invariant.fail(@src(), "the key is 16 or 32 bytes here, one of the two ciphers' sizes");
     }
     // §29.4.1 step 6 / §29.4.2 step 8: SP 800-38D Algorithms 4 and 5,
     // using std.crypto's GHASH and AES blocks (the same-library PSA for AES-192).

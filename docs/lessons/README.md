@@ -1724,6 +1724,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A fault inside a fault handler spins forever on macOS while its signal is blocked](debugging-a-fault-inside-a-fault-handler-spins-forever-on-macos-while-its-signal-is-blocked.md) - a fatal path unblocks its signals and arms a deadline first, or one more fault in it spins at 100% CPU for hours
 
+- [Debugging: A merged panic call names no check - give each check a callee of its own](debugging-a-merged-panic-call-names-no-check-give-each-check-a-callee-of-its-own.md) - Two failure paths stay apart only if their calls differ: give each check a callee of its own (generic over @src()), and read the message, not the first frame, when Zig's symbolizer has inlined the check away.
+
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**
 - [A queued pool job copies the worktree when it is placed, not when it is queued](workflow-a-queued-pool-job-copies-the-worktree-when-placed-not-when-queued.md) - **A queued job reads the worktree at placement, which can be long after you queue it. Gate from a pinned worktree, or keep the lane worktree untouched until the job ends.**
@@ -2060,3 +2062,4 @@ A lane brief now carries the lessons chosen for its batch.
 - [A native CPU default binds every pool binary to the Mac that built it](workflow-a-native-cpu-default-binds-every-pool-binary-to-the-mac-that-built-it.md) - the macOS pool builds for apple_m1 unless a command names a CPU or target; a binary frozen on an M4 dies with SIGILL elsewhere
 - [A cancelled window leaves its out dir - re-queue it with --out-exists=move-aside](workflow-a-cancelled-window-leaves-its-out-dir-re-queue-with-move-aside.md) - a dry run checks the inputs only at the moment it runs; re-queue a cancelled A/B with --out-exists=move-aside and a fresh dry run.
 - [One window per owner, and no mirror move while its home is in a window](workflow-one-window-per-owner-and-no-move-while-the-home-is-in-a-window.md) - combine a batch's windows on one host into one, and chain a crane-remote job refused with exit 3 behind the blocking window with queue-wait.
+- [A mirror's home follows its last job - pin a mirror you will reuse, and rename one you deleted](workflow-a-mirrors-home-follows-its-last-job-pin-a-mirror-you-will-reuse.md) - a mirror goes where its last job went: pin it for a series of jobs, and never reuse a deleted mirror's name.
