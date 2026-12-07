@@ -135,6 +135,15 @@ pub fn processDirectory(
     return processSources(allocator, &.{input_dir}, cfg);
 }
 
+/// What a run does with the `.zig` files of its output directories that it
+/// did not generate (queue 296, [ruling flakes11-12]).
+pub const Stale = enum {
+    /// Leave them: the safe default, and every run over some of the sources.
+    keep,
+    /// Delete them: a run over every source makes the whole tree.
+    remove,
+};
+
 /// Process every IDL file in `sources` (e.g. specs/idl and specs/supplementary)
 /// as ONE model: a name in any source resolves against the definitions of all
 /// of them, and every root.zig lists every source's entries.
@@ -143,6 +152,17 @@ pub fn processSources(
     source_dirs: []const []const u8,
     cfg: *CodegenConfig,
 ) !void {
+    return processSourcesWith(allocator, source_dirs, cfg, .keep);
+}
+
+/// `processSources`, with what to do with the files it did not generate.
+pub fn processSourcesWith(
+    allocator: std.mem.Allocator,
+    source_dirs: []const []const u8,
+    cfg: *CodegenConfig,
+    stale: Stale,
+) !void {
+    _ = stale;
     std.debug.print("Stage 1: Parsing all IDL files from {d} source(s)\n", .{source_dirs.len});
     for (source_dirs) |source_dir| std.debug.print("    from {s}\n", .{source_dir});
 
