@@ -1436,17 +1436,20 @@ const has_rules_a =
 /// The :has() shapes that read positions and so walk up on every
 /// child-list change - a `+` argument (also on #chain's children, where the
 /// seeds insert plain elements between an s and its .x), a position
-/// (:first-child) and a sibling combinator inside an argument - all in
-/// subject position, so an anchor whose style the change leaves equal keeps
-/// its subtree cached; and a featureless shadow host's :host:has(), which
-/// reads the host's shadow tree.
+/// (:first-child; :nth-child(2) on #chain's and #adjacent's children, whose
+/// every insertion or removal at the front moves it, the element moved
+/// carrying no name an argument reads) and a sibling combinator inside an
+/// argument - all in subject position, so an anchor whose style the change
+/// leaves equal keeps its subtree cached; and a featureless shadow host's
+/// :host:has(), which reads the host's shadow tree.
 const has_rules_b =
     \\globalThis.hasRules = `
     \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
     \\  .c:has(+ .h) { border-top-color: rgb(26, 0, 0); }
     \\  ul:has(> li:first-child.c) { background-color: rgb(93, 0, 0); }
     \\  div:has(.b + .c) { opacity: 0.9; }
-    \\  s:has(+ .x) { opacity: 0.6; }`;
+    \\  s:has(+ .x) { opacity: 0.6; }
+    \\  p:has(> .x:nth-child(2)) { border-top-color: rgb(95, 0, 0); }`;
     \\globalThis.hostHasRules = ':host:has(.in.c) { background-color: rgb(46, 0, 0); }';
 ;
 
