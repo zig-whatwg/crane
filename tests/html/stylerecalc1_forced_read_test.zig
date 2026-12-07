@@ -1033,7 +1033,9 @@ const snapshot_script =
 /// descendants of the element that changed). Two rules for queue 233's
 /// descendant sets: `[aria-label] > *`, whose subject names nothing (the
 /// whole subtree), and `div:nth-child(odd of .c) i`, whose sibling compound
-/// has descendants matching on it (the siblings' subtrees).
+/// has descendants matching on it (the siblings' subtrees); and `anc`, a
+/// class only ancestor-position rules name, whose subjects are local names
+/// (its descendant set alone decides what its change reaches).
 const exactness_fixture =
     \\document.head.innerHTML = `<style>
     \\  * { transition: outline-color 1s; }
@@ -1100,6 +1102,8 @@ const exactness_fixture =
     \\  s + q { background-color: rgb(86, 0, 0); }
     \\  [aria-label] > * { opacity: 0.95; }
     \\  div:nth-child(odd of .c) i { color: rgb(97, 0, 0); }
+    \\  .anc span { border-top-color: rgb(98, 0, 0); }
+    \\  .anc em { color: rgb(99, 0, 0); }
     \\</style>`;
     \\let n = 0;
     \\const tag = (name, extra) => '<' + name + ' data-n="' + (n++) + '"' + (extra || '') + '>';
@@ -1165,7 +1169,7 @@ const exactness_fixture =
     \\// 'inh' changes an inherited property of its element alone, 'z2' is an
     \\// ancestor-position class, 'zz' changes nothing (its element keeps its
     \\// serial and its subtree stays cached).
-    \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep', 'inh', 'z2', 'zz', 'x'];
+    \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep', 'inh', 'z2', 'zz', 'x', 'anc', 'anc'];
     \\// One modelled attribute change: class, id, data-*, aria-*, style.
     \\// The attributes the invalidation also handles (batch 2's allowlist), and
     \\// two it leaves document-wide (content; width and height off HTML).
@@ -1539,9 +1543,10 @@ test "changes in a document before its first style read, and after it, leave eve
 /// The :has() shapes whose changes walk up for anchors only when a :has()
 /// argument names what changed (a class, an id, an attribute, a tag): a
 /// child and a descendant argument, `~` and `~` before a descendant, :has()
-/// left of a descendant and of a `+` combinator (the anchor's subtree and its
-/// next sibling), and a :host() whose argument's :has() reads the host's
-/// light children, left of a descendant combinator in the shadow tree. The
+/// left of a descendant combinator alone (the anchor's subjects through its
+/// descendant set, queue 233), and a :host() whose argument's :has() reads
+/// the host's light children, left of a descendant combinator in the shadow
+/// tree. The
 /// `~` shapes are also on #adjacent's children, which the seeds insert,
 /// remove and class there often (the general targets meet them by chance).
 const has_rules_a =
@@ -1550,7 +1555,7 @@ const has_rules_a =
     \\  li:has(~ .h) { border-top-color: rgb(26, 0, 0); }
     \\  .d:has(~ .a .b) { opacity: 0.35; }
     \\  div:has(.g) span { color: rgb(90, 0, 0); }
-    \\  div:has(> span[data-x="2"]) + div { color: rgb(91, 0, 0); }
+    \\  div:has(> span[data-x="2"]) { color: rgb(91, 0, 0); }
     \\  div:has(> em) { opacity: 0.85; }
     \\  div:has(#i2) { border-top-color: rgb(92, 0, 0); }
     \\  u:has(~ .x) { opacity: 0.7; }
@@ -1579,13 +1584,15 @@ const has_rules_b =
 ;
 
 /// An argument matching any element (:not()), which walks up on every
-/// insertion and removal whatever it carries, beside a child argument, all
-/// in subject position; and the featureless host's :host:has().
+/// insertion and removal whatever it carries, beside a child argument, in
+/// subject position; a :has() left of a `+` combinator (the anchor's next
+/// sibling); and the featureless host's :host:has().
 const has_rules_c =
     \\globalThis.hasRules = `
     \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
     \\  p:has(> :not(b, u, s, q)) { color: rgb(94, 0, 0); }
-    \\  li:has(> :not(.a)) { opacity: 0.8; }`;
+    \\  li:has(> :not(.a)) { opacity: 0.8; }
+    \\  div:has(> span[data-x="2"]) + div { color: rgb(91, 0, 0); }`;
     \\globalThis.hostHasRules = ':host:has(.in.c) { background-color: rgb(46, 0, 0); }';
 ;
 
