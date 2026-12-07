@@ -496,8 +496,11 @@ pub const Server = struct {
         var i: usize = 0;
         while (i < self.navigate_watches.items.len) {
             const w = self.navigate_watches.items[i];
-            // Started, or its context ended (StopTask stops a Browser the
-            // server made and frees its host; GH #199): nothing to watch.
+            // Started, or its context ended: nothing to watch. A guard - no
+            // known path reaches a disposed context's watch here (its marker,
+            // a session message, runs before any uninstall Wait, and dispose
+            // drops the watches), but a StopTask that stopped a Browser the
+            // server made has freed that context's host (GH #199).
             if (w.marker.started.load(.acquire) or w.context.disposed) {
                 w.marker.release();
                 _ = self.navigate_watches.swapRemove(i);
