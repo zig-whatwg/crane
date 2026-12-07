@@ -242,3 +242,37 @@ test "a bare notify that lands between the turn's look and its wait ends the wai
     if (woke_after_ms > 100) std.debug.print("a notify before a {d} ms wait ended it after {d} ms\n", .{ wait_ns / std.time.ns_per_ms, woke_after_ms });
     try testing.expect(woke_after_ms <= 250);
 }
+
+test "a loop turned for a goal that changes between turns, with no task, still turns: the console's two looks" {
+    // The console (tools/repl.zig) turns its own Browser's loop with
+    // spinEventLoopUntil, and its goal changes between turns with no task to
+    // say so: after an input it ran itself it waits for two looks, and its
+    // deadlines are read there. Only a host's loop, whose goal moves with its
+    // tasks and posts (BrowserHost: readiness waits, the stop command),
+    // sleeps to its next wake-up; this one turns as it always did, at most a
+    // millisecond a turn (GH #138: tests-repl live_page_test's .newtab test
+    // waited out its 20 s load deadline once every loop slept).
+    const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    const loop = browser.event_loop orelse return error.NoEventLoop;
+    // The idle stretch's release and decommit behind it: nothing of its own
+    // is left to wake the loop.
+    const settled_at = realMs() + 1_500;
+    while (realMs() < settled_at) _ = loop.runOnceBlocking(100);
+
+    const Looks = struct {
+        polls: u32 = 0,
+        fn met(context: *anyopaque) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.polls += 1;
+            return self.polls >= 3;
+        }
+    };
+    var looks: Looks = .{};
+    const started = realMs();
+    _ = try browser.spinEventLoopUntil(.{ .context = &looks, .met = Looks.met }, 5_000);
+    const took = realMs() - started;
+    if (took > 100) std.debug.print("a goal met at its third look took {d} ms of turns\n", .{took});
+    try testing.expect(looks.polls >= 3);
+    try testing.expect(took <= 250);
+}
