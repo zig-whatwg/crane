@@ -38,6 +38,7 @@
 //! compile time by the shim.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const log = std.log.scoped(.v8_interface);
 const debug = @import("debug.zig");
 const v8 = @import("ffi.zig");
@@ -1266,13 +1267,13 @@ pub const SameObjectEdge = struct {
 /// (OutOfMemory), never undefined or null in its place (lane traceerr1,
 /// ruling traceerr1-4); the handle the impl returned goes with it.
 fn jsValueGetterResult(comptime frozen_array: bool, isolate: *v8.Isolate, value: runtime.JSValue, gate_realm: ?runtime.Context) conv.ConversionError!*v8.Value {
-    const current_context = v8.v8_Isolate_GetCurrentContext(isolate) orelse return v8.v8_Undefined(isolate) orelse unreachable;
+    const current_context = v8.v8_Isolate_GetCurrentContext(isolate) orelse return v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined");
     // Owned: v8_Isolate_GetCurrentContext allocates a Global per call.
     defer v8.v8_Context_Dispose(current_context);
     // Any other conversion failure answers undefined, as before.
     const v8_converted = conv.toV8Value(runtime.JSValue, isolate, current_context, value) catch |err| {
         if (conv.isValueNotMade(err)) return error.OutOfMemory;
-        return v8.v8_Undefined(isolate) orelse unreachable;
+        return v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined");
     };
     if (value == .handle) {
         if (gate_realm) |realm| if (protocol_worlds.realmMayHaveWorlds(realm)) {
@@ -1475,7 +1476,7 @@ pub fn getterResultValue(
     const v8_value: *v8.Value = comptime_convert: {
         if (comptime byte_string) {
             break :comptime_convert conv.byteStringToV8(PayloadType, isolate_inner, result) catch
-                (v8.v8_Undefined(isolate_inner) orelse unreachable);
+                (v8.v8_Undefined(isolate_inner) orelse invariant.fail(@src(), "an isolate always has undefined"));
         }
         // WebIDL primitive types
         // Handle all unsigned integer types (u8, u16, u32)
@@ -1504,7 +1505,7 @@ pub fn getterResultValue(
                 const val: f64 = @floatFromInt(num);
                 break :comptime_convert @ptrCast(v8.v8_Number_New(isolate_inner, val));
             } else {
-                break :comptime_convert v8.v8_Null(isolate_inner) orelse unreachable;
+                break :comptime_convert v8.v8_Null(isolate_inner) orelse invariant.fail(@src(), "an isolate always has null");
             }
         } else if (PayloadType == i64 or PayloadType == runtime.LongLong) {
             const val: f64 = @floatFromInt(result);
@@ -1515,14 +1516,14 @@ pub fn getterResultValue(
                 const val: f64 = @floatFromInt(num);
                 break :comptime_convert @ptrCast(v8.v8_Number_New(isolate_inner, val));
             } else {
-                break :comptime_convert v8.v8_Null(isolate_inner) orelse unreachable;
+                break :comptime_convert v8.v8_Null(isolate_inner) orelse invariant.fail(@src(), "an isolate always has null");
             }
         } else if (PayloadType == f64 or PayloadType == runtime.Double) {
             break :comptime_convert @ptrCast(v8.v8_Number_New(isolate_inner, result));
         } else if (PayloadType == f32 or PayloadType == runtime.Float) {
             break :comptime_convert @ptrCast(v8.v8_Number_New(isolate_inner, @floatCast(result)));
         } else if (PayloadType == bool or PayloadType == runtime.Boolean) {
-            break :comptime_convert v8.v8_Boolean_New(isolate_inner, result) orelse unreachable;
+            break :comptime_convert v8.v8_Boolean_New(isolate_inner, result) orelse invariant.fail(@src(), "an isolate always has true and false");
         } else if (PayloadType == runtime.DOMString) {
             break :comptime_convert @ptrCast(conv.toV8String(isolate_inner, result));
         } else if (PayloadType == ?runtime.DOMString) {
@@ -1530,14 +1531,14 @@ pub fn getterResultValue(
             if (result) |str| {
                 break :comptime_convert @ptrCast(conv.toV8String(isolate_inner, str));
             } else {
-                break :comptime_convert v8.v8_Null(isolate_inner) orelse unreachable;
+                break :comptime_convert v8.v8_Null(isolate_inner) orelse invariant.fail(@src(), "an isolate always has null");
             }
         } else if (PayloadType == runtime.USVString or PayloadType == []const u8) {
             // USVString is []const u8 - convert to V8 string
             if (conv.newStringFromWtf8(isolate_inner, result)) |str| {
                 break :comptime_convert str;
             } else {
-                break :comptime_convert v8.v8_Undefined(isolate_inner) orelse unreachable;
+                break :comptime_convert v8.v8_Undefined(isolate_inner) orelse invariant.fail(@src(), "an isolate always has undefined");
             }
         } else if (@typeInfo(PayloadType) == .@"enum") {
             // WebIDL enum - convert to string using @tagName
@@ -1565,7 +1566,7 @@ pub fn getterResultValue(
                     return null;
                 });
             } else {
-                break :comptime_convert v8.v8_Null(isolate_inner) orelse unreachable;
+                break :comptime_convert v8.v8_Null(isolate_inner) orelse invariant.fail(@src(), "an isolate always has null");
             }
         } else if (PayloadType == *const anyopaque) {
             // SAFETY: Cannot blindly cast *const anyopaque to V8 Value.
@@ -1573,7 +1574,7 @@ pub fn getterResultValue(
             // Promise returns) that need proper wrapping, not raw casting.
             // For now, return undefined to prevent crashes.
             // TODO: Implement proper Promise creation for [NewObject] methods
-            break :comptime_convert v8.v8_Undefined(isolate_inner) orelse unreachable;
+            break :comptime_convert v8.v8_Undefined(isolate_inner) orelse invariant.fail(@src(), "an isolate always has undefined");
         } else if (PayloadType == runtime.JSValue) {
             break :comptime_convert jsValueGetterResult(frozen_array, isolate_inner, result, gate_realm) catch |err| {
                 if (err != conv.ConversionError.ExceptionPending) conv.throwWebIDLError(isolate_inner, @errorName(err));
@@ -1582,7 +1583,7 @@ pub fn getterResultValue(
         } else if (PayloadType == ?runtime.JSValue) {
             // A nullable any, object or FrozenArray: null, or the value as
             // a JSValue result is (`jsValueGetterResult`).
-            const value = result orelse break :comptime_convert (v8.v8_Null(isolate_inner) orelse unreachable);
+            const value = result orelse break :comptime_convert (v8.v8_Null(isolate_inner) orelse invariant.fail(@src(), "an isolate always has null"));
             break :comptime_convert jsValueGetterResult(frozen_array, isolate_inner, value, gate_realm) catch |err| {
                 if (err != conv.ConversionError.ExceptionPending) conv.throwWebIDLError(isolate_inner, @errorName(err));
                 return null;
@@ -1595,21 +1596,21 @@ pub fn getterResultValue(
             if (result) |function_value| {
                 break :comptime_convert switch (function_value.function) {
                     .handle => |h| @ptrCast(@alignCast(h.ptr)),
-                    else => v8.v8_Null(isolate_inner) orelse unreachable,
+                    else => v8.v8_Null(isolate_inner) orelse invariant.fail(@src(), "an isolate always has null"),
                 };
             } else {
-                break :comptime_convert v8.v8_Null(isolate_inner) orelse unreachable;
+                break :comptime_convert v8.v8_Null(isolate_inner) orelse invariant.fail(@src(), "an isolate always has null");
             }
         } else {
             // For complex types (unions, optionals, etc.), use conv.toV8Value
             // which handles all types including optional unions like MessageEventSource
             const current_context = v8.v8_Isolate_GetCurrentContext(isolate_inner) orelse {
-                break :comptime_convert v8.v8_Undefined(isolate_inner) orelse unreachable;
+                break :comptime_convert v8.v8_Undefined(isolate_inner) orelse invariant.fail(@src(), "an isolate always has undefined");
             };
             // Owned: v8_Isolate_GetCurrentContext allocates a Global per call.
             defer v8.v8_Context_Dispose(current_context);
             const v8_converted = conv.toV8Value(PayloadType, isolate_inner, current_context, result) catch {
-                break :comptime_convert v8.v8_Undefined(isolate_inner) orelse unreachable;
+                break :comptime_convert v8.v8_Undefined(isolate_inner) orelse invariant.fail(@src(), "an isolate always has undefined");
             };
             break :comptime_convert v8_converted;
         }
@@ -1928,7 +1929,7 @@ pub const SetterValue = struct {
 
     pub fn get(self: *SetterValue) *v8.Value {
         if (self.handle) |made| return made;
-        const raw = if (self.info.length() > 0) self.info.get(0) else v8.v8_Undefined(self.isolate) orelse unreachable;
+        const raw = if (self.info.length() > 0) self.info.get(0) else v8.v8_Undefined(self.isolate) orelse invariant.fail(@src(), "an isolate always has undefined");
         const made = if (self.null_to_empty) interface.nullToEmptyString(self.isolate, raw) else raw;
         self.handle = made;
         return made;

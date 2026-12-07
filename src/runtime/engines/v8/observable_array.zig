@@ -24,6 +24,7 @@
 //! (`forward_receiver`, `descriptor_from`).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const v8 = @import("ffi.zig");
@@ -639,7 +640,7 @@ fn definePropertyTrap(info: *const v8.FunctionCallbackInfo) callconv(.c) void {
     }
     defer if (descriptor.value) |value| v8.v8_Value_Dispose(value);
     switch (key) {
-        .other => unreachable,
+        .other => invariant.fail(@src(), "the key is an index or length here"),
         // 3. If P is "length", then:
         .length => {
             // 1. If IsAccessorDescriptor(descriptor) is true, then return false.

@@ -111,6 +111,7 @@
 //! Read a pointer's tag with `untagPointer(ptr).tag`.
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 // ============================================================================
 // TaggedPointer - Type-safe wrapper for tagged pointers
@@ -162,7 +163,7 @@ pub const TaggedPointer = struct {
 
         // Safety check: pointer must be aligned (low bits should be 0)
         if (std.debug.runtime_safety) {
-            std.debug.assert(addr & 0x3 == 0);
+            invariant.assert(addr & 0x3 == 0, @src());
         }
 
         return .{ .raw = addr | @backingInt(tag) };
@@ -243,7 +244,7 @@ pub fn tagPointer(ptr: *anyopaque, tag: AnyopaqueTag) *const anyopaque {
     // Safety check: pointer must be aligned (low bits should be 0)
     // In debug builds, assert this. In release, we'll just overwrite the bits.
     if (std.debug.runtime_safety) {
-        std.debug.assert(addr & 0x3 == 0);
+        invariant.assert(addr & 0x3 == 0, @src());
     }
 
     const tagged_addr = addr | @backingInt(tag);

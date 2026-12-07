@@ -9,6 +9,7 @@
 //! Agents live on different threads (a worker's is its own), hence the lock.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 
@@ -910,7 +911,7 @@ pub fn createAgentWithYoungGeneration(options: engine.AgentOptions, young_genera
         // it entered (`fastRecordOf`): set with the isolate entered here.
         // Until now every lookup asked the registry, which has it.
         if (isolate_templates.storageFor(isolate)) |storage| {
-            std.debug.assert(ffi.v8_Isolate_GetCurrent() == isolate);
+            invariant.assert(ffi.v8_Isolate_GetCurrent() == isolate, @src());
             storage.agent_record = record;
         }
         isolate_allocator.initIsolateAllocator(isolate, options.allocator, false) catch |err| {
@@ -1036,7 +1037,7 @@ pub fn endAgent(agent: *Agent) void {
     // it is empty. It closes after the agent's remaining realms end (below).
     if (deferred_teardown) |queue| {
         queue.drainAll();
-        std.debug.assert(queue.isEmpty());
+        invariant.assert(queue.isEmpty(), @src());
         // No binding entry counts on it from here on.
         @import("dom_algorithm.zig").install(entered.isolate, null);
     }
@@ -1059,7 +1060,7 @@ pub fn endAgent(agent: *Agent) void {
     // collections below find is torn down as each returns, as before.
     if (deferred_teardown) |queue| {
         queue.drainAll();
-        std.debug.assert(queue.isEmpty());
+        invariant.assert(queue.isEmpty(), @src());
         queue.close();
     }
     // Transfer any queued callback microtasks off `record` before `removeAgent`
@@ -1441,7 +1442,7 @@ pub fn forgetAgent(agent: *Agent) void {
     {
         const entered = EnteredIsolate.of(agent);
         defer entered.leave();
-        std.debug.assert(ffi.v8_Isolate_GetCurrent() == isolate);
+        invariant.assert(ffi.v8_Isolate_GetCurrent() == isolate, @src());
         if (isolate_templates.getTemplateStorage(isolate)) |storage| storage.agent_record = null;
     }
     // This isolate's tracker alone: the dispatcher is every agent's.
@@ -1475,7 +1476,7 @@ fn removeAgent(isolate: *ffi.Isolate) void {
         const kv = agents.fetchRemove(isolate) orelse return;
         break :blk kv.value;
     };
-    std.debug.assert(record.ending);
+    invariant.assert(record.ending, @src());
     const alloc = record.allocator;
     @import("protocol_worlds.zig").endAgent(isolate, &record.worlds);
     protocol_modules.endAgent(&record.modules, alloc);

@@ -28,6 +28,7 @@
 //! (instances design 4.5), so nothing here is locked.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const engine = @import("engine");
 const ContextData = @import("context.zig").ContextData;
@@ -99,7 +100,7 @@ pub const TabScope = struct {
 
     /// One more holder.
     pub fn retain(self: *TabScope) *TabScope {
-        std.debug.assert(self.refs > 0);
+        invariant.assert(self.refs > 0, @src());
         self.refs += 1;
         return self;
     }
@@ -107,7 +108,7 @@ pub const TabScope = struct {
     /// A holder lets go; the last frees the scope. A scope freed unclosed -
     /// its record never ended, a test's scope - ends its slots first.
     pub fn release(self: *TabScope) void {
-        std.debug.assert(self.refs > 0);
+        invariant.assert(self.refs > 0, @src());
         self.refs -= 1;
         if (self.refs != 0) return;
         self.close();
@@ -146,7 +147,7 @@ pub const TabScope = struct {
             return false;
         }
         const index = @backingInt(slot);
-        std.debug.assert(self.slots[index] == null);
+        invariant.assert(self.slots[index] == null, @src());
         self.slots[index] = value;
         self.ends[index] = Destroy(T).destroy;
         return true;

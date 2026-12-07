@@ -15,6 +15,7 @@
 //! that runs its realm.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 
 const WrapperCache = @import("wrapper_cache.zig").WrapperCache;
@@ -54,7 +55,7 @@ pub const List = struct {
     /// Put `node` on the list. error.RealmEnded once the realm has ended:
     /// the caller still owns the record.
     pub fn add(self: *List, node: *Node) error{RealmEnded}!void {
-        std.debug.assert(node.list == null);
+        invariant.assert(node.list == null, @src());
         if (self.ended) return error.RealmEnded;
         node.prev = null;
         node.next = self.head;

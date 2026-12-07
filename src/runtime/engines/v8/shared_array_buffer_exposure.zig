@@ -28,6 +28,7 @@
 //! Spec: https://html.spec.whatwg.org/multipage/webappapis.html#creating-a-new-javascript-realm
 
 const std = @import("std");
+const invariant = @import("invariant");
 const ffi = @import("ffi.zig");
 
 const name = "SharedArrayBuffer";
@@ -47,5 +48,5 @@ pub fn apply(isolate: *ffi.Isolate, context: *ffi.Context, agent_cluster_cross_o
     // 2-3. ! global.[[Delete]]("SharedArrayBuffer"); the property is
     //      configurable, so it is true.
     const status = ffi.v8_Object_Delete(global, context, @ptrCast(key));
-    std.debug.assert(status);
+    invariant.assert(status, @src());
 }

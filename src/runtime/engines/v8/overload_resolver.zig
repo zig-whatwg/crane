@@ -22,6 +22,7 @@
 //! of arguments.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const v8 = @import("ffi.zig");
 const interface_mod = @import("interface.zig");
 const webidl = @import("webidl");
@@ -91,7 +92,7 @@ pub fn resolveConstructorOverloadWith(
     inline for (fields, 0..) |field, k| {
         if (k == chosen) return buildVariant(UnionType, field, overloads[k].args.len, interface_arguments, restricted_floats, info, allocator, isolate, context);
     }
-    unreachable;
+    invariant.fail(@src(), "the chosen overload is one of the union's fields");
 }
 
 /// `resolveConstructorOverloadWith` for constructors with no restricted

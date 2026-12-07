@@ -127,6 +127,7 @@
 //! tests/v8/ab1_sandbox_allocator_test.zig.
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 /// log2 of the chunk size.
 pub const chunk_shift = 20;
@@ -165,7 +166,7 @@ pub const class_sizes: [class_count]u32 = blk: {
 
 /// The class of the smallest slot that holds `size` bytes (1 to `slot_max`).
 pub fn classOf(size: usize) u8 {
-    std.debug.assert(size >= 1 and size <= slot_max);
+    invariant.assert(size >= 1 and size <= slot_max, @src());
     if (size <= 128) return @intCast((size + 15) / 16 - 1);
     const n = size - 1;
     const order: usize = std.math.log2_int(usize, n);
@@ -314,8 +315,8 @@ pub fn Allocator(comptime Pages: type) type {
         /// most a chunk). The range stays the caller's; `deinit` frees the
         /// records only.
         pub fn init(meta: std.mem.Allocator, pages: Pages, base: usize, size: usize, page_size: usize) std.mem.Allocator.Error!Self {
-            std.debug.assert(base % chunk_size == 0);
-            std.debug.assert(std.math.isPowerOfTwo(page_size) and page_size <= chunk_size);
+            invariant.assert(base % chunk_size == 0, @src());
+            invariant.assert(std.math.isPowerOfTwo(page_size) and page_size <= chunk_size, @src());
             const max_chunks: u32 = @intCast(@min(size >> chunk_shift, @as(usize, none - 1)));
             const free_bits = try meta.alloc(u64, (max_chunks + 63) / 64);
             @memset(free_bits, 0);

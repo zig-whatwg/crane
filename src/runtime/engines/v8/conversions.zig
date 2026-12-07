@@ -20,6 +20,7 @@
 //! All conversion functions return error unions for proper error propagation.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const log = std.log.scoped(.v8_conv);
 const debug = @import("debug.zig");
 const v8 = @import("ffi.zig");
@@ -1881,7 +1882,7 @@ fn convertToUnionMember(
             return @unionInit(T, arm.field, try convertToUnionMember(Field, tag, allocator, isolate, context, value));
         }
     }
-    unreachable;
+    invariant.fail(@src(), "the union has an arm for the value's type");
 }
 
 /// Step 9.1's member: the typed array type named `name` - a member of `T`'s
@@ -1899,7 +1900,7 @@ fn convertToTypedArrayMember(comptime T: type, comptime name: []const u8, value:
             else => {},
         }
     }
-    unreachable;
+    invariant.fail(@src(), "the union has an arm for the typed array");
 }
 
 /// "The IDL value that is a reference to the object V" (steps 5.2, 6.2-9.2,
@@ -2004,7 +2005,7 @@ fn sequenceUnionMember(
             return @unionInit(T, arm.field, try sequenceUnionMember(Field, tag, allocator, isolate, context, value, method));
         }
     }
-    unreachable;
+    invariant.fail(@src(), "the union has an arm for the value's type");
 }
 
 /// Step 11.5: `value` as `T`'s record member, by WebIDL 3.2.23.
@@ -2019,7 +2020,7 @@ fn recordUnionMember(comptime T: type, allocator: std.mem.Allocator, isolate: *v
             return @unionInit(T, arm.field, try recordUnionMember(Field, allocator, isolate, context, value));
         }
     }
-    unreachable;
+    invariant.fail(@src(), "the union has a record arm");
 }
 
 /// WebIDL 3.2.25, converting a JavaScript value V to an IDL union type `T`,
@@ -3170,7 +3171,7 @@ pub fn toV8Boolean(
     value: runtime.Boolean,
 ) *v8.Boolean {
     // Use v8_Boolean_New to create a proper V8 Boolean
-    const v8_bool = v8.v8_Boolean_New(isolate, value) orelse unreachable;
+    const v8_bool = v8.v8_Boolean_New(isolate, value) orelse invariant.fail(@src(), "an isolate always has true and false");
     return @ptrCast(v8_bool);
 }
 
@@ -3234,12 +3235,12 @@ pub fn toV8Object(value: runtime.Object) *v8.Object {
 
 /// Convert Zig undefined to V8 Undefined
 pub fn toV8Undefined(isolate: *v8.Isolate) *v8.Value {
-    return v8.v8_Undefined(isolate) orelse unreachable; // Undefined always succeeds
+    return v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined"); // Undefined always succeeds
 }
 
 /// Convert Zig null to V8 Null
 pub fn toV8Null(isolate: *v8.Isolate) *v8.Value {
-    return v8.v8_Null(isolate) orelse unreachable; // Null always succeeds
+    return v8.v8_Null(isolate) orelse invariant.fail(@src(), "an isolate always has null"); // Null always succeeds
 }
 
 /// Convert Zig enum to V8 String (for WebIDL enums): WebIDL 3.2.24, "the
@@ -3251,7 +3252,7 @@ pub fn enumToV8String(comptime T: type, isolate: *v8.Isolate, value: T) *v8.Valu
     if (v8.v8_String_NewFromUtf8(isolate, string.ptr, @intCast(string.len))) |str| {
         return @ptrCast(str);
     }
-    return v8.v8_Undefined(isolate) orelse unreachable;
+    return v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined");
 }
 
 /// Convert Zig sequence to V8 Array
@@ -4934,7 +4935,7 @@ pub fn isValueNotMade(err: anyerror) bool {
 /// info.setReturnValue(v8_value);
 /// ```
 pub fn instanceToV8(isolate: *v8.Isolate, instance: *runtime.Instance) *v8.Value {
-    return instanceToV8Checked(isolate, instance) catch v8.v8_Undefined(isolate) orelse unreachable;
+    return instanceToV8Checked(isolate, instance) catch v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined");
 }
 
 /// `instanceToV8`, except that a wrap that ran out of memory - its wrapper
@@ -4965,7 +4966,7 @@ pub fn instanceToV8InWorld(isolate: *v8.Isolate, instance: *runtime.Instance, wo
     // This can happen with use-after-free or invalid pointers from DOM methods
     if (@intFromPtr(instance) < 0x1000) {
         // Pointer is in low memory region (likely null or invalid)
-        return v8.v8_Undefined(isolate) orelse unreachable;
+        return v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined");
     }
 
     // Get interface name from instance vtable
@@ -5000,12 +5001,12 @@ pub fn instanceToV8InWorld(isolate: *v8.Isolate, instance: *runtime.Instance, wo
     // (It used to be released on the other branch too, which disposed the
     // realm's own context handle.)
     const relevant = if (world != 0)
-        (worldContext(isolate, instance, world) orelse return v8.v8_Undefined(isolate) orelse unreachable)
+        (worldContext(isolate, instance, world) orelse return v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined"))
     else
         relevantContext(isolate, instance);
     const current: ?*v8.Context = if (relevant == null) v8.v8_Isolate_GetCurrentContext(isolate) else null;
     defer if (current) |c| v8.v8_Context_Dispose(c);
-    const context: *v8.Context = relevant orelse current orelse return v8.v8_Undefined(isolate) orelse unreachable;
+    const context: *v8.Context = relevant orelse current orelse return v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined");
 
     // Wrap with correct prototype using template registry
     const v8_obj = template_registry.wrapInstanceAsV8Object(
@@ -5016,7 +5017,7 @@ pub fn instanceToV8InWorld(isolate: *v8.Isolate, instance: *runtime.Instance, wo
     ) catch |err| {
         if (err == error.OutOfMemory) return error.OutOfMemory;
         // Template not registered or other error, return undefined
-        return v8.v8_Undefined(isolate) orelse unreachable;
+        return v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined");
     };
 
     return @ptrCast(v8_obj);
@@ -5065,7 +5066,7 @@ fn windowProxyOrNull(isolate: *v8.Isolate, window: *runtime.Instance) *v8.Value 
 /// record (v8_Isolate_New, v8_Isolate_NewFromSnapshot), so a runtime
 /// conversion never takes that branch.
 fn borrowedNull(isolate: *v8.Isolate) *v8.Value {
-    return v8.v8_Isolate_BorrowedNull(isolate) orelse v8.v8_Null(isolate) orelse unreachable;
+    return v8.v8_Isolate_BorrowedNull(isolate) orelse v8.v8_Null(isolate) orelse invariant.fail(@src(), "an isolate always has null");
 }
 
 /// A Window as script of isolated world `world` sees it: the global of its

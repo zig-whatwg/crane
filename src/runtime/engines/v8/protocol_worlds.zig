@@ -64,6 +64,7 @@
 //! Global the caller owns.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 
@@ -697,7 +698,7 @@ pub fn endAllOfAgent(isolate: *ffi.Isolate) void {
 /// JavaScript null, as a value to hand back (V8's null is a root: it is
 /// never absent).
 fn jsNull(isolate: *ffi.Isolate) *ffi.Value {
-    return ffi.v8_Null(isolate) orelse unreachable;
+    return ffi.v8_Null(isolate) orelse invariant.fail(@src(), "an isolate always has null");
 }
 
 /// `value`, about to reach script of the realm whose context is `context` -
@@ -960,7 +961,7 @@ fn mirrorPromise(isolate: *ffi.Isolate, source: *ffi.Value, source_realm: Contex
 /// realm (the context manager's key, unique while the realm lives,
 /// and deleted from every source at its end).
 fn mirrorKey(buffer: *[48]u8, w: *const WorldRealm) []const u8 {
-    return std.fmt.bufPrint(buffer, "crane:world-mirror:{x}", .{w.key}) catch unreachable;
+    return std.fmt.bufPrint(buffer, "crane:world-mirror:{x}", .{w.key}) catch |err| invariant.unexpected(err, @src());
 }
 
 /// Keep `kept`, `w`'s value for `source` (`mirrorKey`), on `source` under `key` -
@@ -1297,7 +1298,7 @@ const relevant_link_key = "crane:world:relevant";
 
 /// The private key, on R, of the object's wrapper in a realm of `world`.
 fn worldLinkKey(buffer: *[48]u8, world: WorldId) []const u8 {
-    return std.fmt.bufPrint(buffer, "crane:world:wrapper:{d}", .{world}) catch unreachable;
+    return std.fmt.bufPrint(buffer, "crane:world:wrapper:{d}", .{world}) catch |err| invariant.unexpected(err, @src());
 }
 
 /// `relevant` (R) and `other` (W, a wrapper in a realm of `world`) of one
