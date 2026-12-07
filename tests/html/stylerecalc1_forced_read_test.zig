@@ -998,6 +998,63 @@ test "an attribute set to the value it has reaches no style but still queues its
     try helpers.onFreshThread(unchangedValuesReachNoStyle);
 }
 
+/// The descendant walks (invalidation.Features.descendant_walks) the
+/// document's changes made so far.
+fn descendantWalks(page: helpers.Page) !u64 {
+    const engine = dom.style.hooks.engineOf(documentOf(page)) orelse return error.NoStyleEngine;
+    const rare = engine.rare orelse return 0;
+    const features = rare.invalidation.features orelse return 0;
+    return features.descendant_walks;
+}
+
+fn expectWalks(page: helpers.Page, what: []const u8, source: []const u8, expected: u64) !void {
+    const before = try descendantWalks(page);
+    try page.run(source);
+    const walks = try descendantWalks(page) - before;
+    if (walks != expected) std.debug.print("{s}: {d} descendant walks (expected {d})\n", .{ what, walks, expected });
+    try std.testing.expectEqual(expected, walks);
+}
+
+fn repeatedChangesWalkOncePerUpdate() !void {
+    const page = try openHasCards(".card.hot .title { color: rgb(70, 71, 72); }", "");
+    defer page.close();
+    // A class toggled 20 times on one card between reads of other cards,
+    // which never resolve that card's subtree: one walk (Blink schedules the
+    // sets and walks once at the next update - PendingInvalidations).
+    try expectWalks(page, "20 toggles on one root", "for (let i = 0; i < 20; i++) { $('card0').classList.toggle('hot'); getComputedStyle($('card' + (5 + i))).display; }", 1);
+    try page.run(
+        \\$('card20').clientHeight;
+        \\if (getComputedStyle($('title0')).color === 'rgb(70, 71, 72)') throw new Error('title0 still hot');
+    );
+    // After a style update the memo is gone: the next change walks.
+    try expectWalks(page, "a toggle after an update", "$('card0').classList.add('hot'); getComputedStyle($('card9')).display;", 1);
+    try page.run(
+        \\$('card20').clientHeight;
+        \\if (getComputedStyle($('title0')).color !== 'rgb(70, 71, 72)') throw new Error('title0: ' + getComputedStyle($('title0')).color);
+    );
+    // Two roots alternating: one walk each.
+    try expectWalks(page, "20 toggles alternating two roots", "for (let i = 0; i < 20; i++) { $(i % 2 ? 'card1' : 'card2').classList.toggle('hot'); getComputedStyle($('card' + (5 + i))).display; }", 2);
+    // A read of a descendant resolves the root first: the next change walks
+    // again, and the values are exact.
+    try expectWalks(page, "a toggle, a read of a descendant, a toggle", "$('card3').classList.add('hot'); getComputedStyle($('title3')).color; $('card3').classList.remove('hot'); getComputedStyle($('card9')).display;", 2);
+    try page.run(
+        \\if (getComputedStyle($('title3')).color === 'rgb(70, 71, 72)') throw new Error('title3 still hot');
+    );
+    // A child-list change (a removal: an element must leave the tree before
+    // its address can be reused) forgets every memo: the next change walks.
+    try expectWalks(page, "a toggle, a removal, a toggle", "$('card4').classList.add('hot'); $('card30').remove(); $('card4').classList.remove('hot'); getComputedStyle($('card9')).display;", 2);
+    try page.run(
+        \\$('card20').clientHeight;
+        \\if (getComputedStyle($('title4')).color === 'rgb(70, 71, 72)') throw new Error('title4 still hot');
+        \\if (getComputedStyle($('title1')).color === 'rgb(70, 71, 72)') throw new Error('title1 hot');
+        \\if (getComputedStyle($('title2')).color === 'rgb(70, 71, 72)') throw new Error('title2 hot');
+    );
+}
+
+test "changes of an ancestor-position class between updates walk each root's descendants once, and a descendant read, a style update or a removal makes the next change walk again" {
+    try helpers.onFreshThread(repeatedChangesWalkOncePerUpdate);
+}
+
 /// Every element's values - its own, and its ::before's and ::after's
 /// content and color - labelled by its data-n, the document's and each
 /// shadow tree's in tree order, as one string.
