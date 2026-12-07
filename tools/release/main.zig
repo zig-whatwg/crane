@@ -44,12 +44,14 @@
 //! is deleted whole; the macOS host's dist/ is emptied after each copy).
 //!
 //! The nightly holds its place (lane infra1, queue 238, [ruling infra1-1];
-//! tools/release/nightly_hold.zig). From the unit's first step,
-//! `nightly-hold`, the window queue of each host it builds on is HELD: no
-//! lane window drains or starts there, a drain in progress goes back to the
-//! head of its queue, and builds run as usual. `nightly` takes the holds
-//! again and gives each back when its last build on that host ends, and on
-//! every return. A slot wait past an hour raises an ALERT on its host's
+//! tools/release/nightly_hold.zig). A held window queue starts no lane
+//! window: a drain in progress goes back to the head of its queue, and
+//! builds run as usual. The unit's first step, `nightly-hold`, holds this
+//! host's queue; `nightly` builds the Mac targets beside the Linux ones
+//! (tools/release/phases.zig, queue 261: the 12-06 dry run held the macOS
+//! host 157 min for 80 min of Mac builds) and holds the macOS host's queue
+//! from the Mac phase's start; each queue goes back when the last build on
+//! that host ends, and on every return. A slot wait past an hour raises an ALERT on its host's
 //! window queue, naming why it waits. The unit's ExecStopPost,
 //! `nightly-end`, runs after every end systemd sees: it releases the holds
 //! and writes one line to server1's window-queue events, which the relay
@@ -106,6 +108,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const linkage = @import("release_linkage");
 const notes_text = @import("release_notes");
+const phases = @import("release_phases");
 const package = @import("release_package");
 const pool_slot = @import("release_pool_slot");
 const workflows = @import("release_workflows");
@@ -162,12 +165,17 @@ const Paths = struct {
 const Log = struct {
     io: Io,
     file: ?Io.File = null,
+    /// The nightly's Mac phase writes from a thread of its own
+    /// (tools/release/phases.zig): one line at a time.
+    mutex: Io.Mutex = .init,
 
     pub fn line(log: *Log, comptime fmt: []const u8, args: anytype) void {
         var stamp_buffer: [40]u8 = undefined;
         const stamp = window_common.easternTime(&stamp_buffer, nowSeconds(log.io), false);
         var buffer: [4096]u8 = undefined;
         const text = std.fmt.bufPrint(&buffer, "[{s}] " ++ fmt ++ "\n", .{stamp} ++ args) catch return;
+        log.mutex.lockUncancelable(log.io);
+        defer log.mutex.unlock(log.io);
         Io.File.stdout().writeStreamingAll(log.io, text) catch {};
         if (log.file) |f| f.writeStreamingAll(log.io, text) catch {};
     }
@@ -451,18 +459,11 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
         });
     } else try chosen.appendSlice(c.arena, &targets.all);
 
-    // The window queues of the hosts it builds on, held from here to its
-    // last build on each (the unit's nightly-hold took them already; this
-    // renews them, and covers a run by hand). A dry run builds for real, so
-    // it holds them too. Given back on every return.
-    var macos_left: usize = 0;
-    var linux_left: usize = 0;
-    for (chosen.items) |t| switch (t.builder) {
-        .linux => linux_left += 1,
-        .macos => macos_left += 1,
-    };
+    // The window queues of the hosts it builds on: this host's from the
+    // start (the unit's nightly-hold took it already), the macOS host's from
+    // the Mac phase's start (tools/release/phases.zig, queue 261); each
+    // given back after its last build there, and here on every return.
     var holds: Holds = .{};
-    holdQueues(c, tag, &holds, macos_left > 0);
     const ended_note = try std.fmt.allocPrint(c.arena, "{s}: the run ended", .{tag});
     defer releaseQueues(c, &holds, ended_note);
 
@@ -481,52 +482,29 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
     Io.Dir.cwd().deleteTree(io, staging) catch {};
     try Io.Dir.cwd().createDirPath(io, staging);
 
-    const done_note = try std.fmt.allocPrint(c.arena, "{s}: done with this host", .{tag});
-    var failed: usize = 0;
-    // crane-lib as a dependent project fetches it (`package-check`), first:
-    // a nightly whose package does not build for a consumer is not published.
-    package: {
-        const t = targets.byName("linux-x86_64").?;
-        var engine_buffer: [std.fs.max_path_bytes]u8 = undefined;
-        const engine_dir = try c.arena.dupe(u8, try targets.engineDir(&engine_buffer, c.paths.engine_root, t));
-        const source = try std.fmt.allocPrint(c.arena, "{s}/crane-src-{s}.tar.gz", .{ staging, short_sha });
-        const archive = c.capture(c.paths.repo, &.{ "git", "archive", "--format=tar.gz", "--prefix=crane/", "-o", source, "HEAD" });
-        if (archive) |_| {} else |err| {
-            c.log.line("package-check: git archive: {t}", .{err});
-            failed += 1;
-            break :package;
-        }
-        packageCheck(c, c.paths.repo, source, engine_dir, try std.fs.path.join(c.arena, &.{ c.paths.caches, "package-check" })) catch |err| {
-            c.log.line("package-check: FAILED: {t}", .{err});
-            failed += 1;
-        };
-        Io.Dir.cwd().deleteFile(io, source) catch {};
-    }
-    if (linux_left == 0) releaseQueue(c, &holds.here, .here, done_note);
-    for (chosen.items) |t| {
-        const ok = switch (t.builder) {
-            .linux => if (buildTarget(c, t, c.paths.repo, tag, short_sha, staging)) true else |err| fail: {
-                c.log.line("{s}: FAILED: {t}", .{ t.name, err });
-                break :fail false;
-            },
-            .macos => if (buildOnMac(c, t, tag, full_sha, short_sha, staging)) true else |err| fail: {
-                c.log.line("{s}: FAILED on {s}: {t}", .{ t.name, c.mac_host, err });
-                break :fail false;
-            },
-        };
-        if (!ok) failed += 1;
-        // This host's last build: its window queue goes back now.
-        switch (t.builder) {
-            .linux => {
-                linux_left -= 1;
-                if (linux_left == 0) releaseQueue(c, &holds.here, .here, done_note);
-            },
-            .macos => {
-                macos_left -= 1;
-                if (macos_left == 0) releaseQueue(c, &holds.mac, .{ .host = c.mac_host }, done_note);
-            },
-        }
-    }
+    // The Mac phase runs on a thread of its own with its own arena; the log
+    // is shared (one line at a time).
+    var mac_arena: std.heap.ArenaAllocator = .init(c.gpa);
+    defer mac_arena.deinit();
+    var mac_c = c.*;
+    mac_c.arena = mac_arena.allocator();
+    var builders: std.ArrayList(phases.Builder) = .empty;
+    for (chosen.items) |t| try builders.append(c.arena, switch (t.builder) {
+        .linux => .linux,
+        .macos => .macos,
+    });
+    var nr: NightlyRunner = .{
+        .c = c,
+        .mac_c = &mac_c,
+        .holds = &holds,
+        .tag = tag,
+        .full_sha = full_sha,
+        .short_sha = short_sha,
+        .staging = staging,
+        .chosen = chosen.items,
+        .done_note = try std.fmt.allocPrint(c.arena, "{s}: done with this host", .{tag}),
+    };
+    const failed = phases.run(nr.runner(), builders.items);
     if (failed != 0) {
         c.log.line("=== {d} failed (of {d} targets and the package check): nothing is published; the assets that built are in {s} ===", .{ failed, chosen.items.len, staging });
         return 1;
@@ -569,6 +547,83 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
     return 0;
 }
 
+/// The nightly's builds and holds, as tools/release/phases.zig runs them:
+/// this host's work on `c`, the Mac phase's (its own thread) on `mac_c`,
+/// each with its own arena. Each host's hold flag is touched only by the
+/// phase that holds it.
+const NightlyRunner = struct {
+    c: *Context,
+    mac_c: *Context,
+    holds: *Holds,
+    tag: []const u8,
+    full_sha: []const u8,
+    short_sha: []const u8,
+    staging: []const u8,
+    chosen: []const targets.Target,
+    done_note: []const u8,
+
+    fn runner(nr: *NightlyRunner) phases.Runner {
+        return .{ .ctx = nr, .hold = hold, .release = release, .packageCheck = packageCheckStep, .build = build };
+    }
+
+    fn hold(ctx: *anyopaque, host: phases.Host) void {
+        const nr: *NightlyRunner = @ptrCast(@alignCast(ctx));
+        switch (host) {
+            .here => holdQueue(nr.c, nr.tag, &nr.holds.here, .here),
+            .mac => holdQueue(nr.mac_c, nr.tag, &nr.holds.mac, .{ .host = nr.mac_c.mac_host }),
+        }
+    }
+
+    fn release(ctx: *anyopaque, host: phases.Host) void {
+        const nr: *NightlyRunner = @ptrCast(@alignCast(ctx));
+        switch (host) {
+            .here => releaseQueue(nr.c, &nr.holds.here, .here, nr.done_note),
+            .mac => releaseQueue(nr.mac_c, &nr.holds.mac, .{ .host = nr.mac_c.mac_host }, nr.done_note),
+        }
+    }
+
+    fn packageCheckStep(ctx: *anyopaque) bool {
+        const nr: *NightlyRunner = @ptrCast(@alignCast(ctx));
+        nightlyPackageCheck(nr.c, nr.short_sha, nr.staging) catch |err| {
+            nr.c.log.line("package-check: FAILED: {t}", .{err});
+            return false;
+        };
+        return true;
+    }
+
+    fn build(ctx: *anyopaque, index: usize) bool {
+        const nr: *NightlyRunner = @ptrCast(@alignCast(ctx));
+        const t = nr.chosen[index];
+        switch (t.builder) {
+            .linux => buildTarget(nr.c, t, nr.c.paths.repo, nr.tag, nr.short_sha, nr.staging) catch |err| {
+                nr.c.log.line("{s}: FAILED: {t}", .{ t.name, err });
+                return false;
+            },
+            .macos => buildOnMac(nr.mac_c, t, nr.tag, nr.full_sha, nr.short_sha, nr.staging) catch |err| {
+                nr.mac_c.log.line("{s}: FAILED on {s}: {t}", .{ t.name, nr.mac_c.mac_host, err });
+                return false;
+            },
+        }
+        return true;
+    }
+};
+
+/// crane-lib as a dependent project fetches it (`package-check`), first: a
+/// nightly whose package does not build for a consumer is not published.
+fn nightlyPackageCheck(c: *Context, short_sha: []const u8, staging: []const u8) !void {
+    const io = c.io;
+    const t = targets.byName("linux-x86_64").?;
+    var engine_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const engine_dir = try c.arena.dupe(u8, try targets.engineDir(&engine_buffer, c.paths.engine_root, t));
+    const source = try std.fmt.allocPrint(c.arena, "{s}/crane-src-{s}.tar.gz", .{ staging, short_sha });
+    _ = c.capture(c.paths.repo, &.{ "git", "archive", "--format=tar.gz", "--prefix=crane/", "-o", source, "HEAD" }) catch |err| {
+        c.log.line("package-check: git archive: {t}", .{err});
+        return err;
+    };
+    defer Io.Dir.cwd().deleteFile(io, source) catch {};
+    try packageCheck(c, c.paths.repo, source, engine_dir, try std.fs.path.join(c.arena, &.{ c.paths.caches, "package-check" }));
+}
+
 /// Tonight's tag: the US Eastern date (retention.nightlyTag).
 fn tonightTag(c: *Context) ![]const u8 {
     const now = nowSeconds(c.io);
@@ -584,19 +639,18 @@ fn tonightTag(c: *Context) ![]const u8 {
 /// targets and the package check) and the macOS host's.
 const Holds = struct { here: bool = false, mac: bool = false };
 
-/// Hold this host's window queue and, when `mac`, the macOS host's
-/// (tools/release/nightly_hold.zig). A queue that cannot be held - no
-/// keeper there, the host unreachable - never stops the nightly: an ALERT
-/// says a window may start in front of its builds there.
-fn holdQueues(c: *Context, tag: []const u8, holds: *Holds, mac: bool) void {
+/// Hold one host's window queue (tools/release/nightly_hold.zig). A queue
+/// that cannot be held - no keeper there, the host unreachable - never stops
+/// the nightly: an ALERT says a window may start in front of its builds
+/// there.
+fn holdQueue(c: *Context, tag: []const u8, held: *bool, where: nightly_hold.Where) void {
     const args = nightly_hold.holdArgs(c.arena, tag) catch return;
-    if (c.keeper(.here, args)) |_| {
-        holds.here = true;
-    } else |err| c.alert(std.fmt.allocPrint(c.arena, "{s}: could not hold this host's window queue ({t}): a window may start in front of the nightly's builds here", .{ tag, err }) catch return);
-    if (!mac) return;
-    if (c.keeper(.{ .host = c.mac_host }, args)) |_| {
-        holds.mac = true;
-    } else |err| c.alert(std.fmt.allocPrint(c.arena, "{s}: could not hold {s}'s window queue ({t}): a window may start there in front of the macOS targets", .{ tag, c.mac_host, err }) catch return);
+    if (c.keeper(where, args)) |_| {
+        held.* = true;
+    } else |err| switch (where) {
+        .here => c.alert(std.fmt.allocPrint(c.arena, "{s}: could not hold this host's window queue ({t}): a window may start in front of the nightly's builds here", .{ tag, err }) catch return),
+        .host => |h| c.alert(std.fmt.allocPrint(c.arena, "{s}: could not hold {s}'s window queue ({t}): a window may start there in front of the macOS targets", .{ tag, h, err }) catch return),
+    }
 }
 
 /// Give one window queue back, once (`held` is cleared either way: a
@@ -614,13 +668,15 @@ fn releaseQueues(c: *Context, holds: *Holds, note: []const u8) void {
 
 /// `nightly-hold`: the unit's first step, before the fetch and the tool's
 /// own build (12-05's first wait was that build's slot). It holds this
-/// host's window queue and the macOS host's; it always exits 0 (the unit
-/// runs it with `-`), an ALERT naming a queue it could not hold.
+/// host's window queue - the macOS host's is held by the Mac phase from its
+/// start (queue 261; `nightly_hold.hold_mac_at_start`); it always exits 0
+/// (the unit runs it with `-`), an ALERT naming a queue it could not hold.
 fn nightlyHold(c: *Context) !u8 {
     const tag = try tonightTag(c);
-    c.log.line("nightly-hold: {s}: holding the window queues of this host and {s} for {d} min at most", .{ tag, c.mac_host, nightly_hold.lease_minutes });
+    c.log.line("nightly-hold: {s}: holding the window queue of this host{s} for {d} min at most", .{ tag, if (nightly_hold.hold_mac_at_start) " and the macOS host's" else "", nightly_hold.lease_minutes });
     var holds: Holds = .{};
-    holdQueues(c, tag, &holds, true);
+    holdQueue(c, tag, &holds.here, .here);
+    if (nightly_hold.hold_mac_at_start) holdQueue(c, tag, &holds.mac, .{ .host = c.mac_host });
     return 0;
 }
 

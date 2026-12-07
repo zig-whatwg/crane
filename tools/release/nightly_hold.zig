@@ -51,7 +51,7 @@ pub const lease_minutes: u32 = (unit_timeout_hours + 1) * 60;
 
 /// Whether the unit's first step (`crane_release nightly-hold`) holds the
 /// macOS build host's window queue too, or only this host's.
-pub const hold_mac_at_start = true;
+pub const hold_mac_at_start = false;
 
 /// Where a keeper command runs: on this host, or on another host over ssh.
 pub const Where = union(enum) {
