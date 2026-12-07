@@ -6,7 +6,6 @@
 # (src/base/invariant.zig). A ratchet - `zig build lint-invariants`, part of
 # `zig build test`, fails if a count rises or a new key appears. After converting
 # some, lower it with `zig build lint-invariants -- --update`. Never edit it by hand.
-src/devtools/browser_side.zig std.debug.assert 1
 src/devtools/dom_events.zig std.debug.assert 1
 src/devtools/domains/page.zig unreachable 2
 src/devtools/ids.zig unreachable 3

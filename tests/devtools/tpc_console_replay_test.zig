@@ -75,7 +75,7 @@ const Harness = struct {
         for (self.sessions) |maybe| if (maybe) |session| devtools.browser_side.DetachTask.post(self.side, session);
         devtools.browser_side.uninstallAndWait(self.side);
         self.host.stop();
-        self.side.destroy();
+        self.side.release();
         for (self.links) |maybe| if (maybe) |link| link.release();
         self.drain();
         self.queue.release();

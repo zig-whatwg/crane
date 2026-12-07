@@ -177,13 +177,17 @@ const WindowTask = struct {
         const side = target.context.side;
         const task = try side.allocator.create(WindowTask);
         errdefer side.allocator.destroy(task);
-        task.* = .{ .side = side, .tab = target.tab, .window_id = target.window_id, .change = change, .reply = reply };
+        task.* = .{ .side = side.retain(), .tab = target.tab, .window_id = target.window_id, .change = change, .reply = reply };
         if (!side.host.post(task, run, drop)) return error.BrowserGone;
     }
 
     fn run(context: ?*anyopaque, b: *host_bridge.Browser) void {
         const task: *WindowTask = @ptrCast(@alignCast(context.?));
-        defer task.side.allocator.destroy(task);
+        // The side is held until here (BrowserSide.retain): the task frees
+        // itself, then lets it go.
+        const side = task.side;
+        defer side.release();
+        defer side.allocator.destroy(task);
         switch (task.reply) {
             .get_for_target => |reply| {
                 const window = viewport.windowBounds(b.scope, task.tab) orelse return reply.fail(.server_error, "Browser window not found");
@@ -233,7 +237,9 @@ const WindowTask = struct {
             .set_contents => |c| c.reply.fail(.server_error, "Browser window not found"),
             inline else => |reply| reply.fail(.server_error, "Browser window not found"),
         }
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        side.allocator.destroy(task);
+        side.release();
     }
 
     fn boundsOf(window: viewport.WindowBounds) B.Bounds {
@@ -416,10 +422,17 @@ pub const TargetDomain = struct {
             return .{ .success = true };
         }
         // A tab not made yet (createTarget while its Browser was busy): it
-        // never will be (GH #130).
+        // is never reported (GH #130), and its close follows its making on
+        // the Browser's thread, in order - so it is closed whatever runs
+        // between, a server's stop included (GH #199: posted later, from
+        // CreatedTab, it could come after the context's uninstall).
         const page = if (target.type == .tab) (target.partner orelse target) else target;
         if (page.pending != null) {
+            // Read before the cancel: it removes (frees) the target.
+            const side = page.context.side;
+            const tab = page.tab;
             server.cancelPendingTab(page);
+            CloseTabTask.post(side, tab);
             return .{ .success = true };
         }
         // Chrome ends the target's renderer, its running script included:
@@ -627,31 +640,52 @@ const CreateTabTask = struct {
         const task = try side.allocator.create(CreateTabTask);
         errdefer side.allocator.destroy(task);
         task.* = .{ .server = server, .side = side, .url = try side.allocator.dupe(u8, url), .background = background, .hold = hold, .tab = tab };
+        task.side = side.retain();
         if (!side.host.post(task, run, drop)) return error.BrowserGone;
     }
 
     fn run(context: ?*anyopaque, b: *host_bridge.Browser) void {
         const task: *CreateTabTask = @ptrCast(@alignCast(context.?));
+        const side = task.side;
+        defer side.release();
+        defer task.free();
+        // The context's uninstall ran first - a session message a pause ran
+        // ahead of this task, the server's stop (GH #199): the server may be
+        // gone, and no remote end will release a hold. The client was
+        // answered with the tab's id, so the tab is made as Chrome makes it
+        // before answering (TargetHandler::CreateTarget, content/browser/
+        // devtools/protocol/target_handler.cc), unheld, and reported to no
+        // one.
+        if (side.uninstalled) {
+            _ = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .reserved_id = task.tab }) catch {};
+            return;
+        }
         const result = host_bridge.createTab(b, .{ .url = task.url, .background = task.background, .hold_first_navigation = task.hold, .reserved_id = task.tab });
         // The tab's host event (tab_created) reached the devtools thread's
         // inbox inside createTab: what follows goes after it.
-        _ = task.server.postTask(CreatedTab, .{ .side = task.side, .tab = task.tab, .made = result catch null });
-        task.side.allocator.free(task.url);
-        task.side.allocator.destroy(task);
+        _ = task.server.postTask(CreatedTab, .{ .side = side, .tab = task.tab, .made = result catch null });
     }
 
     fn drop(context: ?*anyopaque) void {
         const task: *CreateTabTask = @ptrCast(@alignCast(context.?));
         // The Browser went first: its targets go with its context.
-        task.side.allocator.free(task.url);
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        task.free();
+        side.release();
+    }
+
+    fn free(task: *CreateTabTask) void {
+        const allocator = task.side.allocator;
+        allocator.free(task.url);
+        allocator.destroy(task);
     }
 };
 
 /// Devtools thread: the Browser's thread got to a createTarget's tab. Made
 /// as reserved, its tab_created came first and its pending target took it
-/// (Server.addTab). Cancelled meanwhile (closeTarget), the tab is closed
-/// unreported. Not made, its pending target goes.
+/// (Server.addTab). Cancelled meanwhile (closeTarget), the tab goes
+/// unreported: closeTarget's close follows its making. Not made, its
+/// pending target goes.
 const CreatedTab = struct {
     side: *browser_side.BrowserSide,
     tab: host_bridge.TabId,
@@ -659,8 +693,17 @@ const CreatedTab = struct {
 
     pub fn run(self: *CreatedTab, server: *Server) void {
         const context = server.contextOfSide(self.side) orelse return;
+        // Disposed meanwhile: a context the server made stopped its Browser
+        // and freed its host, and the tab went with it (GH #199). The
+        // embedder's own Browser runs on after the server's stop: a tab the
+        // client closed before it was made is still closed (the task below
+        // holds the side it names).
+        if (context.disposed and context.owned) return;
         if (server.forgetCancelledTab(context, self.tab)) {
-            if (self.made) |made| CloseTabTask.post(self.side, made);
+            // closeTarget's close, queued behind the making, closes the tab
+            // it reserved; one made under another id (never expected) is
+            // closed here.
+            if (self.made) |made| if (made != self.tab) CloseTabTask.post(self.side, made);
             return;
         }
         if (self.made) |made| if (made == self.tab) return;
@@ -681,19 +724,31 @@ const CloseTabTask = struct {
 
     fn post(side: *browser_side.BrowserSide, tab: host_bridge.TabId) void {
         const task = side.allocator.create(CloseTabTask) catch return;
-        task.* = .{ .side = side, .tab = tab };
+        task.* = .{ .side = side.retain(), .tab = tab };
         _ = side.host.post(task, run, drop);
     }
 
     fn run(context: ?*anyopaque, b: *host_bridge.Browser) void {
         const task: *CloseTabTask = @ptrCast(@alignCast(context.?));
-        defer task.side.allocator.destroy(task);
-        host_bridge.closeTab(b, task.tab, false) catch |err| log.warn("devtools: closing tab {d}: {t}", .{ task.tab, err });
+        // Freed before the call, its side let go after it: the side may have
+        // no other holder by now (BrowserSide.retain; GH #199).
+        const side = task.side;
+        const tab = task.tab;
+        side.allocator.destroy(task);
+        defer side.release();
+        host_bridge.closeTab(b, tab, false) catch |err| switch (err) {
+            // Gone already, or never made (a cancelled createTarget whose
+            // making failed): nothing to close.
+            error.NoSuchTab => {},
+            else => log.warn("devtools: closing tab {d}: {t}", .{ tab, err }),
+        };
     }
 
     fn drop(context: ?*anyopaque) void {
         const task: *CloseTabTask = @ptrCast(@alignCast(context.?));
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        side.allocator.destroy(task);
+        side.release();
     }
 };
 
@@ -703,18 +758,25 @@ const ActivateTabTask = struct {
 
     fn post(side: *browser_side.BrowserSide, tab: host_bridge.TabId) void {
         const task = side.allocator.create(ActivateTabTask) catch return;
-        task.* = .{ .side = side, .tab = tab };
+        task.* = .{ .side = side.retain(), .tab = tab };
         _ = side.host.post(task, run, drop);
     }
 
     fn run(context: ?*anyopaque, b: *host_bridge.Browser) void {
         const task: *ActivateTabTask = @ptrCast(@alignCast(context.?));
-        defer task.side.allocator.destroy(task);
-        host_bridge.activateTab(b, task.tab) catch {};
+        // Freed before the call, its side let go after it: the side may have
+        // no other holder by now (BrowserSide.retain; GH #199).
+        const side = task.side;
+        const tab = task.tab;
+        side.allocator.destroy(task);
+        defer side.release();
+        host_bridge.activateTab(b, tab) catch {};
     }
 
     fn drop(context: ?*anyopaque) void {
         const task: *ActivateTabTask = @ptrCast(@alignCast(context.?));
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        side.allocator.destroy(task);
+        side.release();
     }
 };
