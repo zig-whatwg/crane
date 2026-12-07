@@ -2133,6 +2133,8 @@ fn buildNetworkRequest(allocator: Allocator, request: *InternalRequest, added: [
         .body = body,
         // HTTP/2 where TLS negotiates it, HTTP/1.1 otherwise.
         .http_version = .http_2,
+        // Its internal priority (Fetch "fetch" step 15), on the wire.
+        .priority = if (request.internal_priority) |p| .{ .urgency = p.urgency, .incremental = p.incremental } else null,
         .connect_timeout_ms = 30_000,
         .timeout_ms = 0, // No timeout by default
         .follow_redirects = false, // WHATWG Fetch handles redirects
@@ -2358,6 +2360,10 @@ fn buildPreflightRequest(allocator: Allocator, request: *InternalRequest) !Netwo
         .headers = header_slice,
         .body = null,
         .http_version = .http_2,
+        // The request's urgency; incremental, net's default - Chrome's
+        // PreflightController::CreatePreflightRequest copies the priority
+        // alone (services/network/cors/preflight_controller.cc).
+        .priority = if (request.internal_priority) |p| .{ .urgency = p.urgency, .incremental = true } else null,
         .follow_redirects = false,
         .proxy = proxyOf(request),
         .cert_options = if (request.network) |context| context.certOptions() else .{},
