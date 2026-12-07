@@ -663,6 +663,7 @@ A lane brief now carries the lessons chosen for its batch.
 - [A worker's first request can come before its DevTools target exists](architecture-a-workers-first-request-can-come-before-its-devtools-target-exists.md) - before a worker's thread reads a field of its relay, check who writes that field and when; one the devtools thread fills in after `created` can still be unset for the worker's first request.
 
 - [Chrome's request header order is its layers, and one of them is a hash map](architecture-chromes-request-header-order-is-layers-and-a-hash-map.md) - Model who in Chrome adds each field, layer by layer; the renderer's layer is a WTF::HashMap iterated in bucket order, so reproduce the table (hash, probing, growth, insertion order) and prove it on measured collisions.
+- [An HTTP/2 fingerprint needs every layer that writes a frame, and nghttp2 no longer writes priority](architecture-nghttp2-ignores-priority-a-fingerprint-needs-every-layer.md) - A wire fingerprint is written by several layers (library, client, Crane's own sessions); read each one's send path before choosing where a fix goes - nghttp2 1.70 ignores pri_spec - and prove it with a server that parses raw frames.
 
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.

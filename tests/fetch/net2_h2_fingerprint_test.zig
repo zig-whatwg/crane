@@ -394,7 +394,10 @@ test "HTTP/1.1 carries no priority field" {
 
 test "kit/curl's HTTP/2 options are curl.h's" {
     const curl = fetch.network.curl_ffi;
-    if (!@hasDecl(curl.c, "CURLOPT_STREAM_URGENCY")) return error.SkipZigTest; // a system libcurl (-Dsystem-curl)
+    // hasdecl: curl.c is the @cImport of the curl.h the build links - the
+    // zig-whatwg/curl fork's declares CURLOPT_STREAM_URGENCY, a system
+    // libcurl's (-Dsystem-curl) does not.
+    if (!@hasDecl(curl.c, "CURLOPT_STREAM_URGENCY")) return error.SkipZigTest;
     const options = kit.options;
     try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_HTTP2_SETTINGS), options.CURLOPT_HTTP2_SETTINGS);
     try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_HTTP2_CONNECTION_WINDOW), options.CURLOPT_HTTP2_CONNECTION_WINDOW);
