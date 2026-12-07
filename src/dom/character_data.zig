@@ -19,6 +19,7 @@
 //! lint-impls: hook for CharacterData, ProcessingInstruction
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -225,7 +226,7 @@ pub const Data = struct {
     /// (dom.node_base.ofState). Only while the node stands - its State block
     /// is there; after CharacterData's teardown the data is empty.
     pub fn ofLeaf(base: *const node_base.NodeBase) Data {
-        std.debug.assert(base.leaf);
+        invariant.assert(base.leaf, @src());
         const state: *interfaces.CharacterData.State = @ptrFromInt(@intFromPtr(base) - node_base.offset_in_state);
         return ofHead(&state._embedded);
     }

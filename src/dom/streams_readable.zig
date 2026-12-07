@@ -12,6 +12,7 @@
 //! `streams_writable.zig`.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const dictionaries = @import("dictionaries");
@@ -2686,7 +2687,7 @@ fn pipeReadChunk(ctx: *anyopaque, realm: Realm, chunk: Value) void {
     // the write and retains its chunk (core/streams/pipe_to_engine.cc).
     // All three browsers pass streams/piping/general-addition.any.js:
     // https://wpt.fyi/results/streams/piping/general-addition.any.html
-    std.debug.assert(!state.write_pending);
+    invariant.assert(!state.write_pending, @src());
     state.pending_chunk = js.clone(chunk) catch return;
     state.write_pending = true;
     // The realm microtask contract forbids a checkpoint inside the handoff,

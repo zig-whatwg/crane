@@ -2,6 +2,7 @@
 //! Values use XML references, not HTML entities; names use XML 1.0's Name
 //! production when parsing, and DOM's relaxed names when changed through IDL.
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const ParseError = error{ OutOfMemory, InvalidPseudoAttributes };
 
@@ -147,7 +148,7 @@ pub const Attributes = struct {
     pub fn remove(self: *Attributes, name: []const u8) void {
         for (self.entries.items(), 0..) |entry, i| {
             if (std.mem.eql(u8, entry.name, name)) {
-                const removed = self.entries.remove(i) catch unreachable;
+                const removed = self.entries.remove(i) catch |err| invariant.unexpected(err, @src());
                 self.allocator.free(removed.name);
                 self.allocator.free(removed.value);
                 return;

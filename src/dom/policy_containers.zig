@@ -14,6 +14,7 @@
 //! lint-impls: hook for Document
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const fetch = @import("fetch");
 
@@ -190,7 +191,7 @@ fn declaredOrigin(container: *runtime.Instance, document: *runtime.Instance, par
             // current length, and separators at 0; bounds cannot fail (Q53).
             const serialized = fetch.internal.origins.serializedOriginOf(allocator, url) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
-                error.IndexOutOfBounds => unreachable,
+                error.IndexOutOfBounds => invariant.fail(@src(), "serializing an origin indexes only within its length (Q53)"),
             };
             defer allocator.free(serialized);
             return origins.OriginRecord.create(allocator, serialized);

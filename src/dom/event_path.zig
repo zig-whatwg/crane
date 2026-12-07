@@ -47,6 +47,7 @@
 //! and nothing else.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 
@@ -277,7 +278,7 @@ const Walk = struct {
 /// ends) - and return activationTarget and clearTargets. On error the path
 /// holds what was appended; dispatch's end empties it.
 pub fn build(state: *EventState, path: *DispatchPath, target: *runtime.Instance, input: Input) error{OutOfMemory}!Result {
-    std.debug.assert(state.path == null and path.len == 0);
+    invariant.assert(state.path == null and path.len == 0, @src());
     state.path = path;
     const target_node = retarget.nodeOf(target);
 

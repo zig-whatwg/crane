@@ -25,6 +25,7 @@
 //! which html.fullscreen fills); the other two are never set yet: no pointer
 //! lock or Picture-in-Picture request runs.
 
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const NodeBase = @import("node_base.zig").NodeBase;
 const retarget = @import("retarget.zig");
@@ -68,7 +69,7 @@ fn designated(this_node: *NodeBase, kind: Kind) ?*runtime.Instance {
     const internal = document_internals.getInternal(document) orelse return null;
     const rare = internal.rareData() orelse return null;
     return switch (kind) {
-        .fullscreen => unreachable,
+        .fullscreen => invariant.fail(@src(), "the fullscreen element returned above"),
         .pointer_lock => rare.pointer_lock_element,
         .picture_in_picture => rare.picture_in_picture_element,
     };

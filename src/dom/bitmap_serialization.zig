@@ -24,6 +24,7 @@
 //! Spec: https://html.spec.whatwg.org/multipage/canvas.html#a-serialisation-of-the-bitmap-as-a-file
 
 const std = @import("std");
+const invariant = @import("invariant");
 const platform = @import("platform");
 const image_sources = @import("image_sources.zig");
 
@@ -130,7 +131,7 @@ pub fn dataUrl(allocator: std.mem.Allocator, file: *const File) error{OutOfMemor
     const encoder = std.base64.standard.Encoder;
     const prefix_len = "data:".len + file.mime_len + ";base64,".len;
     const out = try allocator.alloc(u8, prefix_len + encoder.calcSize(file.bytes.len));
-    const prefix = std.fmt.bufPrint(out[0..prefix_len], "data:{s};base64,", .{file.mime()}) catch unreachable;
+    const prefix = std.fmt.bufPrint(out[0..prefix_len], "data:{s};base64,", .{file.mime()}) catch |err| invariant.unexpected(err, @src());
     _ = encoder.encode(out[prefix.len..], file.bytes);
     return out;
 }

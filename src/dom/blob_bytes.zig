@@ -22,6 +22,7 @@
 //!
 //! lint-impls: hook for Blob, File
 const std = @import("std");
+const invariant = @import("invariant");
 const process_start = @import("process_start.zig");
 const Hook = @import("hook.zig").Hook;
 
@@ -322,7 +323,7 @@ pub const ChunkedRead = struct {
     /// blob's length up front, FileReaderLoader::OnStartLoading). Each
     /// `Client.chunk` is the slice of `into` the chunk filled.
     pub fn startInto(realm: runtime.Context, data: *file.BlobData, chunk_size: u32, client: Client, into: []u8) error{OutOfMemory}!?*ChunkedRead {
-        std.debug.assert(into.len == data.size());
+        invariant.assert(into.len == data.size(), @src());
         const self = (try start(realm, data, chunk_size, .snapshot, client)) orelse return null;
         self.into = into;
         return self;

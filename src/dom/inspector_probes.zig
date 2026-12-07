@@ -35,6 +35,7 @@
 //! target's title needs no DOM agent.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const NodeBase = @import("node_base.zig").NodeBase;
 
@@ -64,7 +65,7 @@ pub fn agentEnabled() void {
 /// A DOM agent was disabled or its session ended (RemoveInspectorDOMAgent).
 pub fn agentDisabled() void {
     const before = enabled_agents.fetchSub(1, .acq_rel);
-    std.debug.assert(before != 0);
+    invariant.assert(before != 0, @src());
 }
 
 /// How many DOM agents are enabled in the process (tests).
@@ -94,7 +95,7 @@ pub fn browserAdopted() void {
 /// A Browser was let go (BrowserSide.uninstall).
 pub fn browserReleased() void {
     const before = adopted_browsers.fetchSub(1, .acq_rel);
-    std.debug.assert(before != 0);
+    invariant.assert(before != 0, @src());
 }
 
 /// An attribute's qualified name, as a probe reports it: Blink's

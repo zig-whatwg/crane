@@ -29,6 +29,7 @@
 //! Spec: https://drafts.csswg.org/css-view-transitions-2/
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const engine = @import("engine");
@@ -88,7 +89,7 @@ pub const DocumentState = struct {
 const active_slot: engine.TracedSlot = .{ .name = "Document:activeViewTransition" };
 
 fn queueSlot(id: u64, buffer: *[64]u8) engine.TracedSlot {
-    return .{ .name = std.fmt.bufPrint(buffer, "Document:viewTransitionQueue:{d}", .{id}) catch unreachable };
+    return .{ .name = std.fmt.bufPrint(buffer, "Document:viewTransitionQueue:{d}", .{id}) catch |err| invariant.unexpected(err, @src()) };
 }
 
 /// `document`'s state, or null before its first startViewTransition() (or
@@ -308,7 +309,7 @@ pub const Transition = struct {
 };
 
 fn newSlot(id: u64, buffer: *[64]u8) engine.TracedSlot {
-    return .{ .name = std.fmt.bufPrint(buffer, "ViewTransition:new:{d}", .{id}) catch unreachable };
+    return .{ .name = std.fmt.bufPrint(buffer, "ViewTransition:new:{d}", .{id}) catch |err| invariant.unexpected(err, @src()) };
 }
 
 /// The model of a ViewTransition object, through its impl.

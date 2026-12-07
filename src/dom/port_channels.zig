@@ -44,6 +44,7 @@
 //! the sending thread made.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const TaskSink = runtime.TaskSink;
@@ -228,8 +229,8 @@ pub const Channel = struct {
         if (self.refs.fetchSub(1, .acq_rel) != 1) return;
         // Both ends discarded and no task in flight: nothing can reach it.
         for (&self.ends) |*e| {
-            std.debug.assert(e.queue.items.len == 0);
-            std.debug.assert(e.owner == null);
+            invariant.assert(e.queue.items.len == 0, @src());
+            invariant.assert(e.owner == null, @src());
             e.queue.deinit(self.allocator);
         }
         self.allocator.destroy(self);
@@ -357,7 +358,7 @@ pub const End = struct {
         self.disentangle();
         const channel = self.channel;
         channel.lock();
-        std.debug.assert(!self.discarded);
+        invariant.assert(!self.discarded, @src());
         self.discarded = true;
         const previous = self.owner;
         self.owner = null;

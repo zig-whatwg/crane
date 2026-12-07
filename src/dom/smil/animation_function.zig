@@ -25,6 +25,7 @@
 //! LGPL: the algorithm is reproduced from the specifications, no code is
 //! copied.
 const std = @import("std");
+const invariant = @import("invariant");
 const easing = @import("../animations/easing.zig");
 
 const Allocator = std.mem.Allocator;
@@ -206,7 +207,7 @@ pub const Function = struct {
                 try self.values.append(self.allocator, strip(spec.by.?));
             },
             .by => try self.values.append(self.allocator, strip(spec.by.?)),
-            .none => unreachable,
+            .none => invariant.fail(@src(), "a mode-none animation builds no animation function (mode returns null above)"),
         }
         return true;
     }
@@ -467,7 +468,7 @@ fn keyframeValue(comptime V: type, ops: anytype, f: *const Function, values: []c
         // the course of the simple duration by a delta specified with the
         // by attribute" - the end is from + by.
         .from_by => if (index == 0) ops.retain(values[0]) else try ops.add(values[0], values[1]),
-        .none => unreachable,
+        .none => invariant.fail(@src(), "a mode-none animation builds no animation function (mode returns null above)"),
     };
 }
 

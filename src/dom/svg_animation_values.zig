@@ -39,6 +39,7 @@
 //!
 //! Lane svgtyped1, batch D, #96.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const attribute_types = @import("smil/attribute_types.zig");
 const af = @import("smil/animation_function.zig");
@@ -281,7 +282,7 @@ fn parse(allocator: Allocator, shape: Shape, text: []const u8) !?Value {
             const pair = values.parseIntegerOptionalInteger(text) orelse return null;
             return try numbers(allocator, &.{ @floatFromInt(pair.first), @floatFromInt(pair.second orelse pair.first) });
         },
-        .transform => unreachable,
+        .transform => invariant.fail(@src(), "transform values take the animateTransform path"),
     }
 }
 
@@ -322,7 +323,7 @@ fn serialize(allocator: Allocator, shape: Shape, v: Value) ![]u8 {
         .rect => try values.appendRect(&out, allocator, .{ .x = float(v.nums[0]), .y = float(v.nums[1]), .width = float(v.nums[2]), .height = float(v.nums[3]) }),
         .number_pair => try values.appendPair(f32, &out, allocator, float(v.nums[0]), float(v.nums[1])),
         .integer_pair => try values.appendPair(i32, &out, allocator, rounded(v.nums[0]), rounded(v.nums[1])),
-        .transform => unreachable,
+        .transform => invariant.fail(@src(), "transform values take the animateTransform path"),
     }
     return out.toOwnedSlice(allocator);
 }
@@ -533,7 +534,7 @@ fn transformOf(kind: TransformKind, v: Value) values.Transform {
         .rotate => .rotate(float(a[0]), float(a[1]), float(a[2])),
         .skew_x => .skewX(float(a[0])),
         .skew_y => .skewY(float(a[0])),
-        else => unreachable,
+        else => invariant.fail(@src(), "an animateTransform type is translate, scale, rotate, skewX or skewY"),
     };
 }
 

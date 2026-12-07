@@ -25,6 +25,7 @@
 //!
 //! Spec: https://drafts.csswg.org/web-animations-1/#combining-effects
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const css = @import("css");
 const model = @import("model.zig");
@@ -615,7 +616,7 @@ fn blockOf(allocator: Allocator, composited: *Composited, customs: *const Custom
         // value, as the custom property's own invalid value computes.
         const value: css.custom_properties.Specified = if (custom.value) |text| .{ .text = text } else .{ .css_wide = .initial };
         _ = block.setValidatedCustom(custom.name.bytes, value) catch |err| switch (err) {
-            error.Invalid => unreachable, // a custom property name, in a style block
+            error.Invalid => invariant.fail(@src(), "a composited custom property name is valid in a style block"),
             error.OutOfMemory => return error.OutOfMemory,
         };
     }

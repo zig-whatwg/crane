@@ -40,6 +40,7 @@
 //! Spec: https://html.spec.whatwg.org/multipage/browsers.html#same-origin-domain
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 
 /// One origin, shared by every document whose origin it is.
@@ -82,7 +83,7 @@ pub const OriginRecord = struct {
     /// Another reference to this record, for a new holder.
     pub fn retain(self: *OriginRecord) *OriginRecord {
         self.thread.check();
-        std.debug.assert(self.refs > 0);
+        invariant.assert(self.refs > 0, @src());
         self.refs += 1;
         return self;
     }
@@ -90,7 +91,7 @@ pub const OriginRecord = struct {
     /// Give up one reference; the last frees the record.
     pub fn release(self: *OriginRecord) void {
         self.thread.check();
-        std.debug.assert(self.refs > 0);
+        invariant.assert(self.refs > 0, @src());
         self.refs -= 1;
         if (self.refs > 0) return;
         const allocator = self.allocator;
@@ -127,8 +128,8 @@ pub const OriginRecord = struct {
     /// pointer, allocator or mutable domain is shared with the sender.
     pub fn importOpaqueNonce(self: *OriginRecord, nonce: u128) void {
         self.thread.check();
-        std.debug.assert(self.isOpaque() and nonce != 0);
-        std.debug.assert(self.opaque_nonce == null or self.opaque_nonce == nonce);
+        invariant.assert(self.isOpaque() and nonce != 0, @src());
+        invariant.assert(self.opaque_nonce == null or self.opaque_nonce == nonce, @src());
         self.opaque_nonce = nonce;
     }
 
@@ -191,7 +192,7 @@ const ThreadCheck = struct {
     }
 
     fn check(self: ThreadCheck) void {
-        if (std.debug.runtime_safety) std.debug.assert(self.isCurrent());
+        if (std.debug.runtime_safety) invariant.assert(self.isCurrent(), @src());
     }
 };
 

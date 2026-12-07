@@ -21,6 +21,7 @@
 //!
 //! lint-impls: hook for Context, Document, IntersectionObserver, ViewTransition, Window
 const std = @import("std");
+const invariant = @import("invariant");
 const refcount = @import("refcount.zig");
 const runtime = @import("runtime");
 const Hook = @import("hook.zig").Hook;
@@ -116,7 +117,7 @@ pub const default_refresh_interval_ns: i64 = 16_666_667;
 pub fn nextRefreshAtOrAfter(origin: i64, interval: i64, at: i64) i64 {
     const since = at - origin;
     if (since <= 0) return origin;
-    return origin + (std.math.divCeil(i64, since, interval) catch unreachable) * interval;
+    return origin + (std.math.divCeil(i64, since, interval) catch |err| invariant.unexpected(err, @src())) * interval;
 }
 
 /// The latest refresh moment at or before `at`, on the grid from `origin`

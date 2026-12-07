@@ -18,6 +18,7 @@
 //!
 //! Spec: https://www.w3.org/TR/2001/REC-smil-animation-20010904/#Timing-EvaluationOfBeginEndTimeLists
 const std = @import("std");
+const invariant = @import("invariant");
 
 pub const Time = struct {
     us: i64,
@@ -108,14 +109,14 @@ pub const Time = struct {
     /// A resolved time divided by a resolved, non-zero duration: the whole
     /// number of times it fits (rounded toward negative infinity).
     pub fn intDiv(self: Time, divisor: Time) i64 {
-        std.debug.assert(self.isFinite() and divisor.isFinite() and divisor.us != 0);
+        invariant.assert(self.isFinite() and divisor.isFinite() and divisor.us != 0, @src());
         return @divFloor(self.us, divisor.us);
     }
 
     /// What is left of a resolved time once whole `divisor`s are taken out,
     /// in [0, divisor).
     pub fn rem(self: Time, divisor: Time) Time {
-        std.debug.assert(self.isFinite() and divisor.isFinite() and divisor.us != 0);
+        invariant.assert(self.isFinite() and divisor.isFinite() and divisor.us != 0, @src());
         return .{ .us = @mod(self.us, divisor.us) };
     }
 

@@ -40,6 +40,7 @@
 //! controller would keep the whole stream for its realm's life.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 
@@ -1088,7 +1089,7 @@ pub const Deferred = struct {
     /// (`handOver`) from here on. The spec's "a new promise" that an
     /// algorithm returns and only settles afterwards is this.
     pub fn takePromise(self: *Deferred) Value {
-        std.debug.assert(self.traced == null);
+        invariant.assert(self.traced == null, @src());
         const promise = self.promise;
         self.promise = .{ .value = .undefined, .realm = promise.realm };
         return promise;
@@ -1190,7 +1191,7 @@ pub const Deferred = struct {
     /// promise is handed over: the caller still releases the rest
     /// (`deinitResolverOnly`).
     pub fn returnOwned(self: Deferred) runtime.JSValue {
-        std.debug.assert(self.traced == null and !self.handedOver());
+        invariant.assert(self.traced == null and !self.handedOver(), @src());
         return toReturnOwned(self.promise);
     }
 

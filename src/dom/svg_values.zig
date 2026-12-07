@@ -23,6 +23,7 @@
 //! Engine-free: no instance is read here (dom.svg_reflection reads the
 //! attributes). Lane svgtyped1, #96.
 const std = @import("std");
+const invariant = @import("invariant");
 const geometry = @import("css").geometry;
 
 /// CSS whitespace (CSS Syntax 4.2: space, tab, newline; the preprocessed
@@ -892,7 +893,7 @@ fn transformAt(s: *Scanner) ?Transform {
         .rotate => if (count == 3) Transform.rotate(a[0], a[1], a[2]) else Transform.rotate(a[0], 0, 0),
         .skew_x => Transform.skewX(a[0]),
         .skew_y => Transform.skewY(a[0]),
-        .unknown => unreachable,
+        .unknown => invariant.fail(@src(), "an unknown transform function fails to parse before this"),
     };
 }
 
@@ -1018,7 +1019,7 @@ pub fn appendNumber(out: *std.ArrayList(u8), allocator: std.mem.Allocator, value
 /// Append `value` (an integer, written as a <number> would read it back).
 pub fn appendInteger(out: *std.ArrayList(u8), allocator: std.mem.Allocator, value: i32) std.mem.Allocator.Error!void {
     var buffer: [16]u8 = undefined;
-    const text = std.fmt.bufPrint(&buffer, "{d}", .{value}) catch unreachable;
+    const text = std.fmt.bufPrint(&buffer, "{d}", .{value}) catch |err| invariant.unexpected(err, @src());
     try out.appendSlice(allocator, text);
 }
 

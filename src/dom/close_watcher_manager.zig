@@ -33,6 +33,7 @@
 //! lint-impls: hook for Window
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const node_holds = @import("node_holds.zig");
@@ -88,10 +89,10 @@ pub const CloseWatcher = struct {
 
     /// End one reference; the last frees the watcher and lets its owner go.
     pub fn release(self: *CloseWatcher) void {
-        std.debug.assert(self.refs != 0);
+        invariant.assert(self.refs != 0, @src());
         self.refs -= 1;
         if (self.refs != 0) return;
-        std.debug.assert(self.manager == null);
+        invariant.assert(self.manager == null, @src());
         self.owner.release();
         self.allocator.destroy(self);
     }
@@ -159,7 +160,7 @@ pub const Manager = struct {
         } else {
             // 5.1. Assert: the groups' size is at least 1, since the allowed
             // number of groups is always at least 1.
-            std.debug.assert(self.groups.items.len >= 1);
+            invariant.assert(self.groups.items.len >= 1, @src());
             // 5.2. Append closeWatcher to the groups' last item.
             try self.groups.items[self.groups.items.len - 1].append(self.allocator, watcher);
         }

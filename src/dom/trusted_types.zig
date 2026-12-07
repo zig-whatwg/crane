@@ -21,6 +21,7 @@
 //! lint-impls: hook for TrustedTypePolicyFactory, TrustedTypePolicy, TrustedHTML, TrustedScript, TrustedScriptURL, TrustedHTMLParserOptions, Sanitizer
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -289,7 +290,7 @@ pub fn inputFrom(value: anytype) Input {
             @compileError("a Trusted Types sink union arm is an interface or a string: " ++ @typeName(field_type));
         }
     }
-    unreachable;
+    invariant.fail(@src(), "a union value has one of its arms active");
 }
 
 // ============================================================================

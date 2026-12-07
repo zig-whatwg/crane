@@ -12,6 +12,7 @@
 //! of changes to the tree.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const Allocator = std.mem.Allocator;
 
@@ -304,7 +305,7 @@ pub fn queueTreeMutationRecord(
     next_sibling: ?*runtime.Instance,
 ) !void {
     // Step 1: Assert: either addedNodes or removedNodes is not empty
-    std.debug.assert(added_nodes.len > 0 or removed_nodes.len > 0);
+    invariant.assert(added_nodes.len > 0 or removed_nodes.len > 0, @src());
 
     // The nodes as platform objects: a node with no instance (built below
     // the WebIDL layer) is not script-visible and is left out, as it was.

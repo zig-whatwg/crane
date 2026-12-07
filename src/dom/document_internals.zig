@@ -18,6 +18,7 @@
 //! Spec: https://dom.spec.whatwg.org/#interface-document
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const csp = @import("csp");
@@ -298,7 +299,7 @@ pub fn editorState(instance: *runtime.Instance) ?*anyopaque {
 /// owns `state` then.
 pub fn setEditorState(instance: *runtime.Instance, state: *anyopaque) bool {
     const internal = getInternal(instance) orelse return false;
-    std.debug.assert(internal.editor_state == null);
+    invariant.assert(internal.editor_state == null, @src());
     internal.editor_state = state;
     return true;
 }

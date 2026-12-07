@@ -8,6 +8,7 @@
 //! Spec: https://fetch.spec.whatwg.org/#queue-a-cross-origin-embedder-policy-corp-violation-report
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const request = @import("fetch").internal.request;
 const csp = @import("csp");
@@ -40,7 +41,7 @@ fn report(context: *anyopaque, violation: *const request.CoepViolation) void {
 /// (C157 1/1 at wpt.fyi 94f58d592d; lane coi2 batch 3).
 pub fn serializeResponseUrlForReporting(allocator: std.mem.Allocator, url_list: []const []const u8) error{OutOfMemory}![]u8 {
     // 1. "Assert: response's URL list is not empty."
-    std.debug.assert(url_list.len > 0);
+    invariant.assert(url_list.len > 0, @src());
     // 2. "Let url be a copy of response's URL list[0]" - not the response's
     // URL, which would leak where its redirects went.
     const url = url_list[0];

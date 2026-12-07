@@ -30,6 +30,7 @@
 //! lint-impls: hook for DataTransferItemList, DataTransferItem, DataTransfer
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -294,7 +295,7 @@ pub const Store = struct {
 
 /// The DataTransfer's slot that keeps the File of item `id`.
 fn itemSlot(buffer: []u8, id: u32) engine.TracedSlot {
-    return .{ .name = std.fmt.bufPrint(buffer, "item.{d}", .{id}) catch unreachable };
+    return .{ .name = std.fmt.bufPrint(buffer, "item.{d}", .{id}) catch |err| invariant.unexpected(err, @src()) };
 }
 
 fn forgetFile(owner: *runtime.Instance, id: u32) void {

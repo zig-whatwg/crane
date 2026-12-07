@@ -10,6 +10,7 @@
 //! an AgentHost becomes the engine's `HostState` and back.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const AgentHost = @import("html_core").agent_host.AgentHost;
@@ -20,7 +21,7 @@ const AgentHost = @import("html_core").agent_host.AgentHost;
 /// them, so the two never name different things. `host` is BORROWED by the
 /// agent for its life, as both options say.
 pub fn agentOptions(host: *AgentHost, options: engine.AgentOptions) engine.AgentOptions {
-    std.debug.assert(options.host == null and options.host_state == null);
+    invariant.assert(options.host == null and options.host_state == null, @src());
     var with_host = options;
     with_host.host = host;
     with_host.host_state = @ptrCast(host);
