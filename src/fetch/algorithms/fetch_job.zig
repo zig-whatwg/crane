@@ -2135,7 +2135,15 @@ test "Accept: only the image formats this build decodes, and never signed exchan
 /// Fetch "fetch" steps 12.1-12.3: the `Accept` value for `request` - 12.2
 /// for a prefetch, 12.3 by destination, 12.1's `*/*` otherwise (acceptFor).
 fn acceptValue(request: *const InternalRequest) []const u8 {
-    return acceptFor(request.destination, request.initiator == .prefetch, decodableImageFormats());
+    const prefetch = request.initiator == .prefetch;
+    // Only a document's and an image's values name image formats: ask the
+    // platform for those alone (every other request, fetch()'s and XHR's
+    // among them, skips the five lookups).
+    const formats: ImageFormats = switch (request.destination) {
+        .document, .frame, .iframe, .image => decodableImageFormats(),
+        else => if (prefetch) decodableImageFormats() else .{},
+    };
+    return acceptFor(request.destination, prefetch, formats);
 }
 
 /// Extract scheme from URL string.

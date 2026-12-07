@@ -72,46 +72,60 @@ pub const Facts = struct {
 /// in place. `Header` has a `name` field.
 pub fn order(allocator: std.mem.Allocator, comptime Header: type, headers: []Header, facts: Facts) !void {
     if (headers.len < 2) return;
-    const keys = try allocator.alloc(Key, headers.len);
-    defer allocator.free(keys);
+    // Every request goes through here: its scratch (the keys, the map, the
+    // map's table, the copy) stays on the stack for a request's usual dozen
+    // or two fields (fetch.loopback-small's cost row).
+    var buffer: [4096]u8 = undefined;
+    var scratch: std.heap.BufferFirstAllocator = .init(&buffer, allocator);
+    const a = scratch.allocator();
+    const keys = try a.alloc(Key, headers.len);
+    defer a.free(keys);
+    const fields = try a.alloc(Field, headers.len);
+    defer a.free(fields);
+    for (headers, fields) |h, *f| f.* = fieldOf(h.name);
     if (facts.initiator == .preflight) {
-        for (headers, 0..) |h, i| keys[i] = .{ .layer = 0, .rank = preflightRank(h.name), .index = i };
+        for (fields, 0..) |f, i| keys[i] = .{ .layer = 0, .rank = preflightRank(f), .index = i };
     } else {
+        for (fields, 0..) |f, i| keys[i] = classify(f, i, facts);
         // The renderer's map: the request's own fields in their order, then
         // the hints, then User-Agent (header_map_order.zig says why this
         // order). A navigation has no map: the browser builds its fields.
-        var map_names: std.ArrayListUnmanaged([]const u8) = .empty;
-        defer map_names.deinit(allocator);
-        var map_members: std.ArrayListUnmanaged(usize) = .empty;
-        defer map_members.deinit(allocator);
         if (facts.initiator != .navigation) {
-            for (headers, 0..) |h, i| if (inMap(h.name, i, facts)) {
-                try map_names.append(allocator, h.name);
-                try map_members.append(allocator, i);
+            const names = try a.alloc([]const u8, headers.len);
+            defer a.free(names);
+            const members = try a.alloc(usize, headers.len);
+            defer a.free(members);
+            var n: usize = 0;
+            for (fields, 0..) |f, i| if (inMap(f, i, facts)) {
+                names[n] = headers[i].name;
+                members[n] = i;
+                n += 1;
             };
-            for (client_hint_names) |hint| for (headers, 0..) |h, i| {
-                if (i >= facts.list_len and std.ascii.eqlIgnoreCase(h.name, hint)) {
-                    try map_names.append(allocator, h.name);
-                    try map_members.append(allocator, i);
+            for ([_]Field{ .sec_ch_ua, .sec_ch_ua_mobile, .sec_ch_ua_platform }) |hint| for (fields, 0..) |f, i| {
+                if (i >= facts.list_len and f == hint) {
+                    names[n] = headers[i].name;
+                    members[n] = i;
+                    n += 1;
                 }
             };
-            if (facts.initiator != .worker_script) for (headers, 0..) |h, i| {
-                if (i >= facts.list_len and std.ascii.eqlIgnoreCase(h.name, "user-agent")) {
-                    try map_names.append(allocator, h.name);
-                    try map_members.append(allocator, i);
+            if (facts.initiator != .worker_script) for (fields, 0..) |f, i| {
+                if (i >= facts.list_len and f == .user_agent) {
+                    names[n] = headers[i].name;
+                    members[n] = i;
+                    n += 1;
                 }
             };
-        }
-        for (headers, 0..) |h, i| keys[i] = classify(h.name, i, facts);
-        if (map_names.items.len > 0) {
-            const positions = try header_map_order.iterationOrder(allocator, map_names.items);
-            defer allocator.free(positions);
-            for (positions, 0..) |member, position| keys[map_members.items[member]] = .{ .layer = 1, .rank = @intCast(position), .index = map_members.items[member] };
+            if (n > 0) {
+                const positions = try header_map_order.iterationOrder(a, names[0..n]);
+                defer a.free(positions);
+                for (positions, 0..) |member, position| keys[members[member]] = .{ .layer = 1, .rank = @intCast(position), .index = members[member] };
+            }
         }
     }
-    std.mem.sort(Key, keys, {}, Key.lessThan);
-    const copy = try allocator.dupe(Header, headers);
-    defer allocator.free(copy);
+    // A stable insertion sort: a request has a few dozen fields at most.
+    std.sort.insertion(Key, keys, {}, Key.lessThan);
+    const copy = try a.dupe(Header, headers);
+    defer a.free(copy);
     for (keys, 0..) |key, i| headers[i] = copy[key.index];
 }
 
@@ -128,85 +142,161 @@ const Key = struct {
     }
 };
 
-/// Client Hints Infrastructure's low-entropy hints, in the order Chrome's
-/// renderer adds them.
-const client_hint_names = [_][]const u8{ "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform" };
+/// The fields whose place a layer decides, by name (ASCII case-insensitive).
+const Field = enum {
+    connection,
+    content_length,
+    transfer_encoding,
+    pragma,
+    cache_control,
+    authorization,
+    proxy_authorization,
+    sec_ch_ua,
+    sec_ch_ua_mobile,
+    sec_ch_ua_platform,
+    upgrade_insecure_requests,
+    user_agent,
+    origin,
+    accept,
+    accept_language,
+    sec_fetch_site,
+    sec_fetch_mode,
+    sec_fetch_user,
+    sec_fetch_dest,
+    sec_purpose,
+    referer,
+    accept_encoding,
+    cookie,
+    access_control_request_method,
+    access_control_request_headers,
+    other,
+};
 
-fn eql(a: []const u8, b: []const u8) bool {
-    return std.ascii.eqlIgnoreCase(a, b);
+const field_names = std.StaticStringMapWithEql(Field, std.static_string_map.eqlAsciiIgnoreCase).initComptime(.{
+    .{ "connection", .connection },
+    .{ "content-length", .content_length },
+    .{ "transfer-encoding", .transfer_encoding },
+    .{ "pragma", .pragma },
+    .{ "cache-control", .cache_control },
+    .{ "authorization", .authorization },
+    .{ "proxy-authorization", .proxy_authorization },
+    .{ "sec-ch-ua", .sec_ch_ua },
+    .{ "sec-ch-ua-mobile", .sec_ch_ua_mobile },
+    .{ "sec-ch-ua-platform", .sec_ch_ua_platform },
+    .{ "upgrade-insecure-requests", .upgrade_insecure_requests },
+    .{ "user-agent", .user_agent },
+    .{ "origin", .origin },
+    .{ "accept", .accept },
+    .{ "accept-language", .accept_language },
+    .{ "sec-fetch-site", .sec_fetch_site },
+    .{ "sec-fetch-mode", .sec_fetch_mode },
+    .{ "sec-fetch-user", .sec_fetch_user },
+    .{ "sec-fetch-dest", .sec_fetch_dest },
+    .{ "sec-purpose", .sec_purpose },
+    .{ "referer", .referer },
+    .{ "accept-encoding", .accept_encoding },
+    .{ "cookie", .cookie },
+    .{ "access-control-request-method", .access_control_request_method },
+    .{ "access-control-request-headers", .access_control_request_headers },
+});
+
+fn fieldOf(name: []const u8) Field {
+    return field_names.get(name) orelse .other;
 }
 
 /// Whether header `i` is one of the request's own fields that a renderer
 /// keeps in its map: every field of the header list except Fetch's default
 /// Accept and Accept-Language, which Chrome appends outside it.
-fn inMap(name: []const u8, i: usize, facts: Facts) bool {
+fn inMap(field: Field, i: usize, facts: Facts) bool {
     if (i >= facts.list_len) return false;
-    if (facts.accept_by_fetch and eql(name, "accept")) return false;
-    if (facts.accept_language_by_fetch and eql(name, "accept-language")) return false;
+    if (facts.accept_by_fetch and field == .accept) return false;
+    if (facts.accept_language_by_fetch and field == .accept_language) return false;
     return true;
+}
+
+fn at(layer: u8, rank: u32, index: usize) Key {
+    return .{ .layer = layer, .rank = rank, .index = index };
 }
 
 /// Every header's layer and rank but the map's members, which `order` ranks
 /// by the map's iteration order.
-fn classify(name: []const u8, i: usize, facts: Facts) Key {
+fn classify(field: Field, i: usize, facts: Facts) Key {
     const listed = i < facts.list_len;
-    const at = struct {
-        fn key(layer: u8, rank: u32, index: usize) Key {
-            return .{ .layer = layer, .rank = rank, .index = index };
-        }
-    }.key;
     // L0: the transaction's own (BuildRequestHeaders).
-    if (eql(name, "connection")) return at(0, 0, i);
-    if (!listed) {
-        if (eql(name, "content-length") or eql(name, "transfer-encoding")) return at(0, 1, i);
-        if (eql(name, "pragma")) return at(0, 2, i);
-        if (eql(name, "cache-control")) return at(0, 3, i);
-        if (eql(name, "authorization")) return at(0, 4, i);
-        if (eql(name, "proxy-authorization")) return at(0, 5, i);
-    }
+    if (field == .connection) return at(0, 0, i);
+    if (!listed) switch (field) {
+        .content_length, .transfer_encoding => return at(0, 1, i),
+        .pragma => return at(0, 2, i),
+        .cache_control => return at(0, 3, i),
+        .authorization => return at(0, 4, i),
+        .proxy_authorization => return at(0, 5, i),
+        else => {},
+    };
     switch (facts.initiator) {
         .navigation => {
             // L1: NavigationRequest::Create.
-            for (client_hint_names, 0..) |hint, r| if (!listed and eql(name, hint)) return at(1, @intCast(r), i);
-            if (eql(name, "upgrade-insecure-requests")) return at(1, 3, i);
-            if (eql(name, "user-agent")) return at(1, 1000, i);
-            if (!listed and eql(name, "origin")) return at(1, 1001, i);
-            if (eql(name, "accept")) return at(1, 1002, i);
-            if (listed and !(facts.accept_language_by_fetch and eql(name, "accept-language"))) return at(1, 10, i);
+            if (!listed) switch (field) {
+                .sec_ch_ua => return at(1, 0, i),
+                .sec_ch_ua_mobile => return at(1, 1, i),
+                .sec_ch_ua_platform => return at(1, 2, i),
+                .origin => return at(1, 1001, i),
+                else => {},
+            };
+            switch (field) {
+                .upgrade_insecure_requests => return at(1, 3, i),
+                .user_agent => return at(1, 1000, i),
+                .accept => return at(1, 1002, i),
+                else => {},
+            }
+            if (listed and !(facts.accept_language_by_fetch and field == .accept_language)) return at(1, 10, i);
         },
         .document, .worker, .worker_script => {
             // L1's tail: the renderer's default Accept (members of the map are
             // re-ranked by `order`).
-            if (eql(name, "accept")) return at(1, 1_000_000, i);
-            if (listed and !(facts.accept_language_by_fetch and eql(name, "accept-language"))) return at(1, 0, i);
-            if (!listed and eql(name, "origin")) return at(2, 0, i);
-            if (facts.initiator == .worker_script and eql(name, "user-agent")) return at(3, 1, i);
+            if (field == .accept) return at(1, 1_000_000, i);
+            if (listed and !(facts.accept_language_by_fetch and field == .accept_language)) return at(1, 0, i);
+            if (!listed and field == .origin) return at(2, 0, i);
+            if (facts.initiator == .worker_script and field == .user_agent) return at(3, 1, i);
         },
         .preflight => unreachable,
     }
-    // L2: the network service's Fetch Metadata.
-    if (eql(name, "sec-fetch-site")) return at(2, 1, i);
-    if (eql(name, "sec-fetch-mode")) return at(2, 2, i);
-    if (eql(name, "sec-fetch-user")) return at(2, 3, i);
-    if (eql(name, "sec-fetch-dest")) return at(2, 4, i);
-    if (eql(name, "sec-purpose")) return at(2, 5, i);
-    // L3: URLRequestHttpJob.
-    if (eql(name, "referer")) return at(3, 0, i);
-    if (eql(name, "accept-encoding")) return at(3, 2, i);
-    if (eql(name, "accept-language")) return at(3, 3, i);
-    if (eql(name, "cookie")) return at(3, 4, i);
-    // Anything else step 8 added (the cache's validators, ...) after them.
-    return at(4, 0, i);
+    return switch (field) {
+        // L2: the network service's Fetch Metadata.
+        .sec_fetch_site => at(2, 1, i),
+        .sec_fetch_mode => at(2, 2, i),
+        .sec_fetch_user => at(2, 3, i),
+        .sec_fetch_dest => at(2, 4, i),
+        .sec_purpose => at(2, 5, i),
+        // L3: URLRequestHttpJob.
+        .referer => at(3, 0, i),
+        .accept_encoding => at(3, 2, i),
+        .accept_language => at(3, 3, i),
+        .cookie => at(3, 4, i),
+        // Anything else step 8 added (the cache's validators, ...) after them.
+        else => at(4, 0, i),
+    };
 }
 
 /// services/network/cors/preflight_controller.cc's order, as Chrome 157 sent
 /// it: Connection, Accept, Access-Control-Request-Method and -Headers,
 /// Origin, User-Agent, Sec-Fetch-Mode, -Site, -Dest, Referer,
 /// Accept-Encoding, Accept-Language.
-fn preflightRank(name: []const u8) u32 {
-    const names = [_][]const u8{ "connection", "accept", "access-control-request-method", "access-control-request-headers", "origin", "user-agent", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-dest", "referer", "accept-encoding", "accept-language" };
-    for (names, 0..) |n, r| if (eql(name, n)) return @intCast(r);
-    return names.len;
+fn preflightRank(field: Field) u32 {
+    return switch (field) {
+        .connection => 0,
+        .accept => 1,
+        .access_control_request_method => 2,
+        .access_control_request_headers => 3,
+        .origin => 4,
+        .user_agent => 5,
+        .sec_fetch_mode => 6,
+        .sec_fetch_site => 7,
+        .sec_fetch_dest => 8,
+        .referer => 9,
+        .accept_encoding => 10,
+        .accept_language => 11,
+        else => 12,
+    };
 }
 
 // ---- tests: each kind's input is the list Crane's fetch assembles for it
