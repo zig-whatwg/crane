@@ -67,11 +67,14 @@ const Stats = struct {
     used: usize = 0,
     realms: usize = 0,
     detached: usize = 0,
+    /// The agent's node wrappers and the wrappers its realms' caches hold
+    /// (engine.diagnosticCounters `node_wrappers`, `wrapper_cache_entries`).
+    wrappers: i64 = 0,
     turns: u64 = 0,
 };
 
-/// The heap of a context's Browser's agent, and its loop's turns, read on
-/// the Browser's thread.
+/// The heap of a context's Browser's agent, its wrappers, and its loop's
+/// turns, read on the Browser's thread.
 fn statsOf(host: *BrowserHost) !Stats {
     const Read = struct {
         stats: Stats = .{},
@@ -79,10 +82,18 @@ fn statsOf(host: *BrowserHost) !Stats {
             const self: *@This() = @ptrCast(@alignCast(context.?));
             const agent = b.agent orelse return;
             const heap = engine.heapStatistics(agent);
+            var wrappers: i64 = 0;
+            var buffer: [32 * 1024]u8 = undefined;
+            var fixed = std.heap.FixedBufferAllocator.init(&buffer);
+            const counters = engine.diagnosticCounters(fixed.allocator()) catch &.{};
+            for (counters) |counter| {
+                if (std.mem.eql(u8, counter.name, "node_wrappers") or std.mem.eql(u8, counter.name, "wrapper_cache_entries")) wrappers += counter.value;
+            }
             self.stats = .{
                 .used = heap.used,
                 .realms = heap.realm_count,
                 .detached = heap.detached_realm_count,
+                .wrappers = wrappers,
                 .turns = if (b.event_loop) |loop| loop.turns else 0,
             };
         }
@@ -137,13 +148,14 @@ fn closePage(h: *Harness, id: u32) !void {
 /// Wait until `host`'s heap is down to `at_most_used` bytes with at most
 /// `at_most_realms` realms and none detached; the stats then, or the last
 /// read with error.NotCollected.
-fn awaitCollected(host: *BrowserHost, at_most_used: usize, at_most_realms: usize) !Stats {
+fn awaitCollected(host: *BrowserHost, at_most_used: usize, at_most_realms: usize, at_most_wrappers: ?i64) !Stats {
     const deadline = realMs() + collected_within_ms;
     while (true) {
         const s = try statsOf(host);
-        if (s.used <= at_most_used and s.realms <= at_most_realms and s.detached == 0) return s;
+        const wrappers_back = if (at_most_wrappers) |w| s.wrappers <= w else true;
+        if (s.used <= at_most_used and s.realms <= at_most_realms and s.detached == 0 and wrappers_back) return s;
         if (realMs() >= deadline) {
-            std.debug.print("not collected in {d} ms: used {d} (at most {d}), realms {d} (at most {d}), detached {d}\n", .{ collected_within_ms, s.used, at_most_used, s.realms, at_most_realms, s.detached });
+            std.debug.print("not collected in {d} ms: used {d} (at most {d}), realms {d} (at most {d}), detached {d}, wrappers {d} (at most {?d})\n", .{ collected_within_ms, s.used, at_most_used, s.realms, at_most_realms, s.detached, s.wrappers, at_most_wrappers });
             return error.NotCollected;
         }
         std.Io.sleep(std.testing.io, .fromMilliseconds(50), .awake) catch {};
@@ -177,7 +189,7 @@ test "the last tab of a context closed: its Browser gives the page's heap back a
     try closePage(&h, id);
     // The page's realm is gone, and its heap with it: no more than the page
     // held before it ran anything.
-    _ = try awaitCollected(host, open.used + 2 * mib, open.realms -| 1);
+    _ = try awaitCollected(host, open.used + 2 * mib, open.realms -| 1, null);
 }
 
 test "three cycles of three contexts' tabs opened and closed: the closed pages stop, and each cycle ends where the first did" {
@@ -227,11 +239,11 @@ test "three cycles of three contexts' tabs opened and closed: the closed pages s
         for (names, 0..) |name, i| {
             const host = try hostOf(&h, name);
             // Each context ends its cycle where its first did: its realms
-            // gone, its heap back.
+            // gone, its heap back, no more wrappers than then.
             const after = if (cycle == 0)
-                try awaitCollected(host, opened[i].used + 2 * mib, opened[i].realms -| 1)
+                try awaitCollected(host, opened[i].used + 2 * mib, opened[i].realms -| 1, null)
             else
-                try awaitCollected(host, first[i].used + 2 * mib, first[i].realms);
+                try awaitCollected(host, first[i].used + 2 * mib, first[i].realms, first[i].wrappers);
             if (cycle == 0) first[i] = after;
             // A context with no tab sleeps (tests/html/tabclose1_idle_loop_test.zig).
             const before = try statsOf(host);
