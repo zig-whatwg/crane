@@ -22,11 +22,15 @@ pub const Entry = struct {
     id: []const u8,
 };
 
+/// A digest written in the table: decoded at compile time, so a malformed
+/// one is a compile error at its entry, never a run-time check.
 fn hexDigest(comptime text: *const [64]u8) [32]u8 {
-    @setEvalBranchQuota(10_000);
-    var out: [32]u8 = undefined;
-    _ = @import("std").fmt.hexToBytes(&out, text) catch unreachable;
-    return out;
+    return comptime digest: {
+        @setEvalBranchQuota(10_000);
+        var out: [32]u8 = undefined;
+        _ = @import("std").fmt.hexToBytes(&out, text) catch @compileError("not a SHA-256 in hex: " ++ text);
+        break :digest out;
+    };
 }
 
 pub const entries = [_]Entry{
