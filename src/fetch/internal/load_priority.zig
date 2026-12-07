@@ -80,8 +80,10 @@ pub const InternalPriority = struct {
     /// implementation-defined manner" - the hint `hint` in place of the one
     /// it was made with.
     pub fn withHint(self: InternalPriority, hint: Priority) InternalPriority {
-        _ = hint;
-        return self;
+        if (!self.adjustable) return self;
+        var updated = self;
+        updated.urgency = adjust(self.base, self.stylesheet, hint, self.render_blocking).urgency();
+        return updated;
     }
 };
 
@@ -98,14 +100,135 @@ pub const Inputs = struct {
     /// HTML: a classic script that is not parser-inserted, or has an async
     /// or defer attribute (Blink's kLazyLoad).
     lazy_script: bool = false,
-    /// HTML: the browser's own icon fetch (Chrome's favicon loader).
+    /// The browser's own icon fetch (Chrome's favicon loader; HTML's icon
+    /// fetch marks its request `is_favicon`).
     icon: bool = false,
 };
 
 /// The internal priority for `inputs`.
 pub fn compute(inputs: Inputs) InternalPriority {
-    _ = inputs;
-    return .{ .urgency = 3, .incremental = false, .base = .low, .adjustable = false, .stylesheet = false, .render_blocking = false };
+    // The browser process's own requests: no fetchpriority, no render-
+    // blocking adjustment (they are not Blink's ResourceFetcher's).
+    if (inputs.icon) return browserSide(.high);
+    switch (inputs.destination) {
+        // NavigationURLLoader: HIGHEST, for a top-level navigation and a
+        // subframe's alike (Chrome 157: "u=0, i" for both).
+        .document, .frame, .iframe, .object, .embed => return browserSide(.very_high),
+        // worker_script_fetcher.cc and the service worker's script loaders
+        // set no priority: network::ResourceRequest's net::IDLE.
+        .worker, .sharedworker, .serviceworker => return browserSide(.very_low),
+        // Reports (CSP violations and the Reporting API): Blink's
+        // CSP_REPORT request context, VeryLow; the network service sends
+        // Reporting API uploads at net::IDLE too.
+        .report => return browserSide(.very_low),
+        else => {},
+    }
+    const kind = resourceKind(inputs);
+    const base: Level = level: {
+        // ComputeLoadPriority: a link-preloaded font is High - "A preloaded
+        // font should not take precedence over critical CSS or
+        // parser-blocking scripts".
+        if (kind == .font and inputs.initiator_type == .link) break :level .high;
+        // A classic script that is not parser-inserted, or async, or defer:
+        // kLazyLoad, Low.
+        if (kind == .script and inputs.lazy_script) break :level .low;
+        // BEACON and PING request contexts: VeryLow.
+        if (inputs.initiator_type) |t| if (t == .beacon or t == .ping) break :level .very_low;
+        break :level typeToPriority(kind);
+    };
+    const stylesheet = kind == .stylesheet;
+    return .{
+        .urgency = adjust(base, stylesheet, inputs.priority, inputs.render_blocking).urgency(),
+        .incremental = loadsIncrementally(kind),
+        .base = base,
+        .adjustable = true,
+        .stylesheet = stylesheet,
+        .render_blocking = inputs.render_blocking,
+    };
+}
+
+/// A request Chrome makes outside Blink's ResourceFetcher: incremental (net's
+/// kDefaultPriorityIncremental), its level fixed.
+fn browserSide(level: Level) InternalPriority {
+    return .{ .urgency = level.urgency(), .incremental = true, .base = level, .adjustable = false, .stylesheet = false, .render_blocking = false };
+}
+
+/// Blink's ResourceType, as far as the priority model tells them apart.
+const Kind = enum { stylesheet, xsl, font, script, raw, manifest, image, media, track, link_prefetch };
+
+/// The resource type of a request Blink's ResourceFetcher would make: by its
+/// destination, and by its initiator where the destination is empty.
+fn resourceKind(inputs: Inputs) Kind {
+    if (inputs.initiator == .prefetch) return .link_prefetch;
+    return switch (inputs.destination) {
+        .style => .stylesheet,
+        .xslt => .xsl,
+        .font => .font,
+        // Module scripts of every type (JSON, text) and worklets' modules
+        // are ScriptResources (ModuleScriptFetcher).
+        .script, .audioworklet, .paintworklet, .json, .text => .script,
+        .manifest => .manifest,
+        .image => .image,
+        .audio, .video => .media,
+        .track => .track,
+        else => .raw,
+    };
+}
+
+/// TypeToPriority (resource_fetcher.cc).
+fn typeToPriority(kind: Kind) Level {
+    return switch (kind) {
+        .stylesheet, .font => .very_high,
+        .xsl, .raw, .script => .high,
+        .manifest => .medium,
+        .image, .media, .track => .low,
+        .link_prefetch => .very_low,
+    };
+}
+
+/// ShouldLoadIncremental (resource_request_utils.cc): what must be whole
+/// before it is used is not incremental.
+fn loadsIncrementally(kind: Kind) bool {
+    return switch (kind) {
+        .stylesheet, .script, .font, .xsl, .manifest => false,
+        .image, .raw, .link_prefetch, .track, .media => true,
+    };
+}
+
+/// AdjustPriorityWithPriorityHintAndRenderBlocking (resource_request_utils.cc).
+fn adjust(level: Level, stylesheet: bool, hint: Priority, render_blocking: bool) Level {
+    var adjusted = level;
+    switch (hint) {
+        .auto => {},
+        // "Boost priority of any request type that supports priority hints."
+        .high => if (@backingInt(adjusted) < @backingInt(Level.high)) {
+            adjusted = .high;
+        },
+        // "Most content types go to kLow. The one exception is early
+        // render-blocking CSS which defaults to the highest priority but can
+        // be lowered to match the "high" priority of everything else."
+        .low => if (stylesheet and adjusted == .very_high) {
+            adjusted = .high;
+        } else if (@backingInt(adjusted) > @backingInt(Level.low)) {
+            adjusted = .low;
+        },
+    }
+    // "Render-blocking is a signal that the resource is important, so we
+    // bump it to at least kHigh."
+    if (render_blocking and @backingInt(adjusted) < @backingInt(Level.high)) adjusted = .high;
+    return adjusted;
+}
+
+/// Fetch "fetch" step 15's internal priority for `request`.
+pub fn forRequest(request: anytype) InternalPriority {
+    return compute(.{
+        .destination = request.destination,
+        .initiator = request.initiator,
+        .initiator_type = request.initiator_type,
+        .priority = request.priority,
+        .render_blocking = request.render_blocking,
+        .icon = request.is_favicon,
+    });
 }
 
 // ---------------------------------------------------------------------------
