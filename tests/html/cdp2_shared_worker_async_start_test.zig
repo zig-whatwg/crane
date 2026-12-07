@@ -311,7 +311,8 @@ fn connectDroppedByClosedSink(comptime start_failed: bool) !void {
     const channel = try dom.port_channels.Channel.create(testing.allocator);
     channel.end(0).discard();
     // Never read: a connect that never runs never reaches its thread host.
-    var no_thread_host: u8 = 0;
+    // Aligned for the thread host's pointer type, which postConnect casts to.
+    var no_thread_host: u8 align(64) = 0;
     try testing.expect(html.worker_host.postConnect(testing.allocator, link, &no_thread_host, channel.end(1), .{
         .instance = object,
         .generation = runtime.SlabAllocator.generationOf(object),
