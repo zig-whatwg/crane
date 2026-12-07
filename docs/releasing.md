@@ -18,6 +18,11 @@ The channel is fixed when the binary is built, never read from the name it was s
 
 The one-line installer at the repository's root ([`install`](../install)) installs nightlies; `tests/release/install_test.zig` runs it against fixture releases.
 
+## Release host prerequisites
+
+- **Linux (the nightly's host, server1, and any Linux host that takes it over):** `llvm-objcopy` of LLVM 21 on PATH (Ubuntu: `llvm-21`/`llvm`), which strips the program into its `.debug` file. The tool reads `llvm-objcopy --version` and fails the target if it is missing or of another major version (`tools/release/targets.zig` `llvm_objcopy_major`), so moving to another LLVM is a change made there. GNU objcopy cannot read the aarch64 binary and the pinned toolchain's `zig objcopy` cannot strip these (12-07).
+- **Both release hosts:** `~/crane-release-assets/sentry-dsn` (the DSN built into the binary); on the Linux host also `sentry-auth-token` (an organization token, owner-only) and `sentry-project` (`<org>/<project>`), which the nightly's debug-file upload reads before it publishes anything.
+
 ## Signing and notarizing macOS assets (planned)
 
 The macOS nightlies are not signed with a Developer ID or notarized today, so Gatekeeper refuses a copy that a browser downloaded (README, "macOS"). This is the step `build-target` will run for the macOS targets once there is an account; none of it is implemented yet.

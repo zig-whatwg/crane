@@ -238,6 +238,10 @@ pub const llvm_objcopy_major: u32 = 21;
 /// The major version in `llvm-objcopy --version`'s answer ("... LLVM version
 /// 21.1.8"); null when it names none.
 pub fn llvmMajor(version_text: []const u8) ?u32 {
-    _ = version_text;
-    return null;
+    const key = "LLVM version ";
+    const at = std.mem.indexOf(u8, version_text, key) orelse return null;
+    const rest = version_text[at + key.len ..];
+    const end = std.mem.indexOfNone(u8, rest, "0123456789") orelse rest.len;
+    if (end == 0) return null;
+    return std.fmt.parseUnsigned(u32, rest[0..end], 10) catch null;
 }

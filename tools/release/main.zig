@@ -1247,14 +1247,22 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
 }
 
 /// The shipped program without its debug information (queue 268,
-/// [ruling infra1-6] Q3), which stays beside it for the symbols asset: on
-/// macOS the dSYM dsymutil wrote from the unstripped binary at build time,
-/// then `strip -S -x` (debug symbols and local symbols go; the exported
-/// ones stay) and an ad-hoc signature again (strip invalidates it, and arm64
-/// runs nothing unsigned); on Linux the pinned toolchain's `zig objcopy
-/// --strip-all --extract-to`, which moves the debug sections and the symbol
-/// table to <program>.debug and leaves a .gnu_debuglink to it (the dynamic
-/// symbols stay). The sizes before and after go to the log.
+/// [ruling infra1-6] Q3, as the 12-07 dry run revised it), which stays beside
+/// it for the symbols asset.
+///
+/// Linux: llvm-objcopy - `--only-keep-debug` writes <program>.debug (the
+/// DWARF and the symbol table), then `--strip-all --add-gnu-debuglink` leaves
+/// the program its dynamic symbols, its build ID and a link to that file.
+/// The pinned toolchain's `zig objcopy --strip-all --extract-to` answers
+/// "error: unimplemented" for these binaries, and the Linux host's GNU
+/// objcopy cannot read aarch64 ELF; llvm-objcopy reads both targets (the
+/// 12-07 dry run: linux-arm64 356 MB -> 94 MB + a 262 MB .debug).
+///
+/// macOS: nothing is stripped. The program holds no DWARF - dsymutil wrote
+/// it to the dSYM at build time, which is the symbols asset - and Apple's
+/// strip refuses a Zig-linked Mach-O ("symbols referenced by indirect symbol
+/// table entries that can't be stripped": -S, -x and none alike, 12-07), so
+/// the program keeps its symbol table and its linker's ad-hoc signature.
 fn stripBinary(c: *Context, t: targets.Target, zig_out: []const u8, channel: Channel) !void {
     const a = c.arena;
     const io = c.io;
@@ -1263,15 +1271,26 @@ fn stripBinary(c: *Context, t: targets.Target, zig_out: []const u8, channel: Cha
     const before = (try Io.Dir.cwd().statFile(io, binary, .{})).size;
     switch (t.builder) {
         .macos => {
-            try c.exec(null, &.{ "strip", "-S", "-x", binary });
-            try c.exec(null, &.{ "codesign", "--force", "--sign", "-", binary });
-            try c.exec(null, &.{ "codesign", "--verify", binary });
+            c.log.line("{s}: {s} kept as linked ({d} MB): its DWARF is in the dSYM; Apple's strip refuses a Zig-linked Mach-O", .{ t.name, name, before >> 20 });
+            return;
         },
         .linux => {
+            const version = c.capture(null, &.{ "llvm-objcopy", "--version" }) catch {
+                c.log.line("{s}: no llvm-objcopy on this host (a Linux release host prerequisite, docs/releasing.md): the program cannot be stripped", .{t.name});
+                return error.NoObjcopy;
+            };
+            const major = targets.llvmMajor(version) orelse 0;
+            if (major != targets.llvm_objcopy_major) {
+                c.log.line("{s}: llvm-objcopy is LLVM {d}, not {d} (tools/release/targets.zig llvm_objcopy_major): change it there to move on", .{ t.name, major, targets.llvm_objcopy_major });
+                return error.ObjcopyVersion;
+            }
+            c.log.line("{s}: llvm-objcopy, LLVM {d}", .{ t.name, major });
             const debug = try std.fmt.allocPrint(a, "{s}.debug", .{binary});
             const stripped = try std.fmt.allocPrint(a, "{s}.stripped", .{binary});
             Io.Dir.cwd().deleteFile(io, debug) catch {};
-            try c.exec(null, &.{ c.zig, "objcopy", "--strip-all", "--extract-to", debug, binary, stripped });
+            Io.Dir.cwd().deleteFile(io, stripped) catch {};
+            try c.exec(null, &.{ "llvm-objcopy", "--only-keep-debug", binary, debug });
+            try c.exec(null, &.{ "llvm-objcopy", "--strip-all", try std.fmt.allocPrint(a, "--add-gnu-debuglink={s}", .{debug}), binary, stripped });
             try c.exec(null, &.{ "chmod", "755", stripped });
             try Io.Dir.cwd().rename(stripped, Io.Dir.cwd(), binary, io);
         },
