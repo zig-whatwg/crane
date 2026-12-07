@@ -162,6 +162,8 @@ pub const Subjects = struct {
     whole: bool = false,
     /// Interned in `Features.subject_keys`.
     keys: std.StringHashMapUnmanaged(void) = .empty,
+    /// The kinds of the keys (`Probe`).
+    kinds: Kinds = .{},
     /// The roots whose descendants this set walked since the document's
     /// last style update or child-list change (`Features.walk_epoch`), as
     /// addresses that are compared, never followed: a change of the same name
@@ -200,6 +202,35 @@ const Kind = enum(u8) {
     attribute = 'a',
     /// A type selector's local name (a descendant set's subject feature).
     tag = 't',
+};
+
+/// Which kinds of key a descendant set holds: a walk reads only those of an
+/// element (`Probe`).
+const Kinds = packed struct(u8) {
+    class: bool = false,
+    id: bool = false,
+    attribute: bool = false,
+    tag: bool = false,
+    _: u4 = 0,
+
+    /// `key`'s kind, its first byte (`keyOf`); a byte no kind has reads as
+    /// every kind.
+    fn include(self: *Kinds, key: []const u8) void {
+        const kind = std.enums.fromInt(Kind, key[0]) orelse {
+            self.* = .{ .class = true, .id = true, .attribute = true, .tag = true };
+            return;
+        };
+        switch (kind) {
+            .class => self.class = true,
+            .id => self.id = true,
+            .attribute => self.attribute = true,
+            .tag => self.tag = true,
+        }
+    }
+
+    fn merge(self: Kinds, other: Kinds) Kinds {
+        return @bitCast(@as(u8, @bitCast(self)) | @as(u8, @bitCast(other)));
+    }
 };
 
 /// The names some selector of a document's sheets reaches through a sibling
@@ -595,7 +626,10 @@ pub const Features = struct {
                 set.whole = true;
                 set.keys.clearAndFree(self.allocator);
             },
-            .key => |key| try set.keys.put(self.allocator, key, {}),
+            .key => |key| {
+                try set.keys.put(self.allocator, key, {});
+                set.kinds.include(key);
+            },
         }
     }
 
@@ -633,16 +667,6 @@ pub const Features = struct {
             };
         }
         return .{ .key = entry.key_ptr.* };
-    }
-
-    /// Add the descendant set of `kind`:`name`, if it has one, to `out`.
-    /// False when that set is the whole subtree or `out` is full.
-    fn addSet(self: *const Features, out: *SetList, kind: Kind, name: []const u8) bool {
-        var buffer: [key_capacity]u8 = undefined;
-        const key = keyOf(&buffer, kind, name) orelse return false;
-        const set = self.descendant_sets.getPtr(key) orelse return true;
-        if (set.whole) return false;
-        return out.add(set);
     }
 
     fn lookup(self: *const Features, kind: Kind, name: []const u8) Relation {
@@ -706,10 +730,11 @@ const inert_attributes = [_][]const u8{
     "async", "defer",   "http-equiv",
 };
 
-/// What a change of `local_name` from `old` to `new` reaches, by the
-/// selectors of `features`.
-fn relationOf(features: *const Features, which: Modelled, local_name: []const u8, old: ?[]const u8, new: ?[]const u8) Relation {
-    var relation = features.lookup(.attribute, local_name);
+/// What a change of `local_name` from `old` to `new` reaches through the
+/// sheets' names (`Change`).
+fn changeOf(features: *const Features, which: Modelled, local_name: []const u8, old: ?[]const u8, new: ?[]const u8) Change {
+    var change: Change = .{};
+    change.add(features, .attribute, local_name);
     switch (which) {
         // Each class in one list and not the other (Blink's
         // ClassChangedForElement(old_classes, new_classes); WebKit's
@@ -718,27 +743,50 @@ fn relationOf(features: *const Features, which: Modelled, local_name: []const u8
             const before = old orelse "";
             const after = new orelse "";
             var added = std.mem.tokenizeAny(u8, after, ascii_whitespace);
-            while (added.next()) |name| if (!hasToken(before, name)) {
-                relation = relation.merge(features.lookup(.class, name));
-            };
+            while (added.next()) |name| if (!hasToken(before, name)) change.add(features, .class, name);
             var removed = std.mem.tokenizeAny(u8, before, ascii_whitespace);
-            while (removed.next()) |name| if (!hasToken(after, name)) {
-                relation = relation.merge(features.lookup(.class, name));
-            };
+            while (removed.next()) |name| if (!hasToken(after, name)) change.add(features, .class, name);
         },
         // The old id and the new (Blink's IdChangedForElement).
         .id => {
             const before = old orelse "";
             const after = new orelse "";
             if (!std.mem.eql(u8, before, after)) {
-                if (before.len != 0) relation = relation.merge(features.lookup(.id, before));
-                if (after.len != 0) relation = relation.merge(features.lookup(.id, after));
+                if (before.len != 0) change.add(features, .id, before);
+                if (after.len != 0) change.add(features, .id, after);
             }
         },
         .style, .other => {},
     }
-    return relation;
+    return change;
 }
+
+/// What one attribute change reaches through the names it changed: their
+/// relations merged (`Features.names`), and the descendant sets of those in
+/// an ancestor position (`Features.descendant_sets`) - each name keyed once
+/// for both, its set looked up only when its relation says it has one
+/// (`note` makes a set for exactly the names it gives `ancestor`).
+const Change = struct {
+    relation: Relation = .{},
+    sets: SetList = .{},
+    /// A set is the whole subtree (some subject names nothing), or the
+    /// change reaches more sets than `SetList` holds.
+    whole: bool = false,
+
+    fn add(self: *Change, features: *const Features, kind: Kind, name: []const u8) void {
+        var buffer: [key_capacity]u8 = undefined;
+        const key = keyOf(&buffer, kind, name) orelse {
+            // Too long to key: not modelled (`Features.lookup`).
+            self.relation.document = true;
+            return;
+        };
+        const relation = features.names.get(key) orelse return;
+        self.relation = self.relation.merge(relation);
+        if (!relation.ancestor or self.whole) return;
+        const set = features.descendant_sets.getPtr(key) orelse return;
+        if (set.whole or !self.sets.add(set)) self.whole = true;
+    }
+};
 
 const ascii_whitespace = " \t\n\x0c\r";
 
@@ -871,7 +919,8 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     if (inUseShadowTree(node)) return;
     const features = featuresOf(engine) orelse return;
     if (features.opaque_selector) return;
-    const relation = relationOf(features, which, local_name, old, new);
+    var change = changeOf(features, which, local_name, old, new);
+    const relation = change.relation;
     if (relation.document) return;
     // A :has() argument names it: the anchors above it and before it
     // (Blink's StyleEngine::ClassChangedForElement and its id and attribute
@@ -893,12 +942,11 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // host's shadow tree may read its attributes beyond selectors (a ::part
     // rule's attr() reads the host: engine.attributeOrigin), so its
     // descendants never keep their caches across its change.
-    var sets: SetList = .{};
-    const by_sets = relation.ancestor and !node.is_shadow_host and collectSets(features, &sets, which, local_name, old, new);
+    const by_sets = relation.ancestor and !node.is_shadow_host and !change.whole;
     var own = relation;
     if (by_sets) own.ancestor = false;
     if (!invalidate(node, keepsSubtree(own) and !node.is_shadow_host)) return;
-    if (by_sets and !invalidateDescendantsOnce(features, engine, node, &sets)) return;
+    if (by_sets and !invalidateDescendantsOnce(features, engine, node, &change.sets)) return;
     if (!invalidateSiblings(node, relation)) return;
     handled(engine);
 }
@@ -974,33 +1022,6 @@ fn invalidateDescendantsOnce(features: *Features, engine: *engine_mod.StyleEngin
     return true;
 }
 
-/// The descendant sets of the names a change of `local_name` from `old` to
-/// `new` reaches in an ancestor position (`relationOf`'s names). False when
-/// one of them is the whole subtree.
-fn collectSets(features: *const Features, out: *SetList, which: Modelled, local_name: []const u8, old: ?[]const u8, new: ?[]const u8) bool {
-    if (!features.addSet(out, .attribute, local_name)) return false;
-    switch (which) {
-        .class => {
-            const before = old orelse "";
-            const after = new orelse "";
-            var added = std.mem.tokenizeAny(u8, after, ascii_whitespace);
-            while (added.next()) |name| if (!hasToken(before, name)) {
-                if (!features.addSet(out, .class, name)) return false;
-            };
-            var removed = std.mem.tokenizeAny(u8, before, ascii_whitespace);
-            while (removed.next()) |name| if (!hasToken(after, name)) {
-                if (!features.addSet(out, .class, name)) return false;
-            };
-        },
-        .id => {
-            if (old) |before| if (before.len != 0 and !features.addSet(out, .id, before)) return false;
-            if (new) |after| if (after.len != 0 and !features.addSet(out, .id, after)) return false;
-        },
-        .style, .other => {},
-    }
-    return true;
-}
-
 /// Invalidate the shadow-including descendants of `root` that carry a
 /// feature of one of `sets` (Blink's InvalidationSet::InvalidatesElement:
 /// one of its classes, ids, attributes or tag names), each as a subject. A
@@ -1008,10 +1029,11 @@ fn collectSets(features: *const Features, out: *SetList, which: Modelled, local_
 /// combinator's the light tree: both are walked.
 fn invalidateDescendants(features: *Features, root: *NodeBase, sets: []const *const Subjects) bool {
     features.descendant_walks +%= 1;
+    const probe: Probe = .of(sets);
     var at: ?*NodeBase = nextInSubtree(root, root, true);
     while (at) |node| : (at = nextInSubtree(node, root, true)) {
         if (node.node_type != NodeBase.ELEMENT_NODE) continue;
-        if (!carriesSubject(node, sets)) continue;
+        if (!probe.carriedBy(node)) continue;
         if (!invalidate(node, !node.is_shadow_host)) return false;
     }
     return true;
@@ -1044,36 +1066,73 @@ fn nextInSubtree(node: *NodeBase, root: *NodeBase, descend: bool) ?*NodeBase {
     return null;
 }
 
-fn carriesSubject(node: *NodeBase, sets: []const *const Subjects) bool {
-    const element = node.registeredInstance() orelse return true;
-    const data = element_data.of(element) orelse return true;
-    var buffer: [key_capacity]u8 = undefined;
-    if (keyOf(&buffer, .tag, data.localName())) |key| {
-        if (inSets(sets, key)) return true;
-    } else return true;
-    var index: usize = 0;
-    while (data.attributeAt(index)) |attribute| : (index += 1) {
-        if (attribute.namespace_uri != null) continue;
-        const name_key = keyOf(&buffer, .attribute, attribute.local_name) orelse return true;
-        if (inSets(sets, name_key)) return true;
-        if (std.mem.eql(u8, attribute.local_name, "class")) {
-            var classes = std.mem.tokenizeAny(u8, attribute.value, ascii_whitespace);
-            while (classes.next()) |class| {
-                const key = keyOf(&buffer, .class, class) orelse return true;
-                if (inSets(sets, key)) return true;
-            }
-        } else if (std.mem.eql(u8, attribute.local_name, "id") and attribute.value.len != 0) {
-            const key = keyOf(&buffer, .id, attribute.value) orelse return true;
-            if (inSets(sets, key)) return true;
-        }
-    }
-    return false;
-}
+/// What a walk looks for in each element: a key of one of `sets` (Blink's
+/// InvalidationSet::InvalidatesElement, core/css/invalidation/
+/// invalidation_set.cc, which reads an element's id, classes, tag name or
+/// attributes only when the set holds that kind; and its Backing keeps one
+/// name as a string, a hash set only past one - invalidation_set.h).
+const Probe = struct {
+    sets: []const *const Subjects,
+    kinds: Kinds = .{},
+    /// The sets' one key, when together they hold one (interned:
+    /// `Features.subject_keys`): compared, not hashed.
+    single: ?[]const u8 = null,
 
-fn inSets(sets: []const *const Subjects, key: []const u8) bool {
-    for (sets) |set| if (set.keys.contains(key)) return true;
-    return false;
-}
+    fn of(sets: []const *const Subjects) Probe {
+        var probe: Probe = .{ .sets = sets };
+        var single: ?[]const u8 = null;
+        var many = false;
+        for (sets) |set| {
+            probe.kinds = probe.kinds.merge(set.kinds);
+            if (many or set.keys.count() == 0) continue;
+            if (set.keys.count() > 1) {
+                many = true;
+                continue;
+            }
+            var keys = set.keys.keyIterator();
+            const key = (keys.next() orelse continue).*;
+            if (single) |known| {
+                if (known.ptr != key.ptr) many = true;
+            } else single = key;
+        }
+        if (!many) probe.single = single;
+        return probe;
+    }
+
+    /// Whether `node` carries a key of the sets - or may: an element with no
+    /// data to read, or a name too long to key, reads as carrying one.
+    fn carriedBy(self: *const Probe, node: *NodeBase) bool {
+        const element = node.registeredInstance() orelse return true;
+        const data = element_data.of(element) orelse return true;
+        if (self.kinds.tag and self.has(.tag, data.localName())) return true;
+        if (self.kinds.class) {
+            var classes = std.mem.tokenizeAny(u8, data.classValue(), ascii_whitespace);
+            while (classes.next()) |class| if (self.has(.class, class)) return true;
+        }
+        if (self.kinds.id) {
+            const id = data.idValue();
+            if (id.len != 0 and self.has(.id, id)) return true;
+        }
+        if (self.kinds.attribute) {
+            var index: usize = 0;
+            while (data.attributeAt(index)) |attribute| : (index += 1) {
+                if (attribute.namespace_uri != null) continue;
+                if (self.has(.attribute, attribute.local_name)) return true;
+            }
+        }
+        return false;
+    }
+
+    /// Whether `kind`:`name` is a key of the sets: ASCII case-insensitively,
+    /// as the keys are lowercased (`keyOf`).
+    fn has(self: *const Probe, kind: Kind, name: []const u8) bool {
+        var buffer: [key_capacity]u8 = undefined;
+        const key = keyOf(&buffer, kind, name) orelse return true;
+        if (self.single) |single| return std.mem.eql(u8, single, key);
+        for (self.sets) |set| if (set.keys.contains(key)) return true;
+        return false;
+    }
+};
 
 /// The siblings `relation` names of `element`: as subjects alone, keeping
 /// their subtrees' caches, unless their descendants match on it too
