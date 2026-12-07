@@ -210,8 +210,49 @@ pub const WebSocketTransport = struct {
 
     pub fn startConnect(self: *Self) !void {
         if (self.handle != null) return error.AlreadyConnected;
-        var headers: [3]platform.Header = undefined;
+        var headers: [10]platform.Header = undefined;
         var count: usize = 0;
+        // The handshake request is fetched (WebSockets "establish a WebSocket
+        // connection"): its cache mode "no-store" makes HTTP-network-or-cache
+        // fetch step 8.18 append `Pragma` and `Cache-Control` `no-cache`, and
+        // step 8.20 and "fetch" step 14 the browser-selected Accept-Encoding
+        // and Accept-Language - which Chrome 157, Firefox 161 and Safari 27
+        // all send on the handshake ([ruling net2-8];
+        // wpt-results/lanes/net2/probes/headers-247, out/*-p-plain.jsonl).
+        // The kit's handshake writer puts every field in Chrome's order
+        // (websocket_handshake.zig).
+        headers[count] = .{ .name = .from("Pragma"), .value = .from("no-cache") };
+        count += 1;
+        headers[count] = .{ .name = .from("Cache-Control"), .value = .from("no-cache") };
+        count += 1;
+        const trustworthy = fetch.algorithms.http_fetch.advertisesEveryCoding(self.url);
+        headers[count] = .{ .name = .from("Accept-Encoding"), .value = .from(fetch.content_coding.acceptEncoding(trustworthy)) };
+        count += 1;
+        const language = try fetch.algorithms.fetch_job.defaultAcceptLanguage(self.allocator, null);
+        defer if (language) |value| self.allocator.free(value);
+        if (language) |value| {
+            headers[count] = .{ .name = .from("Accept-Language"), .value = .from(value) };
+            count += 1;
+        }
+        // Fetch Metadata 2 "append the Fetch metadata headers for a request"
+        // runs for the handshake as for every request to a potentially
+        // trustworthy URL ([ruling net2-9]): Sec-Fetch-Site, -Mode
+        // `websocket` (its request's mode) and -Dest `empty` (its
+        // destination is the empty string). Firefox 161 sends all three
+        // (Dest "empty"), Safari 27 too (Dest "websocket", no destination
+        // Fetch has), Chrome 157 none: the majority sides with the spec
+        // (wpt-results/lanes/net2/probes/headers-247, out/*-p-plain.jsonl).
+        if (try fetch.algorithms.fetch_metadata.headersFor(self.allocator, .{
+            .url_list = &.{self.url},
+            .origin = if (self.origin) |origin| .{ .origin = origin } else .client,
+            .mode = .websocket,
+            .destination = .empty,
+        })) |metadata| {
+            headers[count] = .{ .name = .from("Sec-Fetch-Site"), .value = .from(metadata.site) };
+            headers[count + 1] = .{ .name = .from("Sec-Fetch-Mode"), .value = .from(metadata.mode) };
+            headers[count + 2] = .{ .name = .from("Sec-Fetch-Dest"), .value = .from(metadata.dest) };
+            count += 3;
+        }
         if (self.origin) |origin| {
             headers[count] = .{ .name = .from("Origin"), .value = .from(origin) };
             count += 1;

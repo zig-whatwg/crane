@@ -300,8 +300,9 @@ pub const WorkerEventLoop = struct {
 
     /// Run what the inspector channel holds, in the order it was posted:
     /// DevTools tasks, not the worker's (no microtask checkpoint follows -
-    /// none runs script). Whether any ran.
-    fn runInspectorTasks(self: *WorkerEventLoop) bool {
+    /// none runs script). Whether any ran. Also the script fetch's hand pump,
+    /// before the loop's first turn (worker_host.zig fetchScript).
+    pub fn runInspectorTasks(self: *WorkerEventLoop) bool {
         const channel = self.inspector orelse return false;
         var posted: std.ArrayListUnmanaged(runtime.CrossThreadTask) = .empty;
         defer posted.deinit(self.allocator);

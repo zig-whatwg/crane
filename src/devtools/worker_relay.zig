@@ -41,6 +41,8 @@ const html = @import("html");
 const inspection = html.worker_inspection;
 const WorkerSession = @import("worker_session.zig").WorkerSession;
 const worker_fetch_observer = @import("worker_fetch_observer.zig");
+const fetch_interception = @import("fetch_interception.zig");
+const fetch_domain = @import("domains/fetch.zig");
 const ids = @import("ids.zig");
 const AgentFetches = @import("fetch").algorithms.AgentFetches;
 
@@ -91,12 +93,47 @@ pub const WorkerDoor = struct {
     /// Thread-safe.
     allocator: Allocator,
     refs: std.atomic.Value(u32) = .init(1),
+    /// Its Browser's devtools token (BrowserSide.token, ids.zig): a dedicated
+    /// worker's thread names the frame its held requests pause with by it
+    /// (`ids.frameId(browser_token, relay.frame)`) - the script can pause
+    /// before the devtools thread has made the worker's target. Fixed at
+    /// `create`.
+    browser_token: u64,
+    /// The context's one interception job counter (ruling cdp2-2 (C)): the
+    /// page's requests and every worker's take their jobs from it, so the
+    /// ids run on across them as Chrome's do (probe7: interception-job-1..9
+    /// for a page and its dedicated worker in turn).
+    next_job: std.atomic.Value(u64) = .init(1),
+    /// How many page sessions have Fetch enabled (`page_fetch`'s length),
+    /// read without the lock: a fetch on the Browser's thread or a worker's
+    /// takes no lock while none has (the fetch path's cost).
+    page_fetch_count: std.atomic.Value(u32) = .init(0),
     /// Protects every field below.
+    ///
+    /// Lock order: this mutex, then a Table's (fetch_interception.Table,
+    /// a relay's holds or the BrowserSide's interceptions) - a hold for a
+    /// page session is put in its table with both held, so a removal of
+    /// that session's entry (under this lock) followed by a letGo of its
+    /// holds (under the table's) misses none. Nothing takes this mutex
+    /// with a table's held.
     mutex: std.Io.Mutex = .init,
     /// Set by the devtools thread: nothing is posted from then on, and no
     /// worker is held.
     closed: bool = false,
     sink: EventSink,
+    /// The page sessions with Fetch enabled, in the order they enabled it,
+    /// each with its tab and patterns (ruling cdp2-2 (A)): the one copy, read
+    /// by the Browser's thread for its pages' requests
+    /// (fetch_interception.interceptRequest) and by its dedicated workers'
+    /// threads for theirs (worker_fetch_observer.zig), written by a session's
+    /// Fetch.enable, Fetch.disable and end. The list is this allocator's.
+    page_fetch: std.ArrayListUnmanaged(fetch_interception.PageInterceptor) = .empty,
+    /// The dedicated workers' relays while they run, each a reference: where
+    /// a page session's decision finds the worker that holds its request,
+    /// and where its holds are let go when its entry goes - from whichever
+    /// thread removes it (`relays` gives the relay back at its `ending`, or
+    /// at `close`).
+    relays: std.ArrayListUnmanaged(*WorkerRelay) = .empty,
     /// The next relay's id (`Relay.id`, what a nested worker names its
     /// owner by).
     next_id: u64 = 1,
@@ -112,9 +149,9 @@ pub const WorkerDoor = struct {
     /// cdpworker1-14). Keys OWNED.
     origin_waiters: std.StringHashMapUnmanaged(u32) = .empty,
 
-    pub fn create(allocator: Allocator, sink: EventSink) Allocator.Error!*WorkerDoor {
+    pub fn create(allocator: Allocator, sink: EventSink, browser_token: u64) Allocator.Error!*WorkerDoor {
         const self = try allocator.create(WorkerDoor);
-        self.* = .{ .allocator = allocator, .sink = sink };
+        self.* = .{ .allocator = allocator, .sink = sink, .browser_token = browser_token };
         return self;
     }
 
@@ -128,21 +165,35 @@ pub const WorkerDoor = struct {
         self.tab_waiters.deinit(self.allocator);
         self.clearOrigins();
         self.origin_waiters.deinit(self.allocator);
+        // Each page session's entry went at its end, before the session
+        // could go (fetch_interception.disablePage); none is left now.
+        for (self.page_fetch.items) |e| fetch_domain.freePatterns(e.allocator, e.patterns);
+        self.page_fetch.deinit(self.allocator);
+        // A relay keeps its door: none is registered once the last
+        // reference goes.
+        std.debug.assert(self.relays.items.len == 0);
+        self.relays.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
-    fn lock(self: *WorkerDoor) void {
+    pub fn lock(self: *WorkerDoor) void {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
     }
 
-    fn unlock(self: *WorkerDoor) void {
+    pub fn unlock(self: *WorkerDoor) void {
         std.Io.Threaded.mutexUnlock(&self.mutex);
     }
 
     /// Devtools thread: no worker posts through the door from now on, and
     /// none is held. Before anything a post names goes: the context's
-    /// BrowserSide, the server's inbox.
+    /// BrowserSide, the server's inbox. The registered relays are given
+    /// back: a relay that still runs holds its door, and its door no relay.
     pub fn close(self: *WorkerDoor) void {
+        var relays: std.ArrayListUnmanaged(*WorkerRelay) = .empty;
+        defer {
+            for (relays.items) |relay| relay.release();
+            relays.deinit(self.allocator);
+        }
         self.lock();
         defer self.unlock();
         self.closed = true;
@@ -150,6 +201,48 @@ pub const WorkerDoor = struct {
         self.shared_waiters = 0;
         self.service_waiters = 0;
         self.clearOrigins();
+        relays = self.relays;
+        self.relays = .empty;
+    }
+
+    /// Any thread: the dedicated relays of `tab` that run now, each retained
+    /// for the caller, who gives them back with `freeTabRelays`.
+    pub fn tabRelays(self: *WorkerDoor, tab: u64) Allocator.Error![]const *WorkerRelay {
+        self.lock();
+        defer self.unlock();
+        var count: usize = 0;
+        for (self.relays.items) |relay| {
+            if (relay.tab == tab) count += 1;
+        }
+        if (count == 0) return &.{};
+        const list = try self.allocator.alloc(*WorkerRelay, count);
+        var at: usize = 0;
+        for (self.relays.items) |relay| {
+            if (relay.tab != tab) continue;
+            list[at] = relay.retain();
+            at += 1;
+        }
+        return list;
+    }
+
+    /// What `tabRelays` returned, given back.
+    pub fn freeTabRelays(self: *WorkerDoor, list: []const *WorkerRelay) void {
+        for (list) |relay| relay.release();
+        if (list.len > 0) self.allocator.free(list);
+    }
+
+    /// The worker's thread, at its relay's `ending`: the relay is no longer
+    /// registered (nothing is held in it from now on).
+    fn unregister(self: *WorkerDoor, relay: *WorkerRelay) void {
+        var found = false;
+        self.lock();
+        for (self.relays.items, 0..) |r, i| if (r == relay) {
+            _ = self.relays.swapRemove(i);
+            found = true;
+            break;
+        };
+        self.unlock();
+        if (found) relay.release();
     }
 
     fn clearOrigins(self: *WorkerDoor) void {
@@ -247,6 +340,13 @@ pub const WorkerDoor = struct {
         }
         relay.id = self.next_id;
         self.next_id += 1;
+        // A dedicated worker's requests may be held for its page's sessions
+        // (F3c2b): it is found here while it runs. No memory: it holds none.
+        if (opening.kind == .dedicated) {
+            if (self.relays.append(self.allocator, relay.retain())) |_| {
+                relay.registered = true;
+            } else |_| relay.release();
+        }
         // The worker's requests report to its sessions from now on, on this
         // thread (F3c1): its agent's own observer is the relay's.
         if (opening.fetches) |fetches| {
@@ -307,6 +407,11 @@ pub const WorkerRelay = struct {
     /// Its sessions' Fetch patterns and held requests (F3c2a): any thread,
     /// under its table's lock (worker_fetch_observer.zig).
     holds: worker_fetch_observer.Holds = .{},
+    /// A dedicated worker's relay its door registered as it opened
+    /// (WorkerDoor.relays): only then are its requests held for its page's
+    /// sessions, where a decision or a letGo can find them. Written before
+    /// the worker's thread has the relay.
+    registered: bool = false,
 
     // The worker's thread only.
 
@@ -537,8 +642,10 @@ pub const WorkerRelay = struct {
         self.fetches = null;
         self.net.deinit(self.allocator);
         // Nothing more is held, and what was held goes undecided: its
-        // fetches end with the worker's agent (F3c2a).
+        // fetches end with the worker's agent (F3c2a) - its page sessions'
+        // holds too (F3c2b), and no decision of theirs looks here again.
         worker_fetch_observer.workerEnded(self);
+        if (self.registered) self.door.unregister(self);
         // Inspector.targetCrashed after Target.closeTarget is the devtools
         // thread's, to every session it reported attached, once it hears
         // `destroyed` below: the answers written here come first.
@@ -603,7 +710,7 @@ test "a door that is closed opens no relay and holds nothing" {
         }
     };
     var sink: Sink = .{};
-    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post });
+    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE);
     defer door.release();
     const owner = try runtime.TaskSink.create(std.testing.allocator);
     defer owner.release();
@@ -617,12 +724,47 @@ test "a door that is closed opens no relay and holds nothing" {
     // Held: a session of tab 7 waits.
     try std.testing.expect(opened.starting("https://a.test/w.js"));
     try std.testing.expectEqual(@as(usize, 2), sink.posts);
+    // Registered while it runs (F3c2b): found by its tab, by no other.
+    const found = try door.tabRelays(7);
+    try std.testing.expectEqual(@as(usize, 1), found.len);
+    door.freeTabRelays(found);
+    try std.testing.expectEqual(@as(usize, 0), (try door.tabRelays(8)).len);
     opened.ending();
+    try std.testing.expectEqual(@as(usize, 0), (try door.tabRelays(7)).len);
     opened.release();
 
     door.close();
     try std.testing.expect(door.htmlDoor().vtable.open(door, .{ .kind = .dedicated, .script_url = "https://a.test/w.js", .tab = 7, .parent = 0, .link = link }) == null);
     try std.testing.expectEqual(@as(usize, 3), sink.posts);
+}
+
+test "a dedicated relay still running when its door closes is given back by the close, and its ending after finds nothing to give back (F3c2b)" {
+    const Sink = struct {
+        fn post(_: *anyopaque, event: WorkerEvent) void {
+            event.drop(std.testing.allocator);
+        }
+    };
+    var sink: u8 = 0;
+    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE);
+    defer door.release();
+    const owner = try runtime.TaskSink.create(std.testing.allocator);
+    defer owner.release();
+    const link = try html.WorkerLink.create(std.testing.allocator, owner);
+    defer link.release();
+    const opened = door.htmlDoor().vtable.open(door, .{ .kind = .dedicated, .script_url = "https://a.test/w.js", .tab = 7, .parent = 0, .link = link }).?;
+    const shared = door.htmlDoor().vtable.open(door, .{ .kind = .shared, .script_url = "https://a.test/s.js", .tab = 7, .parent = 0, .link = link }).?;
+    // Only the dedicated one holds for its page's sessions.
+    const found = try door.tabRelays(7);
+    try std.testing.expectEqual(@as(usize, 1), found.len);
+    try std.testing.expectEqual(@as(*anyopaque, opened.ptr), @as(*anyopaque, found[0]));
+    door.freeTabRelays(found);
+
+    door.close();
+    try std.testing.expectEqual(@as(usize, 0), (try door.tabRelays(7)).len);
+    opened.ending();
+    opened.release();
+    shared.ending();
+    shared.release();
 }
 
 test "terminating a worker - on another thread, as its owner or the Browser's end does - fails the request a blocking fetch waits in, so the worker's thread returns, and nothing is held after (F3c2a)" {
@@ -657,7 +799,7 @@ test "terminating a worker - on another thread, as its owner or the Browser's en
         }
     };
     var sink: u8 = 0;
-    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post });
+    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE);
     defer door.release();
     const owner = try runtime.TaskSink.create(std.testing.allocator);
     defer owner.release();

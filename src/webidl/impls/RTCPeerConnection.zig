@@ -80,6 +80,41 @@ fn forgetConnection(instance: *runtime.Instance) void {
 /// crane.Process through the generated interface.
 pub fn installHooks() void {
     @import("dom").bfcache.installBlocker(&blocksBfcache);
+    // A document's end closes its window's connections (`closeConnectionsIn`).
+    // Document-only: RTCPeerConnection is exposed to Windows alone, and
+    // LiveConnections is the window thread's - a worker's end, on its own
+    // thread, must not read it (dom.unloading_cleanup, lane crash1).
+    @import("dom").unloading_cleanup.installDocumentOnly(&closeConnectionsIn);
+}
+
+/// WebRTC 1.0 4.4.1 (RTCPeerConnection interface, "Operation"): "As one of
+/// the unloading document cleanup steps, run the following steps: 1. Let
+/// window be document's relevant global object. 2. For each RTCPeerConnection
+/// object connection whose relevant global object is window, close the
+/// connection with connection and the value true." Closed, a connection no
+/// longer keeps itself (`releaseWhenClosed`): a removed frame's open
+/// connection stayed alive for as long as script held the frame's Window
+/// (lane keepaudit1, queue 245: +1 live per frame in gc_bench). Blink does
+/// the same at the context's destruction - RTCPeerConnection::ContextDestroyed
+/// (modules/peerconnection/rtc_peer_connection.cc) sets suppress_events_ and
+/// runs CloseInternal() when the connection is not closed yet - and its
+/// ActiveScriptWrappableManager keeps no wrapper of a destroyed context
+/// (ScriptWrappableIsActive).
+fn closeConnectionsIn(realm: runtime.Context) void {
+    const scope = realm.browserScope() orelse return;
+    const live = scope.existing(LiveConnections) orelse return;
+    // Backwards: each close takes its connection off the list (swapRemove
+    // moves the last entry, already visited, into the vacated slot).
+    var i = live.connections.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (i >= live.connections.items.len) continue;
+        const connection = live.connections.items[i];
+        if (connection.ctx != realm) continue;
+        // "with connection and the value true" - disappear: no event fires
+        // (closeTheConnection fires none).
+        closeTheConnection(connection);
+    }
 }
 
 /// A Browser's RTCPeerConnections, each with its realm: what keeps a page
