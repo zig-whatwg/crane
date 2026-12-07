@@ -1066,7 +1066,33 @@ pub const Item = struct {
     /// check-cross-links: its -Dtarget, and every argument it was given.
     target: ?[]const u8 = null,
     args: []const []const u8 = &.{},
+    /// zig build test: the tests each suite ran (`suiteCounts`), for the
+    /// per-suite floor (queue 284).
+    suites: []const SuiteCount = &.{},
 };
+
+/// One test_launcher suite of a `zig build test` run: its name and how many
+/// tests its batch lines counted (PASS, SKIP, FAIL, ORDER-DEPENDENT, FLAKY
+/// and NOT-RUN together), summed over the suite's lines.
+pub const SuiteCount = struct { name: []const u8, tests: u64 };
+
+/// The suites a test run's text names in its `test_launcher: <suite>: seed
+/// <s>, batch <n>: PASS p SKIP s FAIL f ORDER-DEPENDENT o FLAKY k NOT-RUN r
+/// ...` lines, in first-seen order. A suite whose binary was a cache hit
+/// prints no line: it is absent here (lane infra1 batch 2's fixed-seed gate
+/// on a warm cache ran 38 of 175 suites).
+pub fn suiteCounts(arena: Allocator, text: []const u8) ![]const SuiteCount {
+    _ = text;
+    return arena.alloc(SuiteCount, 0);
+}
+
+/// A suite may hold this many fewer tests than the reference run's without
+/// a refusal: max(3, 5%) - tests come and go with every lane; a suite that
+/// lost a twentieth of its tests did not just change.
+pub fn floorAllows(reference: u64, got: u64) bool {
+    _ = .{ reference, got };
+    return true;
+}
 
 fn shownLine(arena: Allocator, file: []const u8, f: Found) ![]const u8 {
     return std.fmt.allocPrint(arena, "{s}:{d}: {s}", .{ file, f.line_no, f.line[0..@min(f.line.len, 300)] });
@@ -1950,7 +1976,17 @@ pub const Evidence = struct {
     rulings: []Ruling = &.{},
     ignored: []const []const u8 = &.{},
     bad_rulings: []const []const u8 = &.{},
+    /// Other lanes' passing `zig build test -Dlaunch-seed=random` runs
+    /// (`floorItems`): the per-suite floor's references (queue 284).
+    floor: []const Item = &.{},
 };
+
+/// The passing whole-suite test runs among `files` (other lanes' evidence):
+/// the candidates for the per-suite floor's reference.
+pub fn floorItems(arena: Allocator, files: []const EvidenceFile) ![]const Item {
+    _ = files;
+    return arena.alloc(Item, 0);
+}
 
 /// A file of the evidence directory: its path there and its text.
 pub const EvidenceFile = struct { path: []const u8, text: []const u8 };
@@ -4187,4 +4223,165 @@ test "the check: a lane that changes no build file needs no check-cross-links" {
     const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
     try testing.expect(reportHas(&r, "NOTE check-cross-links: not required", "changes no file of a release build's graph"));
     try testing.expectEqual(@as(u32, 0), r.problems);
+}
+
+// ---------------------------------------------------------------------------
+// Queue 284 (lane infra1 batch 3): a test gate runs every suite. infra1's
+// batch 2 gate ran `zig build test` with the fixed launch seed on a warm
+// mirror cache: each suite whose binary had already run there was a cache
+// hit, neither run nor counted - 38 of 175 suites on Linux - and the gate
+// passed.
+
+const floor_body =
+    \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\test_launcher: tests-css: seed 0x9, batch 10: PASS 1870 SKIP 2 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\global state: 219 variables, none above the baseline (214).
+    \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+    \\engine boundary: 0 references in 0 files, none above the baseline.
+    \\Build Summary: 1056/1056 steps succeeded; 2854/2856 tests passed (2 skipped)
+    \\
+;
+
+test "native items: zig build test without -Dlaunch-seed=random is refused; its suites are counted (queue 284)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const fixed = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -j2 --summary line", test_body, "0"));
+    try testing.expect(fixed[0].problem != null);
+    try testing.expect(mem.indexOf(u8, fixed[0].problem.?, "-Dlaunch-seed=random") != null);
+    const random = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -Dlaunch-seed=random -j2 --summary line", floor_body, "0"));
+    try testing.expect(random[0].problem == null);
+    try testing.expectEqual(@as(usize, 2), random[0].suites.len);
+    try testing.expectEqualStrings("tests-dom", random[0].suites[0].name);
+    try testing.expectEqual(@as(u64, 984), random[0].suites[0].tests);
+    try testing.expectEqualStrings("tests-css", random[0].suites[1].name);
+    try testing.expectEqual(@as(u64, 1872), random[0].suites[1].tests);
+    // A seed given as a value is a fixed seed too: the run caches like the default's.
+    const valued = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -Dlaunch-seed=0x5 -j2 --summary line", test_body, "0"));
+    try testing.expect(valued[0].problem != null);
+}
+
+test "suite counts: every counted column, summed over a suite's lines; the floor's slack" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const text =
+        \\test_launcher: tests-a: seed 0x1, batch 10: PASS 5 SKIP 1 FAIL 2 ORDER-DEPENDENT 3 FLAKY 4 NOT-RUN 6 LAUNCHER-ERROR 9; wall 0.1 s
+        \\test_launcher: tests-a: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes
+        \\test_launcher: tests-b: seed 0x1, batch 1: PASS 7 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s
+        \\test_launcher: tests-a: seed 0x1, batch 10: PASS 10 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s
+        \\  test_launcher: tests-c: seed 0x1, batch 1: PASS 99 SKIP 0 FAIL 0
+        \\
+    ;
+    const s = try suiteCounts(ar, text);
+    try testing.expectEqual(@as(usize, 2), s.len);
+    try testing.expectEqualStrings("tests-a", s[0].name);
+    try testing.expectEqual(@as(u64, 21 + 10), s[0].tests);
+    try testing.expectEqualStrings("tests-b", s[1].name);
+    try testing.expectEqual(@as(u64, 7), s[1].tests);
+    try testing.expect(floorAllows(100, 97));
+    try testing.expect(!floorAllows(100, 96));
+    try testing.expect(floorAllows(1000, 950));
+    try testing.expect(!floorAllows(1000, 949));
+    try testing.expect(floorAllows(10, 200));
+}
+
+/// fakeRepo, plus two references for the floor: sha_m (older) and sha_n
+/// (newer), both ancestors of the tip's merge base sha_n.
+fn floorRepo(ar: Allocator, g: *FakeGit) !void {
+    try fakeRepo(ar, g);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_m ++ " " ++ sha_n, "");
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " " ++ sha_n, "");
+    try g.put(ar, "log -1 --format=%ct " ++ sha_m, "100\n");
+    try g.put(ar, "log -1 --format=%ct " ++ sha_n, "200\n");
+}
+
+/// The lane's evidence with every `zig build test` given -Dlaunch-seed=random
+/// and `body` as its run.
+fn randomEvidence(ar: Allocator, comptime body: []const u8) !Evidence {
+    const t = "tree " ++ sha_a ++ " clean";
+    const rest = "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n";
+    const cmd = "zig build test -Dlaunch-seed=random --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line";
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, sha_a)) |f| {
+        if (mem.startsWith(u8, f.path, "gate-")) continue;
+        try all.append(ar, f);
+    }
+    try all.append(ar, .{ .path = "gate-mac.log", .text = remoteLog(t, "macos", cmd, body ++ rest, "0") });
+    try all.append(ar, .{ .path = "gate-linux.log", .text = remoteLog(t, "linux", cmd, body ++ rest, "0") });
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings_text });
+    return readEvidence(ar, all.items);
+}
+
+fn floorFiles(ar: Allocator, comptime tree: []const u8, comptime body: []const u8) ![]const Item {
+    const t = "tree " ++ tree ++ " clean";
+    return floorItems(ar, &.{
+        .{ .path = "other/evidence/gate-mac.log", .text = remoteLog(t, "macos", "zig build test -Dlaunch-seed=random -j2 --summary line", body, "0") },
+        .{ .path = "other/evidence/gate-linux.log", .text = remoteLog(t, "linux", "zig build test -Dlaunch-seed=random -j2 --summary line", body, "0") },
+        // A fixed-seed run is never a reference: it may have skipped suites.
+        .{ .path = "fixed/evidence/gate-linux.log", .text = remoteLog(t, "linux", "zig build test -j2 --summary line", body, "0") },
+    });
+}
+
+test "the check: a test run must hold every suite the newest reference run held (queue 284)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try floorRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+
+    // The reference ran tests-dom and tests-css; the lane's run only tests-dom.
+    var ev = try randomEvidence(ar, test_body);
+    ev.floor = try floorFiles(ar, sha_n, floor_body);
+    try testing.expectEqual(@as(usize, 2), ev.floor.len);
+    const r1 = try check(ar, g.git(), opts, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r1, "MISSING zig build test on macos", "tests-css"));
+    try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "tests-css"));
+    try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "other/evidence/gate-linux.log"));
+
+    // Every suite, at the reference's count: no problem, and the reference is named.
+    var ev2 = try randomEvidence(ar, floor_body);
+    ev2.floor = ev.floor;
+    const r2 = try check(ar, g.git(), opts, ev2, held_text, "src/dom/**\twhy\n");
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK   per-suite floor", "2 suites"));
+
+    // A suite with far fewer tests than the reference's is refused.
+    var ev3 = try randomEvidence(ar,
+        \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+        \\test_launcher: tests-css: seed 0x9, batch 10: PASS 1000 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+        \\global state: 219 variables, none above the baseline (214).
+        \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+        \\engine boundary: 0 references in 0 files, none above the baseline.
+        \\Build Summary: 1056/1056 steps succeeded; 1984/1984 tests passed
+        \\
+    );
+    ev3.floor = ev.floor;
+    const r3 = try check(ar, g.git(), opts, ev3, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "tests-css ran 1000 tests, the reference 1872"));
+
+    // The newest reference wins: an older one (sha_m) with a suite main has
+    // since removed does not hold the lane to it.
+    var ev4 = try randomEvidence(ar, floor_body);
+    var refs: std.ArrayList(Item) = .empty;
+    try refs.appendSlice(ar, try floorFiles(ar, sha_m,
+        \\test_launcher: tests-gone: seed 0x9, batch 10: PASS 5 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+        \\global state: 219 variables, none above the baseline (214).
+        \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+        \\engine boundary: 0 references in 0 files, none above the baseline.
+        \\Build Summary: 1056/1056 steps succeeded; 5/5 tests passed
+        \\
+    ));
+    try refs.appendSlice(ar, ev.floor);
+    ev4.floor = refs.items;
+    const r4 = try check(ar, g.git(), opts, ev4, held_text, "src/dom/**\twhy\n");
+    try testing.expectEqual(@as(u32, 0), r4.problems);
+
+    // No reference at all: the floor is not checked, and says so.
+    const ev5 = try randomEvidence(ar, test_body);
+    const r5 = try check(ar, g.git(), opts, ev5, held_text, "src/dom/**\twhy\n");
+    try testing.expectEqual(@as(u32, 0), r5.problems);
+    try testing.expect(reportHas(&r5, "NOTE per-suite floor", "no reference"));
 }
