@@ -1037,11 +1037,11 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     const info_path = try std.fmt.allocPrint(a, "{s}/{s}.info", .{ out, name });
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = info_path, .data = build_info });
 
-    const entries = try package.craneEntries(a, channel, .{
+    const entries = try package.entries(a, .cli, channel, .{
         .zig_out = zig_out,
         .repo = repo,
         .info_path = info_path,
-        .debug_info_required = t.builder == .macos,
+        .debug = if (t.builder == .macos) .dsym else .debuglink,
     });
     try Io.Dir.cwd().createDirPath(io, out);
     const asset = try std.fmt.allocPrint(a, "{s}/{s}.tar.gz", .{ out, name });

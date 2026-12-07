@@ -16,31 +16,60 @@ pub const Layout = struct {
     zig_out: []const u8,
     repo: []const u8,
     info_path: []const u8,
-    /// The debug information bundle beside the binary is required: macOS
-    /// builds make one (crane.dSYM); a Linux binary keeps its DWARF.
-    debug_info_required: bool,
+    /// The separate debug information the build leaves beside the stripped
+    /// binary: a macOS dSYM bundle, or a Linux .debug file the binary's
+    /// .gnu_debuglink names (tools/release/strip.zig).
+    debug: Debug,
 };
 
-/// What a `crane` asset holds, for `channel`: the binary under the
-/// channel's own name (bin/crane-nightly for a nightly, never bin/crane, so
-/// a nightly linked onto PATH never shadows a release - tools/crane_channel.zig)
-/// with its dSYM beside it, the engine's snapshot, crane-lib, the notices
-/// and BUILD_INFO.txt.
-pub fn craneEntries(a: Allocator, channel: Channel, layout: Layout) Allocator.Error![]const Entry {
+pub const Debug = enum { dsym, debuglink };
+
+/// The three assets a target's nightly ships (queue 268, [ruling infra1-6]).
+pub const Asset = enum {
+    /// The CLI release's program: `crane-<tag>-<target>.tar.gz`.
+    cli,
+    /// Its debug information, as a separate asset of the CLI release:
+    /// `crane-<tag>-<target>-symbols.tar.gz`, the same top-level directory
+    /// so it unpacks beside the program.
+    symbols,
+    /// The C ABI library, its own release: `libcrane-<tag>-<target>.tar.gz`.
+    lib,
+};
+
+/// What each asset holds, for `channel` - the binary under the channel's
+/// own name (bin/crane-nightly for a nightly, never bin/crane, so a nightly
+/// linked onto PATH never shadows a release - tools/crane_channel.zig).
+pub fn entries(a: Allocator, asset: Asset, channel: Channel, layout: Layout) Allocator.Error![]const Entry {
+    _ = asset;
+    // Queue 268 red: today's one asset, whatever is asked.
     const name = channel.binaryName();
     const bin = try std.fs.path.join(a, &.{ layout.zig_out, "bin" });
     const dsym = try std.fmt.allocPrint(a, "{s}.dSYM", .{name});
-    const entries = [_]Entry{
+    const list = [_]Entry{
         .{ .from = try std.fs.path.join(a, &.{ bin, name }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{name}) },
         .{ .from = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" }), .to = "bin/whatwg_snapshot.bin" },
-        .{ .from = try std.fs.path.join(a, &.{ bin, dsym }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{dsym}), .optional = !layout.debug_info_required },
+        .{ .from = try std.fs.path.join(a, &.{ bin, dsym }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{dsym}), .optional = layout.debug != .dsym },
         .{ .from = try std.fs.path.join(a, &.{ layout.zig_out, "lib", "libcrane.a" }), .to = "lib/libcrane.a" },
         .{ .from = try std.fs.path.join(a, &.{ layout.zig_out, "include", "crane.h" }), .to = "include/crane.h" },
         .{ .from = try std.fs.path.join(a, &.{ layout.repo, "LICENSE" }), .to = "LICENSE" },
         .{ .from = try std.fs.path.join(a, &.{ layout.repo, "THIRD_PARTY_NOTICES.md" }), .to = "THIRD_PARTY_NOTICES.md" },
         .{ .from = layout.info_path, .to = "BUILD_INFO.txt" },
     };
-    return a.dupe(Entry, &entries);
+    return a.dupe(Entry, &list);
+}
+
+/// The asset's file and top-level directory name: `crane-<tag>-<target>`,
+/// `crane-<tag>-<target>-symbols` (whose top-level directory is the CLI's)
+/// or `libcrane-<tag>-<target>`.
+pub fn assetName(a: Allocator, asset: Asset, tag: []const u8, target: []const u8) Allocator.Error![]const u8 {
+    _ = asset;
+    return std.fmt.allocPrint(a, "crane-{s}-{s}", .{ tag, target });
+}
+
+/// The top-level directory inside an asset: the symbols asset unpacks into
+/// the CLI's directory, beside the program.
+pub fn topDirectory(a: Allocator, asset: Asset, tag: []const u8, target: []const u8) Allocator.Error![]const u8 {
+    return assetName(a, asset, tag, target);
 }
 
 /// One file or directory of the package: `from`, a path on disk (a

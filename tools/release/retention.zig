@@ -70,3 +70,45 @@ pub fn cacheOverCap(size: u64, cap: u64) bool {
 pub fn nightlyTag(buffer: []u8, year: i64, month: u32, day: u32) std.fmt.BufPrintError![]const u8 {
     return std.fmt.bufPrint(buffer, "nightly-{d:0>4}-{d:0>2}-{d:0>2}", .{ @as(u64, @intCast(year)), month, day });
 }
+
+/// The nightly's two release series (queue 268, [ruling infra1-6] Q4): the
+/// CLI's `nightly-YYYY-MM-DD` and the C ABI library's own
+/// `libcrane-nightly-YYYY-MM-DD`, each kept `keep_nightlies` deep.
+pub const Series = enum { cli, lib };
+
+/// `series`'s tag for the night whose CLI tag is `nightly_tag`.
+pub fn seriesTag(buffer: []u8, series: Series, nightly_tag: []const u8) std.fmt.BufPrintError![]const u8 {
+    _ = series;
+    return std.fmt.bufPrint(buffer, "{s}", .{nightly_tag});
+}
+
+/// Whether `tag` belongs to `series`.
+pub fn isSeriesTag(series: Series, tag: []const u8) bool {
+    _ = series;
+    return isNightlyTag(tag);
+}
+
+/// `series`'s tags beyond the newest `keep`, newest first.
+pub fn seriesToPrune(allocator: Allocator, tags: []const []const u8, series: Series, keep: usize) Allocator.Error![]const []const u8 {
+    _ = series;
+    return nightliesToPrune(allocator, tags, keep);
+}
+
+/// How long server1 keeps a nightly's debug information
+/// (~/crane-release-assets/symbols/<tag>/): the user's 90 days, as Sentry
+/// keeps an unused debug file.
+pub const symbols_keep_days: i64 = 90;
+
+/// The days since 1970-01-01 of a civil date (Howard Hinnant's
+/// days_from_civil).
+pub fn daysFromCivil(year: i64, month: u32, day: u32) i64 {
+    _ = .{ year, month, day };
+    return 0;
+}
+
+/// The symbol archive's nightlies (`nightly-YYYY-MM-DD` directory names)
+/// older than `keep_days` before `today` (days since the epoch).
+pub fn symbolsToPrune(allocator: Allocator, names: []const []const u8, today: i64, keep_days: i64) Allocator.Error![]const []const u8 {
+    _ = .{ names, today, keep_days };
+    return allocator.alloc([]const u8, 0);
+}
