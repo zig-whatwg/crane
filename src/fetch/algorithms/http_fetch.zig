@@ -1507,6 +1507,10 @@ fn basicRealmOfValue(allocator: Allocator, header_value: []const u8) !?[]u8 {
 /// a DevTools-changed body again.)
 fn httpRequestHeaders(allocator: Allocator, request: *InternalRequest, added: *std.ArrayListUnmanaged(NetworkRequest.Header)) !void {
     const list = &request.header_list;
+    // Whether this hop's URL is potentially trustworthy, decided once: the
+    // Fetch Metadata headers (8.13), the codings Accept-Encoding offers (8.20)
+    // and the client hints all depend on it.
+    const trustworthy = fetch_metadata.isPotentiallyTrustworthyUrl(request.currentUrl());
     // 8.5. Let contentLength be httpRequest's body's length, if httpRequest's
     //      body is non-null; otherwise null. (A body made from a
     //      ReadableStream has a null length.)
@@ -1545,7 +1549,9 @@ fn httpRequestHeaders(allocator: Allocator, request: *InternalRequest, added: *s
     }
     // 8.13. Append the Fetch metadata headers for httpRequest - to the
     //       request sent, as the headers above: each hop's own.
-    if (try fetch_metadata.headersFor(allocator, fetch_metadata.Input.of(request))) |metadata| {
+    var metadata_input = fetch_metadata.Input.of(request);
+    metadata_input.trustworthy = trustworthy;
+    if (try fetch_metadata.headersFor(allocator, metadata_input)) |metadata| {
         try addHeader(allocator, added, "Sec-Fetch-Dest", metadata.dest);
         try addHeader(allocator, added, "Sec-Fetch-Mode", metadata.mode);
         try addHeader(allocator, added, "Sec-Fetch-Site", metadata.site);
@@ -1592,7 +1598,7 @@ fn httpRequestHeaders(allocator: Allocator, request: *InternalRequest, added: *s
     //       Firefox (network.http.accept-encoding.secure) send them. A Range
     //       request has 8.19's `identity` already.
     if (!list.contains("Accept-Encoding") and !list.contains("Range")) {
-        try addHeader(allocator, added, "Accept-Encoding", content_coding.acceptEncoding(advertisesEveryCoding(request.currentUrl())));
+        try addHeader(allocator, added, "Accept-Encoding", content_coding.acceptEncoding(trustworthy));
     }
     // 8.21. If includeCredentials is true, then:
     if (httpNetworkFetchUsesCookies(request)) {
@@ -1607,7 +1613,7 @@ fn httpRequestHeaders(allocator: Allocator, request: *InternalRequest, added: *s
     }
     // Client Hints Infrastructure 6: "within step 8, after substep 23, run
     // append client hints to request".
-    try appendClientHints(allocator, request, added);
+    try appendClientHints(allocator, request, added, trustworthy);
 }
 
 /// Client Hints Infrastructure 5 "append client hints to request", for the
@@ -1620,7 +1626,7 @@ fn httpRequestHeaders(allocator: Allocator, request: *InternalRequest, added: *s
 /// UA-CH. The values are user_agent.zig's (UA-CH 3.1, 3.7, 3.9). Each hop
 /// computes them again, which is HTTP-redirect fetch's "remove client hints
 /// from redirect if needed": a header step 8 added never follows a redirect.
-fn appendClientHints(allocator: Allocator, request: *InternalRequest, added: *std.ArrayListUnmanaged(NetworkRequest.Header)) !void {
+fn appendClientHints(allocator: Allocator, request: *InternalRequest, added: *std.ArrayListUnmanaged(NetworkRequest.Header), trustworthy: bool) !void {
     // 1. A non-subresource request for a "sharedworker" or "worker"
     //    destination gets none (nor, in Chrome, a worker's own requests).
     switch (wireInitiator(request)) {
@@ -1629,7 +1635,7 @@ fn appendClientHints(allocator: Allocator, request: *InternalRequest, added: *st
     }
     // UA-CH 7.1: "Client Hints will not be delivered to non-secure
     // endpoints" (RFC 8942 2.2.1).
-    if (!advertisesEveryCoding(request.currentUrl())) return;
+    if (!trustworthy) return;
     // 2-5. The hint set: the low-entropy hint table (3, the settings object's
     //      Accept-CH cache, is queue 272's).
     // 6.1. Permissions Policy "should request be allowed to use feature?"
@@ -2313,8 +2319,10 @@ fn buildPreflightRequest(allocator: Allocator, request: *InternalRequest) !Netwo
     // 8.13 runs for the preflight too (Fetch Metadata 3): its mode is
     // "cors"; its destination, origin and URL list are request's. The
     // values are static strings.
+    const trustworthy = fetch_metadata.isPotentiallyTrustworthyUrl(request.currentUrl());
     var preflight_input = fetch_metadata.Input.of(request);
     preflight_input.mode = .cors;
+    preflight_input.trustworthy = trustworthy;
     if (try fetch_metadata.headersFor(allocator, preflight_input)) |metadata| {
         try headers.append(allocator, .{ .name = "Sec-Fetch-Dest", .value = metadata.dest });
         try headers.append(allocator, .{ .name = "Sec-Fetch-Mode", .value = metadata.mode });
@@ -2329,7 +2337,7 @@ fn buildPreflightRequest(allocator: Allocator, request: *InternalRequest) !Netwo
     // out/*-p-plain.jsonl). Fetch's own Accept-Language step is "fetch"'s,
     // which a preflight skips; 8.20 lets the user agent add it per HTTP.
     try headers.append(allocator, .{ .name = "Connection", .value = "keep-alive" });
-    try headers.append(allocator, .{ .name = "Accept-Encoding", .value = content_coding.acceptEncoding(advertisesEveryCoding(request.currentUrl())) });
+    try headers.append(allocator, .{ .name = "Accept-Encoding", .value = content_coding.acceptEncoding(trustworthy) });
     if (try @import("fetch_job.zig").defaultAcceptLanguage(allocator, userAgentOverrideOf(request).accept_language)) |language| {
         owned.append(allocator, language) catch |err| {
             allocator.free(language);
