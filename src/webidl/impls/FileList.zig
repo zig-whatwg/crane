@@ -36,6 +36,7 @@
 //! in the target realm the same way.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const engine = @import("engine");
@@ -63,7 +64,7 @@ pub const InternalState = struct {
 
 /// The slot that keeps the File at `index`: Blink's `files_[index]`.
 fn fileSlot(buffer: []u8, index: usize) engine.TracedSlot {
-    return .{ .name = std.fmt.bufPrint(buffer, "file.{d}", .{index}) catch unreachable };
+    return .{ .name = std.fmt.bufPrint(buffer, "file.{d}", .{index}) catch |err| invariant.unexpected(err, @src()) };
 }
 
 /// Initialize instance (creates the instance)

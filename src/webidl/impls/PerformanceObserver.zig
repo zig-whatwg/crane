@@ -9,6 +9,7 @@
 //! task (in that module) delivers to it.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const dictionaries = @import("dictionaries");
@@ -93,7 +94,7 @@ fn observerOf(instance: *runtime.Instance) !*performance_timeline.Observer {
 /// `callback` (OWNED from here: the binding hands the converted function
 /// over).
 pub fn call_constructor(instance: *runtime.Instance, callback: callbacks.PerformanceObserverCallback) !void {
-    const observer = observerOf(instance) catch unreachable;
+    const observer = observerOf(instance) catch |err| invariant.unexpected(err, @src());
     // A traced hold (refcount step 8): the observer's holder anchor keeps it
     // (`InternalState.traceHeldNodes`), as Blink traces it; nothing roots it.
     observer.callback = callback.keepTraced();

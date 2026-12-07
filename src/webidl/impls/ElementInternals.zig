@@ -1,6 +1,7 @@
 //! Implementation for ElementInternals interface
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const ce = @import("dom").custom_elements;
@@ -734,6 +735,6 @@ fn appendFormEntries(instance: *runtime.Instance, form_data: *runtime.Instance) 
         // A File that is gone is submitted as nothing, never as whatever
         // reissued its slot.
         .file => |file| if (file.get()) |live| try interfaces.FormData.call_append__1(form_data, name, live, .notPassed()),
-        .form_data => unreachable,
+        .form_data => invariant.fail(@src(), "a FormData submission value returned above"),
     }
 }

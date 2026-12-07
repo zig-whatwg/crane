@@ -13,6 +13,7 @@
 //! EventTarget's do.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const webidl = @import("webidl");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -818,7 +819,7 @@ const ReadOperation = struct {
             self.allocator,
             self.bytes,
             switch (self.read_type) {
-                .array_buffer => unreachable,
+                .array_buffer => invariant.fail(@src(), "an ArrayBuffer read is packaged above"),
                 .binary_string => .BinaryString,
                 .text => .Text,
                 .data_url => .DataURL,

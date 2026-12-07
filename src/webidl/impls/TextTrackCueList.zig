@@ -22,6 +22,7 @@
 //! changed (`prune`). The activeCues view owns nothing and draws no edges:
 //! each of its cues is in its track's own list, which exposes it.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -45,7 +46,7 @@ pub const InternalState = struct {
 };
 
 fn slot(buffer: []u8, cue: *runtime.Instance) engine.TracedSlot {
-    return .{ .name = std.fmt.bufPrint(buffer, "cue:{x}", .{@intFromPtr(cue)}) catch unreachable };
+    return .{ .name = std.fmt.bufPrint(buffer, "cue:{x}", .{@intFromPtr(cue)}) catch |err| invariant.unexpected(err, @src()) };
 }
 
 pub fn installHooks() void {

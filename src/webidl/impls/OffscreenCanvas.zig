@@ -17,6 +17,7 @@
 //! Spec: https://html.spec.whatwg.org/multipage/canvas.html#the-offscreencanvas-interface
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
@@ -237,7 +238,7 @@ pub fn call_getContext(instance: *runtime.Instance, contextId: enums.OffscreenRe
             internal.mode = .@"2d";
         },
         .@"2d" => {},
-        .detached => unreachable,
+        .detached => invariant.fail(@src(), "a detached canvas threw above"),
     }
     const made = internal.context() orelse return null;
     try internal.context_kept.handOut(instance, made, context_slot);

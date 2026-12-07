@@ -5,6 +5,7 @@
 //! separate short-lived arena. No node or callback survives evaluation here.
 //! Results cross the generated XPathResult construction chain, never its impl.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const webidl = @import("webidl");
@@ -650,7 +651,7 @@ const Evaluation = struct {
                             .div => a / b,
                             // XPath §3.5: remainder from TRUNCATING division.
                             .mod => if (b == 0 or std.math.isInf(a)) std.math.nan(f64) else if (std.math.isInf(b)) a else @rem(a, b),
-                            else => unreachable,
+                            else => invariant.fail(@src(), "an arithmetic operator is +, -, *, div or mod"),
                         },
                     };
                 },
@@ -1003,10 +1004,10 @@ const Evaluation = struct {
                     .le => lhs.min <= rhs.max,
                     .gt => lhs.max > rhs.min,
                     .ge => lhs.max >= rhs.min,
-                    else => unreachable,
+                    else => invariant.fail(@src(), "a relational operator is <, <=, > or >="),
                 };
             },
-            else => unreachable,
+            else => invariant.fail(@src(), "only comparison operators reach this"),
         }
     }
 
@@ -1122,7 +1123,7 @@ const Evaluation = struct {
             }
             return .{ .string = try std.unicode.wtf16LeToWtf8Alloc(e.allocator, out.items()) };
         }
-        unreachable; // Parser validates the entire core function library and arities.
+        invariant.fail(@src(), "the parser validates the whole core function library and its arities");
     }
 
     fn ids(e: *Evaluation, tree_root: *Node, text: []const u8, result: *NodeSetBuilder) !void {
@@ -1370,6 +1371,6 @@ fn compareNumber(a: f64, b: f64, op: Op) bool {
         .le => a <= b,
         .gt => a > b,
         .ge => a >= b,
-        else => unreachable,
+        else => invariant.fail(@src(), "a relational operator is <, <=, > or >="),
     };
 }

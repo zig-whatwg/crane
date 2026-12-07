@@ -9,6 +9,7 @@
 //! - Commit or abort the transaction
 
 const std = @import("std");
+const invariant = @import("invariant");
 const dom = @import("dom");
 const engine = @import("engine");
 const runtime = @import("runtime");
@@ -279,7 +280,7 @@ pub fn installHooks() void {
 }
 fn associateUpgradeRequest(instance: *runtime.Instance, request: *runtime.Instance) void {
     const internal = instance.getState(State).own._internal orelse return;
-    std.debug.assert(internal.upgrade_request == null);
+    invariant.assert(internal.upgrade_request == null, @src());
     // A request the transaction could not keep is not its request (lane
     // traceerr1): it would read one a collection freed; it reads null.
     engine.traceChildChecked(instance, request, .{ .name = "idb.upgradeRequest" }) catch return;
@@ -301,7 +302,7 @@ fn cleanupTransaction(instance: *runtime.Instance) void {
 
 fn attachTransaction(instance: *runtime.Instance, transaction: *BackendTransaction, database: *runtime.Instance) !void {
     const internal = instance.getState(State).own._internal orelse return error.InvalidStateError;
-    std.debug.assert(internal.transaction == null);
+    invariant.assert(internal.transaction == null, @src());
     // ED 4.4 transaction() step 8 registers creation cleanup. An upgrade
     // has no cleanup event loop (2.7.1); its dispatch steps deactivate it
     // after observing whether listeners threw, not at their checkpoint.

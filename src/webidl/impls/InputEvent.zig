@@ -32,6 +32,7 @@
 //! the range the action will change (src/html/execcommand/root.zig).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -152,7 +153,7 @@ pub fn call_constructor(instance: *runtime.Instance, @"type": runtime.DOMString,
         try internal.target_ranges.ensureTotalCapacity(allocator, ranges.len);
         for (ranges, 0..) |range, i| {
             var entry: TargetRange = .{ .link = dom.same_object.Link.to(range), .realm = range.ctx };
-            const name = std.fmt.bufPrint(&entry.slot_name, "targetRanges[{d}]", .{i}) catch unreachable;
+            const name = std.fmt.bufPrint(&entry.slot_name, "targetRanges[{d}]", .{i}) catch |err| invariant.unexpected(err, @src());
             entry.slot_len = name.len;
             // The slot names the entry's own bytes: traced from where the
             // list keeps it (its capacity was reserved, so it never moves).

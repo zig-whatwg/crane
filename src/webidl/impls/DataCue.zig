@@ -1,6 +1,7 @@
 //! Implementation for DataCue interface
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
@@ -34,8 +35,8 @@ pub fn call_constructor(instance: *runtime.Instance, startTime: f64, endTime: f6
     _ = @"type";
     // TODO(datacue): the value and type members (WICG DataCue) - not in the
     // 0.1 worklist (unratified).
-    interfaces.TextTrackCue.set_startTime(instance, startTime) catch unreachable;
-    interfaces.TextTrackCue.set_endTime(instance, endTime) catch unreachable;
+    interfaces.TextTrackCue.set_startTime(instance, startTime) catch |err| invariant.unexpected(err, @src());
+    interfaces.TextTrackCue.set_endTime(instance, endTime) catch |err| invariant.unexpected(err, @src());
 }
 
 /// Getter for value

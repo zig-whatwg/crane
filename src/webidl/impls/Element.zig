@@ -10,6 +10,7 @@
 //! Migrated from: webidl/src/dom/element.zig
 
 const std = @import("std");
+const invariant = @import("invariant");
 const engine = @import("engine");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -2172,7 +2173,7 @@ fn replaceAttributeAt(instance: *runtime.Instance, internal: *InternalState, ind
     // shared list is copied by the first write; the second writes the
     // element's own list, which cannot fail.
     const old_value = try internal.data.setValueAt(scope, index, new_value);
-    const replaced_name: ?dom.element_data.NameId = if (new_name != old_entry.name) (internal.data.setNameAt(scope, index, new_name) catch unreachable) else null;
+    const replaced_name: ?dom.element_data.NameId = if (new_name != old_entry.name) (internal.data.setNameAt(scope, index, new_name) catch |err| invariant.unexpected(err, @src())) else null;
     defer {
         dom.attribute_values.release(scope, old_value);
         if (replaced_name) |name| dom.attribute_names.release(scope, name);

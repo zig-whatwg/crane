@@ -7,6 +7,7 @@
 //! the W3C File API algorithms.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
@@ -702,7 +703,7 @@ fn utf8Decode(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
     // A decoder's output is scalar values: no surrogate is unpaired.
     return std.unicode.utf16LeToUtf8Alloc(allocator, code_units) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
-        else => unreachable,
+        else => invariant.fail(@src(), "a decoder's output has no unpaired surrogate"),
     };
 }
 

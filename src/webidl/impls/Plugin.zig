@@ -6,6 +6,7 @@
 //! Spec: https://html.spec.whatwg.org/multipage/system-state.html#pdf-viewing-support
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const pdf_viewer = @import("html_core").navigator.pdf_viewer;
@@ -28,7 +29,7 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     _ = allocator;
     _ = StateType;
     const index: u8 = if (@hasField(@TypeOf(args), "pdf_plugin_index")) args.pdf_plugin_index else 0;
-    std.debug.assert(index < pdf_viewer.plugin_names.len);
+    invariant.assert(index < pdf_viewer.plugin_names.len, @src());
     const internal = try runtime.arenaOf(instance).create(InternalState);
     internal.* = .{ .name_index = index };
     instance.getState(State).own._internal = internal;

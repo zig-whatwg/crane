@@ -6,6 +6,7 @@
 //! NOTE: Implementing Option B (full constructor + body methods)
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
@@ -1065,7 +1066,7 @@ fn packageSteps(instance: *runtime.Instance, method: fetch_body.Method, bytes: [
             errdefer form_data.deinit();
             return interfaces.FormData.initWith(allocator, instance.ctx, .{ .entry_list = form_data });
         },
-        .array_buffer, .bytes, .json, .text => unreachable,
+        .array_buffer, .bytes, .json, .text => invariant.fail(@src(), "these body types are packaged above"),
     }
 }
 

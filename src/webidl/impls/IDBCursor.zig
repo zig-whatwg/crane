@@ -1,6 +1,7 @@
 //! Implementation for IDBCursor interface
 
 const std = @import("std");
+const invariant = @import("invariant");
 const dom = @import("dom");
 const engine = @import("engine");
 const storage = @import("storage");
@@ -45,7 +46,7 @@ fn valueRealm(instance: *runtime.Instance) runtime.Context {
 }
 fn attachCursor(instance: *runtime.Instance, cursor: *storage.indexeddb.IDBCursor, source: *runtime.Instance, request: *runtime.Instance) !void {
     const internal = instance.getState(State).own._internal orelse return error.InvalidStateError;
-    std.debug.assert(internal.cursor == null);
+    invariant.assert(internal.cursor == null, @src());
     const store = switch (cursor.source) {
         .object_store => |store| store,
         .index => |index| index.object_store,

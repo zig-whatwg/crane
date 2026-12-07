@@ -1,6 +1,7 @@
 //! Implementation for SubtleCrypto interface
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
@@ -353,7 +354,7 @@ fn dataOperation(instance: *runtime.Instance, algorithm: typedefs.AlgorithmIdent
         .encrypt => .encrypt,
         .decrypt => .decrypt,
         .sign => .sign,
-        else => unreachable,
+        else => invariant.fail(@src(), "only encrypt, decrypt and sign reach this"),
     };
     request.algorithm = try webcrypto.normalize.algorithm(instance.ctx, algorithmInput(algorithm), operation_id);
     request.bytes = try copyTypedBufferSource(instance.ctx, data);

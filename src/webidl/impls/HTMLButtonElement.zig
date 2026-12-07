@@ -15,6 +15,7 @@
 //! Dialog commands route through the dialog interface's lifecycle operations.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const webidl = @import("webidl");
 const forms = @import("html").forms;
@@ -244,7 +245,7 @@ fn runCommand(element: *runtime.Instance) !void {
             switch (kind) {
                 .close => dom.dialog.close(after, return_value, element) catch {},
                 .request_close => dom.dialog.requestClose(after, return_value, element) catch {},
-                .show_modal => unreachable,
+                .show_modal => invariant.fail(@src(), "show-modal is handled above"),
             }
         }
         return;

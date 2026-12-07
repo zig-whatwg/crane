@@ -13,6 +13,7 @@
 //! - **Performance**: ASCII fast path for common cases
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const webidl = @import("webidl");
@@ -178,8 +179,8 @@ pub fn call_encodeInto(instance: *runtime.Instance, source: runtime.USVString, d
     while (i < text.len) {
         // Steps 6.1-6.2: the next scalar value, and the encoder's result for it
         // (1-4 bytes; valid UTF-8, so its sequence length is known).
-        const bytes_needed = std.unicode.utf8ByteSequenceLength(text[i]) catch unreachable;
-        const code_point = std.unicode.utf8Decode(text[i .. i + bytes_needed]) catch unreachable;
+        const bytes_needed = std.unicode.utf8ByteSequenceLength(text[i]) catch |err| invariant.unexpected(err, @src());
+        const code_point = std.unicode.utf8Decode(text[i .. i + bytes_needed]) catch |err| invariant.unexpected(err, @src());
 
         // Step 6.4.2: not enough room left - break.
         if (capacity - written < bytes_needed) break;
@@ -239,7 +240,7 @@ fn replaceInvalidUtf8(allocator: std.mem.Allocator, input: []const u8) ![]const 
 
         // Valid code point - encode back to UTF-8
         var buf: [4]u8 = undefined;
-        const out_len = std.unicode.utf8Encode(cp, &buf) catch unreachable;
+        const out_len = std.unicode.utf8Encode(cp, &buf) catch |err| invariant.unexpected(err, @src());
         try output.appendSlice(buf[0..out_len]);
         i += cp_len;
     }

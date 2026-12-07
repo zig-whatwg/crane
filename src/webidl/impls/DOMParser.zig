@@ -15,6 +15,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const log = std.log.scoped(.dom_parser);
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -242,7 +243,7 @@ fn parseXml(
         ._application_xml_ => "application/xml",
         ._application_xhtml_xml_ => "application/xhtml+xml",
         ._image_svg_xml_ => "image/svg+xml",
-        ._text_html_ => unreachable,
+        ._text_html_ => invariant.fail(@src(), "text/html parses as HTML before this"),
     });
     try document_internals.setURL(document, url);
     const xml_parser = @import("html").xml_document_parser;

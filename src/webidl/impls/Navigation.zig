@@ -37,6 +37,7 @@
 //!   old entry, and navigation type "replace".
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -981,7 +982,7 @@ fn keepTrackerInfo(internal: *InternalState, tracker: *Tracker, info: runtime.JS
     defer values.release();
     errdefer if (internal.tracker_info_count == 0) engine.forgetTracedChild(navigation, tracker_info_slot);
     var buffer: [32]u8 = undefined;
-    const key = std.fmt.bufPrint(&buffer, "{d}", .{index}) catch unreachable;
+    const key = std.fmt.bufPrint(&buffer, "{d}", .{index}) catch |err| invariant.unexpected(err, @src());
     // Define an own member, never invoking an inherited array setter.
     try engine.defineOwnProperty(realm, values.borrow(), key, info, .{
         .writable = true,
@@ -998,7 +999,7 @@ fn trackerInfo(internal: *InternalState, tracker: *Tracker) ?engine.Owned {
     const values = engine.tracedValue(internal.navigation, tracker_info_slot) orelse return null;
     defer values.release();
     var buffer: [32]u8 = undefined;
-    const key = std.fmt.bufPrint(&buffer, "{d}", .{index}) catch unreachable;
+    const key = std.fmt.bufPrint(&buffer, "{d}", .{index}) catch |err| invariant.unexpected(err, @src());
     return engine.getProperty(internal.navigation.ctx, values.borrow(), key) catch null;
 }
 
@@ -1016,7 +1017,7 @@ fn releaseTrackerInfo(internal: *InternalState, tracker: *Tracker) void {
     const values = engine.tracedValue(navigation, tracker_info_slot) orelse return;
     defer values.release();
     var buffer: [32]u8 = undefined;
-    const key = std.fmt.bufPrint(&buffer, "{d}", .{index}) catch unreachable;
+    const key = std.fmt.bufPrint(&buffer, "{d}", .{index}) catch |err| invariant.unexpected(err, @src());
     engine.defineOwnProperty(navigation.ctx, values.borrow(), key, .undefined, .{
         .writable = true,
         .enumerable = true,
