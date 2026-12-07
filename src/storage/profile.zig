@@ -84,6 +84,7 @@
 //! commits queued there.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const platform = @import("platform");
 const sequence_mod = @import("sequence.zig");
 const StorageSequence = sequence_mod.StorageSequence;
@@ -131,7 +132,7 @@ pub const RateLimiter = struct {
 
     pub fn init(desired_rate: usize, quantum_ms: i64) RateLimiter {
         // RateLimiter::RateLimiter: DCHECK_GT(desired_rate, 0ul).
-        std.debug.assert(desired_rate > 0);
+        invariant.assert(desired_rate > 0, @src());
         return .{ .rate = @floatFromInt(desired_rate), .quantum_ms = quantum_ms };
     }
 

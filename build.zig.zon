@@ -48,25 +48,43 @@
             .hash = "N-V-__8AAE5yBwD_bLZNt1HvBZCk6poKiYnxBFzEuwomFCsa",
             .lazy = true,
         },
+        // BoringSSL - TLS for libcurl (the network's; queue 276): the
+        // revision Chromium 157.0.8103.51's DEPS pins (boringssl_revision
+        // 5b83e5d1abf0), compiled from its checked-in generated source lists
+        // (gen/sources.json) by src/platform/kit/curl/boringssl_build.zig.
+        // Apache-2.0 (THIRD_PARTY_NOTICES.md). From boringssl.googlesource.com,
+        // the host Chromium's DEPS fetches it from, whose archive has no top
+        // directory: the build's fetch of GitHub's codeload tarball of the
+        // same commit kept its top directory and hashed differently
+        // (N-V-__8AACkfeA4A-cu7..., against this content hash, which `zig
+        // fetch` gives for both URLs).
+        .boringssl = .{
+            .url = "https://boringssl.googlesource.com/boringssl/+archive/5b83e5d1abf0ae0033ae52ab579d906b67633b2c.tar.gz",
+            .hash = "N-V-__8AACkfeA4Xius8UCnAnXfFZCrMmxzpwfxvtqGJRrpI",
+            .lazy = true,
+        },
         .expat = .{
             .url = "https://codeload.github.com/libexpat/libexpat/tar.gz/a76b1174c1ea52abb639a4c69d52b630a8a106a2",
             .hash = "N-V-__8AAHS_IAg9aWt4o7t4EMnGUP7EhLnbi0wWDkz9vHYe",
             .lazy = true,
         },
         // libcurl - HTTP client library for Fetch network requests. Crane's
-        // fork, zig-whatwg/curl branch crane/8.18.0-net2-h2: curl 8.18.0 with
-        // the Zig packaging of allyourcodebase/curl 5184bb9 (building its own
-        // tree), CURLOPT_HTTP_LENIENT (HTTP/1 responses read as browsers read
-        // them), a CONNECT_ONLY connection left raw when ALPN says h2 (the
-        // WebSocket transport speaks RFC 8441 itself), and the HTTP/2
-        // connection and stream priority options a browser's connection
-        // needs (CURLOPT_HTTP2_SETTINGS, _CONNECTION_WINDOW,
+        // fork, zig-whatwg/curl branch crane/8.18.0-boringssl1-net2-h2: curl
+        // 8.18.0 with the Zig packaging of allyourcodebase/curl 5184bb9
+        // (building its own tree), CURLOPT_HTTP_LENIENT (HTTP/1 responses
+        // read as browsers read them), a CONNECT_ONLY connection left raw
+        // when ALPN says h2 (the WebSocket transport speaks RFC 8441 itself),
+        // CURLOPT_SSL_FUNCTION (branch crane/8.18.0-boringssl1: a
+        // per-connection SSL callback, where kit/curl sets what only an SSL
+        // takes - ALPS, ECH GREASE, trust anchor IDs - as Chrome sets them),
+        // and the HTTP/2 connection and stream priority options a browser's
+        // connection needs (CURLOPT_HTTP2_SETTINGS, _CONNECTION_WINDOW,
         // _PSEUDO_HEADER_ORDER, CURLOPT_STREAM_URGENCY,
-        // CURLOPT_HTTP1_CONNECTION_IN_PLACE; queue 248-H2). All are drafted
-        // for upstream curl (THIRD_PARTY_NOTICES.md).
+        // CURLOPT_HTTP1_CONNECTION_IN_PLACE; queue 248-H2). Drafted for
+        // upstream curl (THIRD_PARTY_NOTICES.md).
         .curl = .{
-            .url = "git+https://github.com/zig-whatwg/curl#44979c1c0845e46dae263a58b31bc171f2465e42",
-            .hash = "curl-8.18.0-mFDAWCJfYAB6CcLMEXptSOPRXojFFNH7Azjzh_cmCAoi",
+            .url = "git+https://github.com/zig-whatwg/curl#61f0347745309932face8da70290317158215df5",
+            .hash = "curl-8.18.0-mFDAWH5mYADdYx2_GoYMeB-5k-v0RVDLt1TlrRXUEKZP",
             .lazy = true, // Only fetch when fetch module is used
         },
         // mbedTLS - TLS for libcurl, and WebCrypto's PSA/RSA/NIST-KW: the
