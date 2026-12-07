@@ -34,7 +34,7 @@ const curl = @import("kit_curl");
 /// The platform trust store's shared rules (kit/curl/system_trust.zig).
 const system_trust = curl.system_trust;
 /// The bundled libcurl is in the link, and with it the zlib build.zig.zon
-/// pins (kit/curl/trust.zig `enabled`: the bundled libcurl and its mbedTLS).
+/// pins (kit/curl/trust.zig `enabled`: the bundled libcurl and its BoringSSL).
 const bundled_zlib = curl.share.trust.enabled;
 const crypto = @import("kit_crypto");
 const browser_state = @import("kit_browser_state");

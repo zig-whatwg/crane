@@ -6,7 +6,6 @@
 # (src/base/invariant.zig). A ratchet - `zig build lint-invariants`, part of
 # `zig build test`, fails if a count rises or a new key appears. After converting
 # some, lower it with `zig build lint-invariants -- --update`. Never edit it by hand.
-src/devtools/browser_side.zig std.debug.assert 1
 src/devtools/dom_events.zig std.debug.assert 1
 src/devtools/domains/page.zig unreachable 2
 src/devtools/ids.zig unreachable 3
@@ -19,7 +18,6 @@ src/devtools/outbound.zig std.debug.assert 1
 src/devtools/page_session.zig std.debug.assert 1
 src/devtools/server.zig unreachable 3
 src/devtools/websocket_server.zig unreachable 1
-src/devtools/worker_relay.zig std.debug.assert 1
 src/devtools/worker_session.zig std.debug.assert 1
 src/dom/style/available_images.zig std.debug.assert 6
 src/dom/style/engine.zig std.debug.assert 4
@@ -57,7 +55,6 @@ src/fetch/internal/request.zig std.debug.assert 1
 src/fetch/network/auth_entries.zig std.debug.assert 1
 src/fetch/network/proxy_rules.zig unreachable 1
 src/fetch/network/scheduler.zig std.debug.assert 1
-src/html/module_script.zig std.debug.assert 1
 src/html/worker_host.zig std.debug.assert 4
 src/html/worker_host.zig unreachable 4
 src/platform/kit/curl/websocket.zig std.debug.assert 2
@@ -66,8 +63,6 @@ src/platform/kit/curl/websocket_deflate.zig std.debug.assert 2
 src/platform/kit/curl/websocket_frames.zig std.debug.assert 1
 src/platform/kit/curl/websocket_h2.zig std.debug.assert 2
 src/platform/kit/curl/websocket_handshake.zig unreachable 1
-src/platform/push_backend.zig unreachable 1
-src/storage/profile.zig std.debug.assert 1
 src/webidl/impls/XMLHttpRequest.zig unreachable 2
 src/websocket/connection.zig std.debug.assert 1
 src/xhr/algorithms/fetch_integration.zig std.debug.assert 1
