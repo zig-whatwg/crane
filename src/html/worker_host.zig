@@ -3043,19 +3043,30 @@ pub fn postConnect(allocator: Allocator, link: *WorkerLink, host: *anyopaque, en
 /// fetch) waits for it here, kept alive until this task runs or is dropped,
 /// as Blink keeps a SharedWorker while it is being connected
 /// (SharedWorker::HasPendingActivity: is_being_connected_, cleared by
-/// SharedWorkerClient's OnConnected or OnScriptLoadFailed). When the
-/// worker's start fails, every SharedWorker connected to it gets `error` -
-/// not only the one that started it, which is all "run a worker" onComplete
-/// step 1 names: Chrome 157 (SharedWorkerHost::OnScriptLoadFailed and its
-/// destructor before it started: OnScriptLoadFailed for each client),
-/// Firefox (SharedWorkerManager::CreationFailed and ErrorReceived: SendError
-/// to every actor) and Safari (WebSharedWorkerServer::
-/// didFinishFetchingSharedWorkerScript: the fetch's error to every shared
-/// worker object) all tell each client. A worker that ends before it started
-/// without failing - terminated meanwhile - tells its joiners nothing, as
-/// Firefox (RemoteWorkerController::Shutdown while pending calls no
-/// observer) and Safari (shutDownSharedWorker notifies no object) do; only
-/// Chrome's destructor fires `error` then (golden rule 2, the majority).
+/// SharedWorkerClient's OnConnected or OnScriptLoadFailed).
+///
+/// When the worker's start fails, every SharedWorker connected to it gets
+/// `error` - not only the one that started it, which is all "run a worker"
+/// onComplete step 1 names. All three browsers tell each client (golden rule
+/// 2; their source read, not copied):
+/// - Chromium 461c62b66d content/browser/worker_host/shared_worker_host.cc
+///   (BSD-3): SharedWorkerHost::OnScriptLoadFailed sends OnScriptLoadFailed
+///   to every client, and so does ~SharedWorkerHost while `started_` is false;
+/// - Gecko (mozilla-firefox/firefox main, 2026-12-07)
+///   dom/workers/sharedworkers/SharedWorkerManager.cpp (MPL-2.0):
+///   CreationFailed and ErrorReceived send SendError to every actor;
+/// - WebKit (main, 2026-12-07) Source/WebKit/NetworkProcess/SharedWorker/
+///   WebSharedWorkerServer.cpp (BSD-2):
+///   didFinishFetchingSharedWorkerScript gives the fetch's error to every
+///   shared worker object.
+///
+/// A worker that ends before it started without failing (terminated
+/// meanwhile, Target.closeTarget during its script's fetch) tells its
+/// joiners nothing, which is the majority: Gecko's
+/// dom/workers/remoteworkers/RemoteWorkerController.cpp Shutdown, run while
+/// the worker is pending, calls no observer, and WebKit's
+/// WebSharedWorkerServer::shutDownSharedWorker notifies no object. Only
+/// Chromium's destructor sends OnScriptLoadFailed then.
 const Connect = struct {
     allocator: Allocator,
     /// A reference: `drop` reads the worker's start's outcome from it on
