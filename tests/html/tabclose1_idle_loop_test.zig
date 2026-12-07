@@ -213,6 +213,8 @@ test "a bare notify that lands between the turn's look and its wait ends the wai
     const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
     defer browser.deinit();
     const loop = browser.event_loop orelse return error.NoEventLoop;
+    // Driven as BrowserHost drives its loop: an idle turn sleeps.
+    loop.sleeps_when_idle = true;
 
     const Land = struct {
         loop: @TypeOf(loop),

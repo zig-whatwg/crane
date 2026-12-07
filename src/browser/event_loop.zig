@@ -283,6 +283,20 @@ pub const EventLoop = struct {
     /// whether it sleeps (tests/html/tabclose1_idle_loop_test.zig, GH #138).
     turns: u64 = 0,
 
+    /// Whether a turn that finds nothing to do sleeps until the loop's next
+    /// wake-up (step 4, `waitCapMs`) instead of at most a millisecond. Set
+    /// by a driver whose goal moves only with the loop's tasks and posts:
+    /// BrowserHost's thread (readiness waits, the stop command) - every
+    /// Browser of a CDP or MCP browser context, a WebDriver session, an
+    /// embedder (GH #138: an idle one turned a thousand times a second).
+    /// TEMPORARY: the console (tools/repl.zig) turns its loop for a goal it
+    /// polls between turns - two looks after an input it ran itself, its
+    /// deadlines - which no task moves, so its loop, the WPT runner's and
+    /// the tests' bounded polls keep the millisecond turn until those goals
+    /// are tasks, posts or deadlines and every loop sleeps (queue 300, GH
+    /// #201).
+    sleeps_when_idle: bool = false,
+
     /// A test's seam between the turn's look and step 4's wait: called with
     /// the wait the turn is about to make, on the loop's thread, where a
     /// test makes something land that the look did not see (a bare
@@ -914,7 +928,8 @@ pub const EventLoop = struct {
         // caller, which may be waiting for what that work did, hears of it
         // within the millisecond it always did - and while something the
         // turn moves may be ready without a word to the sink (`waitCapMs`:
-        // the fetches in flight, the engine's background work). A turn that
+        // the fetches in flight, the engine's background work). A turn of a
+        // loop that sleeps when idle (`sleeps_when_idle`: BrowserHost's) that
         // found nothing to do otherwise sleeps until its next wake-up, as
         // Chromium's pump sleeps with
         // no delayed work (MessagePumpDefault::Run: event_.Wait()) and as
@@ -940,7 +955,7 @@ pub const EventLoop = struct {
         // just burned a millisecond, so a task posted to this loop right
         // after one of its timers waited for it while the poster's thread
         // ran at once (tests/html/rep2_window_wake_test.zig).
-        const wait_cap_ms = if (did_work) TimerManager.max_block_ms else self.waitCapMs();
+        const wait_cap_ms = if (did_work or !self.sleeps_when_idle) TimerManager.max_block_ms else self.waitCapMs();
         if (self.timer_manager) |mgr| {
             const after_each: TimerManager.AfterEach = .{ .context = self, .run = checkpointAfterTimer };
             var start = self.nowNs();
