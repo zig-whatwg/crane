@@ -73,7 +73,7 @@ pub const Harness = struct {
         for (0..2) |i| self.detach(i);
         devtools.browser_side.uninstallAndWait(self.side);
         self.host.stop();
-        self.side.destroy();
+        self.side.release();
         for (self.links) |link| if (link) |l| l.release();
         self.drain();
         self.queue.release();
