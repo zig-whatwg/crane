@@ -11,10 +11,11 @@
 //!     1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p
 //!
 //! HEADER_TABLE_SIZE 64 KiB, ENABLE_PUSH 0, INITIAL_WINDOW_SIZE 6 MiB,
-//! MAX_HEADER_LIST_SIZE 256 KiB (net/spdy/spdy_session.cc's defaults), the
-//! connection window raised to 15 MiB (kDefaultInitialWindowSize ...
-//! 15728640 - 65535), no PRIORITY frames, and :method :authority :scheme
-//! :path (net/spdy/spdy_http_utils.cc CreateSpdyHeadersFromHttpRequest).
+//! MAX_HEADER_LIST_SIZE 256 KiB (net/http/http_network_session.cc
+//! AddDefaultHttp2Settings), the connection window raised to 15 MiB
+//! (kSpdySessionMaxRecvWindowSize: 15728640 - 65535), no PRIORITY frames,
+//! and :method :authority :scheme :path (net/spdy/spdy_http_utils.cc
+//! CreateSpdyHeadersFromHttpRequest).
 //! Each request then carries RFC 9218's `priority` field from its internal
 //! priority (fetch.internal.load_priority) - last, and only on HTTP/2.
 //!
@@ -49,7 +50,7 @@ const Outcome = struct {
         var response = result catch return;
         defer response.deinit();
         self.status = response.status;
-        self.body_len = response.body.len;
+        self.body_len = if (response.body) |body| body.len else 0;
     }
 };
 
@@ -389,4 +390,16 @@ test "HTTP/1.1 carries no priority field" {
     _ = try harness.send(request, "/r/style.css");
     const got = try harness.record("/r/style.css");
     try testing.expect(got.priority() == null);
+}
+
+test "kit/curl's HTTP/2 options are curl.h's" {
+    const curl = fetch.network.curl_ffi;
+    if (!@hasDecl(curl.c, "CURLOPT_STREAM_URGENCY")) return error.SkipZigTest; // a system libcurl (-Dsystem-curl)
+    const options = kit.options;
+    try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_HTTP2_SETTINGS), options.CURLOPT_HTTP2_SETTINGS);
+    try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_HTTP2_CONNECTION_WINDOW), options.CURLOPT_HTTP2_CONNECTION_WINDOW);
+    try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_HTTP2_PSEUDO_HEADER_ORDER), options.CURLOPT_HTTP2_PSEUDO_HEADER_ORDER);
+    try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_STREAM_URGENCY), options.CURLOPT_STREAM_URGENCY);
+    try testing.expectEqual(@as(c_long, curl.c.CURLURGENCY_INCREMENTAL), options.CURLURGENCY_INCREMENTAL);
+    try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_HTTP1_CONNECTION_IN_PLACE), options.CURLOPT_HTTP1_CONNECTION_IN_PLACE);
 }
