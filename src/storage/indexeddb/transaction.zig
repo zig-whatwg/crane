@@ -23,6 +23,7 @@
 //! Location: specs/algorithms/IndexedDB-3.json lines 187-211
 
 const std = @import("std");
+const invariant = @import("invariant");
 const IDBDatabase = @import("database.zig").IDBDatabase;
 const IDBObjectStore = @import("object_store.zig").IDBObjectStore;
 const IDBRequest = @import("request.zig").IDBRequest;
@@ -193,7 +194,7 @@ pub const IDBTransaction = struct {
     /// connection's server, last in creation order. Nothing for a
     /// standalone database.
     pub fn register(self: *Self) !void {
-        std.debug.assert(self.server_id == null);
+        invariant.assert(self.server_id == null, @src());
         const database = self.db.server_database orelse return;
         self.server_id = try database.server.createTransaction(database, self.db.connection_id, self.mode, self.scope, .{ .context = self, .call = serverNote });
     }
@@ -237,7 +238,7 @@ pub const IDBTransaction = struct {
 
     /// Store/index/cursor wrappers hold leases independently of GC order.
     pub fn retain(self: *Self) void {
-        std.debug.assert(self.references > 0);
+        invariant.assert(self.references > 0, @src());
         self.references += 1;
     }
     /// Transfer destruction of a heap transaction to its final wrapper lease.
@@ -247,7 +248,7 @@ pub const IDBTransaction = struct {
     }
     /// Clean up resources
     pub fn deinit(self: *Self) void {
-        std.debug.assert(self.references > 0);
+        invariant.assert(self.references > 0, @src());
         self.references -= 1;
         if (self.references != 0) return;
         // A commit still being written decides how this ends: its outcome
@@ -457,7 +458,7 @@ pub const IDBTransaction = struct {
     /// after commit(). This does not make the transaction active for script.
     pub fn beginRequestExecution(self: *Self) IDBError!void {
         if (self.state == .finished or !self.canStart()) return IDBError.TransactionInactiveError;
-        std.debug.assert(!self.executing_request);
+        invariant.assert(!self.executing_request, @src());
         if (!self.started and self.mode != .versionchange) {
             // A previous writer may have aborted after these handles were
             // made. Their first operation uses the restored canonical data.
@@ -489,7 +490,7 @@ pub const IDBTransaction = struct {
     }
 
     pub fn endRequestExecution(self: *Self) void {
-        std.debug.assert(self.executing_request);
+        invariant.assert(self.executing_request, @src());
         self.executing_request = false;
     }
 

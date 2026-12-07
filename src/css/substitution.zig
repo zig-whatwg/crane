@@ -30,6 +30,7 @@
 //! Spec: https://drafts.csswg.org/css-variables-1/#using-variables
 //! Spec: https://drafts.csswg.org/css-env-1/#env-function
 const std = @import("std");
+const invariant = @import("invariant");
 const tokens = @import("tokenizer.zig");
 const math = @import("math_values.zig");
 const random = @import("random_values.zig");
@@ -163,12 +164,12 @@ pub const user_agent_table: Table = &user_agent_functions;
 
 pub fn function(id: Id) Function {
     inline for (user_agent_functions) |f| if (f.id == id) return f;
-    unreachable;
+    invariant.fail(@src(), "user_agent_functions has a row for every id");
 }
 
 fn functionIn(table: Table, id: Id) Function {
     for (table) |f| if (f.id == id) return f;
-    unreachable;
+    invariant.fail(@src(), "the id was named from this table");
 }
 
 /// The arbitrary substitution function a function token names, ASCII
@@ -402,7 +403,7 @@ const Parser = struct {
                     .right_paren => ')',
                     .right_bracket => ']',
                     .right_brace => '}',
-                    else => unreachable,
+                    else => invariant.fail(@src(), "end is one of the three closing tokens chosen above"),
                 };
                 const inner = try self.sequence(end);
                 node.children = inner.nodes;

@@ -2,6 +2,7 @@
 //! Blink ConsumeSteps/ConsumeCubicBezier/ConsumeLinearStop supply the design
 //! for owning numeric arguments; Q41/Q61/Q62 select the shipping behavior.
 const std = @import("std");
+const invariant = @import("invariant");
 const math = @import("math_values.zig");
 const numbers = @import("numeric_values.zig");
 const properties = @import("properties.zig");
@@ -140,7 +141,7 @@ pub const Easing = struct {
         const self = try create(allocator, kind);
         errdefer self.unref();
         switch (kind) {
-            .keyword => unreachable,
+            .keyword => invariant.fail(@src(), "keywords returned above; a function is cubic, steps or linear"),
             .cubic => {
                 for (0..4) |i| {
                     const index = try self.take(stream, .{ .kind = .number });

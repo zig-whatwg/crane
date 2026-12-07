@@ -27,6 +27,7 @@
 //! Blink's CallbackInvokeHelper. Promise return types are not supported here.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const engine = @import("engine");
 const runtime = @import("runtime");
 
@@ -429,7 +430,7 @@ pub const DeferredReport = struct {
 
     /// Keep `thrown` (taken) for the report, with its error information.
     fn keep(self: *DeferredReport, thrown: Thrown, context: *ffi.Context, realm: ?Context, reporter: engine.Reporter) void {
-        std.debug.assert(self.value == null);
+        invariant.assert(self.value == null, @src());
         self.* = .{
             .value = thrown.value,
             .details = thrown.site orelse ffi.v8_Exception_GetErrorInfo(context, thrown.value),

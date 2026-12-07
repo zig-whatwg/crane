@@ -26,6 +26,7 @@
 //! TabScope); every driver reaches it there.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const authenticator = @import("authenticator.zig");
 const keys = @import("keys.zig");
@@ -230,7 +231,7 @@ pub const TabState = struct {
     /// authenticatorId, stored in the environment; waiting ceremonies hear
     /// of it.
     pub fn addAuthenticator(self: *TabState, env: *Environment, options: Options) Allocator.Error!*VirtualAuthenticator {
-        std.debug.assert(self.environment == env);
+        invariant.assert(self.environment == env, @src());
         const va = try self.allocator.create(VirtualAuthenticator);
         errdefer self.allocator.destroy(va);
         va.* = .{ .id = undefined, .model = Authenticator.init(self.allocator, options) };

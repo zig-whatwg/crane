@@ -1,5 +1,6 @@
 //! Agent-owned live sources, visited by document abort/unloading hooks.
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 
 /// A native, non-owning registry. Its owner is one AgentHost, never a thread.
@@ -27,7 +28,7 @@ pub fn Registry(comptime Instance: type, comptime Realm: type) type {
         pub fn remove(self: *Self, instance: Instance) void {
             for (self.entries.toSlice(), 0..) |entry, i| {
                 if (entry.instance != instance) continue;
-                _ = self.entries.remove(i) catch unreachable;
+                _ = self.entries.remove(i) catch |err| invariant.unexpected(err, @src());
                 return;
             }
         }

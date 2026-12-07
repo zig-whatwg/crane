@@ -5,6 +5,7 @@
 //! retain neither engine handles nor DOM objects. Replacing the transaction's
 //! arena also reclaims strings removed by modifiers before instance teardown.
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -767,7 +768,7 @@ fn defaultConfig(allocator: Allocator) !Config {
         }
     }
     result.data.elements = try elements.toOwnedSlice();
-    std.debug.assert(result.data.valid());
+    invariant.assert(result.data.valid(), @src());
     return result;
 }
 

@@ -7,6 +7,7 @@
 //! insertion order.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const List = @import("list.zig").List;
 const String = @import("string.zig").String;
@@ -47,7 +48,7 @@ pub fn OrderedSet(comptime T: type) type {
             const items_slice = self.items_list.items();
             for (items_slice, 0..) |elem, i| {
                 if (itemsEqual(elem, item)) {
-                    _ = self.items_list.remove(i) catch unreachable;
+                    _ = self.items_list.remove(i) catch |err| invariant.unexpected(err, @src());
                     return true;
                 }
             }

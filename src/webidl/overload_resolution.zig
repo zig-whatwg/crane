@@ -20,6 +20,7 @@
 //! on the types before the distinguishing index.
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 /// An interface's identity, for step 12.4. Opaque here; the binding and the
 /// generated descriptors use the address `runtime.typeId` gives the
@@ -161,7 +162,7 @@ pub const Error = error{TypeError};
 /// `hasIteratorMethod` / `hasAsyncIteratorMethod` report - GetMethod runs
 /// script and can throw.
 pub fn select(overloads: []const Overload, arg_count: usize, args: anytype) !usize {
-    std.debug.assert(overloads.len > 0 and overloads.len <= max_overloads);
+    invariant.assert(overloads.len > 0 and overloads.len <= max_overloads, @src());
 
     // Step 1: Let maxarg be the length of the longest type list of the entries
     // in S - the most arguments any overload is declared to take (a variadic
@@ -309,7 +310,7 @@ pub fn select(overloads: []const Overload, arg_count: usize, args: anytype) !usi
 pub const Prefix = struct { entry: usize, d: usize };
 
 pub fn distinguishingPrefix(overloads: []const Overload, arg_count: usize) ?Prefix {
-    std.debug.assert(overloads.len > 0 and overloads.len <= max_overloads);
+    invariant.assert(overloads.len > 0 and overloads.len <= max_overloads, @src());
     var maxarg: usize = 0;
     for (overloads) |overload| maxarg = @max(maxarg, overload.args.len);
     const argcount = @min(maxarg, arg_count);

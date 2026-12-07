@@ -7,6 +7,7 @@
 //! IDBObjectStore represents an object store in a database. It provides CRUD operations.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const dom = @import("dom");
 const engine = @import("engine");
 const webidl = @import("webidl");
@@ -110,7 +111,7 @@ pub fn installHooks() void {
 }
 fn attachStore(instance: *runtime.Instance, store: *BackendObjectStore, transaction: *runtime.Instance, transfer: bool) !void {
     const internal = instance.getState(State).own._internal orelse return error.InvalidStateError;
-    std.debug.assert(internal.store == null);
+    invariant.assert(internal.store == null, @src());
     // The edge first (lane traceerr1): a failed one leaves the store
     // unattached.
     try engine.traceChildChecked(instance, transaction, .{ .name = "idb.transaction" });
@@ -305,7 +306,7 @@ fn executeOperation(instance: *runtime.Instance, request: *runtime.Instance, ope
         .count => try store.count(operation.range),
         .delete => try store.delete(operation.range),
         .clear => try store.clear(),
-        else => unreachable,
+        else => invariant.fail(@src(), "the retrieval operations returned above"),
     };
     defer internal.allocator.destroy(native);
     defer native.deinit();

@@ -30,6 +30,7 @@
 //! use, ended with the scope after the supplements.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const SlabAllocator = @import("slab_allocator.zig").SlabAllocator;
 const ArenaAllocator = @import("arena_allocator.zig").ArenaAllocator;
@@ -594,7 +595,7 @@ pub const BrowserScope = struct {
     /// realm, agent or table is made; what was made with the host's
     /// allocator before (a supplement) keeps it for its end.
     pub fn useGeneralAllocator(self: *BrowserScope, general_allocator: Allocator) void {
-        std.debug.assert(!self.general and heap_engine.general.engineOf(general_allocator) != null);
+        invariant.assert(!self.general and heap_engine.general.engineOf(general_allocator) != null, @src());
         self.allocator = general_allocator;
         self.general = true;
     }

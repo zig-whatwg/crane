@@ -38,6 +38,7 @@
 //! Spec: https://w3c.github.io/ServiceWorker/#algorithms
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const platform = @import("platform");
@@ -1324,7 +1325,7 @@ pub const Manager = struct {
                 self.allocator.free(r.navigation_preload_header_value);
                 r.navigation_preload_header_value = owned;
             },
-            .get_state => unreachable,
+            .get_state => invariant.fail(@src(), "get_state returned above"),
         }
         // 2.4 / 4.4. Resolve with undefined.
         return .{ .resolve_undefined = .{ .promise = promise } };
@@ -2541,7 +2542,7 @@ pub const Manager = struct {
                     .subscribe => self.registry.subscribeCookieChange(r, entry) catch
                         break :blk .{ .reject = .{ .promise = call.promise, .kind = .type_error, .message = "Out of memory" } },
                     .unsubscribe => self.registry.unsubscribeCookieChange(r, entry),
-                    .get => unreachable,
+                    .get => invariant.fail(@src(), "only subscribe and unsubscribe reach this prong"),
                 };
                 // 4.2.5's rejection, or 4.3's resolution with undefined.
                 if (call.failure) |message| break :blk .{ .reject = .{ .promise = call.promise, .kind = .type_error, .message = message } };

@@ -6,6 +6,7 @@
 //! Q177: all five -webkit names use this same grammar and serialization.
 //! Ruling/probes: tmp/analysis/integrator-probes-1024c/ (2026-10-24).
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const parts = @import("shape_components.zig");
@@ -139,7 +140,7 @@ pub fn parseShorthand(options: properties.ParseOptions, stream: *properties.Stre
 
     // 2. Reserve before constructing pairs; no append can fail after transfer.
     const longhands = properties.Shorthand.border_radius.longhands();
-    std.debug.assert(longhands.len == 4);
+    invariant.assert(longhands.len == 4, @src());
     try out.ensureUnusedCapacity(options.allocator, longhands.len);
     var corners: [4]Corner = undefined;
     var count: usize = 0;

@@ -22,6 +22,7 @@
 //! Spec: https://html.spec.whatwg.org/multipage/interaction.html#close-requests-and-close-watchers
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
@@ -149,7 +150,7 @@ fn requestCloseWatcher(window: *Instance, watcher: *CloseWatcher, require_histor
     if (!should_continue) {
         // 10.1. Assert: canPreventClose is true. (A cancel action given
         // false always returns true.)
-        std.debug.assert(can_prevent_close);
+        invariant.assert(can_prevent_close, @src());
         // 10.2. Consume history-action user activation given window - while
         // the Window still exists.
         if (stillManaged(window, window_generation, manager)) user_activation.consumeHistoryAction(window);

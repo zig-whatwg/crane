@@ -20,6 +20,7 @@
 //! This module keeps no state of its own.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const engine = @import("engine");
 const Context = @import("context.zig").Context;
@@ -54,7 +55,7 @@ pub fn enter(realm: Context) Ref {
 pub fn leave(ref: Ref) void {
     if (comptime !enabled) return;
     const queue = ref orelse return;
-    std.debug.assert(queue.native_holds > 0);
+    invariant.assert(queue.native_holds > 0, @src());
     queue.native_holds -= 1;
 }
 

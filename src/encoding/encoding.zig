@@ -3,6 +3,7 @@
 //! Spec: https://encoding.spec.whatwg.org/#encodings
 
 const std = @import("std");
+const invariant = @import("invariant");
 const streaming = @import("streaming.zig");
 const utf8 = @import("utf8.zig");
 const utf16 = @import("utf16.zig");
@@ -253,7 +254,7 @@ pub const Decoder = struct {
                         self.state = state_before;
                         if (result.code_units_written != 0) {
                             const prefix = self.decode(input[input_before..], output[output_before..][0..result.code_units_written], false);
-                            std.debug.assert(prefix.status != .malformed and prefix.code_units_written == result.code_units_written);
+                            invariant.assert(prefix.status != .malformed and prefix.code_units_written == result.code_units_written, @src());
                             return .{ .status = .output_full, .bytes_consumed = input_before + prefix.bytes_consumed, .code_units_written = output_before + prefix.code_units_written };
                         }
                         return .{ .status = .output_full, .bytes_consumed = input_before, .code_units_written = output_before };
@@ -308,7 +309,7 @@ pub const Decoder = struct {
                         self.state = state_before;
                         if (result.bytes_written != 0) {
                             const prefix = self.decodeToUtf8(input[input_before..], output[output_before..][0..result.bytes_written], false);
-                            std.debug.assert(prefix.status != .malformed and prefix.bytes_written == result.bytes_written);
+                            invariant.assert(prefix.status != .malformed and prefix.bytes_written == result.bytes_written, @src());
                             return .{ .status = .output_full, .bytes_consumed = input_before + prefix.bytes_consumed, .bytes_written = output_before + prefix.bytes_written };
                         }
                         return .{ .status = .output_full, .bytes_consumed = input_before, .bytes_written = output_before };
@@ -385,12 +386,12 @@ pub const Decoder = struct {
             // These are numeric code units, not little-endian bytes.
             var unit_pos: usize = 0;
             while (unit_pos < result.code_units_written) {
-                const length = std.unicode.utf16CodeUnitSequenceLength(units[unit_pos]) catch unreachable;
+                const length = std.unicode.utf16CodeUnitSequenceLength(units[unit_pos]) catch |err| invariant.unexpected(err, @src());
                 const point: u21 = if (length == 2)
-                    std.unicode.utf16DecodeSurrogatePair(units[unit_pos..][0..2]) catch unreachable
+                    std.unicode.utf16DecodeSurrogatePair(units[unit_pos..][0..2]) catch |err| invariant.unexpected(err, @src())
                 else
                     units[unit_pos];
-                out_pos += std.unicode.utf8Encode(point, output[out_pos..]) catch unreachable;
+                out_pos += std.unicode.utf8Encode(point, output[out_pos..]) catch |err| invariant.unexpected(err, @src());
                 unit_pos += length;
             }
             switch (result.status) {

@@ -36,6 +36,7 @@
 //! its own.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const header_map_order = @import("header_map_order.zig");
 
 /// Who builds the request, in Chrome's terms.
@@ -258,7 +259,7 @@ fn classify(field: Field, i: usize, facts: Facts) Key {
             if (!listed and field == .origin) return at(2, 0, i);
             if (facts.initiator == .worker_script and field == .user_agent) return at(3, 1, i);
         },
-        .preflight => unreachable,
+        .preflight => invariant.fail(@src(), "a preflight is ordered by preflightRank, never classified"),
     }
     return switch (field) {
         // L2: the network service's Fetch Metadata.

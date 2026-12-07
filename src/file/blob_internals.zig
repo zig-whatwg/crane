@@ -24,6 +24,7 @@
 //! the underlying platform `FileToken`.
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 /// Failure reading a file-backed Blob part.
 ///
@@ -126,7 +127,7 @@ pub const FileBacking = struct {
 
     pub fn release(self: *FileBacking) void {
         const previous = self.ref_count.fetchSub(1, .release);
-        std.debug.assert(previous > 0);
+        invariant.assert(previous > 0, @src());
         if (previous != 1) return;
         _ = self.ref_count.load(.acquire);
         const allocator = self.allocator;
@@ -327,7 +328,7 @@ pub const BlobData = struct {
     /// retained `FileBacking` tokens.
     pub fn deinit(self: *BlobData) void {
         const previous = self.ref_count.fetchSub(1, .release);
-        std.debug.assert(previous > 0);
+        invariant.assert(previous > 0, @src());
         if (previous != 1) return;
         _ = self.ref_count.load(.acquire);
         switch (self.storage) {

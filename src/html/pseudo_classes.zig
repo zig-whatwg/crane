@@ -2,6 +2,7 @@
 //! Like WebKit's SelectorCheckerTestFunctions, dispatch first by element kind;
 //! constraint matching reads state and never invokes checkValidity or events.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
@@ -67,7 +68,7 @@ pub fn matches(element: *Instance, which: Kind) bool {
         .user_invalid => dom.form_controls.userValidity(element) and forms.validationState(element) == .invalid,
         .playing, .paused, .seeking, .buffering, .stalled, .muted, .volume_locked => mediaMatches(element, which),
         .heading => |levels| heading(element, levels),
-        .dir_ltr, .dir_rtl, .hover, .active, .fullscreen, .modal => unreachable,
+        .dir_ltr, .dir_rtl, .hover, .active, .fullscreen, .modal => invariant.fail(@src(), "these pseudo-classes returned above"),
     };
 }
 
@@ -85,7 +86,7 @@ fn mediaMatches(element: *Instance, which: Kind) bool {
         .stalled => state.stalled,
         .muted => state.muted,
         .volume_locked => state.volume_locked,
-        else => unreachable,
+        else => invariant.fail(@src(), "only the media pseudo-classes reach mediaMatches"),
     };
 }
 

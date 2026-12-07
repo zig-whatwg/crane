@@ -1,6 +1,7 @@
 //! Implementation for HTMLMarqueeElement interface
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const typedefs = @import("typedefs");
@@ -48,7 +49,7 @@ pub fn get_loop(instance: *runtime.Instance) anyerror!i32 {
 pub fn set_loop(instance: *runtime.Instance, value: i32) anyerror!void {
     if (value <= 0 and value != -1) return error.IndexSizeError;
     var buffer: [12]u8 = undefined;
-    const text = std.fmt.bufPrint(&buffer, "{d}", .{value}) catch unreachable;
+    const text = std.fmt.bufPrint(&buffer, "{d}", .{value}) catch |err| invariant.unexpected(err, @src());
     try interfaces.Element.call_setAttribute(instance, .initInterned("loop"), .{ .domstring = .initInterned(text) });
 }
 
