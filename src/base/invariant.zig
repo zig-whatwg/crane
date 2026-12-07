@@ -151,8 +151,7 @@ noinline fn unexpectedSafe(err: anyerror, comptime src: SourceLocation) noreturn
     unexpectedPanic(@errorName(err), comptime site_separator ++ siteText(src), @returnAddress());
 }
 
-inline fn unexpectedFast(err: anyerror, comptime src: SourceLocation) noreturn {
-    _ = err;
+inline fn unexpectedFast(_: anyerror, comptime src: SourceLocation) noreturn {
     _ = src;
     unreachable;
 }
