@@ -76,9 +76,20 @@ fn expectStillWaiting(fx: *Fixture, count: usize, ms: u32) !void {
     try fx.expectEvaluate(source, try std.fmt.bufPrint(&expected_buffer, "{{\"type\":\"number\",\"value\":{d}}}", .{count}));
 }
 
-/// The next Fetch.requestPaused on the page's session, for `path`.
+/// The next Fetch.requestPaused on the page's session, for `path` - any
+/// other request that pauses first fails the test, but the page's own icon
+/// fetch: its /favicon.ico, made after its load, pauses whenever Fetch takes
+/// every URL, and is continued (lesson testing-a-cdp-test-reads-its-own-
+/// requests-network-events-never-the-first; it paused first in a batched
+/// verify run).
 fn pausedOnPage(fx: *Fixture, path: []const u8) !std.json.Parsed(std.json.Value) {
-    const paused = try fx.awaitEvent("Fetch.requestPaused", fx.page_session, null);
+    const paused = while (true) {
+        const next = try fx.awaitEvent("Fetch.requestPaused", fx.page_session, null);
+        if (!std.mem.endsWith(u8, cdp.stringAt(next.value, "params.request.url").?, "/favicon.ico")) break next;
+        defer next.deinit();
+        var params_buffer: [128]u8 = undefined;
+        _ = try fx.sendOnly("Fetch.continueRequest", try requestIdParams(&params_buffer, cdp.stringAt(next.value, "params.requestId").?), fx.page_session);
+    };
     errdefer paused.deinit();
     var url_buffer: [128]u8 = undefined;
     try testing.expectEqualStrings(try fx.url(&url_buffer, path), cdp.stringAt(paused.value, "params.request.url").?);
