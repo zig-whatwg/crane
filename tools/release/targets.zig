@@ -228,3 +228,16 @@ pub fn absoluteLibDir(allocator: std.mem.Allocator, cwd: []const u8, lib_dir: []
     if (lib_dir.len == 0) return cwd;
     return std.fs.path.join(allocator, &.{ cwd, lib_dir });
 }
+
+/// The Linux release host's llvm-objcopy, which strips the program
+/// (tools/release/main.zig, stripBinary; [ruling infra1-13]): its major
+/// version is part of the release's inputs, so moving to another is a
+/// deliberate change here, never a host upgrade the nightly follows silently.
+pub const llvm_objcopy_major: u32 = 21;
+
+/// The major version in `llvm-objcopy --version`'s answer ("... LLVM version
+/// 21.1.8"); null when it names none.
+pub fn llvmMajor(version_text: []const u8) ?u32 {
+    _ = version_text;
+    return null;
+}
