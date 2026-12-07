@@ -34,6 +34,7 @@
 //! a promise prints as `Promise {}`.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const engine = @import("engine");
 
 const Writer = std.Io.Writer;
@@ -201,7 +202,7 @@ fn formatter(printer: *Printer, target: []const u8, args: []const JSValue) Forma
             // applied" - there is nothing to style: it consumes its argument
             // and prints nothing.
             'c' => {},
-            else => unreachable,
+            else => invariant.fail(@src(), "the switch above passed only s, d, i, f, o, O and c"),
         }
         i += 2;
         literal_start = i;
@@ -527,7 +528,7 @@ const Printer = struct {
         const scan_end = @min(length, max_scan);
         while (index < scan_end and printed < max_items) : (index += 1) {
             var key_buffer: [24]u8 = undefined;
-            const key = std.fmt.bufPrint(&key_buffer, "{d}", .{index}) catch unreachable;
+            const key = std.fmt.bufPrint(&key_buffer, "{d}", .{index}) catch |err| invariant.unexpected(err, @src());
             if (!typed and !(try self.hasOwn(v, key))) {
                 holes += 1;
                 continue;

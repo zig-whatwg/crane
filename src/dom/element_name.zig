@@ -102,6 +102,7 @@
 //! Spec: https://dom.spec.whatwg.org/#element-html-uppercased-qualified-name
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 const infra = @import("infra");
 const runtime = @import("runtime");
@@ -195,7 +196,7 @@ pub const ElementName = struct {
     /// `Element::HasTagName`, which compares a QualifiedName's local name and
     /// namespace (`QualifiedName::Matches`).
     pub fn is(self: *const ElementName, namespace: Namespace, local_name: []const u8) bool {
-        std.debug.assert(namespace != .other);
+        invariant.assert(namespace != .other, @src());
         return self.namespace == namespace and eqlBytes(self.local_name, local_name);
     }
 

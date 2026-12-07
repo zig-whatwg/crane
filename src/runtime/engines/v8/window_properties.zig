@@ -33,6 +33,7 @@
 //! as any caller reaches a type (src/webidl/AGENTS.md, the impls boundary).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const v8 = @import("ffi.zig");
 const helpers = @import("helpers.zig");
 const runtime = @import("runtime");
@@ -556,7 +557,7 @@ fn describeNamed(info: *const v8.PropertyCallbackInfo, name: []const u8) v8.Inte
 
 /// `index` as its decimal string, in `buf`.
 fn indexName(index: u32, buf: []u8) []const u8 {
-    return std.fmt.bufPrint(buf, "{d}", .{index}) catch unreachable;
+    return std.fmt.bufPrint(buf, "{d}", .{index}) catch |err| invariant.unexpected(err, @src());
 }
 
 /// WebIDL's named property visibility algorithm (3.9.7) steps 2 and 4-5 for

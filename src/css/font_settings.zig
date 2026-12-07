@@ -1,6 +1,7 @@
 //! CSS Fonts4 §§6.12–13, 8.2: owned OpenType feature/variation maps.
 //! Specified order is preserved; computed tags are last-wins and sorted.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokens = @import("tokenizer.zig");
@@ -68,7 +69,7 @@ pub const Settings = struct {
                 const expression = try entry.value.calculation.compute(allocator, context);
                 if (expression.computedNumber()) |number| {
                     defer expression.unref();
-                    std.debug.assert(number.unit == .number);
+                    invariant.assert(number.unit == .number, @src());
                     break :blk Value{ .number = number.value };
                 }
                 break :blk Value{ .calculation = expression };

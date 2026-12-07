@@ -30,6 +30,7 @@
 //! the binding then gives its wrapper NewTarget's.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const v8 = @import("ffi.zig");
@@ -329,7 +330,7 @@ fn createElement(document: *runtime.Instance, comptime local_name: []const u8) !
 /// "Set an attribute value" with a number: its decimal representation.
 fn setNumberAttribute(allocator: std.mem.Allocator, element: *runtime.Instance, comptime name: []const u8, number: u32) !void {
     var buffer: [10]u8 = undefined;
-    const digits = std.fmt.bufPrint(&buffer, "{d}", .{number}) catch unreachable;
+    const digits = std.fmt.bufPrint(&buffer, "{d}", .{number}) catch |err| invariant.unexpected(err, @src());
     var value = try runtime.DOMString.initDupe(allocator, digits);
     defer value.deinit(allocator);
     try interfaces.Element.call_setAttribute(element, runtime.DOMString.initInterned(name), .{ .domstring = value });

@@ -8,6 +8,7 @@
 //! the input stream.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const infra = @import("infra");
 const ParseError = @import("parse_errors.zig").ParseError;
@@ -395,7 +396,7 @@ pub const InputStream = struct {
             2 => @as(u21, first & 0x1F),
             3 => @as(u21, first & 0x0F),
             4 => @as(u21, first & 0x07),
-            else => unreachable,
+            else => invariant.fail(@src(), "a UTF-8 sequence is 2, 3 or 4 bytes here"),
         };
 
         for (1..len) |i| {
@@ -412,7 +413,7 @@ pub const InputStream = struct {
             2 => 0x80,
             3 => 0x800,
             4 => 0x10000,
-            else => unreachable,
+            else => invariant.fail(@src(), "a UTF-8 sequence is 2, 3 or 4 bytes here"),
         };
 
         if (cp < min_cp or cp > 0x10FFFF) {

@@ -1,5 +1,6 @@
 //! Encoding §§7.5–7.6 incremental codecs for the native transform algorithms.
 const std = @import("std");
+const invariant = @import("invariant");
 const encoding = @import("encoding.zig");
 pub const Error = error{ OutOfMemory, InvalidData };
 
@@ -94,6 +95,6 @@ pub const Decoder = struct {
 
 fn appendScalar(allocator: std.mem.Allocator, output: *std.ArrayList(u8), point: u21) error{OutOfMemory}!void {
     var bytes: [4]u8 = undefined;
-    const length = std.unicode.utf8Encode(point, &bytes) catch unreachable;
+    const length = std.unicode.utf8Encode(point, &bytes) catch |err| invariant.unexpected(err, @src());
     try output.appendSlice(allocator, bytes[0..length]);
 }

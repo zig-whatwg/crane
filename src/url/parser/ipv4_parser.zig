@@ -25,6 +25,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const infra = @import("infra");
 const validation = @import("validation");
 
@@ -114,7 +115,7 @@ pub fn parseIPv4(
 
         // Remove last item if there's more than one part
         if (parts.len > 1) {
-            _ = parts.remove(parts.len - 1) catch unreachable;
+            _ = parts.remove(parts.len - 1) catch |err| invariant.unexpected(err, @src());
         }
     }
 

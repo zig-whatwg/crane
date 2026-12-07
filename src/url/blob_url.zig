@@ -12,6 +12,7 @@
 //! called - was deleted with instances B3.)
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Origin = @import("origin").Origin;
 
 /// File API 8.2: the entry belongs to a parsed URL, even after its store
@@ -73,7 +74,7 @@ pub const BlobURLEntry = struct {
 
     pub fn release(self: *BlobURLEntry) void {
         const previous = self.refs.fetchSub(1, .release);
-        std.debug.assert(previous > 0);
+        invariant.assert(previous > 0, @src());
         if (previous != 1) return;
         _ = self.refs.load(.acquire);
         self.operations.release(self.payload);

@@ -9,6 +9,7 @@
 //! - BOM handling
 
 const std = @import("std");
+const invariant = @import("invariant");
 const webidl = @import("webidl");
 const streaming = @import("../streaming.zig");
 const ascii = @import("ascii.zig");
@@ -159,7 +160,7 @@ pub fn decode(
     output: []u16,
     is_last: bool,
 ) streaming.DecodeResult {
-    std.debug.assert(decoder.state == .utf8 or decoder.state == .neutral);
+    invariant.assert(decoder.state == .utf8 or decoder.state == .neutral, @src());
 
     // Initialize state if needed
     if (decoder.state == .neutral) {
@@ -180,7 +181,7 @@ pub fn decode(
             .bytes_consumed = 0,
             .code_units_written = 0,
         };
-        const pair = code_points.encodeSurrogatePair(state.code_point) catch unreachable;
+        const pair = code_points.encodeSurrogatePair(state.code_point) catch |err| invariant.unexpected(err, @src());
         output[0] = pair.high;
         output[1] = pair.low;
         out_pos = 2;
@@ -343,8 +344,7 @@ pub fn decode(
 
                 // Encode supplementary plane as surrogate pair (WHATWG Infra §4.5)
                 const pair = code_points.encodeSurrogatePair(code_point) catch {
-                    // This should never happen for valid code points
-                    unreachable;
+                    invariant.fail(@src(), "a decoded supplementary code point is at most U+10FFFF");
                 };
 
                 output[out_pos] = pair.high;

@@ -3,6 +3,7 @@
 //! Wraps the byte-by-byte x-user-defined decoder/encoder for the slice-based streaming API.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const streaming = @import("../streaming.zig");
 const x_user_defined_impl = @import("x_user_defined.zig");
 const Decoder = @import("../encoding.zig").Decoder;
@@ -21,7 +22,7 @@ pub fn decode(
     is_last: bool,
 ) streaming.DecodeResult {
     _ = is_last;
-    std.debug.assert(decoder.state == .x_user_defined or decoder.state == .neutral);
+    invariant.assert(decoder.state == .x_user_defined or decoder.state == .neutral, @src());
 
     if (decoder.state == .neutral) {
         decoder.state = .{ .x_user_defined = .{} };
@@ -89,7 +90,7 @@ pub fn encode(
     output: []u8,
     is_last: bool,
 ) streaming.EncodeResult {
-    std.debug.assert(encoder.state == .x_user_defined or encoder.state == .neutral);
+    invariant.assert(encoder.state == .x_user_defined or encoder.state == .neutral, @src());
 
     if (encoder.state == .neutral) {
         encoder.state = .{ .x_user_defined = .{ .pending_high_surrogate = null } };

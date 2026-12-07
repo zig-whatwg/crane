@@ -1,5 +1,6 @@
 //! CSS Inline3 values that do not need layout metrics.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokens = @import("tokenizer.zig");
@@ -90,7 +91,7 @@ pub fn parse(options: properties.ParseOptions, property: properties.Longhand, st
             }
             return .{ .text_values = try Components.create(options.allocator, property, if (sink) |item| &.{ size, item } else &.{size}) };
         },
-        else => unreachable,
+        else => invariant.fail(@src(), "only longhands of the inline_value grammar reach this"),
     }
 }
 

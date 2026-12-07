@@ -87,6 +87,7 @@
 //! Spec: https://w3c.github.io/beacon/#sec-processing-model
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const fetch = @import("fetch");
 const platform = @import("platform");
@@ -334,7 +335,7 @@ pub fn send(global: *runtime.Instance, request: *fetch.internal.InternalRequest,
     var owns_request = true;
     defer if (owns_request) request.deinit();
     if (options.load == .fetch) {
-        std.debug.assert(request.destination == .empty);
+        invariant.assert(request.destination == .empty, @src());
         const csp_check = fetch.algorithms.csp_check;
         const container = switch (request.policy_container) {
             .client => null,

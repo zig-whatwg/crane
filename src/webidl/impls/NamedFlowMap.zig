@@ -4,6 +4,7 @@
 //! exposed to the binding's maplike members (WebIDL 3.7.11) via `maplikeEntries`.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -47,7 +48,7 @@ pub const InternalState = struct {
     entries_view: webidl.maplike.PlatformObjects = undefined,
 
     fn slot(id: u64, buffer: *[64]u8) engine.TracedSlot {
-        return .{ .name = std.fmt.bufPrint(buffer, "NamedFlowMap:entry:{d}", .{id}) catch unreachable };
+        return .{ .name = std.fmt.bufPrint(buffer, "NamedFlowMap:entry:{d}", .{id}) catch |err| invariant.unexpected(err, @src()) };
     }
 
     fn forget(self: *InternalState, id: u64) void {

@@ -1,6 +1,7 @@
 //! Implementation for IDBIndex interface
 
 const std = @import("std");
+const invariant = @import("invariant");
 const dom = @import("dom");
 const engine = @import("engine");
 const storage = @import("storage");
@@ -36,7 +37,7 @@ fn populate(instance: *runtime.Instance) !void {
 }
 fn attachIndex(instance: *runtime.Instance, index: *storage.indexeddb.IDBIndex, store: *runtime.Instance) !void {
     const internal = instance.getState(State).own._internal orelse return error.InvalidStateError;
-    std.debug.assert(internal.index == null);
+    invariant.assert(internal.index == null, @src());
     // The edge first (lane traceerr1): a failed one leaves the index
     // unattached.
     try engine.traceChildChecked(instance, store, .{ .name = "idb.store" });

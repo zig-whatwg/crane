@@ -3,6 +3,7 @@
 //! Design: Blink CSSUrlData separates relative_url_ from absolute_url_ and
 //! MakeComputed preserves local/empty URLs. No engine implementation copied.
 const std = @import("std");
+const invariant = @import("invariant");
 const resources = @import("resource_values.zig");
 const values = @import("style_values.zig");
 const properties = @import("properties.zig");
@@ -14,12 +15,12 @@ pub fn append(text: []const u8, urls: []const resources.ResourceUrl, out: *std.A
     var cursor: usize = 0;
     var previous_end: usize = 0;
     for (urls) |url| {
-        std.debug.assert(url.range.start >= previous_end);
-        std.debug.assert(url.range.start <= url.range.end and url.range.end <= text.len);
+        invariant.assert(url.range.start >= previous_end, @src());
+        invariant.assert(url.range.start <= url.range.end and url.range.end <= text.len, @src());
         previous_end = url.range.end;
         const replacement = url.argument_range orelse url.range;
-        std.debug.assert(replacement.start >= url.range.start and replacement.end <= url.range.end);
-        std.debug.assert(replacement.start <= replacement.end);
+        invariant.assert(replacement.start >= url.range.start and replacement.end <= url.range.end, @src());
+        invariant.assert(replacement.start <= replacement.end, @src());
         // Values4 §4.5.1.1: local URLs serialize as just their fragment.
         // §4.5.2: empty/failed URLs retain their specified invalid spelling.
         if (url.local_fragment or !url.valid) continue;

@@ -35,6 +35,7 @@
 //! reused while the event lives.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const html = @import("html");
@@ -171,7 +172,7 @@ pub const WorkerDoor = struct {
         self.page_fetch.deinit(self.allocator);
         // A relay keeps its door: none is registered once the last
         // reference goes.
-        std.debug.assert(self.relays.items.len == 0);
+        invariant.assert(self.relays.items.len == 0, @src());
         self.relays.deinit(self.allocator);
         self.allocator.destroy(self);
     }
@@ -467,7 +468,7 @@ pub const WorkerRelay = struct {
     /// (what it still holds dropped), on whichever thread.
     pub fn release(self: *WorkerRelay) void {
         if (self.refs.fetchSub(1, .acq_rel) != 1) return;
-        std.debug.assert(self.sessions.items.len == 0);
+        invariant.assert(self.sessions.items.len == 0, @src());
         self.sessions.deinit(self.allocator);
         // Emptied at `ending`; a relay that never reached it made no request.
         self.net.deinit(self.allocator);

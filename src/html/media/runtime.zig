@@ -1,6 +1,7 @@
 //! Runtime plumbing shared by the media and track owners. No implementation
 //! module is named here; algorithms and state remain with their owners.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -112,7 +113,7 @@ pub fn requestFor(instance: *runtime.Instance, url: []const u8, destination: fet
         .audio => .audio,
         .video => .video,
         .track => .track,
-        else => unreachable,
+        else => invariant.fail(@src(), "a media resource is audio, video or a track"),
     };
     const doc = documentOf(instance);
     try requests.populateRequestFromClient(request, if (doc) |d| d.ctx else instance.ctx);
@@ -364,7 +365,7 @@ pub const Activity = struct {
         if (self.tail) |tail| tail.next = task else self.head = task;
         self.tail = task;
         self.sync();
-        queueTask(instance, self.source_of(kind), Task.run, task, Task.drop) catch unreachable;
+        queueTask(instance, self.source_of(kind), Task.run, task, Task.drop) catch |err| invariant.unexpected(err, @src());
     }
     /// Load algorithm steps 3–5: immediately settle promises from queued tasks
     /// in their original order - resolving those a task would resolve,
@@ -414,7 +415,7 @@ const StableContinuation = struct {
                 return;
             }
         }
-        unreachable;
+        invariant.fail(@src(), "a linked continuation is on its activity's microtask list");
     }
 
     fn alive(self: *const StableContinuation) bool {
