@@ -107,6 +107,21 @@ pub const chart = @import("chart.zig");
 pub const cost = @import("cost.zig");
 pub const window = @import("window.zig");
 
+/// The fatal path, bounded (lane infra1, queue 254, [ruling infra1-4]):
+/// Zig std's segfault handler and panic, after the fatal signals are given
+/// back their default actions and unblocked (a fault inside the handler then
+/// ends the process with that signal, instead of spinning forever on macOS)
+/// and a SIGALRM deadline is armed for any other hang
+/// (tools/crash_handler.zig BoundedStdHandler). perf_bench runs in the pool's
+/// timed windows: a fatal path that never ends holds the host.
+pub const debug = struct {
+    pub const handleSegfault = crash_handler.BoundedStdHandler(fatal_deadline_s).handleSegfault;
+};
+pub const panic = std.debug.FullPanic(crash_handler.BoundedStdHandler(fatal_deadline_s).panic);
+const crash_handler = @import("crash_handler");
+/// Seconds a crash's banner and stack trace may take.
+const fatal_deadline_s = 15;
+
 const usage =
     \\usage: perf_bench run|check|check-suite|gc-bench|validate|report|cost|window|serve [options]
     \\       (docs/performance.md; tools/perf_bench/main.zig lists every option)

@@ -36,6 +36,7 @@ const html_pseudo_classes = @import("html_pseudo_classes.zig");
 const focus_matching = @import("focus_matching.zig");
 const custom_elements = @import("custom_elements.zig");
 const target_element = @import("target_element.zig");
+const element_style = @import("style/element_style.zig");
 const document_internals = @import("document_internals.zig");
 
 const SelectorList = selector.SelectorList;
@@ -400,6 +401,74 @@ pub const StateReads = struct {
     any_active: bool = false,
     any_target: bool = false,
 };
+
+/// What a style match's pseudo-class `kind` on `node` read beyond the
+/// element itself. Out of line: a query passes no StateReads, and its
+/// matching loop keeps the code it had (tests/perf's dom.query-selector-all).
+noinline fn recordPseudoClassRead(reads: *StateReads, node: *NodeBase, kind: PseudoClassKind) void {
+    switch (kind) {
+        .Focus, .FocusWithin, .FocusVisible => reads.any_focus = true,
+        .Hover => reads.any_hover = true,
+        .Active => reads.any_active = true,
+        .Target => reads.any_target = true,
+        // The tree reads (Blink's SelectorChecker::CheckPseudoClass:
+        // SetChildrenAffectedByFirstChildRules and the rest on the parent,
+        // SetStyleAffectedByEmpty on the element).
+        .FirstChild => recordStructure(node, .first_child),
+        .LastChild => recordStructure(node, .last_child),
+        .OnlyChild => {
+            recordStructure(node, .first_child);
+            recordStructure(node, .last_child);
+        },
+        .FirstOfType, .NthChild, .NthOfType => recordStructure(node, .forward),
+        .LastOfType, .NthLastChild, .NthLastOfType => recordStructure(node, .backward),
+        .OnlyOfType => {
+            recordStructure(node, .forward);
+            recordStructure(node, .backward);
+        },
+        .Empty => recordStructure(node, .empty),
+        else => {},
+    }
+}
+
+/// A style match's sibling combinator from `subject` (`matchCombinators`).
+noinline fn recordAdjacent(subject: Subject, combinator: Combinator) void {
+    if (subject.featureless) return;
+    switch (combinator) {
+        .NextSibling => recordStructure(subject.node, .direct_adjacent),
+        .SubsequentSibling => recordStructure(subject.node, .indirect_adjacent),
+        .Child, .Descendant => {},
+    }
+}
+
+/// A read of the tree's structure by a style match (element_style.
+/// ElementStyle.Structure).
+const StructureRead = enum { first_child, last_child, forward, backward, direct_adjacent, indirect_adjacent, empty };
+
+/// Record on `node`'s parent - or, for :empty, on `node` - that a style
+/// match read its children's structure, as Blink's SelectorChecker sets its
+/// dynamic restyle flags during style matching only (a query passes no
+/// StateReads, and records nothing). A parent with no style state gets one;
+/// when none can be made the flag is lost, and the child-list invalidation
+/// leaves every change under an element with no style state to the whole
+/// document (invalidation.childListChanged).
+noinline fn recordStructure(node: *NodeBase, read: StructureRead) void {
+    const target = if (read == .empty) node else node.parent_node orelse return;
+    // A Document's or a shadow root's children: the invalidation never
+    // handles changes there.
+    if (target.node_type != ELEMENT_NODE) return;
+    const element = instanceOf(target) orelse return;
+    const state = element_style.of(element) orelse return;
+    switch (read) {
+        .first_child => state.structure.first_child = true,
+        .last_child => state.structure.last_child = true,
+        .forward => state.structure.forward = true,
+        .backward => state.structure.backward = true,
+        .direct_adjacent => state.structure.direct_adjacent = true,
+        .indirect_adjacent => state.structure.indirect_adjacent = true,
+        .empty => state.structure.empty = true,
+    }
+}
 
 /// Matching a style rule's selectors against one element (Selectors 4 17.3
 /// "match a selector against an element", with no scoping root: `:scope`
@@ -1027,6 +1096,13 @@ const Matcher = struct {
             return self.matchAnchor(complex.initial_combinator orelse .Descendant, subject);
         }
         const combinator = complex.combinators[index].combinator;
+        // A style match through a sibling combinator reads the subject's
+        // earlier siblings: its parent's children are affected by adjacent
+        // rules (Blink's SelectorChecker: SetChildrenAffectedByDirect/
+        // IndirectAdjacentRules). Here, once per subject, and out of line:
+        // a query's loop keeps the code it had (tests/perf's
+        // dom.query-selector-all).
+        if (self.state_reads != null) recordAdjacent(subject, combinator);
         var candidate = self.relatedElement(combinator, subject) orelse return candidateNotFound(combinator);
         while (true) {
             const result = self.matchChain(complex, index + 1, candidate);
@@ -1352,15 +1428,7 @@ const Matcher = struct {
     /// singletons were consulted so unaffected elements stay cached across
     /// focus/hover/active/target moves (Blink's AffectedBy* flags).
     fn matchesPseudoClassRead(self: *const Matcher, node: *NodeBase, data: ElementData, kind: PseudoClassKind) bool {
-        if (self.state_reads) |reads| {
-            switch (kind) {
-                .Focus, .FocusWithin, .FocusVisible => reads.any_focus = true,
-                .Hover => reads.any_hover = true,
-                .Active => reads.any_active = true,
-                .Target => reads.any_target = true,
-                else => {},
-            }
-        }
+        if (self.state_reads) |reads| recordPseudoClassRead(reads, node, kind);
         return self.matchesPseudoClass(node, data, kind);
     }
 

@@ -557,7 +557,9 @@ pub const EventLoop = struct {
         // as they wait for a throttled task in Chrome. What a stop or the
         // deadline leaves unpaid carries to the next task.
         if (self.pause) |pause| {
-            pause.pauseUntilDeadline(@as(u64, @intCast(sleep_start)) + sleep_ns);
+            // Each session message the pause runs ends as a task does: its
+            // microtask checkpoint (`endOfTaskAfterMessage`).
+            pause.pauseUntilDeadline(@as(u64, @intCast(sleep_start)) + sleep_ns, .{ .context = self, .run = endOfTaskAfterMessage });
         } else {
             platform.sleepThread(sleep_ns);
         }
@@ -1173,6 +1175,14 @@ pub const EventLoop = struct {
     fn endOfTask(self: *Self) void {
         self.checkpoint();
         if (self.heap) |h| h.purge();
+    }
+
+    /// The end of a DevTools session message the CPU throttle's pause ran
+    /// (BrowserPause.pauseUntilDeadline): the end of a task, as when the
+    /// message runs as a task of its own (`checkpointAfterTask`).
+    fn endOfTaskAfterMessage(context: *anyopaque) void {
+        const self: *Self = @ptrCast(@alignCast(context));
+        self.endOfTask();
     }
 
     /// The checkpoint after a timer's task (NativeTimerManager.AfterEach).

@@ -635,13 +635,30 @@ pub const releaseModuleRecord = protocol_modules.releaseModuleRecord;
 // ============================================================================
 
 const protocol_callbacks = @import("protocol_callbacks.zig");
+
+// WebIDL "invoke a callback function" (3.12) step 14, "Return", under
+// "report": 14.1 clean up after running a callback, 14.2 clean up after
+// running script, and only then 14.6.2 report an exception for the realm's
+// global object ("call a user object's operation", 3.11: 15.1, 15.2, then
+// 15.4.2). The invocation keeps what it threw
+// (protocol_callbacks.DeferredReport), and the report runs here once the
+// invocation is over - its DOM-algorithm scope too, which is what this
+// adapter's clean up reads to know whether the JavaScript execution context
+// stack is empty (protocol_callbacks.outermostCallbackCall): the "error"
+// event's listeners then run at their caller's depth, as the spec has them,
+// and each performs its own microtask checkpoint when that stack is empty.
+// Deferred calls run last first: `leaveCallback`, then `deferred.run`.
+
 pub fn invokeCallbackFunction(realm: Context, identifier: []const u8, callback: *const engine.CallbackFunction, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!engine.Completion {
     forbidScriptInHold(realm);
+    // 14.6.2, after the invocation (above).
+    var deferred: protocol_callbacks.DeferredReport = .{};
+    defer deferred.run();
     // A native algorithm calls script: a DOM algorithm on the agent's stack
     // until the callback returns to it (dom_algorithm.zig, risk 4).
     const algorithm = dom_algorithm.enterCallback(realm);
     defer dom_algorithm.leaveCallback(algorithm);
-    return protocol_callbacks.invokeCallbackFunction(realm, identifier, callback, this_arg, args, behavior);
+    return protocol_callbacks.invokeCallbackFunction(realm, identifier, callback, this_arg, args, behavior, &deferred);
 }
 
 pub fn constructCallbackFunction(realm: Context, identifier: []const u8, callback: *const engine.CallbackFunction, args: []const JSValue) Error!engine.Completion {
@@ -655,18 +672,24 @@ pub fn constructCallbackFunction(realm: Context, identifier: []const u8, callbac
 
 pub fn callUserObjectOperation(realm: Context, identifier: []const u8, callback: *const engine.CallbackInterface, operation: []const u8, this_arg: engine.CallbackThis, args: []const JSValue, behavior: engine.ExceptionBehavior) Error!engine.Completion {
     forbidScriptInHold(realm);
+    // 15.4.2, after the invocation (above invokeCallbackFunction).
+    var deferred: protocol_callbacks.DeferredReport = .{};
+    defer deferred.run();
     // A native algorithm calls script: a DOM algorithm on the agent's stack
     // until the callback returns to it (dom_algorithm.zig, risk 4).
     const algorithm = dom_algorithm.enterCallback(realm);
     defer dom_algorithm.leaveCallback(algorithm);
-    return protocol_callbacks.callUserObjectOperation(realm, identifier, callback, operation, this_arg, args, behavior);
+    return protocol_callbacks.callUserObjectOperation(realm, identifier, callback, operation, this_arg, args, behavior, &deferred);
 }
 
 pub fn invokeCallbackFunctionAs(comptime R: type, comptime return_options: engine.ReturnOptions, realm: Context, callback: *const engine.CallbackFunction, this_arg: engine.CallbackThis, args: anytype, behavior: engine.ExceptionBehavior, allocator: std.mem.Allocator) Error!engine.Returned(R) {
     forbidScriptInHold(realm);
+    // 14.6.2, after the invocation (above invokeCallbackFunction).
+    var deferred: protocol_callbacks.DeferredReport = .{};
+    defer deferred.run();
     const algorithm = dom_algorithm.enterCallback(realm);
     defer dom_algorithm.leaveCallback(algorithm);
-    return protocol_callbacks.invokeCallbackFunctionAs(R, return_options, realm, callback, this_arg, args, behavior, allocator);
+    return protocol_callbacks.invokeCallbackFunctionAs(R, return_options, realm, callback, this_arg, args, behavior, allocator, &deferred);
 }
 
 pub fn invokeCallbackFunctionToPromise(comptime resolution: engine.PromiseResolution, comptime identifier: []const u8, realm: Context, callback: *const engine.CallbackFunction, this_arg: engine.CallbackThis, args: anytype) Error!Owned {
@@ -685,9 +708,12 @@ pub fn constructCallbackFunctionAs(comptime R: type, comptime return_options: en
 
 pub fn callUserObjectOperationAs(comptime R: type, comptime return_options: engine.ReturnOptions, realm: Context, callback: *const engine.CallbackInterface, operation: []const u8, this_arg: engine.CallbackThis, args: anytype, behavior: engine.ExceptionBehavior, allocator: std.mem.Allocator) Error!engine.Returned(R) {
     forbidScriptInHold(realm);
+    // 15.4.2, after the invocation (above invokeCallbackFunction).
+    var deferred: protocol_callbacks.DeferredReport = .{};
+    defer deferred.run();
     const algorithm = dom_algorithm.enterCallback(realm);
     defer dom_algorithm.leaveCallback(algorithm);
-    return protocol_callbacks.callUserObjectOperationAs(R, return_options, realm, callback, operation, this_arg, args, behavior, allocator);
+    return protocol_callbacks.callUserObjectOperationAs(R, return_options, realm, callback, operation, this_arg, args, behavior, allocator, &deferred);
 }
 
 pub fn convertFromJS(comptime T: type, comptime options: engine.ReturnOptions, realm: Context, value: JSValue, allocator: std.mem.Allocator) Error!engine.Returned(T) {

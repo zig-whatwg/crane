@@ -59,6 +59,14 @@ pub const InternalState = struct {
     /// The read operation whose tasks are queued, from the read method until
     /// its last task runs or abort() terminates it.
     operation: ?*ReadOperation = null,
+    /// On its realm's `.file_reader_reads` list while a read is in flight
+    /// (`operation`), from the read method to the read's end (`readEnded`):
+    /// the global's teardown reaches the read there (`endReadsIn`). Only the
+    /// reads in flight: a reader listed until its own teardown made the list
+    /// as long as the readers the collector had not taken yet, and each
+    /// teardown's forgetObject scanned it (the cost pair at 983070773:
+    /// blob.filereader-memory instructions 1.145).
+    listed: bool = false,
 
     pub fn init(allocator: std.mem.Allocator) !*InternalState {
         const self = try allocator.create(InternalState);
@@ -112,6 +120,68 @@ pub const InternalState = struct {
     }
 };
 
+/// The hooks this type owns (src/dom), installed once, at process start, by
+/// crane.Process through the generated interface.
+pub fn installHooks() void {
+    // A discarded global - its document destroyed, its worker ended - ends
+    // its readers' reads (`endReadsIn`). A global teardown step, not a
+    // document step: the Window an initial about:blank hands to the next
+    // document keeps its readers, as Blink's reused LocalDOMWindow gets no
+    // ContextDestroyed (dom.unloading_cleanup), and a page the back/forward
+    // cache keeps is not discarded.
+    @import("dom").unloading_cleanup.installGlobalTeardown(&endReadsIn);
+}
+
+/// A global teardown step - a document's destruction, a worker's end:
+/// `realm`'s global is discarded, and each of its readers' reads in flight is terminated,
+/// its state "done", its tasks doing nothing, and its hold on the reader
+/// (`ReadOperation.keep`) ended now. A destroyed document's tasks never run
+/// (HTML "destroy a document" step 5): the read's tasks, global tasks of the
+/// reader's Window, are dropped, and a drop may not call the engine, so a
+/// hold left to them outlived the document - a removed frame's reader lived
+/// for as long as script held the frame's Window (lane keepaudit1, queue
+/// 245: +1 live per frame in gc_bench). The File API defines no step for it
+/// (its unloading cleanup steps remove blob URL entries alone); the browsers
+/// end the read at the context's destruction:
+/// - Blink FileReader::ContextDestroyed (core/fileapi/file_reader.cc):
+///   `task_state_ = nullptr; Terminate();` - Terminate cancels the loader
+///   and sets the state to DONE - and its ActiveScriptWrappableManager keeps
+///   no wrapper of a destroyed context (ScriptWrappableIsActive);
+/// - WebKit FileReader::stop() (Source/WebCore/fileapi/FileReader.cpp):
+///   clears the pending tasks, cancels the loader, `m_state = DONE`.
+/// No event fires: the realm runs no more script for it. The list is the
+/// realm's own, so a worker's end - on its own thread - reaches only its
+/// own readers.
+fn endReadsIn(realm: runtime.Context) void {
+    const readers = realm.objects(.file_reader_reads);
+    // Backwards: nothing here takes a reader off the list (`listed` is
+    // cleared and the list emptied once, after), but stay safe if a release
+    // did.
+    var i = readers.items.len;
+    while (i > 0) {
+        i -= 1;
+        if (i >= readers.items.len) continue;
+        const reader: *runtime.Instance = @ptrCast(@alignCast(readers.items[i]));
+        const internal = getInternal(reader) orelse continue;
+        internal.listed = false;
+        const op = internal.operation orelse continue;
+        internal.operation = null;
+        internal.state = .done;
+        op.terminate();
+    }
+    readers.clearRetainingCapacity();
+}
+
+/// fr's read is over - it finished, failed, was aborted, or its realm's
+/// tasks stopped: fr names no operation, and the global's teardown has no
+/// read of it left to end, so fr leaves its realm's reads list.
+fn readEnded(reader: *runtime.Instance, internal: *InternalState) void {
+    internal.operation = null;
+    if (!internal.listed) return;
+    internal.listed = false;
+    reader.ctx.forgetObject(.file_reader_reads, reader);
+}
+
 /// Get internal state from instance using shared accessor
 const Accessor = InternalStateAccessor(InternalState, State, *runtime.Instance);
 
@@ -124,6 +194,7 @@ pub fn deinitOwn(instance: *runtime.Instance) void {
     const state = instance.getState(State);
     if (state.own._internal) |internal| {
         state.own._internal = null;
+        if (internal.listed) instance.ctx.forgetObject(.file_reader_reads, instance);
         internal.deinit();
     }
     // The event handlers and listeners go with EventTarget's state. GC layer
@@ -230,7 +301,7 @@ pub fn call_abort(instance: *runtime.Instance) anyerror!void {
     //    queue.
     // 4. Terminate the algorithm for the read method being processed.
     if (internal.operation) |op| {
-        internal.operation = null;
+        readEnded(instance, internal);
         op.terminate();
     }
     // 5. Fire a progress event called abort at this.
@@ -248,6 +319,15 @@ fn readOperation(instance: *runtime.Instance, blob: *runtime.Instance, read_type
     const internal = getInternal(instance) orelse return error.InvalidStateError;
     // 1. If fr's state is "loading", throw an InvalidStateError DOMException.
     if (internal.state == .loading) return error.InvalidStateError;
+    // Where its global's teardown finds the read (`endReadsIn`), until it
+    // ends (`readEnded`) - listed before the read starts, so a reader that
+    // could not be listed reads nothing; a read that fails to start leaves
+    // the list again.
+    if (!internal.listed) {
+        try instance.ctx.addObject(.file_reader_reads, instance);
+        internal.listed = true;
+    }
+    errdefer if (internal.operation == null) readEnded(instance, internal);
 
     // 5-9, and 10's reading. "Let stream be the result of calling get stream
     // on blob", read chunk by chunk "in parallel", appending each to bytes.
@@ -455,7 +535,7 @@ const ReadOperation = struct {
             // The reader - held until here - must not name an operation that
             // is about to be freed.
             if (getInternal(self.reader)) |internal| {
-                if (internal.operation == self) internal.operation = null;
+                if (internal.operation == self) readEnded(self.reader, internal);
             }
             self.terminated = true;
             self.keep.release();
@@ -637,7 +717,7 @@ const ReadOperation = struct {
         const self: *ReadOperation = @ptrCast(@alignCast(context));
         self.endChunkedRead();
         if (getInternal(self.reader)) |internal| {
-            if (internal.operation == self) internal.operation = null;
+            if (internal.operation == self) readEnded(self.reader, internal);
         }
         if (!self.terminated) {
             self.terminated = true;
@@ -661,7 +741,7 @@ const ReadOperation = struct {
     fn failRead(self: *ReadOperation, err: file.FileReadError) void {
         const reader = self.reader;
         const internal = getInternal(reader) orelse return;
-        if (internal.operation == self) internal.operation = null;
+        if (internal.operation == self) readEnded(reader, internal);
         self.terminated = true;
         defer self.keep.release();
 
@@ -683,7 +763,7 @@ const ReadOperation = struct {
         // The algorithm ends here: abort() no longer reaches it, and no task
         // of it is left to run. (The reader's wrapper stays held until this
         // task's steps are over: `terminate` runs after them, in Task.run.)
-        if (internal.operation == self) internal.operation = null;
+        if (internal.operation == self) readEnded(reader, internal);
         self.terminated = true;
         defer self.keep.release();
 

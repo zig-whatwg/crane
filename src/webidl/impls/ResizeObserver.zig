@@ -106,6 +106,47 @@ fn getInternal(instance: *runtime.Instance) *InternalState {
 /// The hooks this type owns, installed once at process start.
 pub fn installHooks() void {
     dom.resize_observations.install(.{ .run = runSteps });
+    // A destroyed document's observers observe nothing more
+    // (`endObservationsIn`). Document-only: ResizeObserver is a Window's, and
+    // the Browser's list of observing ResizeObservers is the window thread's.
+    dom.unloading_cleanup.installDocumentOnly(&endObservationsIn);
+}
+
+/// An unloading document cleanup step: `realm`'s document is destroyed, and
+/// each ResizeObserver of the realm observes nothing from now on - as its
+/// disconnect() leaves it: no observation, no active target, its keep ended
+/// and off the Browser's list. Only its own realm's document runs an
+/// observer's gather and broadcast (`runSteps`), and a destroyed document
+/// never runs them again, so its observations could only keep it: an observer
+/// stayed kept (`keepWhileObserving`) until an observe() or a rendering step
+/// forgot its targets, and a removed frame's observer lived for as long as
+/// script held the frame's Window, whatever it observed - an element nothing
+/// reaches, one of the held frame document, one of the live parent document
+/// (lane keepaudit1, queue 245, [ruling keepaudit1-4]: +1 live per frame in
+/// gc_bench). Nothing is observable: ResizeObserver has no takeRecords().
+/// Targets are weak links, so no node's lifetime changes. Blink delivers
+/// nothing to an observer of a destroyed context either: its
+/// ActiveScriptWrappableManager keeps no wrapper of one
+/// (ScriptWrappableIsActive), whatever ResizeObserver::HasPendingActivity
+/// (core/resize_observer/resize_observer.cc: active observations) says.
+fn endObservationsIn(realm: runtime.Context) void {
+    const scope = realm.browserScope() orelse return;
+    const observing = browser_object_lists.existingIn(scope, .resize_observers) orelse return;
+    // Backwards: each observer that ends leaves the list (swapRemove moves
+    // the last entry, already visited, into the vacated slot).
+    var i = observing.slice().len;
+    while (i > 0) {
+        i -= 1;
+        const observers = observing.slice();
+        if (i >= observers.len) continue;
+        const observer = observers[i];
+        if (observer.ctx != realm) continue;
+        const internal = getInternal(observer);
+        internal.observations.clearRetainingCapacity();
+        internal.active.clearRetainingCapacity();
+        internal.skipped = false;
+        holdWhileObserving(observer, internal);
+    }
 }
 
 /// Initialize instance (creates the instance)

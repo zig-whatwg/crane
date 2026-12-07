@@ -1,5 +1,7 @@
 //! A frame's window whose document is destroyed while its realm lives on -
-//! and a window's map of active timers, which its document's unload reads.
+//! and a window's map of active timers, which its document's unload reads,
+//! the back/forward cache holds, and HTML "run steps after a timeout" enters
+//! (AbortSignal.timeout(): `startTimeoutSteps`).
 //! HTML "destroy a child navigable" destroys the documents of the frame and
 //! of every frame inside it; the realms stay for as long as script holds their
 //! windows. The document's "unloading document cleanup steps" clear its
@@ -42,9 +44,64 @@ pub const Implementation = struct {
     /// had to - HTML "reactivate" step 2 shifts each by the suspension's
     /// length - and its animation frame callbacks may run again.
     resume_timers: *const fn (realm: runtime.Context) void = &noTimers,
+    /// HTML "run steps after a timeout" given `realm`'s Window, `ms` and
+    /// `steps` (`TimeoutSteps`, handed `data`): an entry of its window's map
+    /// of active timers under a key script never sees, held and re-armed as
+    /// the window's timers are and cleared with them (`TimeoutStart`).
+    start_timeout_steps: *const fn (realm: runtime.Context, ms: u64, steps: *const TimeoutSteps, data: *anyopaque) TimeoutStart = &noTimeoutSteps,
+    /// The entry `key` names leaves the map before its timeout completed -
+    /// its caller no longer needs it: true when none of its steps will run
+    /// (the caller keeps `data`); false when its task is already queued or
+    /// its native timer could not be confirmed cancelled, and the steps will
+    /// still hand `data` to `dropped`.
+    cancel_timeout_steps: *const fn (realm: runtime.Context, key: usize) bool = &noCancelTimeoutSteps,
+};
+
+/// What "run steps after a timeout" given a realm's global became.
+pub const TimeoutStart = union(enum) {
+    /// An entry of the window's map of active timers: its key, for
+    /// `cancelTimeoutSteps`. `data` is the entry's until one of its steps.
+    started: usize,
+    /// A Window whose document is gone (destroyed, its realm ended): step 4.1
+    /// waits for a document fully active again, which never comes, so the
+    /// steps never run - nothing is armed, and the caller holds nothing for
+    /// them. `data` stays the caller's.
+    never,
+    /// No window map here - a worker's global, a realm with no event loop
+    /// (an engine test's), or none could be made: the caller arms its
+    /// realm's own timer (a worker's clock stands still while the worker is
+    /// suspended: html/worker_event_loop.zig `SuspendClock`). `data` stays
+    /// the caller's.
+    elsewhere,
+};
+
+/// What a "run steps after a timeout" entry does with its caller's `data`:
+/// exactly one of these is called, once, and each frees what it must.
+pub const TimeoutSteps = struct {
+    /// The timeout completed, and the task "queue a global task on the timer
+    /// task source given global" queued runs: from the event loop, on the
+    /// window's thread.
+    completed: *const fn (data: *anyopaque) void,
+    /// It will never complete: its window's map of active timers was cleared
+    /// - its document unloaded or destroyed, its window ended - on the
+    /// window's thread, its realm still standing, so the engine may be
+    /// called.
+    cleared: *const fn (data: *anyopaque) void,
+    /// It will never complete, and nothing of its window may be assumed: the
+    /// event loop dropped its task or its timer (its loop is ending), or it
+    /// was cancelled once its task was queued. Bytes only - no engine call.
+    dropped: *const fn (data: *anyopaque) void,
 };
 
 fn noTimers(_: runtime.Context) void {}
+
+fn noTimeoutSteps(_: runtime.Context, _: u64, _: *const TimeoutSteps, _: *anyopaque) TimeoutStart {
+    return .elsewhere;
+}
+
+fn noCancelTimeoutSteps(_: runtime.Context, _: usize) bool {
+    return true;
+}
 
 var implementation: Hook(?Implementation) = .init(null);
 
@@ -99,4 +156,19 @@ pub fn resumeTimers(realm: runtime.Context) void {
 pub fn activeTimerHandles(realm: runtime.Context, allocator: std.mem.Allocator) error{OutOfMemory}![]runtime.TimerId {
     const impl = implementation.get() orelse return &.{};
     return impl.active_timer_handles(realm, allocator);
+}
+
+/// HTML "run steps after a timeout" given `realm`'s Window (see
+/// Implementation.start_timeout_steps and `TimeoutStart`); `.elsewhere`
+/// without an installed implementation.
+pub fn startTimeoutSteps(realm: runtime.Context, ms: u64, steps: *const TimeoutSteps, data: *anyopaque) TimeoutStart {
+    const impl = implementation.get() orelse return .elsewhere;
+    return impl.start_timeout_steps(realm, ms, steps, data);
+}
+
+/// The entry `key` leaves its window's map (see
+/// Implementation.cancel_timeout_steps).
+pub fn cancelTimeoutSteps(realm: runtime.Context, key: usize) bool {
+    const impl = implementation.get() orelse return true;
+    return impl.cancel_timeout_steps(realm, key);
 }

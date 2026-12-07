@@ -72,6 +72,34 @@ test "the build arguments name the target, CPU, V8, the channel, the stamp and t
     try testing.expectEqualStrings("/r/v8/15.7.112.43/linux-x86_64-static", try targets.engineDir(&buffer, "/r/v8/15.7.112.43", targets.byName("linux-x86_64").?));
 }
 
+test "the graph check's arguments: the nightly's own, but for the archives and the stamp (queue 244)" {
+    // `zig build check-cross-links` configures each release target as the
+    // nightly builds it - target, CPU, channel, the generator's emulator -
+    // and compiles nothing, so neither the V8 archives (the target OS's
+    // default set makes the engine ready) nor the version stamp matter.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (targets.all) |t| {
+        const check = try targets.checkArgs(a, t);
+        const full = try targets.zigArgs(a, t, "/v8", .nightly, "v", "s");
+        var kept: usize = 0;
+        for (full) |arg| {
+            const per_build = std.mem.startsWith(u8, arg, "-Dv8-dir=") or std.mem.startsWith(u8, arg, "-Dcrane-version=") or std.mem.startsWith(u8, arg, "-Dcrane-git-sha=") or std.mem.eql(u8, arg, "--libc-runtimes") or std.mem.eql(u8, arg, "/usr");
+            if (per_build) continue;
+            try testing.expectEqualStrings(arg, check[kept]);
+            kept += 1;
+        }
+        try testing.expectEqual(kept, check.len);
+    }
+    const cross = try targets.checkArgs(a, targets.byName("macos-x86_64").?);
+    try testing.expectEqual(@as(usize, 4), cross.len);
+    try testing.expectEqualStrings("-Dtarget=x86_64-macos.13.0", cross[0]);
+    try testing.expectEqualStrings("-Dcpu=baseline", cross[1]);
+    try testing.expectEqualStrings("-Dchannel=nightly", cross[2]);
+    try testing.expectEqualStrings("-frosetta", cross[3]);
+}
+
 test "a release builds under one neutral root: the checkout, the toolchain's lib, V8, and caches of its own" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

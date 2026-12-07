@@ -731,7 +731,7 @@ fn queueLongAnimationFrameEntry(state: *State, document: *Instance, info: *Frame
     //    the rendering update's
     //    steps 20-21, after the checkpoint that follows the animation frame
     //    callbacks and the style step's matched end (browser/rendering.zig).
-    std.debug.assert(info.style_and_layout_stack.items.len == 0);
+    if (std.debug.runtime_safety and info.style_and_layout_stack.items.len != 0) leftOnStackPanic(info);
     // The frame's scripts go with its record (the list starts empty for the
     // root's next frame).
     const scripts: []ScriptTimingInfo = info.scripts.toOwnedSlice(state.allocator) catch blk: {
@@ -774,6 +774,28 @@ fn queueLongAnimationFrameEntry(state: *State, document: *Instance, info: *Frame
         var dropped = frame;
         dropped.deinit(state.allocator);
     }
+}
+
+/// "Queue a long animation frame entry" step 1's assertion failed: a script,
+/// style recalculation or layout that began in this frame never ended. The
+/// panic says how many items were left and of which kinds, and the pending
+/// script's invoker type - never page content - so a crash report names the
+/// kind of entry point that leaked. A bare assert's "reached unreachable code"
+/// shared one panic block with every safety check of the function, and the
+/// nightly's report could not say which had failed (queue 269; the
+/// distinct-site helper is queue 273).
+noinline fn leftOnStackPanic(info: *const FrameTimingInfo) noreturn {
+    var buffer: [80]u8 = undefined;
+    var kinds = std.Io.Writer.fixed(&buffer);
+    for (info.style_and_layout_stack.items, 0..) |item, i| {
+        if (i == 8) {
+            kinds.writeAll(",...") catch {};
+            break;
+        }
+        kinds.print("{s}{t}", .{ if (i == 0) "" else ",", item }) catch break;
+    }
+    const pending: []const u8 = if (info.pending_script) |p| p.info.invoker_type.name() else "none";
+    std.debug.panic("Long Animation Frames: queue a long animation frame entry found {d} item(s) left on the frame's style and layout stack ({s}); pending script: {s}", .{ info.style_and_layout_stack.items.len, kinds.buffered(), pending });
 }
 
 /// "Queue a PerformanceEntry" (Performance Timeline 5.1) a new long
