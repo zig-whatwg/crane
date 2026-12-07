@@ -10,7 +10,6 @@ const parser = @import("parser.zig");
 const ir_mod = @import("ir.zig");
 const argument_unions = @import("argument_unions.zig");
 const generator = @import("generator.zig");
-const format = @import("format.zig");
 const types = @import("types.zig");
 const config_mod = @import("config.zig");
 const host = @import("host");
@@ -577,13 +576,6 @@ pub fn processFiles(
 
     // Note: V8 bindings are generated at comptime (no files generated)
     // See src/v8/interface.zig - V8Interface() function for comptime binding generation
-
-    // Stage 5: format everything written, so it is byte for byte what is
-    // committed (the writers' raw output is not zig fmt-clean).
-    std.debug.print("\nStage 5: Formatting generated files\n", .{});
-    inline for (output_dir_getters) |getter| {
-        if (try @field(CodegenConfig, getter)(cfg)) |path| try format.formatDir(allocator, host.io(), path);
-    }
 
     std.debug.print("\n✨ Pipeline complete!\n", .{});
 }
