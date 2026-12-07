@@ -20,27 +20,33 @@ pub const cli_sha256 = "c958865f9d4000183509ea21b1f04925d5390de6d8d87386b9e69f2b
 
 /// Where the pinned asset is downloaded from.
 pub fn downloadUrl(a: Allocator) Allocator.Error![]const u8 {
-    _ = a;
-    return "";
+    return std.fmt.allocPrint(a, "https://github.com/getsentry/sentry-cli/releases/download/{s}/{s}", .{ cli_version, cli_asset });
 }
 
 /// Whether `bytes` are the pinned asset (their SHA-256 is `cli_sha256`).
 pub fn isPinned(bytes: []const u8) bool {
-    _ = bytes;
-    return true;
+    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    return std.mem.eql(u8, &hex, cli_sha256);
 }
 
 /// The token file's token: its text trimmed; null when empty.
 pub fn token(text: []const u8) ?[]const u8 {
-    return text;
+    const t = std.mem.trim(u8, text, " \t\r\n");
+    return if (t.len == 0) null else t;
 }
 
 pub const Project = struct { org: []const u8, project: []const u8 };
 
 /// ~/crane-release-assets/sentry-project: `<org>/<project>`.
 pub fn parseProject(text: []const u8) ?Project {
-    _ = text;
-    return null;
+    const t = std.mem.trim(u8, text, " \t\r\n");
+    const slash = std.mem.indexOfScalar(u8, t, '/') orelse return null;
+    const org = t[0..slash];
+    const project = t[slash + 1 ..];
+    if (org.len == 0 or project.len == 0 or std.mem.indexOfScalar(u8, project, '/') != null) return null;
+    return .{ .org = org, .project = project };
 }
 
 /// The environment variable sentry-cli reads the token from.
@@ -48,15 +54,14 @@ pub const token_variable = "SENTRY_AUTH_TOKEN";
 
 /// `sentry-cli debug-files check --json <file>`: what the file holds.
 pub fn checkArgv(a: Allocator, cli: []const u8, file: []const u8) Allocator.Error![]const []const u8 {
-    return a.dupe([]const u8, &.{ cli, file });
+    return a.dupe([]const u8, &.{ cli, "debug-files", "check", "--json", file });
 }
 
 /// `sentry-cli debug-files upload --org O --project P --wait <files...>`:
 /// the upload, waiting until Sentry has processed every file. No token.
 pub fn uploadArgv(a: Allocator, cli: []const u8, project: Project, files: []const []const u8) Allocator.Error![]const []const u8 {
-    _ = project;
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.append(a, cli);
+    try argv.appendSlice(a, &.{ cli, "debug-files", "upload", "--org", project.org, "--project", project.project, "--wait" });
     try argv.appendSlice(a, files);
     return argv.items;
 }

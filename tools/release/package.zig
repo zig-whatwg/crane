@@ -40,36 +40,56 @@ pub const Asset = enum {
 /// own name (bin/crane-nightly for a nightly, never bin/crane, so a nightly
 /// linked onto PATH never shadows a release - tools/crane_channel.zig).
 pub fn entries(a: Allocator, asset: Asset, channel: Channel, layout: Layout) Allocator.Error![]const Entry {
-    _ = asset;
-    // Queue 268 red: today's one asset, whatever is asked.
     const name = channel.binaryName();
     const bin = try std.fs.path.join(a, &.{ layout.zig_out, "bin" });
-    const dsym = try std.fmt.allocPrint(a, "{s}.dSYM", .{name});
-    const list = [_]Entry{
-        .{ .from = try std.fs.path.join(a, &.{ bin, name }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{name}) },
-        .{ .from = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" }), .to = "bin/whatwg_snapshot.bin" },
-        .{ .from = try std.fs.path.join(a, &.{ bin, dsym }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{dsym}), .optional = layout.debug != .dsym },
-        .{ .from = try std.fs.path.join(a, &.{ layout.zig_out, "lib", "libcrane.a" }), .to = "lib/libcrane.a" },
-        .{ .from = try std.fs.path.join(a, &.{ layout.zig_out, "include", "crane.h" }), .to = "include/crane.h" },
+    const lib = try std.fs.path.join(a, &.{ layout.zig_out, "lib" });
+    const notices = [_]Entry{
         .{ .from = try std.fs.path.join(a, &.{ layout.repo, "LICENSE" }), .to = "LICENSE" },
         .{ .from = try std.fs.path.join(a, &.{ layout.repo, "THIRD_PARTY_NOTICES.md" }), .to = "THIRD_PARTY_NOTICES.md" },
         .{ .from = layout.info_path, .to = "BUILD_INFO.txt" },
     };
-    return a.dupe(Entry, &list);
+    var list: std.ArrayList(Entry) = .empty;
+    switch (asset) {
+        .cli => {
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, name }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{name}) });
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" }), .to = "bin/whatwg_snapshot.bin" });
+            try list.appendSlice(a, &notices);
+        },
+        .symbols => {
+            const file = switch (layout.debug) {
+                .dsym => try std.fmt.allocPrint(a, "{s}.dSYM", .{name}),
+                .debuglink => try std.fmt.allocPrint(a, "{s}.debug", .{name}),
+            };
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, file }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{file}) });
+        },
+        .lib => {
+            // The engine's startup snapshot ships beside the library: an
+            // embedder passes its path (include/crane.h, snapshot_path).
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ lib, "libcrane.a" }), .to = "lib/libcrane.a" });
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ lib, "crane-link.txt" }), .to = "lib/crane-link.txt" });
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" }), .to = "lib/whatwg_snapshot.bin" });
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ layout.zig_out, "include", "crane.h" }), .to = "include/crane.h" });
+            try list.appendSlice(a, &notices);
+        },
+    }
+    return list.items;
 }
 
 /// The asset's file and top-level directory name: `crane-<tag>-<target>`,
 /// `crane-<tag>-<target>-symbols` (whose top-level directory is the CLI's)
 /// or `libcrane-<tag>-<target>`.
 pub fn assetName(a: Allocator, asset: Asset, tag: []const u8, target: []const u8) Allocator.Error![]const u8 {
-    _ = asset;
-    return std.fmt.allocPrint(a, "crane-{s}-{s}", .{ tag, target });
+    return switch (asset) {
+        .cli => std.fmt.allocPrint(a, "crane-{s}-{s}", .{ tag, target }),
+        .symbols => std.fmt.allocPrint(a, "crane-{s}-{s}-symbols", .{ tag, target }),
+        .lib => std.fmt.allocPrint(a, "libcrane-{s}-{s}", .{ tag, target }),
+    };
 }
 
 /// The top-level directory inside an asset: the symbols asset unpacks into
 /// the CLI's directory, beside the program.
 pub fn topDirectory(a: Allocator, asset: Asset, tag: []const u8, target: []const u8) Allocator.Error![]const u8 {
-    return assetName(a, asset, tag, target);
+    return assetName(a, if (asset == .symbols) .cli else asset, tag, target);
 }
 
 /// One file or directory of the package: `from`, a path on disk (a
