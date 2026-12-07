@@ -1135,6 +1135,33 @@ fn collectDocuments(
     tab: ?*runtime.TabScope,
     seed: runtime.Context,
 ) error{OutOfMemory}!std.ArrayListUnmanaged(FrameDocument) {
+    return collectDocumentsCounting(allocator, tab, seed, null);
+}
+
+/// What putting a rendering update's documents in step 2's order cost: the
+/// nodes its comparisons read (tests; GitHub #119, where ordering 31 frames
+/// on a news page took 46-61% of the Browser thread).
+const OrderStats = struct {
+    visits: usize = 0,
+};
+
+/// The sort's context: the Browser's navigables, and what it counts.
+const OrderContext = struct {
+    navigables: *const html_mod.Navigables,
+    stats: ?*OrderStats,
+
+    fn visit(self: OrderContext) void {
+        if (self.stats) |stats| stats.visits += 1;
+    }
+};
+
+/// `collectDocuments`, counting what ordering them read into `stats`.
+fn collectDocumentsCounting(
+    allocator: Allocator,
+    tab: ?*runtime.TabScope,
+    seed: runtime.Context,
+    stats: ?*OrderStats,
+) error{OutOfMemory}!std.ArrayListUnmanaged(FrameDocument) {
     const navigables = dom_mod.browser_state.navigablesOf(seed) orelse return .empty;
     const contexts = navigables.contexts();
     var documents: std.ArrayListUnmanaged(FrameDocument) = .empty;
@@ -1165,13 +1192,14 @@ fn collectDocuments(
         });
     }
     // No script runs while sorting, so the live navigable tree is stable.
-    std.mem.sort(FrameDocument, documents.items, @as(*const html_mod.Navigables, navigables), documentLessThan);
+    std.mem.sort(FrameDocument, documents.items, OrderContext{ .navigables = navigables, .stats = stats }, documentLessThan);
     return documents;
 }
 
 /// Step 2's order: a document after its container document, and siblings in
 /// the shadow-including tree order of their navigable containers.
-fn documentLessThan(navigables: *const html_mod.Navigables, a: FrameDocument, b: FrameDocument) bool {
+fn documentLessThan(order: OrderContext, a: FrameDocument, b: FrameDocument) bool {
+    const navigables = order.navigables;
     var left = navigables.byId(a.navigable_id) orelse return false;
     var right = navigables.byId(b.navigable_id) orelse return false;
     var left_depth: usize = 0;
@@ -1195,14 +1223,15 @@ fn documentLessThan(navigables: *const html_mod.Navigables, a: FrameDocument, b:
     const document: *runtime.Instance = @ptrCast(@alignCast(parent.active_document orelse return left.id < right.id));
     const left_container: *runtime.Instance = @ptrCast(@alignCast(left.container orelse return left.id < right.id));
     const right_container: *runtime.Instance = @ptrCast(@alignCast(right.container orelse return left.id < right.id));
-    return shadowIncludingContainerOrder(document, left_container, right_container) orelse (left.id < right.id);
+    return shadowIncludingContainerOrder(order, document, left_container, right_container) orelse (left.id < right.id);
 }
 
 /// Visit a host's shadow tree (including closed roots) before its light tree.
 /// Pure IDL getters and the owning Element hook; no JS getters or allocations.
-fn shadowIncludingContainerOrder(root: *runtime.Instance, a: *runtime.Instance, b: *runtime.Instance) ?bool {
+fn shadowIncludingContainerOrder(order: OrderContext, root: *runtime.Instance, a: *runtime.Instance, b: *runtime.Instance) ?bool {
     var node = root;
     while (true) {
+        order.visit();
         if (node == a) return true;
         if (node == b) return false;
         if (dom_mod.shadow_hosts.rootForHost(node)) |shadow| {
@@ -1730,6 +1759,113 @@ test "native autofocus rendering retires replaced and destroyed documents and ex
             try RenderedGoal.waitFor(browser, frames);
             try std.testing.expectEqual(@as(usize, 0), frames.requests.items.len);
             try std.testing.expect(frames.timer_id == null);
+        }
+    };
+    var exercise: Exercise = .{};
+    const thread = try std.Thread.spawn(.{}, Exercise.run, .{&exercise});
+    thread.join();
+    if (exercise.failure) |err| return err;
+}
+
+test "ordering a rendering update's documents reads their frames' containers' ancestors, not their document" {
+    // GitHub #119: news pages with 31-52 frames spent 18-61% of the Browser
+    // thread putting their documents in step 2's order, each comparison of
+    // two sibling frames walking their parent document from its root.
+    const Exercise = struct {
+        failure: ?anyerror = null,
+        fn run(self: *@This()) void {
+            self.exercise() catch |err| {
+                self.failure = err;
+            };
+        }
+        fn exercise(_: *@This()) !void {
+            const browser = try @import("Browser.zig").Browser.init(std.testing.allocator, .{ .snapshot_path = "" });
+            defer browser.deinit();
+            try browser.navigate("about:blank", .window);
+            const context = browser.current_context.?;
+            try context.loadHTML("<!doctype html><body>", .{ .base_url = "about:blank" });
+            // 10,000 elements (500 chains 20 deep), then 30 frames after
+            // them: each keeps its initial about:blank document.
+            try context.runScript(
+                \\for (let i = 0; i < 500; i++) { let parent = document.body; for (let j = 0; j < 20; j++) parent = parent.appendChild(document.createElement('div')); }
+                \\for (let i = 0; i < 30; i++) document.body.appendChild(document.createElement('iframe'));
+            );
+            var stats: OrderStats = .{};
+            var documents = try collectDocumentsCounting(std.testing.allocator, null, context.realm.?, &stats);
+            defer documents.deinit(std.testing.allocator);
+            try std.testing.expectEqual(@as(usize, 31), documents.items.len);
+            // The container document first, then its frames in their
+            // containers' tree order: the order they were inserted in, so
+            // their navigables' ids rise.
+            try std.testing.expect(documents.items[0].document == context.document_instance.?);
+            for (documents.items[1 .. documents.items.len - 1], documents.items[2..]) |earlier, later| {
+                try std.testing.expect(earlier.navigable_id < later.navigable_id);
+            }
+            // The whole sort reads fewer nodes than one walk of the document.
+            if (stats.visits >= 10_000) std.debug.print("ordering 31 documents read {d} nodes\n", .{stats.visits});
+            try std.testing.expect(stats.visits < 10_000);
+        }
+    };
+    var exercise: Exercise = .{};
+    const thread = try std.Thread.spawn(.{}, Exercise.run, .{&exercise});
+    thread.join();
+    if (exercise.failure) |err| return err;
+}
+
+test "a container inside a container comes after it: an object's frame after the object's document" {
+    // HTML 8.1.7.3 step 2: two documents with the same container document
+    // in the shadow-including tree order of their containers - here one
+    // container is the other's ancestor (an iframe in an object's fallback
+    // content), and tree order puts the ancestor first.
+    const Exercise = struct {
+        failure: ?anyerror = null,
+        fn run(self: *@This()) void {
+            self.exercise() catch |err| {
+                self.failure = err;
+            };
+        }
+        fn exercise(_: *@This()) !void {
+            const browser = try @import("Browser.zig").Browser.init(std.testing.allocator, .{ .snapshot_path = "" });
+            defer browser.deinit();
+            try browser.navigate("about:blank", .window);
+            const context = browser.current_context.?;
+            try context.loadHTML("<!doctype html><body>", .{ .base_url = "about:blank" });
+            // The inner frame's navigable is made at the object's insertion,
+            // the object's when its about:blank data is fetched: after the
+            // following frame's, so ids alone would put it last.
+            try context.runScript(
+                \\const object = document.createElement('object');
+                \\object.data = 'about:blank';
+                \\object.appendChild(document.createElement('iframe'));
+                \\document.body.appendChild(object);
+                \\document.body.appendChild(document.createElement('iframe'));
+            );
+            var documents = try collectDocuments(std.testing.allocator, null, context.realm.?);
+            defer documents.deinit(std.testing.allocator);
+            var turns: usize = 0;
+            while (documents.items.len != 4 and turns < 200) : (turns += 1) {
+                _ = try browser.runEventLoopBlocking(10);
+                documents.deinit(std.testing.allocator);
+                documents = .empty;
+                documents = try collectDocuments(std.testing.allocator, null, context.realm.?);
+            }
+            try std.testing.expectEqual(@as(usize, 4), documents.items.len);
+            const navigables = dom_mod.browser_state.navigablesOf(context.realm.?).?;
+            var names: [4][]const u8 = undefined;
+            for (documents.items, &names) |document, *name| {
+                const navigable = navigables.byId(document.navigable_id).?;
+                const container: *runtime.Instance = @ptrCast(@alignCast(navigable.container orelse {
+                    name.* = "top";
+                    continue;
+                }));
+                name.* = (dom_mod.element_data.of(container) orelse return error.NoElementData).localName();
+            }
+            try std.testing.expectEqualStrings("top", names[0]);
+            try std.testing.expectEqualStrings("object", names[1]);
+            try std.testing.expectEqualStrings("iframe", names[2]);
+            try std.testing.expectEqualStrings("iframe", names[3]);
+            // The object's frame (inserted first) before the following one.
+            try std.testing.expect(documents.items[2].navigable_id < documents.items[3].navigable_id);
         }
     };
     var exercise: Exercise = .{};
