@@ -642,6 +642,8 @@ fn endWindowTimers(realm: runtime.Context) void {
     }
     map.ids().deinit(realm.allocator);
     map.ids().* = .empty;
+    // And the map's "run steps after a timeout" entries (`StepTimer`).
+    clearStepTimers(realm);
 
     // (The animation frame callbacks end with the page: Context.deinit's
     // rendering.endPage, before this. The window operations the page's realm
@@ -710,6 +712,8 @@ pub fn installHooks() void {
         .active_timer_handles = activeTimerHandles,
         .suspend_timers = suspendWindowTimers,
         .resume_timers = resumeWindowTimers,
+        .start_timeout_steps = startTimeoutSteps,
+        .cancel_timeout_steps = cancelTimeoutSteps,
     });
     // The event loop's half of "update the rendering": its frame requests.
     @import("dom").update_the_rendering.installLoop(rendering.loop_hooks);
@@ -753,6 +757,8 @@ fn clearWindowState(realm: runtime.Context, fate: dom_mod.window_documents.Windo
     // A timer whose callback is on the stack stays until it returns; with
     // none, the map's storage goes with its last timer.
     map.releaseIfEmpty();
+    // And the map's "run steps after a timeout" entries (`StepTimer`).
+    clearStepTimers(realm);
 
     // Its map of animation frame callbacks and its frame requests.
     rendering.windowDestroyed(realm);
@@ -803,6 +809,8 @@ fn suspendWindowTimers(realm: runtime.Context) void {
         // A held timer's current_timer_id is its wait still to go.
         data.current_timer_id = remaining;
     }
+    // The map's "run steps after a timeout" entries, the same way.
+    holdStepTimers(realm, timer);
 }
 
 /// dom.window_documents: HTML "reactivate" step 2 for `realm`'s window -
@@ -824,8 +832,249 @@ fn resumeWindowTimers(realm: runtime.Context) void {
             data.state = .armed;
             data.current_timer_id = id;
         }
+        // The map's "run steps after a timeout" entries, the same way.
+        resumeStepTimers(realm, timer);
     }
     rendering.windowResumed(realm);
+}
+
+// ============================================================================
+// "Run steps after a timeout" for a Window (lane keepaudit1)
+// ============================================================================
+
+/// One HTML "run steps after a timeout" given a Window (8.6) - an
+/// AbortSignal.timeout()'s (step 3) - an entry of its window's map of active
+/// timers beside its setTimeout and setInterval timers, under a key script
+/// never sees (step 2: "a new unique internal value"; a window timer's
+/// clearTimeout looks its id up in `TimerMap` alone, so it can never reach
+/// one). It is the window's timers' in every other way: held with the wait
+/// still to go while its document is not fully active (`suspendWindowTimers`;
+/// step 4.1 counts fully active time only), armed again on reactivation
+/// (`resumeWindowTimers`), and gone with the map when its document unloads or
+/// is destroyed (`clearWindowState`) or its window ends (`endWindowTimers`).
+/// Until lane keepaudit1 AbortSignal armed its realm's timer itself, outside
+/// the map: it fired while its page was in the back/forward cache, its steps
+/// found the realm running no task, and the signal never aborted; and it
+/// outlived its document's destruction, holding the signal
+/// ([ruling keepaudit1-7]). Kept on the window's own list
+/// (`runtime.RealmObjectKind.timeout_steps`), apart from `TimerMap`, so a
+/// window timer's record and its hot paths are unchanged.
+///
+/// OWNERSHIP of the record, by `state`, as WindowTimerData's: .armed - its
+/// native timer's callback holds it; .queued - its task holds it; .held - the
+/// list holds it alone. `data` is the caller's: handed to exactly one of its
+/// `steps` (window_documents.TimeoutSteps), once (`ended` after that).
+const StepTimer = struct {
+    allocator: std.mem.Allocator,
+    /// The realm whose call made it; its main realm keeps the list, as the
+    /// main realm's Window keeps every world's timers (`TimerMap.of`).
+    realm: runtime.Context,
+    steps: *const dom_mod.window_documents.TimeoutSteps,
+    data: *anyopaque,
+    /// .armed: its native timer's id; .held: the wait still to go, in ms;
+    /// .queued: 0.
+    native: TimerId = 0,
+    state: TimerState = .armed,
+    /// One of its steps has had `data`: whoever holds the record now frees
+    /// it and calls nothing.
+    ended: bool = false,
+
+    fn list(realm: runtime.Context) *std.ArrayListUnmanaged(*anyopaque) {
+        return engine.mainRealmOf(realm).objects(.timeout_steps);
+    }
+
+    /// Off its window's list.
+    fn forget(self: *StepTimer) void {
+        engine.mainRealmOf(self.realm).forgetObject(.timeout_steps, self);
+    }
+
+    fn destroy(self: *StepTimer) void {
+        self.allocator.destroy(self);
+    }
+};
+
+/// dom.window_documents.startTimeoutSteps: HTML "run steps after a timeout"
+/// given `realm`'s Window, `ms` and `steps` (`StepTimer`). `.never` for a
+/// Window whose document is gone - step 4.1 waits for a document fully active
+/// again, which never comes, and its map was cleared already - and
+/// `.elsewhere` (the caller arms its realm's own timer) for a realm with no
+/// Window or no event loop (a worker's, an engine test's), or when no entry
+/// could be made.
+fn startTimeoutSteps(realm: runtime.Context, ms: u64, steps: *const dom_mod.window_documents.TimeoutSteps, data: *anyopaque) dom_mod.window_documents.TimeoutStart {
+    if (!realm.isWindow()) return .elsewhere;
+    const window = realmWindow(realm) orelse return .elsewhere;
+    if (realm.getOptionalEventLoop() == null) return .elsewhere;
+    if (dom_mod.document_activity.activity(window, runtime.SlabAllocator.generationOf(window)) == .gone) return .never;
+    const main = engine.mainRealmOf(realm);
+    // Armed on the window's own loop's timer, as its timers are
+    // (`clearStepTimers` cancels it there).
+    const timer = main.timer orelse return .elsewhere;
+    const record = main.allocator.create(StepTimer) catch return .elsewhere;
+    record.* = .{ .allocator = main.allocator, .realm = realm, .steps = steps, .data = data };
+    main.addObject(.timeout_steps, record) catch {
+        record.destroy();
+        return .elsewhere;
+    };
+    record.native = timer.setTimeoutOwned(ms, &stepTimerFired, record, &stepTimerDropped);
+    if (record.native == 0) {
+        record.forget();
+        record.destroy();
+        return .elsewhere;
+    }
+    return .{ .started = @intFromPtr(record) };
+}
+
+/// dom.window_documents.cancelTimeoutSteps: the entry `key` leaves its
+/// window's map. True when none of its steps will run and the caller keeps
+/// `data` - its native timer cancelled, or it was held; false when `data` was
+/// handed to `dropped` (here, now: its task is queued, or its timer's callback
+/// is on its way) or one of its steps had it already.
+fn cancelTimeoutSteps(realm: runtime.Context, key: usize) bool {
+    const main = engine.mainRealmOf(realm);
+    const list = main.objects(.timeout_steps);
+    for (list.items) |item| {
+        if (@intFromPtr(item) != key) continue;
+        const record: *StepTimer = @ptrCast(@alignCast(item));
+        record.forget();
+        switch (record.state) {
+            .held => {},
+            .armed => if (main.timer) |timer| {
+                if (!timer.clearTimeout(record.native)) {
+                    // Its callback holds it: it finds it ended.
+                    record.ended = true;
+                    record.steps.dropped(record.data);
+                    return false;
+                }
+            },
+            .queued => {
+                record.ended = true;
+                record.steps.dropped(record.data);
+                return false;
+            },
+        }
+        record.destroy();
+        return true;
+    }
+    // Not on the list: its task ran or is running, or its map was cleared -
+    // its steps had `data`.
+    return false;
+}
+
+/// Step 4.3 of "run steps after a timeout": the timeout completed - its
+/// native timer fired - so its completion steps run in "a global task on the
+/// timer task source given global": the task's document is the Window, kept
+/// in place while its document is inactive and dropped once it is gone (HTML
+/// 8.1.7.1), as a window timer's (`queueTimerTask`).
+fn stepTimerFired(context: ?*anyopaque) void {
+    const record: *StepTimer = @ptrCast(@alignCast(context orelse return));
+    if (record.ended) return record.destroy();
+    record.state = .queued;
+    record.native = 0;
+    const window = realmWindow(record.realm);
+    const loop = record.realm.getOptionalEventLoop();
+    if (window == null or loop == null) return runStepTimer(record);
+    loop.?.queueTask(.{
+        .callback = &runStepTimer,
+        .context = record,
+        .drop = &dropStepTimer,
+        .document = window.?,
+        .document_generation = runtime.SlabAllocator.generationOf(window.?),
+        .source = .timer,
+    });
+}
+
+/// The timer manager ended with the native timer armed: its steps never run.
+/// Bytes only (window_documents.TimeoutSteps.dropped). Not ended, it is still
+/// on its window's list, whose realm stands - every realm's end clears the
+/// list first (`clearStepTimers`, through the windowDestroyed operation) -
+/// so it leaves the list; a timer manager can end before its window (a test's
+/// EndingTimer does).
+fn stepTimerDropped(context: ?*anyopaque) void {
+    const record: *StepTimer = @ptrCast(@alignCast(context orelse return));
+    if (!record.ended) {
+        record.forget();
+        record.ended = true;
+        record.steps.dropped(record.data);
+    }
+    record.destroy();
+}
+
+/// The completion task: off the map, then the steps.
+fn runStepTimer(context: ?*anyopaque) void {
+    const record: *StepTimer = @ptrCast(@alignCast(context orelse return));
+    defer record.destroy();
+    if (record.ended) return;
+    record.forget();
+    record.ended = true;
+    record.steps.completed(record.data);
+}
+
+/// The completion task will never run: its window is gone, or its loop
+/// ended. Bytes only.
+fn dropStepTimer(context: ?*anyopaque) void {
+    const record: *StepTimer = @ptrCast(@alignCast(context orelse return));
+    defer record.destroy();
+    if (record.ended) return;
+    // Not cleared: its window's list still names it (a window's end clears
+    // the list first, `clearStepTimers`).
+    record.forget();
+    record.ended = true;
+    record.steps.dropped(record.data);
+}
+
+/// `suspendWindowTimers` for the map's "run steps after a timeout" entries:
+/// each armed one is held with the wait still to go.
+fn holdStepTimers(realm: runtime.Context, timer: TimerInterface) void {
+    for (StepTimer.list(realm).items) |item| {
+        const record: *StepTimer = @ptrCast(@alignCast(item));
+        if (record.state != .armed or record.ended) continue;
+        const remaining = timer.remainingMs(record.native) orelse 0;
+        // Not confirmed cancelled: its callback is on its way, and the task
+        // it queues waits in place while its document is inactive.
+        if (!timer.clearTimeout(record.native)) continue;
+        record.state = .held;
+        record.native = remaining;
+    }
+}
+
+/// `resumeWindowTimers` for the map's "run steps after a timeout" entries:
+/// each held one is armed again for the wait it still had. Not armed, it
+/// stays held, cleared with its window.
+fn resumeStepTimers(realm: runtime.Context, timer: TimerInterface) void {
+    for (StepTimer.list(realm).items) |item| {
+        const record: *StepTimer = @ptrCast(@alignCast(item));
+        if (record.state != .held) continue;
+        const id = timer.setTimeoutOwned(record.native, &stepTimerFired, record, &stepTimerDropped);
+        if (id == 0) continue;
+        record.state = .armed;
+        record.native = id;
+    }
+}
+
+/// The map's "run steps after a timeout" entries go with it - the window's
+/// document unloaded or destroyed (`clearWindowState`), the window's end
+/// (`endWindowTimers`): each hands its `data` to `cleared` now, while the
+/// realm stands, and its record goes with whoever holds it (a queued one's
+/// task, an armed one whose cancel was not confirmed, else here). Only the
+/// main realm's list: an isolated world's entries are its main realm's.
+fn clearStepTimers(realm: runtime.Context) void {
+    const main = engine.mainRealmOf(realm);
+    const list = main.objects(.timeout_steps);
+    while (list.items.len > 0) {
+        const record: *StepTimer = @ptrCast(@alignCast(list.items[list.items.len - 1]));
+        _ = list.pop();
+        const keep_record = switch (record.state) {
+            .held => false,
+            .armed => if (main.timer) |timer| !timer.clearTimeout(record.native) else true,
+            .queued => true,
+        };
+        if (!record.ended) {
+            record.ended = true;
+            record.steps.cleared(record.data);
+        }
+        if (!keep_record) record.destroy();
+    }
+    list.clearAndFree(main.allocator);
 }
 
 /// Schedule `wrapper`'s first run and enter it in the map of active timers
