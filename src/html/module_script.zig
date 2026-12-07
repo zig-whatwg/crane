@@ -29,6 +29,7 @@
 //! builtin over `resolve` (the hosts' HostHooks.importMetaResolve).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const mimesniff = @import("mimesniff");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
@@ -944,7 +945,7 @@ pub const GraphProgress = struct {
     }
 
     pub fn completeOne(self: *GraphProgress) bool {
-        std.debug.assert(self.pending > 0);
+        invariant.assert(self.pending > 0, @src());
         self.pending -= 1;
         return self.pending == 0;
     }
