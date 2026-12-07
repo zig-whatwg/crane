@@ -37,6 +37,88 @@ pub const Counts = struct {
 
 const max_connections = 128;
 
+/// A frame a client sent on an HTTP/2 connection, read off the wire before
+/// the server's nghttp2 session sees it (queue 248-H2: the fingerprint a
+/// server reads - SETTINGS in order, the connection's WINDOW_UPDATE, each
+/// HEADERS frame's priority).
+pub const Frame = struct {
+    /// The connection's number, in the order the server accepted them.
+    connection: u32,
+    kind: u8,
+    flags: u8,
+    stream: u32,
+    /// SETTINGS: its entries, in order.
+    settings: [8]Setting = undefined,
+    settings_len: u8 = 0,
+    /// WINDOW_UPDATE: its increment.
+    increment: u32 = 0,
+    /// HEADERS with the PRIORITY flag, and PRIORITY: the priority fields.
+    priority: ?StreamPriority = null,
+
+    pub fn settingsSlice(self: *const Frame) []const Setting {
+        return self.settings[0..self.settings_len];
+    }
+};
+
+pub const Setting = struct { id: u16, value: u32 };
+
+/// RFC 9113 5.3.2's (RFC 7540's) priority fields; `weight` is 1..256.
+pub const StreamPriority = struct { exclusive: bool, dependency: u32, weight: u16 };
+
+pub const frame_settings: u8 = 0x4;
+pub const frame_window_update: u8 = 0x8;
+pub const frame_headers: u8 = 0x1;
+pub const frame_priority: u8 = 0x2;
+pub const flag_priority: u8 = 0x20;
+
+/// One request as it arrived: its stream (0 on HTTP/1.1), its field names
+/// one per line in arrival order, and its `priority` field's value.
+pub const Record = struct {
+    stream: i32 = 0,
+    path_buf: [128]u8 = undefined,
+    path_len: usize = 0,
+    names_buf: [1024]u8 = undefined,
+    names_len: usize = 0,
+    priority_buf: [64]u8 = undefined,
+    priority_len: usize = 0,
+    priority_count: u8 = 0,
+
+    pub fn path(self: *const Record) []const u8 {
+        return self.path_buf[0..self.path_len];
+    }
+
+    pub fn names(self: *const Record) []const u8 {
+        return self.names_buf[0..self.names_len];
+    }
+
+    /// The `priority` field's value, or null when the request had none.
+    pub fn priority(self: *const Record) ?[]const u8 {
+        if (self.priority_count == 0) return null;
+        return self.priority_buf[0..self.priority_len];
+    }
+
+    fn add(self: *Record, name: []const u8, value: []const u8) void {
+        if (std.mem.eql(u8, name, ":path")) {
+            const n = @min(value.len, self.path_buf.len);
+            @memcpy(self.path_buf[0..n], value[0..n]);
+            self.path_len = n;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "priority")) {
+            self.priority_count +|= 1;
+            const n = @min(value.len, self.priority_buf.len);
+            @memcpy(self.priority_buf[0..n], value[0..n]);
+            self.priority_len = n;
+        }
+        if (self.names_len + name.len + 1 > self.names_buf.len) return;
+        @memcpy(self.names_buf[self.names_len..][0..name.len], name);
+        self.names_buf[self.names_len + name.len] = '\n';
+        self.names_len += name.len + 1;
+    }
+};
+
+const max_frames = 128;
+const max_records = 16;
+
 pub const Server = struct {
     allocator: std.mem.Allocator,
     listener: c.fd_t = -1,
@@ -72,18 +154,32 @@ pub const Server = struct {
     first_names: [4096]u8 = undefined,
     first_names_len: usize = 0,
     first_taken: std.atomic.Value(bool) = .init(false),
+    /// Every connection's frames (`Frame`) and every request (`Record`), in
+    /// arrival order, behind `log_lock`: the connections' threads write,
+    /// a test reads (`frames`, `records`).
+    log_lock: std.atomic.Value(bool) = .init(false),
+    frame_log: [max_frames]Frame = undefined,
+    frame_log_len: usize = 0,
+    record_log: [max_records]Record = undefined,
+    record_log_len: usize = 0,
+    /// Which connection each record's request came on.
+    record_log_owner: [max_records]u32 = undefined,
+    /// Each response's body (content-length set to match).
+    body: []const u8 = "",
     thread: ?platform.Thread = null,
 
     pub const Options = struct {
         protocols: Protocols = .h2,
         first_handshake_delay_ms: u32 = 0,
+        /// Each response's body; empty by default.
+        body: []const u8 = "",
     };
 
     pub fn start(allocator: std.mem.Allocator, options: Options) !*Server {
         _ = mbedtls.psa_crypto_init();
         const self = try allocator.create(Server);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .first_handshake_delay_ms = options.first_handshake_delay_ms };
+        self.* = .{ .allocator = allocator, .first_handshake_delay_ms = options.first_handshake_delay_ms, .body = options.body };
         mbedtls.mbedtls_ssl_config_init(&self.conf);
         mbedtls.mbedtls_x509_crt_init(&self.cert);
         mbedtls.mbedtls_pk_init(&self.key);
@@ -126,6 +222,64 @@ pub const Server = struct {
     pub fn firstRequestNames(self: *const Server) []const u8 {
         if (self.requests.load(.acquire) == 0) return "";
         return self.first_names[0..self.first_names_len];
+    }
+
+    /// A copy of the frames clients have sent so far, in arrival order (at
+    /// most `out.len`).
+    pub fn frames(self: *Server, out: []Frame) []Frame {
+        self.lock();
+        defer self.unlock();
+        const n = @min(out.len, self.frame_log_len);
+        @memcpy(out[0..n], self.frame_log[0..n]);
+        return out[0..n];
+    }
+
+    /// A copy of the requests that have arrived so far, in arrival order
+    /// (at most `out.len`).
+    pub fn records(self: *Server, out: []Record) []Record {
+        self.lock();
+        defer self.unlock();
+        const n = @min(out.len, self.record_log_len);
+        @memcpy(out[0..n], self.record_log[0..n]);
+        return out[0..n];
+    }
+
+    fn lock(self: *Server) void {
+        while (self.log_lock.cmpxchgWeak(false, true, .acquire, .monotonic) != null) std.atomic.spinLoopHint();
+    }
+
+    fn unlock(self: *Server) void {
+        self.log_lock.store(false, .release);
+    }
+
+    fn logFrame(self: *Server, frame: Frame) void {
+        self.lock();
+        defer self.unlock();
+        if (self.frame_log_len == max_frames) return;
+        self.frame_log[self.frame_log_len] = frame;
+        self.frame_log_len += 1;
+    }
+
+    /// Add a field to the record of the request on `stream` of connection
+    /// `connection` - a new record when `fresh` (its first field); dropped
+    /// once the log is full.
+    fn recordField(self: *Server, connection: u32, stream: i32, fresh: bool, name: []const u8, value: []const u8) void {
+        self.lock();
+        defer self.unlock();
+        if (fresh) {
+            if (self.record_log_len == max_records) return;
+            self.record_log[self.record_log_len] = .{ .stream = stream };
+            self.record_log_owner[self.record_log_len] = connection;
+            self.record_log_len += 1;
+        }
+        var i = self.record_log_len;
+        while (i > 0) {
+            i -= 1;
+            if (self.record_log_owner[i] == connection and self.record_log[i].stream == stream) {
+                self.record_log[i].add(name, value);
+                return;
+            }
+        }
     }
 
     pub fn counts(self: *const Server) Counts {
@@ -189,6 +343,7 @@ pub const Server = struct {
             };
             conn.* = .{
                 .server = self,
+                .number = number,
                 .fd = fd,
                 .generation = self.generation.load(.acquire),
                 .delay_ms = if (number == 0) self.first_handshake_delay_ms else 0,
@@ -207,6 +362,7 @@ pub const Server = struct {
 
 const Connection = struct {
     server: *Server,
+    number: u32,
     fd: c.fd_t,
     generation: u32,
     delay_ms: u32,
@@ -220,6 +376,13 @@ const Connection = struct {
     /// On HTTP/2, the stream whose header names this connection records as
     /// the server's first request (`Server.first_names`); 0 for none.
     first_stream: i32 = 0,
+    /// On HTTP/2, the stream whose fields `onHeader` is recording.
+    record_stream: i32 = 0,
+    /// The bytes read and not yet parsed into frames (`logFrames`).
+    raw: [20480]u8 = undefined,
+    raw_len: usize = 0,
+    preface_seen: bool = false,
+    raw_overflow: bool = false,
 
     fn run(context: ?*anyopaque) callconv(.c) void {
         const self: *Connection = @ptrCast(@alignCast(context.?));
@@ -264,12 +427,16 @@ const Connection = struct {
                 const r = mbedtls.mbedtls_ssl_read(&self.ssl, &buffer, buffer.len);
                 if (r == mbedtls.MBEDTLS_ERR_SSL_WANT_READ or r == mbedtls.MBEDTLS_ERR_SSL_WANT_WRITE) continue;
                 if (r <= 0) return;
+                self.logFrames(buffer[0..@intCast(r)]);
                 if (ng.nghttp2_session_mem_recv2(session, &buffer, @intCast(r)) < 0) return;
             }
             if (!self.server.held.load(.acquire)) {
-                const fields = [_]ng.Nv{ .of(":status", "200"), .of("content-length", "0") };
+                var length_buf: [16]u8 = undefined;
+                const length = std.fmt.bufPrint(&length_buf, "{d}", .{self.server.body.len}) catch unreachable;
+                const fields = [_]ng.Nv{ .of(":status", "200"), .of("content-length", length) };
+                const provider: ng.DataProvider = .{ .source = .{ .ptr = self.server }, .read_callback = readBody };
                 for (self.pending[0..self.pending_len]) |stream_id| {
-                    _ = ng.nghttp2_submit_response2(session, stream_id, &fields, fields.len, null);
+                    _ = ng.nghttp2_submit_response2(session, stream_id, &fields, fields.len, if (self.server.body.len > 0) &provider else null);
                 }
                 self.pending_len = 0;
             }
@@ -294,12 +461,21 @@ const Connection = struct {
                 len += @intCast(r);
             }
             while (std.mem.indexOf(u8, buffer[0..len], "\r\n\r\n")) |end| {
-                if (self.claimFirst()) {
-                    // The request line, then one field per line: its name.
-                    var lines = std.mem.splitSequence(u8, buffer[0..end], "\r\n");
-                    _ = lines.next();
-                    while (lines.next()) |line| if (std.mem.indexOfScalar(u8, line, ':')) |colon| self.recordName(line[0..colon]);
+                const first = self.claimFirst();
+                // The request line, then one field per line.
+                var lines = std.mem.splitSequence(u8, buffer[0..end], "\r\n");
+                var fresh = true;
+                if (lines.next()) |request_line| {
+                    var parts = std.mem.splitScalar(u8, request_line, ' ');
+                    _ = parts.next();
+                    self.server.recordField(self.number, 0, true, ":path", parts.next() orelse "");
+                    fresh = false;
                 }
+                while (lines.next()) |line| if (std.mem.indexOfScalar(u8, line, ':')) |colon| {
+                    if (first) self.recordName(line[0..colon]);
+                    self.server.recordField(self.number, 0, fresh, line[0..colon], std.mem.trim(u8, line[colon + 1 ..], " \t"));
+                    fresh = false;
+                };
                 self.noteRequest(0);
                 const rest = len - (end + 4);
                 std.mem.copyForwards(u8, buffer[0..rest], buffer[end + 4 .. len]);
@@ -307,7 +483,9 @@ const Connection = struct {
             }
             if (!self.server.held.load(.acquire)) {
                 for (0..self.pending_len) |_| {
-                    if (!self.writeAll("HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n")) return;
+                    var head_buf: [64]u8 = undefined;
+                    const head = std.fmt.bufPrint(&head_buf, "HTTP/1.1 200 OK\r\ncontent-length: {d}\r\n\r\n", .{self.server.body.len}) catch unreachable;
+                    if (!self.writeAll(head) or !self.writeAll(self.server.body)) return;
                 }
                 self.pending_len = 0;
             }
@@ -350,17 +528,96 @@ const Connection = struct {
         server.first_names_len += name.len + 1;
     }
 
-    fn onHeader(_: *ng.Session, frame: *const ng.FrameHd, name: [*]const u8, namelen: usize, _: [*]const u8, _: usize, _: u8, user_data: ?*anyopaque) callconv(.c) c_int {
+    fn onHeader(_: *ng.Session, frame: *const ng.FrameHd, name: [*]const u8, namelen: usize, value: [*]const u8, valuelen: usize, _: u8, user_data: ?*anyopaque) callconv(.c) c_int {
         const self: *Connection = @ptrCast(@alignCast(user_data.?));
         // Only the first request's (its stream's HEADERS), as it arrives.
         if (self.first_stream == 0 and self.claimFirst()) self.first_stream = frame.stream_id;
         if (self.first_stream != 0 and frame.stream_id == self.first_stream) self.recordName(name[0..namelen]);
+        // Every request's fields: a stream's HEADERS block arrives whole
+        // (RFC 9113 6.10), so a new stream id starts a new record.
+        const fresh = frame.stream_id != self.record_stream;
+        self.record_stream = frame.stream_id;
+        self.server.recordField(self.number, frame.stream_id, fresh, name[0..namelen], value[0..valuelen]);
         return 0;
+    }
+
+    /// Parse what arrived into frames for the server's log (RFC 9113 4.1
+    /// framing after the 24-byte connection preface, 3.4).
+    fn logFrames(self: *Connection, bytes: []const u8) void {
+        if (self.raw_overflow) return;
+        if (self.raw_len + bytes.len > self.raw.len) {
+            self.raw_overflow = true;
+            return;
+        }
+        @memcpy(self.raw[self.raw_len..][0..bytes.len], bytes);
+        self.raw_len += bytes.len;
+        var at: usize = 0;
+        if (!self.preface_seen) {
+            if (self.raw_len < 24) return;
+            self.preface_seen = true;
+            at = 24;
+        }
+        while (self.raw_len - at >= 9) {
+            const head = self.raw[at..][0..9];
+            const length = (@as(usize, head[0]) << 16) | (@as(usize, head[1]) << 8) | head[2];
+            if (self.raw_len - at < 9 + length) break;
+            const payload = self.raw[at + 9 ..][0..length];
+            var frame: Frame = .{
+                .connection = self.number,
+                .kind = head[3],
+                .flags = head[4],
+                .stream = std.mem.readInt(u32, head[5..9], .big) & 0x7fff_ffff,
+            };
+            switch (frame.kind) {
+                frame_settings => {
+                    var i: usize = 0;
+                    while (i + 6 <= payload.len and frame.settings_len < frame.settings.len) : (i += 6) {
+                        frame.settings[frame.settings_len] = .{
+                            .id = std.mem.readInt(u16, payload[i..][0..2], .big),
+                            .value = std.mem.readInt(u32, payload[i + 2 ..][0..4], .big),
+                        };
+                        frame.settings_len += 1;
+                    }
+                },
+                frame_window_update => if (payload.len >= 4) {
+                    frame.increment = std.mem.readInt(u32, payload[0..4], .big) & 0x7fff_ffff;
+                },
+                frame_headers => if (frame.flags & flag_priority != 0) {
+                    // A PADDED frame's pad length comes first (6.2).
+                    const offset: usize = if (frame.flags & 0x08 != 0) 1 else 0;
+                    if (payload.len >= offset + 5) frame.priority = priorityFields(payload[offset..][0..5]);
+                },
+                frame_priority => if (payload.len >= 5) {
+                    frame.priority = priorityFields(payload[0..5]);
+                },
+                else => {},
+            }
+            self.server.logFrame(frame);
+            at += 9 + length;
+        }
+        std.mem.copyForwards(u8, self.raw[0 .. self.raw_len - at], self.raw[at..self.raw_len]);
+        self.raw_len -= at;
+    }
+
+    fn priorityFields(bytes: *const [5]u8) StreamPriority {
+        const word = std.mem.readInt(u32, bytes[0..4], .big);
+        return .{ .exclusive = word & 0x8000_0000 != 0, .dependency = word & 0x7fff_ffff, .weight = @as(u16, bytes[4]) + 1 };
+    }
+
+    /// The response body, whole, as one DATA frame (a test's bodies are
+    /// small).
+    fn readBody(_: *ng.Session, _: i32, buf: [*]u8, length: usize, flags: *u32, source: *ng.DataSource, _: ?*anyopaque) callconv(.c) isize {
+        const server: *Server = @ptrCast(@alignCast(source.ptr.?));
+        const n = @min(length, server.body.len);
+        @memcpy(buf[0..n], server.body[0..n]);
+        flags.* |= ng.DATA_FLAG_EOF;
+        return @intCast(n);
     }
 
     fn onFrameRecv(_: *ng.Session, frame: *const ng.FrameHd, user_data: ?*anyopaque) callconv(.c) c_int {
         const self: *Connection = @ptrCast(@alignCast(user_data.?));
-        if (frame.type == ng.HEADERS and frame.flags & ng.FLAG_END_STREAM != 0) self.noteRequest(frame.stream_id);
+        // A request ends with its HEADERS, or with its body's last DATA.
+        if ((frame.type == ng.HEADERS or frame.type == ng.DATA) and frame.flags & ng.FLAG_END_STREAM != 0) self.noteRequest(frame.stream_id);
         return 0;
     }
 

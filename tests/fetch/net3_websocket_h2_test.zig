@@ -267,3 +267,107 @@ test "a session that runs out of memory part-way frees what it made" {
     };
     try testing.checkAllAllocationFailures(testing.allocator, Attempt.run, .{});
 }
+
+/// A frame of the client's, parsed off its bytes (RFC 9113 4.1).
+const WireFrame = struct { kind: u8, flags: u8, stream: u32, payload: []const u8 };
+
+/// The frames in `bytes`, after the connection preface when it starts them.
+fn wireFrames(bytes: []const u8, out: []WireFrame) []WireFrame {
+    var at: usize = if (std.mem.startsWith(u8, bytes, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")) 24 else 0;
+    var n: usize = 0;
+    while (bytes.len - at >= 9 and n < out.len) {
+        const length = (@as(usize, bytes[at]) << 16) | (@as(usize, bytes[at + 1]) << 8) | bytes[at + 2];
+        if (bytes.len - at < 9 + length) break;
+        out[n] = .{
+            .kind = bytes[at + 3],
+            .flags = bytes[at + 4],
+            .stream = std.mem.readInt(u32, bytes[at + 5 ..][0..4], .big) & 0x7fff_ffff,
+            .payload = bytes[at + 9 ..][0..length],
+        };
+        n += 1;
+        at += 9 + length;
+    }
+    return out[0..n];
+}
+
+test "the WebSocket's HTTP/2 connection opens as Chrome 157's: its SETTINGS, then its WINDOW_UPDATE" {
+    if (comptime !http2) return error.SkipZigTest;
+    const client = try h2.Session.init(testing.allocator);
+    defer client.deinit();
+    var wire: std.ArrayList(u8) = .empty;
+    defer wire.deinit(testing.allocator);
+    try client.output(&wire, 1 << 20);
+    var buffer: [8]WireFrame = undefined;
+    const frames = wireFrames(wire.items, &buffer);
+    try testing.expect(frames.len >= 2);
+    // net/spdy's SETTINGS, in Chrome's order: HEADER_TABLE_SIZE 65536,
+    // ENABLE_PUSH 0, INITIAL_WINDOW_SIZE 6291456, MAX_HEADER_LIST_SIZE
+    // 262144 (tests/fetch/net2_h2_fingerprint_test.zig has Chrome 157's
+    // whole string).
+    try testing.expectEqual(@as(u8, 0x4), frames[0].kind);
+    try testing.expectEqualSlices(u8, &.{
+        0, 1, 0, 1, 0, 0, // 1:65536
+        0, 2, 0, 0, 0, 0, // 2:0
+        0, 4, 0, 0x60, 0, 0, // 4:6291456
+        0, 6, 0, 4, 0, 0, // 6:262144
+    }, frames[0].payload);
+    // The connection's receive window, raised to 15 MiB: 15728640 - 65535.
+    try testing.expectEqual(@as(u8, 0x8), frames[1].kind);
+    try testing.expectEqual(@as(u32, 0), frames[1].stream);
+    try testing.expectEqual(@as(u32, 15663105), std.mem.readInt(u32, frames[1].payload[0..4], .big));
+}
+
+test "the extended CONNECT goes out in Chrome 157's order, at LOWEST priority" {
+    if (comptime !http2) return error.SkipZigTest;
+    var server: Server = .{};
+    try server.init(true);
+    defer server.deinit();
+    const client = try h2.Session.init(testing.allocator);
+    defer client.deinit();
+    try pump(client, &server);
+
+    // The caller's fields in any order; Chrome 157's (measured,
+    // wpt-results/lanes/net2/probes/fingerprint-248 wsh2.py): the pseudo-
+    // header fields :method :authority :scheme :path :protocol
+    // (net/spdy/spdy_http_utils.cc
+    // CreateSpdyHeadersFromHttpRequestForWebSocket), then the handshake's
+    // fields in their HTTP/1.1 order without Host, Connection, Upgrade and
+    // Sec-WebSocket-Key - Fetch Metadata where Crane sends it there
+    // ([ruling net2-9]).
+    try client.connect(.{ .scheme = "https", .authority = "a.test", .path = "/ws" }, &.{
+        .{ .name = "Cookie", .value = "c=1" },
+        .{ .name = "Sec-WebSocket-Protocol", .value = "chat" },
+        .{ .name = "Origin", .value = "https://a.test" },
+        .{ .name = "Accept-Language", .value = "en-US,en;q=0.9" },
+        .{ .name = "User-Agent", .value = "UA" },
+        .{ .name = "Sec-Fetch-Site", .value = "same-origin" },
+        .{ .name = "Pragma", .value = "no-cache" },
+        .{ .name = "Accept-Encoding", .value = "gzip, deflate, br, zstd" },
+        .{ .name = "Sec-WebSocket-Extensions", .value = "permessage-deflate; client_max_window_bits" },
+        .{ .name = "Cache-Control", .value = "no-cache" },
+        .{ .name = "Sec-Fetch-Mode", .value = "websocket" },
+        .{ .name = "Sec-Fetch-Dest", .value = "empty" },
+    });
+    var wire: std.ArrayList(u8) = .empty;
+    defer wire.deinit(testing.allocator);
+    try client.output(&wire, 1 << 20);
+    var buffer: [8]WireFrame = undefined;
+    const headers = for (wireFrames(wire.items, &buffer)) |frame| {
+        if (frame.kind == 0x1) break frame;
+    } else return error.TestNoHeadersFrame;
+    // Chrome's WebSocket request is LOWEST: weight 147, exclusive, on no
+    // stream (its own connection has none open), and with urgency 3 and no
+    // incremental flag it carries no priority field.
+    try testing.expect(headers.flags & 0x20 != 0);
+    try testing.expectEqualSlices(u8, &.{ 0x80, 0, 0, 0, 146 }, headers.payload[0..5]);
+    try testing.expectEqual(@as(isize, @intCast(wire.items.len)), ng.nghttp2_session_mem_recv2(server.session, wire.items.ptr, wire.items.len));
+    try pump(client, &server);
+
+    var names: std.ArrayList(u8) = .empty;
+    defer names.deinit(testing.allocator);
+    for (server.request.items) |f| {
+        try names.appendSlice(testing.allocator, f[0]);
+        try names.append(testing.allocator, '\n');
+    }
+    try testing.expectEqualStrings(":method\n:authority\n:scheme\n:path\n:protocol\npragma\ncache-control\nuser-agent\norigin\nsec-websocket-version\nsec-fetch-site\nsec-fetch-mode\nsec-fetch-dest\naccept-encoding\naccept-language\ncookie\nsec-websocket-extensions\nsec-websocket-protocol\n", names.items);
+}
