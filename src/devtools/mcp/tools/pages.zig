@@ -175,23 +175,7 @@ fn newPage(ctx: *Context, args: std.json.ObjectMap, page: ?*Page, response: *Res
             return self.session.pageByTarget(self.target_id) != null;
         }
     };
-    if (!try session.waitUntil(session.new_page_attach_ms, Waiter{ .session = session, .target_id = target_id }, Waiter.found)) {
-        // Puppeteer's newPage throws here and leaves the target it asked
-        // for (waitForTarget's TimeoutError) - in Chrome the target exists
-        // and attaches at once, so this never leaves a tab behind. Crane
-        // makes the tab on its context's thread, which a page's script may
-        // hold past the wait (GH #130): the tab would then appear later, in
-        // no list the caller was told of, and run unwatched (GH #138). So
-        // the target goes: Target.closeTarget cancels a tab not made yet
-        // (browser_target.zig closeTarget, cancelPendingTab), as this tool's
-        // navigation failure below closes the page it made.
-        const close_params = try std.fmt.allocPrint(ctx.arena, "{{\"targetId\":{f}}}", .{std.json.fmt(target_id, .{})});
-        if (session.client.call("Target.closeTarget", close_params, "", session_mod.command_timeout_ms)) |r| {
-            var closed = r;
-            closed.deinit();
-        } else |_| {}
-        return ctx.fail("Timed out waiting for the new page", .{});
-    }
+    if (!try session.waitUntil(session.new_page_attach_ms, Waiter{ .session = session, .target_id = target_id }, Waiter.found)) return ctx.fail("Timed out waiting for the new page", .{});
     try session.initPages();
     const new = session.pageByTarget(target_id).?;
     if (context_name) |name| new.isolated_context = try session.allocator.dupe(u8, name);
