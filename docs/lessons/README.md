@@ -654,6 +654,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [Report a callback's exception after its invocation is over, or its error listeners run as nested script](architecture-report-a-callbacks-exception-after-its-invocation-is-over.md) - every step the spec places after clean up must run after a host's "stack empty" counter comes back down; test by microtask order around a reported exception.
 
+- [An invalidation built from a cached view of the sheets must check the view is current](architecture-an-invalidation-built-from-a-cached-view-of-the-sheets-must-check-the-view-is-current.md) - a hook that runs outside the lazy rebuild must run its staleness test first and fall back to the safe answer.
+
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
 - ["If the user agent believes" - read where the shipping browser decides it before changing Crane's answer](spec-compliance-the-user-agent-believes-is-the-browsers-mechanism-read-where-chrome-decides-it.md) - **"The user agent believes" is the browser's mechanism, not a reading to tighten: cite where Chrome decides it, and fix the input Crane gets wrong.**
@@ -1502,6 +1504,8 @@ A lane brief now carries the lessons chosen for its batch.
 - [A cumulative allocation count across threads measures the scheduler - step the producer](testing-a-cumulative-allocation-count-across-threads-measures-the-scheduler-step-the-producer.md) - A count summed over a run of several threads is a scheduling measure. Step the producer to the consumer before asserting it, prove that by holding the consumer at the hand-off, and size the step so the stepped test still fits its deadline under starvation.
 - [A ruled behaviour change must run every Crane test of its area, not only its own](testing-a-ruled-behaviour-change-must-run-every-crane-test-of-its-area.md) - A ruling changes what the old tests mean: run the whole area's Crane tests with the change, because a test that pins the old behaviour times out quietly and every run calls it stable.
 
+- [A drop-one probe passes when another invalidation class covers the same fixture](testing-a-drop-one-probe-passes-when-another-invalidation-class-covers-the-same-fixture.md) - give each invalidation class a fixture region no other class reaches and a mutation that targets it; a drop-one probe that passes is a proof gap.
+
 ### Debugging
 - [A crash record goes to disk before stderr, because stderr may belong to someone who keeps nothing](debugging-a-crash-record-goes-to-disk-before-stderr.md) - Write the crash record that must survive first, to a file chosen at startup, and test it with stderr closed and with a dead pipe. stderr is a courtesy to whoever is watching, not the record.
 - [Partition-scoped bucket sentinels collide across partitions](debugging-partition-scoped-bucket-sentinels-collide-across-partitions.md) - **Guard every partition-scoped sentinel index with `p.id == .<partition>` (or use a globally out-of-range sentinel), and remember Linux `MADV_DONTNEED` exposes accidental metadata decommits immediately where macOS `MADV_FREE_REUSABLE` masks them.**
@@ -1705,6 +1709,8 @@ A lane brief now carries the lessons chosen for its batch.
 - [Performance: Before moving work off a thread, ask whether anything needs it yet](performance-before-moving-work-off-a-thread-ask-whether-anything-needs-it-yet.md) - When a profile shows a step dominating a thread, list what its consumers need and when: do at the event only what the event needs, and the rest on demand (another thread only for asynchronous consumers).
 
 - [The OS's own crash report says what the process was running, and who started it](debugging-the-os-crash-report-says-what-the-process-was-running.md) - read the `.ips` (launch time, parent, every thread) before choosing what to reproduce.
+
+- [A fault inside a fault handler spins forever on macOS while its signal is blocked](debugging-a-fault-inside-a-fault-handler-spins-forever-on-macos-while-its-signal-is-blocked.md) - a fatal path unblocks its signals and arms a deadline first, or one more fault in it spins at 100% CPU for hours
 
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**
@@ -2039,3 +2045,5 @@ A lane brief now carries the lessons chosen for its batch.
 - [A tentative test may spell it "-tentative." and slip past the blanket rule](workflow-a-tentative-test-may-spell-it-dash-tentative.md) - After a worklist regeneration that adds a directory, grep its new lines for "tentative": the blanket rule only sees the dotted spelling.
 - [Bins the pool may move need a portable CPU target](workflow-bins-the-pool-may-move-need-a-portable-cpu-target.md) - Build pool-run bins -Dcpu=apple_m1 and bound every measurement run with a watchdog that kills its pid.
 - [A slot waiter with no place in the window queue is starved by back-to-back windows](workflow-a-slot-waiter-with-no-place-in-the-window-queue-is-starved-by-back-to-back-windows.md) - A job that must run on time needs a place in the window queue (a leased hold the keeper honours), not just a slot ticket, and every way it can end must say so where someone reads it.
+- [A native CPU default binds every pool binary to the Mac that built it](workflow-a-native-cpu-default-binds-every-pool-binary-to-the-mac-that-built-it.md) - the macOS pool builds for apple_m1 unless a command names a CPU or target; a binary frozen on an M4 dies with SIGILL elsewhere
+- [A cancelled window leaves its out dir - re-queue it with --out-exists=move-aside](workflow-a-cancelled-window-leaves-its-out-dir-re-queue-with-move-aside.md) - a dry run checks the inputs only at the moment it runs; re-queue a cancelled A/B with --out-exists=move-aside and a fresh dry run.

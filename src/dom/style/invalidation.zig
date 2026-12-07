@@ -1,5 +1,5 @@
-//! Style invalidation for an attribute change: which cached styles one
-//! change can make stale, instead of all of them.
+//! Style invalidation for an attribute, child-list or text change: which
+//! cached styles one change can make stale, instead of all of them.
 //!
 //! Every cached style is keyed on its document's DOM tree version
 //! (element_style.Key), which every mutation moves, so one class change made
@@ -57,12 +57,26 @@
 //! element out of the document, a document whose style was never read)
 //! returns without handling the change, and
 //! the tree version's move makes every style of the document stale, as it
-//! did before this file. So do every child-list and character data change
-//! (queue 211: Blink's ChildrenAffectedBy* flags, WebKit's
-//! ChildChangeInvalidation), which never reach here.
+//! did before this file.
+//!
+//! Child-list and text changes (queue 211, `childListChanged`,
+//! `characterDataChanged`): one call per tree version move, beside each
+//! link and unlink (dom.mutation) and each replace data (CharacterData),
+//! as Blink's Element::ChildrenChanged runs CheckForEmptyStyleChange and
+//! ContainerNode::CheckForSiblingStyleChanges, and WebKit's
+//! Style::ChildChangeInvalidation its checkForSiblingStyleChanges. Their
+//! flags - which children's matches read their position, their earlier
+//! siblings, an element's emptiness - style matching records on the
+//! elements (ElementStyle.Structure, selector_matching.recordStructure:
+//! Blink's dynamic restyle flags). The same default: what reaches a style
+//! outside the selectors' tree reads (`DocumentWide`, `textReaders`,
+//! :has()) leaves the change to the whole document. Moves (DOM "move") and
+//! adoption never reach here: their tree version moves stand.
 //!
 //! Read at chromium main 91009201191a and WebKit main c26fd40a5545
-//! (2026-12-04); the algorithm only, no code.
+//! (2026-12-04), and for the child-list and text changes chromium main
+//! 909e76b78e91 and WebKit main 4109168d6af9 (2026-12-05); the algorithm
+//! only, no code.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -76,6 +90,7 @@ const refcount = @import("../refcount.zig");
 const element_style = @import("element_style.zig");
 const hooks = @import("hooks.zig");
 const sheet_mod = @import("sheet.zig");
+const engine_mod = @import("engine.zig");
 
 /// Which elements besides the changed one a name's selectors can reach.
 pub const Relation = packed struct(u8) {
@@ -124,6 +139,28 @@ pub const Features = struct {
     /// A selector this does not read (an unresolved `&`): every change is
     /// the whole document's.
     opaque_selector: bool = false,
+    /// Some selector uses :has(), which reads an element's descendants and
+    /// later siblings: a child-list change may change what an element
+    /// anywhere above or before it matches, so every one is the whole
+    /// document's (queue 219 models it).
+    uses_has: bool = false,
+    /// How the compounds that read each part of the tree's structure
+    /// (ElementStyle.Structure) relate to their selector's subject: empty
+    /// for a subject compound alone, so an element whose structural state
+    /// changed may keep its serial (C1); `ancestor` when its descendants
+    /// match on it; a sibling relation when its later siblings do.
+    structural: Structural = .{},
+
+    pub const Structural = struct {
+        first_child: Relation = .{},
+        last_child: Relation = .{},
+        forward: Relation = .{},
+        backward: Relation = .{},
+        empty: Relation = .{},
+        /// The compound right of a `+` or `~` combinator: the element whose
+        /// earlier siblings changed.
+        adjacent: Relation = .{},
+    };
 
     pub fn deinit(self: *Features) void {
         var it = self.names.keyIterator();
@@ -155,7 +192,18 @@ pub const Features = struct {
     fn addComplex(self: *Features, complex: *const selector.ComplexSelector, outer: Outer, in_has: bool) Allocator.Error!void {
         try self.addCompound(&complex.compound, outer, in_has);
         const pairs = complex.combinators;
+        // The relation of the compound right of combinator i (compound i):
+        // for a sibling combinator, of the element whose earlier siblings it
+        // reads. A run of `+` reaches further through it - in `.a + .b +
+        // .c`, `.b`'s relation is `next` - so the elements a run of length n
+        // reaches after a change are the first and the n - 1 its relation
+        // names (Blink bounds the same walk by MaxDirectAdjacentSelectors).
+        var right: Outer = outer;
         for (pairs, 0..) |*pair, i| {
+            switch (pair.combinator) {
+                .NextSibling, .SubsequentSibling => self.structural.adjacent = self.structural.adjacent.merge(structuralRelation(right, in_has)),
+                .Descendant, .Child => {},
+            }
             // The compound left of combinator i; what joins it to the
             // compound on its right.
             const relation: Outer = switch (pair.combinator) {
@@ -174,7 +222,26 @@ pub const Features = struct {
                 },
             };
             try self.addCompound(&pair.compound, relation, in_has);
+            right = relation;
         }
+    }
+
+    /// The relation a structural read in a compound of relation `outer`
+    /// gives the element it is read on (`note`'s, with the subject's own
+    /// left empty).
+    fn structuralRelation(outer: Outer, in_has: bool) Relation {
+        if (in_has) return .{ .document = true };
+        return switch (outer) {
+            .self => .{},
+            .ancestor => .{ .ancestor = true },
+            .next => .{ .next_sibling = true },
+            .following => .{ .following_siblings = true },
+            .any => .{ .any_siblings = true },
+        };
+    }
+
+    fn noteStructural(self: *Features, comptime part: []const u8, outer: Outer, in_has: bool) void {
+        @field(self.structural, part) = @field(self.structural, part).merge(structuralRelation(outer, in_has));
     }
 
     fn addCompound(self: *Features, compound: *const selector.CompoundSelector, relation: Outer, in_has: bool) Allocator.Error!void {
@@ -186,9 +253,28 @@ pub const Features = struct {
             .Nesting => self.opaque_selector = true,
             .PseudoClass => |pseudo| switch (pseudo.kind) {
                 .Not, .Is, .Where => |list| try self.addList(list, relation, in_has),
-                .Has => |list| try self.addList(list, relation, true),
+                .Has => |list| {
+                    self.uses_has = true;
+                    try self.addList(list, relation, true);
+                },
+                .FirstChild => self.noteStructural("first_child", relation, in_has),
+                .LastChild => self.noteStructural("last_child", relation, in_has),
+                .OnlyChild => {
+                    self.noteStructural("first_child", relation, in_has);
+                    self.noteStructural("last_child", relation, in_has);
+                },
+                .FirstOfType, .NthOfType => self.noteStructural("forward", relation, in_has),
+                .LastOfType, .NthLastOfType => self.noteStructural("backward", relation, in_has),
+                .OnlyOfType => {
+                    self.noteStructural("forward", relation, in_has);
+                    self.noteStructural("backward", relation, in_has);
+                },
+                .Empty => self.noteStructural("empty", relation, in_has),
                 // WebKit computeSubSelectorMatchElement: AnySibling.
-                .NthChild, .NthLastChild => |pattern| if (pattern.of) |list| try self.addList(list, .any, in_has),
+                .NthChild, .NthLastChild => |pattern| {
+                    if (pseudo.kind == .NthChild) self.noteStructural("forward", relation, in_has) else self.noteStructural("backward", relation, in_has);
+                    if (pattern.of) |list| try self.addList(list, .any, in_has);
+                },
                 // A :host() argument: the host's shadow tree matches on it.
                 .Host => |maybe| if (maybe) |list| try self.addList(list, .ancestor, in_has),
                 else => {},
@@ -388,12 +474,21 @@ fn elementSibling(node: *NodeBase, comptime forward: bool) ?*NodeBase {
 pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old: ?[]const u8, new: ?[]const u8, namespace: ?[]const u8) void {
     if (namespace != null) return;
     const node = instance_bridge.getNodeBase(element) orelse return;
-    // An element out of the document has no style to invalidate (Blink's
-    // ShouldSkipInvalidationFor: !InActiveDocument): the tree version's move
-    // stands, which the insertion that brings it back moves anyway. First,
-    // and before any lookup: script builds detached trees attribute by
-    // attribute (tests/perf's dom.setter-loop, dom.class-list).
-    if (!node.is_connected) return;
+    // A document whose style was never read has none cached: the move
+    // costs nothing, and nothing here is looked up (NodeBase.DocumentBits.
+    // styles_read; tests/perf's dom.setter-loop, dom.class-list).
+    if (node.getNodeDocument()) |document_base| {
+        if (!document_base.documentBits().styles_read) return;
+    } else return;
+    // An element out of the document has no style a read uses (Blink's
+    // ShouldSkipInvalidationFor: !InActiveDocument), and the insertion that
+    // brings it back invalidates it (markInserted): handled with nothing to
+    // invalidate - script builds a new element's attributes before it
+    // inserts it, and the read after the insertion would otherwise resolve
+    // the document. First, and before any lookup but the cheap ones
+    // (`readEngine`): tests/perf's dom.setter-loop and dom.class-list build
+    // detached trees attribute by attribute.
+    if (!node.is_connected) return detachedChangeHandled(node);
     const which = modelled(local_name, if (element_data.of(element)) |data| data.namespaceSlice() else null) orelse return;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return;
     const engine = hooks.engineOf(document) orelse return;
@@ -449,4 +544,393 @@ fn inUseShadowTree(node: *NodeBase) bool {
     var root = node;
     while (root.parent_node) |parent| root = parent;
     return @import("../svg_use_shadow.zig").ruleSourceOf(root) != null;
+}
+
+// ============================================================================
+// Child-list and text changes (queue 211)
+// ============================================================================
+
+/// The document of `parent` whose styles a change under it can make stale,
+/// with its engine and features - null when the change is left to the
+/// document-wide answer (the tree version's move stands). Cheap returns
+/// first, before any lookup: a document whose style was never read, or a
+/// realm with no animation registry (main's condition for every mutation's
+/// hook; tests/perf's dom.* rows mutate documents never read).
+fn styledDocument(node: *NodeBase) ?struct { engine: *engine_mod.StyleEngine, features: *const Features } {
+    const engine = readEngine(node) orelse return null;
+    const features = (engine.invalidationFeatures() catch return null) orelse return null;
+    if (features.opaque_selector) return null;
+    return .{ .engine = engine, .features = features };
+}
+
+/// The style engine of `node`'s node document when a style of it was read
+/// and could be handled (attributeChanged's conditions), else null: the
+/// cheap checks alone, no features.
+fn readEngine(node: *NodeBase) ?*engine_mod.StyleEngine {
+    const document_base = node.getNodeDocument() orelse return null;
+    // A document whose style was never read: no call at all.
+    if (!document_base.documentBits().styles_read) return null;
+    const document = document_base.registeredInstance() orelse return null;
+    const engine = hooks.engineOf(document) orelse return null;
+    if (!engine.hasActiveSheets()) return null;
+    // As attributeChanged: no registry, no serial chain (every serial 0).
+    if (@import("../animations/registry.zig").of(document.ctx) == null) return null;
+    if (engine.resolving) return null;
+    return engine;
+}
+
+/// A change in a tree out of the document - an attribute of a detached
+/// element, a child of a fragment or a removed subtree: nothing there has a
+/// style a read uses (an element out of the document resolves none:
+/// engine.flatParent), and the insertion that brings it back marks it
+/// (markInserted). Handled with nothing to invalidate.
+fn detachedChangeHandled(node: *NodeBase) void {
+    const engine = readEngine(node) orelse return;
+    engine.domChangeHandled();
+}
+
+/// HTML elements a child-list change must leave to the whole document when
+/// they are inserted or removed (or are in the subtree that is): each
+/// reaches a style through a path that is not a selector's tree read, and
+/// that path notifies the style of nothing today.
+const DocumentWide = enum {
+    /// A slot: assigning slottables (slot version, ::slotted(), a dir=auto
+    /// slot's direction).
+    slot,
+    /// A form control or form-associated custom element, a form, a
+    /// fieldset or its legend, an option, an optgroup or a datalist: form
+    /// and fieldset :valid/:invalid, :default (the first submit button),
+    /// a radio group's :indeterminate and checkedness, a fieldset's
+    /// :disabled through its first legend, a select's options' :disabled
+    /// and its first-child button (html/pseudo_classes.zig,
+    /// html/form_associated.zig, engine.isSelectButton).
+    form,
+    /// A meta element (the content-language pragma :lang() reads,
+    /// Document.zig's pragma, which makes no style call) or a base element
+    /// (the document base URL relative url() values resolve against).
+    document_metadata,
+    /// The document element, head or body: the root's metrics, the
+    /// quirks-mode body rules.
+    root,
+};
+
+fn documentWideElement(element: *runtime.Instance) ?DocumentWide {
+    const data = element_data.of(element) orelse return null;
+    const ns = data.namespaceSlice() orelse return null;
+    if (!std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml")) return null;
+    const name = data.localName();
+    const table = .{
+        .{ "slot", DocumentWide.slot },
+        .{ "form", DocumentWide.form },
+        .{ "button", DocumentWide.form },
+        .{ "fieldset", DocumentWide.form },
+        .{ "legend", DocumentWide.form },
+        .{ "input", DocumentWide.form },
+        .{ "object", DocumentWide.form },
+        .{ "output", DocumentWide.form },
+        .{ "select", DocumentWide.form },
+        .{ "textarea", DocumentWide.form },
+        .{ "option", DocumentWide.form },
+        .{ "optgroup", DocumentWide.form },
+        .{ "datalist", DocumentWide.form },
+        .{ "meta", DocumentWide.document_metadata },
+        .{ "base", DocumentWide.document_metadata },
+        .{ "html", DocumentWide.root },
+        .{ "head", DocumentWide.root },
+        .{ "body", DocumentWide.root },
+    };
+    inline for (table) |entry| if (std.mem.eql(u8, name, entry[0])) return entry[1];
+    if (@import("../custom_elements.zig").isFormAssociated(element)) return .form;
+    return null;
+}
+
+fn documentWideParent(element: *runtime.Instance) bool {
+    const data = element_data.of(element) orelse return true;
+    const ns = data.namespaceSlice() orelse return false;
+    if (!std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml")) return false;
+    const name = data.localName();
+    inline for (.{ "slot", "select", "optgroup", "option", "datalist" }) |listed| if (std.mem.eql(u8, name, listed)) return true;
+    return false;
+}
+
+/// Whether `root`'s inclusive light subtree holds an element of
+/// `documentWideElement`.
+fn subtreeIsDocumentWide(root: *NodeBase) bool {
+    var at: ?*NodeBase = root;
+    while (at) |node| {
+        if (node.node_type == NodeBase.ELEMENT_NODE) {
+            if (node.registeredInstance()) |element| if (documentWideElement(element) != null) return true;
+            if (node.firstChild()) |child| {
+                at = child;
+                continue;
+            }
+        }
+        // The next node in tree order within `root`.
+        var up: ?*NodeBase = node;
+        at = null;
+        while (up) |u| {
+            if (u == root) break;
+            if (u.next_sibling) |next| {
+                at = next;
+                break;
+            }
+            up = u.parent_node;
+        }
+    }
+    return false;
+}
+
+/// What a text change under `parent` reaches besides :empty (which counts
+/// a text child whatever its data): the nearest element whose direction is
+/// its text's (dir=auto, or a bdi with no dir attribute: HTML's auto
+/// directionality, which `:dir()` and the UA's `[dir]:dir(rtl)` rules read
+/// - an element with any other dir attribute stops the walk, its text
+/// leaving the auto ancestors above it), and a textarea (its value while
+/// clean: :placeholder-shown, :valid). Null when nothing above reads the
+/// text; `.document_wide` when the change is left to the whole document: an
+/// element inside a shadow host's light tree (a dir=auto slot reads the
+/// text of what is assigned to it), or one inside a select (its button and
+/// options).
+const TextReaders = union(enum) {
+    none,
+    element: *NodeBase,
+    document_wide,
+};
+
+fn textReaders(parent: *NodeBase) TextReaders {
+    var found: TextReaders = .none;
+    var at: ?*NodeBase = parent;
+    var direction_settled = false;
+    while (at) |node| : (at = node.parent_node) {
+        if (node.node_type != NodeBase.ELEMENT_NODE) break;
+        // Its light children are assigned to slots: a dir=auto slot reads
+        // their text.
+        if (node.is_shadow_host) return .document_wide;
+        const element = node.registeredInstance() orelse return .document_wide;
+        const data = element_data.of(element) orelse return .document_wide;
+        const html = if (data.namespaceSlice()) |ns| std.mem.eql(u8, ns, "http://www.w3.org/1999/xhtml") else false;
+        const name = data.localName();
+        if (html and std.mem.eql(u8, name, "select")) return .document_wide;
+        if (node.parent_node) |above| if (above.is_shadow_host) return .document_wide;
+        if (node == parent and html and std.mem.eql(u8, name, "textarea")) found = .{ .element = node };
+        if (!direction_settled) {
+            if (data.findAttribute(null, "dir")) |dir| {
+                direction_settled = true;
+                if (std.ascii.eqlIgnoreCase(dir.value, "auto")) found = .{ .element = node };
+            } else if (html and std.mem.eql(u8, name, "bdi")) {
+                direction_settled = true;
+                found = .{ .element = node };
+            }
+        }
+    }
+    return found;
+}
+
+fn isElementOrText(node: *NodeBase) bool {
+    return switch (node.node_type) {
+        NodeBase.ELEMENT_NODE, NodeBase.TEXT_NODE, NodeBase.CDATA_SECTION_NODE => true,
+        else => false,
+    };
+}
+
+/// Whether `parent` has an element, text or CDATA child other than
+/// `except` (selector_matching's :empty).
+fn hasContentChild(parent: *NodeBase, except: ?*NodeBase) bool {
+    var child = parent.firstChild();
+    while (child) |c| : (child = c.next_sibling) {
+        if (c != except and isElementOrText(c)) return true;
+    }
+    return false;
+}
+
+fn elementAtOrBefore(node: ?*NodeBase) ?*NodeBase {
+    var at = node;
+    while (at) |n| : (at = n.previousSibling()) if (n.node_type == NodeBase.ELEMENT_NODE) return n;
+    return null;
+}
+
+fn elementAtOrAfter(node: ?*NodeBase) ?*NodeBase {
+    var at = node;
+    while (at) |n| : (at = n.next_sibling) if (n.node_type == NodeBase.ELEMENT_NODE) return n;
+    return null;
+}
+
+/// Invalidate `element`, whose structural state changed, by the relation
+/// its reads have in the sheets: itself (keeping its serial when the reads
+/// are its own compound's alone), and its later or all siblings when a
+/// sibling compound reads it. False to leave the change to the document.
+fn invalidateStructural(element: *NodeBase, relation: Relation) bool {
+    if (relation.document) return false;
+    if (!invalidate(element, relation.subjectOnly() and !element.is_shadow_host)) return false;
+    if (relation.any_siblings) {
+        var at = elementSibling(element, false);
+        while (at) |sibling| : (at = elementSibling(sibling, false)) if (!invalidate(sibling, false)) return false;
+    }
+    if (relation.any_siblings or relation.following_siblings) {
+        var at = elementSibling(element, true);
+        while (at) |sibling| : (at = elementSibling(sibling, true)) if (!invalidate(sibling, false)) return false;
+    } else if (relation.next_sibling) {
+        if (elementSibling(element, true)) |sibling| if (!invalidate(sibling, false)) return false;
+    }
+    return true;
+}
+
+/// An element brought into the document (or put back): it has no style
+/// for its new place, its old one invalid (never keeping its serial, so its
+/// descendants resolve again through the serial chain), and the update
+/// resolves its whole subtree as a browser's frame does (Blink's
+/// Node::InsertedInto -> SetNeedsStyleRecalc(kSubtreeStyleChange); WebKit's
+/// Element::insertedIntoAncestor -> invalidateStyleForSubtree), so a CSS
+/// animation on it starts there. False when its ancestors cannot be marked.
+fn markInserted(node: *NodeBase) bool {
+    const element = node.registeredInstance() orelse return false;
+    const state = element_style.of(element) orelse return false;
+    if (state.cached) |*cached| {
+        cached.keep_serial = false;
+        cached.invalidated = true;
+        for (state.pseudo.items) |*p| p.cached.invalidated = true;
+    }
+    state.walk.subtree = true;
+    var at = node;
+    while (shadowIncludingParentElement(at)) |parent| {
+        const parent_element = parent.registeredInstance() orelse return false;
+        const parent_state = element_style.existingOf(parent_element) orelse return false;
+        if (parent_state.walk.descendants) break;
+        parent_state.walk.descendants = true;
+        at = parent;
+    }
+    return true;
+}
+
+/// DOM insert or remove steps for `node` under `parent`, just after its
+/// node document's tree version moved for the link or unlink
+/// (refcount.linkChild, refcount.unlinkChildHeld): `previous` and `next`
+/// are its siblings at the change (for a removal, the ones it had). The
+/// styles the change can make stale invalidated, and the change handled -
+/// unless it reaches what this does not model (`DocumentWide`,
+/// `textReaders`, :has()), when the move stands and every style of the
+/// document is stale, as before. Blink's Element::ChildrenChanged:
+/// CheckForEmptyStyleChange, then ContainerNode::CheckForSiblingStyleChanges
+/// (core/dom/container_node.cc), whose flags the matcher records
+/// (ElementStyle.Structure); WebKit's Style::ChildChangeInvalidation::
+/// checkForSiblingStyleChanges (Source/WebCore/style/
+/// ChildChangeInvalidation.cpp).
+pub fn childListChanged(parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase, next: ?*NodeBase, inserted: bool) void {
+    // A change in a tree out of the document (a fragment, a removed
+    // subtree, a template's contents in this document).
+    if (!parent.is_connected) return detachedChangeHandled(parent);
+    const styled = styledDocument(parent) orelse return;
+    if (childListInvalidation(styled.features, parent, node, previous, next, inserted)) styled.engine.domChangeHandled();
+}
+
+fn childListInvalidation(features: *const Features, parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase, next: ?*NodeBase, inserted: bool) bool {
+    // Document-wide, by what the change reaches (each a reason above):
+    // :has() reads descendants and later siblings anywhere above;
+    if (features.uses_has) return false;
+    // a Document's or a shadow root's children carry no flags (the
+    // matcher records on elements), and a use element's instances match
+    // another tree's sheets;
+    if (parent.node_type != NodeBase.ELEMENT_NODE) return false;
+    if (inUseShadowTree(parent)) return false;
+    // a shadow host's light children are assigned to slots;
+    if (parent.is_shadow_host) return false;
+    const parent_element = parent.registeredInstance() orelse return false;
+    // a slot's children are its fallback content, shown or not by its
+    // assignment; a select's, an optgroup's, an option's or a datalist's
+    // are the options and the button whose states and inheritance
+    // (engine.isSelectButton) follow their order;
+    if (documentWideParent(parent_element)) return false;
+    // the elements whose insertion or removal reaches a style outside the
+    // selectors (`DocumentWide`);
+    if (node.node_type == NodeBase.ELEMENT_NODE and subtreeIsDocumentWide(node)) return false;
+    // what reads the text and the elements under the parent: a dir=auto
+    // element's direction, a textarea's value; a host's light tree, a
+    // select's contents.
+    const readers = textReaders(parent);
+    if (readers == .document_wide) return false;
+    // A parent with no style state may have lost a structural flag the
+    // matcher could not record (selector_matching.recordStructure).
+    const parent_state = element_style.existingOf(parent_element) orelse return false;
+    const flags = parent_state.structure;
+
+    if (readers == .element) if (!invalidate(readers.element, false)) return false;
+    if (node.node_type == NodeBase.ELEMENT_NODE and inserted) {
+        if (!markInserted(node)) return false;
+    }
+    // :empty: the parent's state flips when the node was its only element
+    // or text child (Blink's Element::CheckForEmptyStyleChange).
+    if (flags.empty and isElementOrText(node) and !hasContentChild(parent, if (inserted) node else null)) {
+        if (!invalidateStructural(parent, features.structural.empty)) return false;
+    }
+    // The sibling checks see elements only (an element was inserted or
+    // removed; a text or comment child moves no element's position).
+    if (node.node_type != NodeBase.ELEMENT_NODE) return true;
+    const before = elementAtOrBefore(previous);
+    const after = elementAtOrAfter(next);
+    // Forward positional reads (:nth-child, :nth-of-type, :first-of-type,
+    // :only-of-type, sibling-index()) of the elements after it, backward
+    // ones of those before it: every child (Blink's
+    // StyleEngine::ScheduleNthPseudoInvalidations; WebKit's
+    // invalidateForForward/BackwardPositionalRules walk one side).
+    if ((flags.forward and after != null) or (flags.backward and before != null)) {
+        // Every child: a sibling relation of the reads adds no element.
+        const relation = features.structural.forward.merge(features.structural.backward);
+        if (relation.document) return false;
+        var child = parent.firstChild();
+        while (child) |c| : (child = c.next_sibling) {
+            if (c == node or c.node_type != NodeBase.ELEMENT_NODE) continue;
+            if (!invalidate(c, relation.subjectOnly() and !c.is_shadow_host)) return false;
+        }
+    }
+    // :first-child: the element after it was first before an insertion,
+    // or is first after a removal; :last-child, the element before it.
+    if (flags.first_child and before == null) if (after) |first| {
+        if (!invalidateStructural(first, features.structural.first_child)) return false;
+    };
+    if (flags.last_child and after == null) if (before) |last| {
+        if (!invalidateStructural(last, features.structural.last_child)) return false;
+    };
+    // `+` and `~`: the elements after it read their earlier siblings
+    // (Blink's ScheduleInvalidationsForInsertedSibling and
+    // ScheduleInvalidationsForRemovedSibling, reduced to the flags). `~`:
+    // every following element. `+`: the next one, and the ones a longer
+    // run of `+` reaches from it (its relation's sibling bits).
+    if (flags.indirect_adjacent) {
+        const relation = features.structural.adjacent;
+        if (relation.document) return false;
+        var at = after;
+        while (at) |sibling| : (at = elementSibling(sibling, true)) {
+            if (!invalidate(sibling, relation.subjectOnly() and !sibling.is_shadow_host)) return false;
+        }
+    } else if (flags.direct_adjacent) if (after) |next_element| {
+        if (!invalidateStructural(next_element, features.structural.adjacent)) return false;
+    };
+    return true;
+}
+
+/// DOM "replace data" for `node`, just after its node document's tree
+/// version moved for the change (refcount.characterDataChanged): a text's
+/// data reaches no selector Crane matches but through the readers of
+/// `textReaders` (:empty counts a text child whatever its data, so data
+/// alone cannot flip it - WebKit's ChildChangeInvalidation::
+/// emptyStateMayChange returns false for TextChanged), and a comment's or
+/// processing instruction's none (an xml-stylesheet's moves the sheets by
+/// its own path). Blink's CharacterData::DidModifyData ->
+/// ContainerNode::ChildrenChanged(kTextChanged).
+pub fn characterDataChanged(node: *NodeBase) void {
+    const parent = node.parent_node orelse return detachedChangeHandled(node);
+    // Out of the document; or a comment's or a processing instruction's
+    // data, which no style reads (an xml-stylesheet's moves the sheets by
+    // its own path); or a shadow root's text, assigned nowhere and read by
+    // no auto direction above the root (a Document has no text child).
+    if (!parent.is_connected or (node.node_type != NodeBase.TEXT_NODE and node.node_type != NodeBase.CDATA_SECTION_NODE) or
+        parent.node_type != NodeBase.ELEMENT_NODE) return detachedChangeHandled(node);
+    const engine = readEngine(node) orelse return;
+    if (inUseShadowTree(parent)) return;
+    switch (textReaders(parent)) {
+        .none => {},
+        .document_wide => return,
+        .element => |reader| if (!invalidate(reader, false)) return,
+    }
+    engine.domChangeHandled();
 }
