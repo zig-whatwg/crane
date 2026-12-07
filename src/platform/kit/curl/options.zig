@@ -77,7 +77,8 @@ pub const chrome_http2_settings_list = [_]Http2Setting{
     .{ .id = 4, .value = 6291456 }, // SETTINGS_INITIAL_WINDOW_SIZE
     .{ .id = 6, .value = 262144 }, // SETTINGS_MAX_HEADER_LIST_SIZE
 };
-/// The list as CURLOPT_HTTP2_SETTINGS takes it: "1:65536;2:0;4:6291456;6:262144".
+/// The list as CURLOPT_HTTP2_SETTINGS takes it: "1:65536;2:0;4:6291456;6:262144"
+/// (tests/fetch/net2_h2_fingerprint_test.zig reads it off the wire).
 pub const chrome_http2_settings: [:0]const u8 = blk: {
     var text: []const u8 = "";
     for (chrome_http2_settings_list, 0..) |setting, i| {
@@ -86,10 +87,6 @@ pub const chrome_http2_settings: [:0]const u8 = blk: {
     break :blk std.fmt.comptimePrint("{s}", .{text});
 };
 pub const chrome_http2_connection_window: c_long = 15728640;
-
-test "Chrome's HTTP/2 SETTINGS as CURLOPT_HTTP2_SETTINGS takes them" {
-    try std.testing.expectEqualStrings("1:65536;2:0;4:6291456;6:262144", chrome_http2_settings);
-}
 pub const chrome_http2_pseudo_header_order = "masp";
 /// CURLOPTTYPE_OFF_T (30000) + 145 / 146: transfer speed caps in bytes/sec
 /// (CDP Network.emulateNetworkConditions*).
