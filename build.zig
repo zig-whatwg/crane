@@ -6798,6 +6798,43 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&addSuiteRun(b, launch, lint_traced_edges_tests, "tools-lint_traced_edges", null).step);
 
     // ========================================================================
+    // LINT: checks that name their own site (lane assert1, queue 273)
+    // ========================================================================
+    // In ReleaseSafe LLVM tail-merges a function's identical panic calls, so
+    // its std.debug.assert and `unreachable` failures share one call and name
+    // no site (codeberg.org/ziglang/zig/issues/37915). src/base/invariant.zig's
+    // checks call one function per site. tools/lint_invariants.zig counts the
+    // std.debug.assert and bare `unreachable` left in src/ per file and kind
+    // against tools/invariants_baseline.txt, which only goes down (`zig build
+    // lint-invariants -- --update`; `-- --list` prints every site), and
+    // refuses any alias of std.debug.assert. `zig build test` depends on it.
+    const lint_invariants_module = b.createModule(.{
+        .root_source_file = b.path("tools/lint_invariants.zig"),
+        // Build-time tool: runs on the host, as codegen does.
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    const lint_invariants_exe = b.addExecutable(.{
+        .name = "lint_invariants",
+        .root_module = lint_invariants_module,
+    });
+    const lint_invariants_step = b.step("lint-invariants", "Fail on a std.debug.assert or bare unreachable in src/ above its baseline, or an alias of std.debug.assert (use -- --update after converting some to src/base/invariant.zig's checks, -- --list to see them)");
+    const lint_invariants = b.addRunArtifact(lint_invariants_exe);
+    // It reads src/ and the baseline, which the build graph does not track.
+    lint_invariants.has_side_effects = true;
+    lint_invariants.setCwd(b.path("."));
+    lint_invariants.addPassthruArgs();
+    lint_invariants_step.dependOn(&lint_invariants.step);
+    // Part of `zig build test`: the check itself (never with --update) and the
+    // tool's own tests.
+    const lint_invariants_check = b.addRunArtifact(lint_invariants_exe);
+    lint_invariants_check.has_side_effects = true;
+    lint_invariants_check.setCwd(b.path("."));
+    test_step.dependOn(&lint_invariants_check.step);
+    const lint_invariants_tests = b.addTest(.{ .root_module = lint_invariants_module });
+    test_step.dependOn(&addSuiteRun(b, launch, lint_invariants_tests, "tools-lint_invariants", null).step);
+
+    // ========================================================================
     // LINT: @hasDecl probes that can never see their declaration
     // ========================================================================
     // Zig 0.17's @hasDecl is false for every declaration that is not `pub`,
