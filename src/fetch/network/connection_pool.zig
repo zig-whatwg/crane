@@ -413,6 +413,8 @@ fn configureRequest(handle: *curl.CURL, request: *const NetworkRequest, ctx: *Co
         .verify_host = request.cert_options.verify_host,
         .ca_bundle_path = request.cert_options.ca_bundle_path,
         .trust = request.cert_options.trust,
+        // CURL_HTTP_VERSION_2_0 above: ALPN offers h2 (and so ALPS).
+        .offers_http2 = request.http_version == .http_2,
     });
 
     // Proxy
