@@ -1,5 +1,7 @@
 //! HTML 9.2.3 connection transitions, applied only when the corresponding
 //! remote-event task runs. A boolean result says whether to fire its event.
+const invariant = @import("invariant");
+
 /// The EventSource readyState values and processing-model transitions.
 pub const Connection = struct {
     /// HTML 9.2.2 readyState constants.
@@ -13,7 +15,7 @@ pub const Connection = struct {
     }
     /// Return a task's share only after its run/drop has finished.
     pub fn endTask(self: *Connection) void {
-        @import("std").debug.assert(self.pending_tasks != 0);
+        invariant.assert(self.pending_tasks != 0, @src());
         self.pending_tasks -= 1;
     }
     /// Active sources and queued/running tasks require pending activity.
