@@ -15,6 +15,12 @@
 //!   `@import("std").debug.assert(`, `d.assert(` for a `const d = std.debug;`;
 //! - `unreachable`: every `unreachable` keyword.
 //! Not counted:
+//! - outside every function body: a container-level const or var
+//!   initializer, a field default, a container-level comptime block all run
+//!   at compile time, so a failed check there is a compile error at its own
+//!   line and no run-time code ([ruling assert1-3]); `@src()` does not even
+//!   compile there - write `@compileError("<what>")`. A method of a
+//!   `const T = struct { ... }` is a function body, and counted;
 //! - inside a test declaration: not product code, and a failing test names
 //!   itself;
 //! - inside a `comptime` block or expression: no run-time code; a failed
@@ -147,12 +153,17 @@ pub fn scan(gpa: std.mem.Allocator, source: [:0]const u8) !FileScan {
 
     var exempt: std.ArrayList([2]u32) = .empty;
     defer exempt.deinit(gpa);
+    // Function declarations, bodies included: everything outside them runs at
+    // compile time.
+    var functions: std.ArrayList([2]u32) = .empty;
+    defer functions.deinit(gpa);
     const node_count = tree.nodes.len;
     var i: u32 = 0;
     while (i < node_count) : (i += 1) {
         const node: Ast.Node.Index = @fromBackingInt(@intCast(i));
         switch (tree.nodeTag(node)) {
             .test_decl, .@"comptime" => try exempt.append(gpa, .{ tree.firstToken(node), tree.lastToken(node) }),
+            .fn_decl => try functions.append(gpa, .{ tree.firstToken(node), tree.lastToken(node) }),
             else => {},
         }
     }
@@ -199,6 +210,10 @@ pub fn scan(gpa: std.mem.Allocator, source: [:0]const u8) !FileScan {
             kind = .assert;
             alias = !(t + 3 < token_count and tree.tokenTag(t + 3) == .l_paren);
         } else continue;
+        // Outside every function body a check runs at compile time (a
+        // container-level initializer, a field default, a comptime block); an
+        // alias is refused wherever it is.
+        if (!alias and !inRanges(functions.items, t)) continue;
         if (inRanges(exempt.items, t)) continue;
         // A site is placed at its `unreachable` or its `assert`.
         const location = tree.tokenLocation(0, if (kind == .assert) t + 2 else t);
