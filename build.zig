@@ -999,6 +999,77 @@ fn checkStartupInputs(b: *std.Build, engine: *const engine_build.Engine, inputs:
     )).step);
 }
 
+/// Fail `check` naming every Compile step reachable from the steps `roots`
+/// - through its dependencies and through the artifacts it links - that
+/// links a Compile artifact built for another CPU architecture or OS (lane
+/// infra1, queue 244, [ruling infra1-2]). A program built for the build
+/// machine but linked with the target's libraries cannot link in a cross
+/// build: GitHub #105 (merge 64576a980) made a release step's Run declare
+/// the tests' startup data, which pulled in a startup-data generator built
+/// for the build machine and linked like the target's programs, and the
+/// nightly's cross build failed with 2,731 errors for three days before
+/// anyone saw it, because only the nightly cross-builds. Configured with a
+/// release target's flags (tools/release/targets.zig `checkArgs`), the step
+/// fails at 64576a980 and passes at its parent, at configure time:
+/// the step compiles and links nothing. tools/merge_gate.zig
+/// requires it for each release target when a lane changes a release build's
+/// graph. A configuration the roots reach no program from proves nothing,
+/// and fails too.
+fn checkCrossLinks(b: *std.Build, check: *std.Build.Step, roots: []const []const u8) void {
+    var problems: std.ArrayList(u8) = .empty;
+    var count: usize = 0;
+    var programs: usize = 0;
+    var absent: std.ArrayList(u8) = .empty;
+    var stack: std.ArrayList(*std.Build.Step) = .empty;
+    var seen: std.AutoHashMapUnmanaged(*std.Build.Step, void) = .empty;
+    for (roots) |name| {
+        if (b.top_level_steps.get(name)) |top| {
+            stack.append(b.allocator, &top.step) catch @panic("OOM");
+        } else absent.print(b.allocator, " {s}", .{name}) catch @panic("OOM");
+    }
+    while (stack.pop()) |step| {
+        if ((seen.getOrPut(b.allocator, step) catch @panic("OOM")).found_existing) continue;
+        stack.appendSlice(b.allocator, step.dependencies.items) catch @panic("OOM");
+        const compile = step.cast(std.Build.Step.Compile) orelse continue;
+        programs += 1;
+        const target = compile.rootModuleTarget();
+        // The compilation's modules, read without Module.getGraph, which
+        // caches its answer on the root module.
+        var modules: std.ArrayList(*std.Build.Module) = .empty;
+        var known: std.AutoHashMapUnmanaged(*std.Build.Module, void) = .empty;
+        modules.append(b.allocator, compile.root_module) catch @panic("OOM");
+        known.put(b.allocator, compile.root_module, {}) catch @panic("OOM");
+        var next: usize = 0;
+        while (next < modules.items.len) : (next += 1) {
+            const module = modules.items[next];
+            for (module.import_table.values()) |imported| {
+                if ((known.getOrPut(b.allocator, imported) catch @panic("OOM")).found_existing) continue;
+                modules.append(b.allocator, imported) catch @panic("OOM");
+            }
+            for (module.link_objects.items) |object| switch (object) {
+                .other_step => |linked| {
+                    stack.append(b.allocator, &linked.step) catch @panic("OOM");
+                    const other = linked.rootModuleTarget();
+                    // An equality of the two targets' systems, never a branch
+                    // on one: read from the graph, as lint-build asks.
+                    const own_system = target.os;
+                    const linked_system = other.os;
+                    if (other.cpu.arch == target.cpu.arch and linked_system.tag == own_system.tag) continue;
+                    count += 1;
+                    problems.print(b.allocator, "\n  {s} ({t}-{t}) links {s} ({t}-{t})", .{ compile.name, target.cpu.arch, own_system.tag, linked.name, other.cpu.arch, linked_system.tag }) catch @panic("OOM");
+                },
+                else => {},
+            };
+        }
+    }
+    if (absent.items.len > 0 or programs == 0) {
+        check.dependOn(&b.addFail(b.fmt("check-cross-links: the release steps reach no program in this configuration{s}{s}{s}, so it would prove nothing - is the engine unavailable for -Dtarget?", .{ if (absent.items.len > 0) " (absent:" else "", absent.items, if (absent.items.len > 0) ")" else "" })).step);
+    } else if (count > 0) check.dependOn(&b.addFail(b.fmt(
+        "check-cross-links: {d} link(s) of an artifact built for another target in the release steps' graph: a program links only artifacts of its own CPU architecture and OS, and a cross build cannot link the rest (lane infra1, queue 244):{s}",
+        .{ count, problems.items },
+    )).step);
+}
+
 fn useCraneTestRunner(b: *std.Build, test_exe: *std.Build.Step.Compile, engine: *const engine_build.Engine, name: []const u8, checks: StateChecks, standalone: StandaloneRuntime, members: []const SuiteGroup, many_browsers: bool, log_level: ?std.log.Level) bool {
     const root = test_exe.root_module;
     const wf = b.addWriteFiles();
@@ -5440,6 +5511,8 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "browser", .module = browser_mod },
                 .{ .name = "webidl", .module = webidl_mod },
                 .{ .name = "dictionaries", .module = dictionaries_mod },
+                // The bounded fatal path (lane infra1, queue 254).
+                .{ .name = "crash_handler", .module = b.createModule(.{ .root_source_file = b.path("tools/crash_handler.zig"), .target = target, .optimize = gc_bench_modes.root }) },
             },
         }),
     });
@@ -5904,6 +5977,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "site_card", .module = b.createModule(.{ .root_source_file = b.path("tools/wpt_site/card.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
             // window.zig's clock and checks, shared with wpt_ab.
             .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            // The bounded fatal path (lane infra1, queue 254).
+            .{ .name = "crash_handler", .module = b.createModule(.{ .root_source_file = b.path("tools/crash_handler.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
         },
     });
     const perf_bench_exe = b.addExecutable(.{ .name = "perf_bench", .root_module = perf_bench_module });
@@ -6492,6 +6567,7 @@ pub fn build(b: *std.Build) void {
         // Build-time tool: runs on the host, as codegen does.
         .target = b.graph.host,
         .optimize = .Debug,
+        .imports = &.{.{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .Debug, .imports = &.{.{ .name = "crane_channel", .module = craneChannelModule(b, b.graph.host, .Debug) }} }) }},
     });
     const merge_gate_exe = b.addExecutable(.{ .name = "merge_gate", .root_module = merge_gate_module });
     const merge_gate_run = b.addRunArtifact(merge_gate_exe);
@@ -7637,6 +7713,10 @@ pub fn build(b: *std.Build) void {
     if (system_library_check) |check| for (b.top_level_steps.values()) |top| {
         if (&top.step != configure_environment_step) top.step.dependOn(&check.step);
     };
+
+    // A cross build's graph, read here, once every step exists, and made
+    // after the loop above so that it compiles nothing (checkCrossLinks).
+    checkCrossLinks(b, b.step("check-cross-links", "Fail when a program the release steps reach links an artifact built for another CPU architecture or OS: configure a release target with -Dtarget, -Dcpu and the nightly's emulator flag (tools/release/targets.zig checkArgs; nothing is compiled)"), &.{ "crane-release", "crane-lib-release" });
 }
 
 /// The mode and C sanitizer one part of a build compiles its C with (null:
@@ -7897,6 +7977,9 @@ fn addWptRunner(b: *std.Build, which: runner_build_mode.RunnerBuild, config: run
         // WebAuthn's WebDriver extension commands, for testdriver's virtual
         // authenticator commands (test_driver.zig; lane webauthn1).
         .{ .name = "credentials", .module = graph.credentials },
+        // The bounded fatal path (tools/crash_handler.zig BoundedStdHandler;
+        // lane infra1, queue 254).
+        .{ .name = "crash_handler", .module = b.createModule(.{ .root_source_file = b.path("tools/crash_handler.zig"), .target = ctx.target, .optimize = config.modes.root }) },
     }) catch @panic("OOM");
 
     const exe = b.addExecutable(.{

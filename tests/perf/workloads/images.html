@@ -1,0 +1,73 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Images</title>
+<!-- img loads and img.decode() (lane imgdecode1's cost rows, [ruling imgdecode1-1]): an img fires load
+     once its header gives its size, and its pixels are decoded only for a canvas or decode() - on the
+     Browser's image decode thread for decode(). load-* times a batch of imgs to their load events;
+     decode-* the same batch to decode()'s promises. Each img has a blob: URL of its own, so the
+     document's list of available images never answers it. The PNG is made by the page's own canvas
+     encoder (noise over a gradient, 640x427); the JPEG (480x320, 8 KB) is embedded below. -->
+<script src="../harness.js"></script>
+<script>
+function need(name) { if (typeof globalThis[name] !== 'function') throw new perf.Unsupported(name); }
+const jpegBase64 = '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';
+
+function jpegBlob() {
+  const text = atob(jpegBase64);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  return new Blob([bytes], { type: 'image/jpeg' });
+}
+
+function pngBlob() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 427;
+  const context = canvas.getContext('2d');
+  if (!context || typeof canvas.toBlob !== 'function') throw new perf.Unsupported('canvas.toBlob');
+  const data = context.createImageData(640, 427);
+  let seed = 7;
+  for (let i = 0; i < data.data.length; i += 4) {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    const x = (i / 4) % 640;
+    data.data[i] = (x * 255 / 640) ^ (seed >>> 24 & 31);
+    data.data[i + 1] = (seed >>> 16) & 255;
+    data.data[i + 2] = 128 ^ (seed >>> 8 & 63);
+    data.data[i + 3] = 255;
+  }
+  context.putImageData(data, 0, 0);
+  return new Promise((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new perf.Unsupported('image/png encoding')), 'image/png'));
+}
+
+// n imgs of `blob`, each from a URL of its own; resolves when every one has fired load (or error,
+// which throws).
+async function loadAll(blob, n, decode) {
+  const urls = [];
+  const loads = [];
+  for (let i = 0; i < n; i++) {
+    const url = URL.createObjectURL(blob);
+    urls.push(url);
+    const img = new Image();
+    loads.push(new Promise((resolve, reject) => {
+      img.onload = () => resolve(decode ? img.decode() : undefined);
+      img.onerror = () => reject(new Error('the image did not load'));
+    }));
+    img.src = url;
+  }
+  try { await Promise.all(loads); } finally { for (const url of urls) URL.revokeObjectURL(url); }
+}
+
+// One literal perf.add per row: perf_bench reads the names from the page.
+function imageRow(make, decode) {
+  return {
+    ops: 50,
+    async setup() { need('Image'); need('Blob'); this.blob = await make(); },
+    run(n) { return loadAll(this.blob, n, decode); },
+    teardown() { this.blob = null; },
+  };
+}
+perf.add('images.load-png', imageRow(pngBlob, false));
+perf.add('images.decode-png', imageRow(pngBlob, true));
+perf.add('images.load-jpeg', imageRow(jpegBlob, false));
+perf.add('images.decode-jpeg', imageRow(jpegBlob, true));
+</script>

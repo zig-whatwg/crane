@@ -56,6 +56,7 @@ const platform = @import("platform");
 const dom = @import("dom");
 const reflection = @import("dom").reflection;
 const available_images = dom.style.engine.available_images;
+const image_decodes = dom.image_decodes;
 
 // Event loop for microtask/task queuing
 const event_loop_mod = @import("streams_event_loop");
@@ -178,6 +179,18 @@ pub const InternalState = struct {
     /// abort, its realm's end, a document that will never be fully active)
     /// and by `deinit`.
     load_delay: ?same_object.Link = null,
+    /// The decode img.decode() asked the Browser's image decode thread for
+    /// (dom.image_decodes), for the current request: the asker's reference
+    /// on the job, given back - and the job canceled - when its answer has
+    /// run or can no longer matter (`endDecodeJob`) [ruling imgdecode1-1].
+    decode_job: ?*image_decodes.Job = null,
+    /// While a decode() waits on that job, the element is kept for it, as
+    /// the update's keep holds it while it loads (`keepLoad`): a pending
+    /// promise must still settle when script holds it and not the img. The
+    /// keep, its counted reference and its slab generation, as the update's.
+    decode_kept: bool = false,
+    decode_kept_generation: u64 = 0,
+    decode_ref: dom.node_holds.CountedRef = .{},
 
     fn keepLoad(self: *InternalState, instance: *runtime.Instance) void {
         if (self.kept_alive) return;
@@ -202,6 +215,44 @@ pub const InternalState = struct {
         }
         engine.releasePlatformObject(instance);
         self.load_ref.release(instance);
+    }
+
+    /// Keep the element while a decode() waits on the decode thread's job.
+    fn keepDecode(self: *InternalState, instance: *runtime.Instance) void {
+        if (self.decode_kept) return;
+        // A keep the engine could not record is not taken (lane traceerr1):
+        // the decode still runs, and its answer checks the element's slot.
+        engine.keepPlatformObjectAliveChecked(instance) catch return;
+        self.decode_kept = true;
+        self.decode_kept_generation = runtime.SlabAllocator.generationOf(instance);
+        self.decode_ref.take(instance, dom.instance_bridge.getNodeBase(instance));
+    }
+
+    /// The decode's job ends - answered, or moot: canceled, so the thread
+    /// skips it if it has not run it, and its answer finds nothing to do;
+    /// the asker's reference goes, and the keep with it - here, on the
+    /// element's own thread, never in a task's drop (lesson
+    /// architecture-a-hold-on-pending-work-ends-when-the-work-becomes-moot).
+    /// `instance` null: the element itself is going (`deinit`), and what
+    /// the keep held went with it.
+    fn endDecodeJob(self: *InternalState, instance: ?*runtime.Instance) void {
+        if (self.decode_job) |job| {
+            self.decode_job = null;
+            job.cancel();
+            job.release();
+        }
+        if (!self.decode_kept) return;
+        self.decode_kept = false;
+        const element = instance orelse {
+            self.decode_ref = .{};
+            return;
+        };
+        if (runtime.SlabAllocator.generationOf(element) != self.decode_kept_generation) {
+            self.decode_ref = .{};
+            return;
+        }
+        engine.releasePlatformObject(element);
+        self.decode_ref.release(element);
     }
 
     /// Delay `document`'s load event for this element's update ("delay the
@@ -243,7 +294,8 @@ pub const InternalState = struct {
 
     /// The element's requests and decode() promises go with it (or with its
     /// realm): nothing is settled, the capabilities are released.
-    fn forgetRequests(self: *InternalState) void {
+    fn forgetRequests(self: *InternalState, instance: ?*runtime.Instance) void {
+        self.endDecodeJob(instance);
         self.abortPending();
         self.current.deinit(self.allocator);
         for (self.decodes.items) |*decode| engine.releasePromiseCapability(&decode.capability);
@@ -254,7 +306,7 @@ pub const InternalState = struct {
     pub fn deinit(self: *InternalState) void {
         self.endLoadDelay();
         self.cancelFetch();
-        self.forgetRequests();
+        self.forgetRequests(null);
         // The element is going: a reference its update still held went with
         // it (forgotten, never released).
         self.load_ref = .{};
@@ -640,6 +692,10 @@ fn imageUsability(instance: *runtime.Instance) dom.image_sources.Usability {
     if (internal.current.state != .completely_available) return .bad;
     const image = internal.current.image orelse return .bad;
     if (image.width == 0 or image.height == 0) return .bad;
+    // A canvas draws the pixels now: decoded here when nothing has yet
+    // (available_images.Image.decodeNow) [ruling imgdecode1-1]. A decode
+    // that failed outright draws nothing.
+    if (!image.decodeNow(runtime.BrowserScope.ofInstance(instance))) return .bad;
     return .{
         .good = .{
             .width = image.width,
@@ -687,7 +743,7 @@ fn discardRealm(realm: runtime.Context) void {
         const instance: *runtime.Instance = @ptrCast(@alignCast(entry.instance));
         if (instance.ctx != realm) continue;
         entry.internal.cancelFetch();
-        entry.internal.forgetRequests();
+        entry.internal.forgetRequests(instance);
         entry.internal.load_generation +%= 1;
         entry.internal.complete = true;
         entry.internal.event_pending = false;
@@ -1156,6 +1212,24 @@ fn makeImageRequest(instance: *runtime.Instance, internal: *InternalState, url: 
         settleDecodes(instance, internal, .reject_all);
     } else {
         internal.pending = request;
+        // Stated golden rule 2 deviation from decode() step 2.3, which
+        // rejects only when "this img element's current request changes or
+        // is mutated" - not yet, while the new request is the pending one
+        // ([ruling imgdecode1-2]). With the decode in parallel, that makes
+        // a waiting decode() race the new request's load: it resolves if
+        // its decode ends first and rejects if the new image arrives first.
+        // Blink and WebKit reject at once, when the request for different
+        // content starts: Blink's ImageLoader::DoUpdateFromElement ("if
+        // (old_image_content != new_image_content) RejectPendingDecodes"),
+        // WebKit's ImageLoader::didUpdateCachedImage ("Aborted by source
+        // change."). Gecko follows the spec text, with its race
+        // (nsImageLoadingContent::MaybeAgeRequestGeneration ages the
+        // generation only when the pending request becomes current). The
+        // majority, which is deterministic: the promises reject now and
+        // the decode is canceled (`settleDecodes`). The same content reused
+        // from the list of available images is unchanged
+        // (`reuseAvailableImage`).
+        settleDecodes(instance, internal, .reject_all);
     }
 }
 
@@ -1191,7 +1265,9 @@ fn applyOutcome(instance: *runtime.Instance, internal: *InternalState, generatio
                 }
             }
             outcome.* = .broken; // the image is the request's now
-            settleDecodes(instance, internal, Settlement.ofAvailable(image));
+            // decode() step 2.3: the current request became completely
+            // available - decode the image for the promises waiting on it.
+            decodeCurrent(instance, internal);
             return true;
         },
         .broken => {
@@ -1251,7 +1327,7 @@ fn performSynchronousLoad(instance: *runtime.Instance, selection: Selection, url
             // Check generation again after fetch (may have been cancelled during fetch)
             if (internal.load_generation != generation) return;
             break :blk switch (fetch_result) {
-                .response => |response| decodeResponse(allocator, response.internal),
+                .response => |response| decodeResponse(response.internal, instance),
                 .err => .broken,
             };
         },
@@ -1363,8 +1439,8 @@ fn queueImageTask(instance: *runtime.Instance, generation: u64, outcome: Outcome
 /// The response is the unfiltered one (AsyncFetch delivers it with its type
 /// set): an opaque response's body is still the image's - CORS-cross-origin
 /// image data, which a canvas may draw but not read.
-fn decodeResponse(allocator: std.mem.Allocator, response: *const fetch.internal.InternalResponse) Outcome {
-    const image = available_images.decodeResponse(allocator, response) orelse return .broken;
+fn decodeResponse(response: *const fetch.internal.InternalResponse, element: *runtime.Instance) Outcome {
+    const image = available_images.decodeResponse(response, element) orelse return .broken;
     return .{ .loaded = image };
 }
 
@@ -1439,7 +1515,7 @@ const ImageFetch = struct {
             var result = outcome catch break :blk .broken;
             defer result.deinit();
             if (superseded) break :blk .broken;
-            break :blk decodeResponse(self.element.ctx.allocator, result.response);
+            break :blk decodeResponse(result.response, self.element);
         };
         if (superseded) {
             decoded.deinit(self.element.ctx.allocator);
@@ -1670,7 +1746,7 @@ const DecodeMicrotask = struct {
             engine.releasePromiseCapability(&self.capability);
             return;
         };
-        if (state.current.state == .completely_available) settleDecodes(instance, state, Settlement.ofAvailable(state.current.image));
+        if (state.current.state == .completely_available) decodeCurrent(instance, state);
     }
 
     fn drop(data: ?*anyopaque) void {
@@ -1701,17 +1777,135 @@ const Settlement = enum {
     reject_current,
 
     /// The settlement of the promises waiting on a completely available
-    /// current request with `image`.
-    fn ofAvailable(image: ?DecodedImage) Settlement {
-        const decoded = image orelse return .reject_current;
-        return if (decoded.decodingFails()) .reject_current else .resolve_current;
+    /// current request whose `image` needs no more decoding: "If decoding
+    /// does not need to be performed for this image (for example because
+    /// it is a vector graphic) or the decoding process completes
+    /// successfully" - resolved; "If decoding fails" - rejected.
+    fn ofDecoded(image: DecodedImage) Settlement {
+        if (image.vector) return .resolve_current;
+        return if (image.decodingFails()) .reject_current else .resolve_current;
     }
 };
+
+/// decode() step 2.3, for a current request that is completely available:
+/// "Decode the image", then settle the promises waiting on it
+/// [ruling imgdecode1-1].
+///
+/// An SVG needs no decoding: its promises resolve. HTML: "If decoding does
+/// not need to be performed for this image (for example because it is a
+/// vector graphic) ... resolve promise with undefined"; Blink's
+/// ImageLoader::DispatchDecodeRequestsIfComplete and WebKit's
+/// ImageLoader::decode ("if (!bitmapImage) ... resolveDecodePromises()")
+/// resolve a non-bitmap image without decoding it. Pixels already decoded
+/// (a canvas drew the image, or an earlier decode) settle as they are.
+/// Otherwise the decode runs "in parallel", on the Browser's image decode
+/// thread (dom.image_decodes) - Blink's ChromeClient::RequestDecode, Gecko's
+/// DecodePool, WebKit's BitmapImage::decode - and its answer settles the
+/// promises (`answerDecode`). With no loop to answer on (a context built
+/// for tests) or no thread to run it, it decodes here.
+fn decodeCurrent(instance: *runtime.Instance, internal: *InternalState) void {
+    const generation = internal.current.generation;
+    const waiting = for (internal.decodes.items) |decode| {
+        if (decode.generation == generation) break true;
+    } else false;
+    if (!waiting) return;
+    const image = internal.current.image orelse return settleDecodes(instance, internal, .reject_current);
+    if (!image.needsDecoding()) return settleDecodes(instance, internal, Settlement.ofDecoded(image));
+    // A decode for this request is already running: its answer settles
+    // every promise waiting on the request.
+    if (internal.decode_job) |job| if (job.request_generation == generation) return;
+    if (startDecodeJob(instance, internal, image)) return;
+    _ = image.decodeNow(runtime.BrowserScope.ofInstance(instance));
+    settleDecodes(instance, internal, Settlement.ofDecoded(image));
+}
+
+/// Ask the Browser's image decode thread to decode `image` for the current
+/// request. False when it cannot be asked: no loop to answer on, no memory,
+/// no thread.
+fn startDecodeJob(instance: *runtime.Instance, internal: *InternalState, image: DecodedImage) bool {
+    const sink = instance.ctx.task_sink orelse return false;
+    if (instance.ctx.getOptionalEventLoop() == null) return false;
+    const encoded = image.encoded orelse return false;
+    const decodes = image_decodes.of(runtime.BrowserScope.ofInstance(instance)) orelse return false;
+    // Any job for an older request is moot.
+    internal.endDecodeJob(instance);
+    const job = image_decodes.Job.create(image.allocator, .{
+        .encoded = encoded,
+        .sink = sink,
+        // decode() step 1's global: "this's relevant global object",
+        // captured here, on the element's thread.
+        .global = runtime.global_tasks.crossThreadGlobal(instance),
+        .owner = instance,
+        .owner_generation = runtime.SlabAllocator.generationOf(instance),
+        .request_generation = internal.current.generation,
+        .answer = answerDecode,
+    }) catch return false;
+    // The asker's reference: kept until the answer runs or the request
+    // changes. The other is the thread's, which `post` takes whatever
+    // happens.
+    internal.decode_job = job;
+    internal.keepDecode(instance);
+    if (decodes.post(job)) return true;
+    internal.endDecodeJob(instance);
+    return false;
+}
+
+/// The decode thread's answer, as a global task of the img's relevant
+/// global on the DOM manipulation task source: on the element's thread.
+/// When it still answers the element's current request, the pixels become
+/// the image's and the promises waiting on the request settle - here: this
+/// task is decode() step 2.3's queued global task. A request that changed
+/// or went meanwhile canceled the job (`endDecodeJob`); its pixels are
+/// freed.
+fn answerDecode(job: *image_decodes.Job) void {
+    const outcome = job.takeResult();
+    var adopted = false;
+    defer if (!adopted) if (outcome) |result| if (result) |pixels| job.allocator.free(pixels.pixels.slice()) else |_| {};
+    const instance: *runtime.Instance = @ptrCast(@alignCast(job.owner));
+    if (runtime.SlabAllocator.generationOf(instance) != job.owner_generation) return;
+    const internal = getInternal(instance) orelse return;
+    if (internal.decode_job != job) return;
+    internal.endDecodeJob(instance);
+    if (internal.current.generation != job.request_generation) return;
+    const image = internal.current.image orelse return;
+    const result = outcome orelse return;
+    if (!image.decoded and image.encoded == job.encoded) {
+        // The job decoded this image's own bytes, with its allocator.
+        adopted = true;
+        image.install(result);
+    } else if (!image.decoded) {
+        _ = image.decodeNow(runtime.BrowserScope.ofInstance(instance));
+    }
+    settleNow(instance, internal, Settlement.ofDecoded(image));
+}
+
+/// Settle the promises `settlement` ends in this task (the caller is the
+/// global task that settles them), as `settleDecodes` queues them.
+fn settleNow(instance: *runtime.Instance, internal: *InternalState, settlement: Settlement) void {
+    const task = takeSettled(instance, internal, settlement) orelse return;
+    DecodeTask.run(task);
+}
 
 /// End the decode() promises `settlement` ends: "queue a global task on the
 /// DOM manipulation task source" to resolve or reject them.
 fn settleDecodes(instance: *runtime.Instance, internal: *InternalState, settlement: Settlement) void {
-    if (internal.decodes.items.len == 0) return;
+    // The current request changed or broke: a decode running for it is
+    // moot (lesson architecture-moving-a-step-to-another-thread-turns-a-
+    // same-task-cancel-into-a-race: every cancel of the request reaches the
+    // job, and a late answer finds it canceled).
+    if (settlement == .reject_all) internal.endDecodeJob(instance);
+    const task = takeSettled(instance, internal, settlement) orelse return;
+    // HTML 4.8.3 img decode() steps: "queue a global task on the DOM manipulation
+    // task source with global" - step 1's "this's relevant global object",
+    // the img's own realm's (runtime.global_tasks). No loop (a context built
+    // for tests): the steps run now.
+    runtime.global_tasks.queueRealmGlobalTask(instance.ctx, .dom_manipulation, DecodeTask.run, task, DecodeTask.drop) catch DecodeTask.run(task);
+}
+
+/// The promises `settlement` ends, taken from the element's list into a
+/// task that settles them; null when none does.
+fn takeSettled(instance: *runtime.Instance, internal: *InternalState, settlement: Settlement) ?*DecodeTask {
+    if (internal.decodes.items.len == 0) return null;
     var taken: std.ArrayList(engine.PromiseCapability) = .empty;
     var i: usize = 0;
     while (i < internal.decodes.items.len) {
@@ -1730,18 +1924,14 @@ fn settleDecodes(instance: *runtime.Instance, internal: *InternalState, settleme
         };
         _ = internal.decodes.orderedRemove(i);
     }
-    if (taken.items.len == 0) return;
+    if (taken.items.len == 0) return null;
     const task = internal.allocator.create(DecodeTask) catch {
         for (taken.items) |*capability| engine.releasePromiseCapability(capability);
         taken.deinit(internal.allocator);
-        return;
+        return null;
     };
     task.* = .{ .allocator = internal.allocator, .realm = instance.ctx, .capabilities = taken, .resolve = settlement == .resolve_current };
-    // HTML 4.8.3 img decode() steps: "queue a global task on the DOM manipulation
-    // task source with global" - step 1's "this's relevant global object",
-    // the img's own realm's (runtime.global_tasks). No loop (a context built
-    // for tests): the steps run now.
-    runtime.global_tasks.queueRealmGlobalTask(instance.ctx, .dom_manipulation, DecodeTask.run, task, DecodeTask.drop) catch DecodeTask.run(task);
+    return task;
 }
 
 /// The global task that settles decode() promises.
