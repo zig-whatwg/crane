@@ -428,8 +428,11 @@ pub const TargetDomain = struct {
         // CreatedTab, it could come after the context's uninstall).
         const page = if (target.type == .tab) (target.partner orelse target) else target;
         if (page.pending != null) {
+            // Read before the cancel: it removes (frees) the target.
+            const side = page.context.side;
+            const tab = page.tab;
             server.cancelPendingTab(page);
-            CloseTabTask.post(page.context.side, page.tab);
+            CloseTabTask.post(side, tab);
             return .{ .success = true };
         }
         // Chrome ends the target's renderer, its running script included:
