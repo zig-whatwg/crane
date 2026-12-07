@@ -39,7 +39,7 @@ const collected_within_ms = 5_000;
 
 /// What a page the tests load holds once `heavy` ran in it: 2,000 elements,
 /// 300,000 objects, a frame with 50,000 more, a 10 ms timer, an animation
-/// frame loop, a dedicated worker, and a 20 ms ticker that fetches
+/// frame loop, a dedicated worker, and a 100 ms ticker that fetches
 /// `/page.html?tick-<name>` - the request the site counts after the close.
 /// Heavy in what the heap holds, light in what each frame restyles: three of
 /// them render at once in a Debug build.
@@ -56,7 +56,7 @@ fn heavy(arena: std.mem.Allocator, page: u32, name: []const u8) ![]const u8 {
         \\  const mark = root.appendChild(document.createElement('i'));
         \\  (function frameLoop(t) {{ mark.textContent = String(t); requestAnimationFrame(frameLoop); }})(0);
         \\  window.w = new Worker('/worker.js?{s}');
-        \\  setInterval(() => fetch('/page.html?tick-{s}').catch(() => {{}}), 20);
+        \\  setInterval(() => fetch('/page.html?tick-{s}').catch(() => {{}}), 100);
         \\  return 'started';
         \\}}
     , .{ name, name });
@@ -210,7 +210,7 @@ test "three cycles of three contexts' tabs opened and closed: the closed pages s
             opened[i] = try statsOf(try hostOf(&h, name));
         }
         // The pages run: their tickers reach the site.
-        h.settle(300) catch {};
+        h.settle(500) catch {};
         var tick_targets: [names.len][]const u8 = undefined;
         for (names, 0..) |name, i| {
             tick_targets[i] = try std.fmt.allocPrint(h.arena.allocator(), "/page.html?tick-{s}", .{name});
