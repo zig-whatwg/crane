@@ -184,7 +184,8 @@ pub const Cell = extern struct {
 
         /// Kept by an edge from its realm's retained store instead of a
         /// strong handle, since the realm's navigable was destroyed
-        /// (`WrapperCache.detach`).
+        /// (`WrapperCache.detach`): set while `shouldBeStrong` holds, and
+        /// cleared, the edge withdrawn, when it no longer does (`syncEntry`).
         retained: bool = false,
 
         /// The instance was cleaned up externally (`markAsCleanedUp`): the
@@ -841,15 +842,31 @@ fn entryOf(instance: *runtime.Instance) ?*Cell {
 /// path by which a wrapper's strength changes after it is made.
 ///
 /// In a detached cache (`WrapperCache.detach`) no wrapper is strong: one that
-/// should be is kept by an edge from the realm's retained store instead,
-/// drawn once and never withdrawn - the realm is going, and what it kept goes
-/// with it.
+/// should be is kept by an edge from the realm's retained store instead
+/// (`retainKept`), and the edge is withdrawn when no reason is left
+/// (`withdrawKept`) - a keep that ends after the detach lets the wrapper go,
+/// as an attached cache makes it weak. Drawn once and never withdrawn, as it
+/// was from the realm-end split (62092f0fd) to lane keepaudit1, it kept a
+/// detached realm's object for as long as script held the realm's global (a
+/// parent holding a removed frame's WindowProxy) once its keep ended after
+/// the detach: an AbortSignal whose timer fired, a constructed sheet whose
+/// replace() task ran behind the detach task, an IntersectionObserver whose
+/// target was collected (queue 245; tests/v8/ka1_detached_release_test.zig).
+/// The browsers keep nothing of a destroyed context for its pending activity:
+/// Blink's ScriptWrappableIsActive (platform/bindings/
+/// active_script_wrappable_manager.cc) answers false once
+/// IsContextDestroyed(), and WebKit's generated isReachableFromOpaqueRoots
+/// asks `!isContextStopped()` before hasPendingActivity(). Crane frees the
+/// instance with its wrapper - Blink's Oilpan keeps the C++ object when the
+/// wrapper goes - so a keep whose work is still in flight keeps holding; only
+/// the last release lets go, exactly as in an attached realm.
 fn syncEntry(entry: *Cell) void {
     const cache = entry.cache();
     if (cache.detached_holder) |holder| {
-        if (shouldBeStrong(entry) and !entry.bits.retained) {
-            retainOnGlobal(holder, @ptrCast(entry.handle()));
-            entry.bits.retained = true;
+        const keep = shouldBeStrong(entry);
+        if (keep != entry.bits.retained) {
+            if (keep) retainKept(holder, @ptrCast(entry.handle())) else withdrawKept(holder, @ptrCast(entry.handle()));
+            entry.bits.retained = keep;
         }
         if (entry.bits.strong) cache.makeWeak(entry);
         return;
@@ -860,13 +877,37 @@ fn syncEntry(entry: *Cell) void {
 }
 
 /// The private key of the array on a detached realm's global object that
-/// keeps what its cache would otherwise hold strongly.
+/// keeps what is kept for the realm's remaining life, never withdrawn: the
+/// children waiting for their owners' wrappers (`edges_before_wrap`) and the
+/// realm-tagged callbacks (v8_Object_WeakenTaggedHandles).
 const retained_key = "crane:retained";
 
+/// The private key of the Set on a detached realm's global object that keeps
+/// what its cache, and its agent's node keep table, would hold strongly for a
+/// reason that can end - pending activity above all (`syncEntry`,
+/// node_wrappers): each member is withdrawn when its reason ends. A Set, not
+/// the array, so a withdrawal is one delete.
+const retained_keeps_key = "crane:retained-keeps";
+
 /// Keep `value` by an edge from `holder`, a detached realm's retained store
-/// (which its global object keeps, never its proxy). A no-op once collected.
+/// (which its global object keeps, never its proxy), for the realm's
+/// remaining life. A no-op once collected.
 pub fn retainOnGlobal(holder: *v8.Value, value: *v8.Value) void {
     v8.v8_Object_RetainInPrivateArray(holder, retained_key.ptr, retained_key.len, value);
+}
+
+/// Keep `value` - a wrapper held for a reason that can end - by an edge from
+/// `holder`, a detached realm's retained store, until `withdrawKept`. A no-op
+/// once the store is collected.
+pub fn retainKept(holder: *v8.Value, value: *v8.Value) void {
+    v8.v8_Object_PrivateSetUpdate(holder, retained_keeps_key.ptr, retained_keeps_key.len, value, true);
+}
+
+/// The reason `retainKept` kept `value` for has ended: the store's edge to it
+/// goes, and the wrapper is collectable again unless script holds it. A no-op
+/// once the store is collected, or for a value it does not keep.
+pub fn withdrawKept(holder: *v8.Value, value: *v8.Value) void {
+    v8.v8_Object_PrivateSetUpdate(holder, retained_keeps_key.ptr, retained_keeps_key.len, value, false);
 }
 
 /// The retained store of `instance`'s realm once that realm is detached
@@ -1532,8 +1573,9 @@ pub const WrapperCache = struct {
 
     /// Its realm is detached (`detach`): the realm's retained store - which
     /// its global object keeps through its GlobalAnchor - as a WEAK handle
-    /// the cache owns, empty once collected. Every wrapper that would be held strongly is
-    /// kept by an edge from it instead (`syncEntry`).
+    /// the cache owns, empty once collected. Every wrapper that would be held
+    /// strongly is kept by an edge from it instead, for as long as it would
+    /// be held (`syncEntry`).
     detached_holder: ?*v8.Value = null,
 
     /// The collector took this cache's realm - a detached realm nothing of
@@ -2265,10 +2307,11 @@ pub const WrapperCache = struct {
     /// replaced its document - and lives on only for as long as script
     /// reaches anything of it (protocol_realms, HTML "destroy a child
     /// navigable", "destroy a document"). A strong handle here would keep it
-    /// forever, so each wrapper held strongly - a node in a tree, a window's
-    /// Location, a streams object, pending activity - is kept from the
-    /// realm's retained store instead, and so is each child waiting for its
-    /// owner's wrapper (`edges_before_wrap`). `global` is that store - which
+    /// forever, so each wrapper held strongly - a window's Location, a
+    /// kept node, pending activity - is kept from the realm's retained store
+    /// instead, until its reason ends (`syncEntry`), and so is each child
+    /// waiting for its owner's wrapper (`edges_before_wrap`), for the realm's
+    /// remaining life. `global` is that store - which
     /// the realm's global object keeps through its GlobalAnchor
     /// (realm_global.retainedStore), never the proxy a navigation hands on -
     /// BORROWED: the cache keeps a weak clone of it for the entries synced

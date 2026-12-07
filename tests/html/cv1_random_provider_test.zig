@@ -61,15 +61,14 @@ fn allocationFailure() !void {
     const page = try helper.Page.open();
     defer page.close();
     try page.run(
-        \\document.body.innerHTML = '<div id="random-oom"></div>';
-        \\const target = document.getElementById('random-oom');
-        \\getComputedStyle(target).left;
-        \\// Set while out of the document: a change the style invalidation
-        \\// does not count (dom/style/invalidation.zig, lane stylerecalc1),
-        \\// so nothing makes the engine's Rare before the failing read.
-        \\target.remove();
-        \\target.style.left = 'random(1px,10px)';
-        \\document.body.append(target);
+        \\// The target has its random() value from the start, and the first
+        \\// read is its sibling's: the target is never resolved before the
+        \\// failing read, and no change follows the read - every change the
+        \\// style invalidation handles makes the engine's Rare (its handled
+        \\// count; dom/style/invalidation.zig, lane stylerecalc1), detached
+        \\// ones included - so nothing has made Rare before that read.
+        \\document.body.innerHTML = '<div id="first"></div><div id="random-oom" style="left: random(1px,10px)"></div>';
+        \\getComputedStyle(document.getElementById('first')).left;
     );
     const document = page.browser.current_context.?.document_instance.?;
     const engine = dom.style.hooks.engineOf(document).?;

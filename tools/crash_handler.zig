@@ -14,6 +14,11 @@
 //!   user opted in, a crash also records its entry's key in
 //!   crashes.pending and starts the reporter, a fresh process
 //!   (`spawnReporter`) that sends it (tools/crash_report.zig).
+//! - A bounded fatal path (lane infra1, queue 254, [ruling infra1-4]):
+//!   `unblockFatalSignals` first, `armFatalDeadline` after the record and
+//!   the report; `BoundedStdHandler(seconds)` bounds Zig std's own segfault
+//!   handler and panic for the pool tools (gc_bench, perf_bench, the WPT
+//!   runners), which keep std's output.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -44,6 +49,10 @@ pub const BuildInfo = struct {
     /// What became of this crash's crash-log entry, for the banner's
     /// "Crash log:" line (none before a log is set up).
     crash_log: LogStatus = .off,
+    /// How long a crash's tail - the stderr banner and the symbolized stack
+    /// trace, after the crash log entry and the opt-in report - may take
+    /// before SIGALRM ends the process (`armFatalDeadline`).
+    fatal_deadline_s: u32 = 30,
 };
 
 /// What `appendCrashLog` did with this crash's entry.
@@ -884,7 +893,7 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
     const Impl = struct {
         fn call(msg: []const u8, first_trace_addr: ?usize) noreturn {
             @branchHint(.cold);
-            resetSignalHandlers();
+            unblockFatalSignals();
 
             const prev = crash_stage.swap(1, .seq_cst);
             if (prev == 0) {
@@ -901,6 +910,8 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
                 }, &key);
                 // Then, if the user opted in, the reporter (GitHub #129).
                 if (effective_info.crash_log == .written) reportCrash(key.slice());
+                // Then the bounded tail.
+                armFatalDeadline(effective_info.fatal_deadline_s);
                 trace: {
                     const stderr = std.debug.lockStderr(&.{}).terminal();
                     defer std.debug.unlockStderr();
@@ -932,8 +943,80 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
 /// through Crane's crash banner as well.
 pub fn handleSegfault(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuContextPtr) noreturn {
     @branchHint(.cold);
-    resetSignalHandlers();
+    unblockFatalSignals();
     handleCrashSignal(addr, name, opt_ctx);
+}
+
+/// The fatal signals: what `installSignalHandlers` catches, and what
+/// `unblockFatalSignals` gives back their default actions.
+const fatal_signals = [_]std.posix.SIG{ .SEGV, .ABRT, .BUS, .ILL, .FPE, .TRAP };
+
+/// The first step of every fatal path (lane infra1, queue 254, [ruling
+/// infra1-4]): the fatal signals and SIGALRM get their default actions and
+/// are UNBLOCKED, so a fault inside the handler ends the process with that
+/// signal. A caught signal is blocked while its handler runs (neither Zig
+/// std nor this file installs with SA_NODEFER). On macOS a synchronous fault
+/// on a blocked signal stays pending: the thread returns to the faulting
+/// instruction and faults again, forever. A gc_bench built for chat3's M5 Pro
+/// spun so on chat.local for 3 h 28 min: Zig std's unwinder, in the handler,
+/// ran the `umin` (FEAT_CSSC) the M4 Pro lacks. Linux kills such a process.
+/// Async-signal-safe: sigaction and sigprocmask only.
+pub fn unblockFatalSignals() void {
+    if (comptime builtin.os.tag == .windows or !std.debug.have_segfault_handling_support) return;
+    resetSignalHandlers();
+    const dfl: std.posix.Sigaction = .{
+        .handler = .{ .handler = std.posix.SIG.DFL },
+        .mask = std.posix.sigemptyset(),
+        .flags = 0,
+    };
+    std.posix.sigaction(.ALRM, &dfl, null);
+    var set = std.posix.sigemptyset();
+    for (fatal_signals) |sig| std.posix.sigaddset(&set, sig);
+    std.posix.sigaddset(&set, .ALRM);
+    std.posix.sigprocmask(std.posix.SIG.UNBLOCK, &set, null);
+}
+
+/// The deadline of a fatal path's tail: SIGALRM, whose default action ends
+/// the process (`unblockFatalSignals` gave it that action and unblocked it),
+/// in `seconds`. Any hang after it - a lock another thread holds, a slow
+/// symbolization - then ends there. Armed after the crash log entry and the
+/// opt-in report, which come first. Async-signal-safe (alarm, setitimer).
+pub fn armFatalDeadline(seconds: u32) void {
+    if (comptime builtin.os.tag == .windows or !std.debug.have_segfault_handling_support) return;
+    if (seconds == 0) return;
+    if (comptime builtin.link_libc) {
+        _ = std.c.alarm(seconds);
+    } else if (comptime is_linux) {
+        const linux = std.os.linux;
+        // Whole seconds only: std names the argument itimerspec, the kernel
+        // reads an itimerval, and the two agree in their first fields.
+        const value: linux.itimerspec = .{ .it_interval = .{ .sec = 0, .nsec = 0 }, .it_value = .{ .sec = seconds, .nsec = 0 } };
+        _ = linux.setitimer(@backingInt(linux.ITIMER.REAL), &value, null);
+    }
+}
+
+/// Zig std's own segfault handler and panic, bounded, for the pool tools
+/// (gc_bench, perf_bench, the WPT runners), which keep std's output (lane
+/// infra1, queue 254, [ruling infra1-4]): `unblockFatalSignals`, then
+/// `armFatalDeadline(deadline_s)`, then std's handler. A tool declares
+///     pub const debug = struct { pub const handleSegfault = crash_handler.BoundedStdHandler(15).handleSegfault; };
+///     pub const panic = std.debug.FullPanic(crash_handler.BoundedStdHandler(15).panic);
+pub fn BoundedStdHandler(comptime deadline_s: u32) type {
+    return struct {
+        pub fn handleSegfault(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuContextPtr) noreturn {
+            @branchHint(.cold);
+            unblockFatalSignals();
+            armFatalDeadline(deadline_s);
+            std.debug.defaultHandleSegfault(addr, name, opt_ctx);
+        }
+
+        pub fn panic(msg: []const u8, first_trace_addr: ?usize) noreturn {
+            @branchHint(.cold);
+            unblockFatalSignals();
+            armFatalDeadline(deadline_s);
+            std.debug.defaultPanic(msg, first_trace_addr);
+        }
+    };
 }
 
 /// Install fatal signal handlers for SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE and
@@ -976,7 +1059,7 @@ fn setFatalSignals(act: *const std.posix.Sigaction) void {
 
 fn handleFatalSignalPosix(sig: std.posix.SIG, info: *const std.posix.siginfo_t, ctx_ptr: ?*anyopaque) callconv(.c) noreturn {
     @branchHint(.cold);
-    resetSignalHandlers();
+    unblockFatalSignals();
 
     const addr: ?usize, const name: []const u8 = extractSignalInfo(sig, info);
     const opt_ctx: ?std.debug.cpu_context.Native = std.debug.cpu_context.fromPosixSignalContext(ctx_ptr);
@@ -1025,6 +1108,8 @@ fn handleCrashSignal(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuCont
         effective_info.crash_log = appendCrashLog(effective_info, kind, SignalTrace{ .context = opt_ctx }, &key);
         // Then, if the user opted in, the reporter (GitHub #129).
         if (effective_info.crash_log == .written) reportCrash(key.slice());
+        // Then the bounded tail.
+        armFatalDeadline(effective_info.fatal_deadline_s);
         trace: {
             const stderr = std.debug.lockStderr(&.{}).terminal();
             defer std.debug.unlockStderr();

@@ -35,6 +35,7 @@ const mutation_observer = @import("mutation_observer_algorithms.zig");
 const document_internals = @import("document_internals.zig");
 const instance_bridge = @import("instance_bridge.zig");
 const refcount = @import("refcount.zig");
+const style_engine = @import("style/engine.zig");
 const engine = @import("engine");
 const node_document = @import("node_document.zig");
 const element_attributes = @import("element_attributes.zig");
@@ -953,6 +954,9 @@ fn insertWith(
         // remover's hold ends here; a wrapped root joins its new tree's
         // opaque root (step 4).
         refcount.linkChild(n, @ptrCast(parent));
+        // The style invalidation's decision for this tree version move
+        // (style/invalidation.zig childListChanged), its siblings linked.
+        style_engine.childListChanged(@ptrCast(parent), n, n.previousSibling(), n.next_sibling, true);
         linked += 1;
         joinedTree(n, @ptrCast(parent));
         // domindex1: the light subtree joins its new tree scope's ID and
@@ -1145,6 +1149,9 @@ pub fn appendChildren(
         refcount.linkChild(child, @ptrCast(parent));
         joinedTree(child, @ptrCast(parent));
         parent.linkChildBefore(child, null);
+        // The style invalidation's decision for this child's tree version
+        // move (style/invalidation.zig childListChanged), once it is linked.
+        style_engine.childListChanged(@ptrCast(parent), child, child.previousSibling(), child.next_sibling, true);
     }
     // domindex1: the tree scope's maps, once the batch is linked.
     for (children) |child| tree_ordered_map.inserted(child, @ptrCast(parent));
@@ -1283,6 +1290,10 @@ pub fn insertChildrenBefore(
 
     // Link the inserted children, in order, before the reference child.
     for (children) |child| parent.linkChildBefore(child, ref_child);
+    // The style invalidation's decision for each child's tree version move
+    // above (style/invalidation.zig childListChanged), now that every one
+    // is linked: one call per move.
+    for (children) |child| style_engine.childListChanged(@ptrCast(parent), child, child.previousSibling(), child.next_sibling, true);
     // domindex1: the tree scope's maps, once the batch is linked.
     for (children) |child| tree_ordered_map.inserted(child, @ptrCast(parent));
     // CDP's DOM agents: each inserted child, in order (DidInsertDOMNode).
@@ -1664,6 +1675,10 @@ fn removeHeldMoving(
     // opaque root (step 4).
     refcount.unlinkChildHeld(@ptrCast(node));
     errdefer refcount.endRemovalHold(@ptrCast(node));
+    // The style invalidation's decision for this tree version move
+    // (style/invalidation.zig childListChanged), with the siblings the node
+    // had.
+    style_engine.childListChanged(@ptrCast(parent), @ptrCast(node), oldPreviousSibling, oldNextSibling, false);
     leftTree(@ptrCast(node), @ptrCast(parent));
 
     // Update is_connected for the removed node and all its descendants. A

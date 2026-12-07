@@ -349,7 +349,13 @@ pub const NodeBase = extern struct {
         /// (dom.svg_use_shadow; sticky, carried on adopt): until it has, an
         /// attribute or child change skips the use-tree invalidation check.
         use_trees_seen: bool = false,
-        _unused: u6 = 0,
+        /// Whether the document's style engine ever built its active sheets
+        /// (dom.style.engine ensureActive; sticky): until it has, no style of
+        /// the document is cached, and a mutation's style invalidation hook
+        /// returns at this bit with no call (dom/style/invalidation.zig
+        /// readEngine; tests/perf's dom.* rows mutate documents never read).
+        styles_read: bool = false,
+        _unused: u5 = 0,
     };
 
     /// A Document's flags (`DocumentBits`), in this node's `element` byte.

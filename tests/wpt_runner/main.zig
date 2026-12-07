@@ -169,7 +169,20 @@ pub const debug = struct {
     pub fn getDebugInfoAllocator() std.mem.Allocator {
         return std.heap.c_allocator;
     }
+    pub const handleSegfault = crash_handler.BoundedStdHandler(fatal_deadline_s).handleSegfault;
 };
+
+/// The fatal path, bounded (lane infra1, queue 254, [ruling infra1-4]):
+/// Zig std's segfault handler and panic, after the fatal signals are given
+/// back their default actions and unblocked (a fault inside the handler then
+/// ends the process with that signal, instead of spinning forever on macOS)
+/// and a SIGALRM deadline is armed for any other hang
+/// (tools/crash_handler.zig BoundedStdHandler). A gc_bench built for chat3's
+/// CPU spun 3 h 28 min in its fault handler on chat.local, holding the host.
+pub const panic = std.debug.FullPanic(crash_handler.BoundedStdHandler(fatal_deadline_s).panic);
+const crash_handler = @import("crash_handler");
+/// Seconds a crash's banner and stack trace may take.
+const fatal_deadline_s = 15;
 
 /// Custom log function that suppresses error logs in non-verbose mode.
 /// This prevents the engine adapter's errors from cluttering the test output.

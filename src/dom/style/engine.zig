@@ -851,6 +851,11 @@ pub const StyleEngine = struct {
         errdefer built.deinit(self.allocator);
         try self.buildActive(document, &built);
         self.active = built;
+        // From here a style of the document can be cached: the mutation
+        // hooks' cheap test (NodeBase.DocumentBits.styles_read).
+        if (instance_bridge.getNodeBase(document)) |base| if (base.node_type == NodeBase.DOCUMENT_NODE) {
+            base.documentBits().styles_read = true;
+        };
         self.generation +%= 1;
         // The net for sheets that join without addOwner (adopted and
         // constructed sheets): an active sheet that declares a transition or
@@ -2421,6 +2426,16 @@ fn substitutedUrl(context: *const anyopaque, allocator: Allocator, base: []const
 pub fn treeCounts(context: *anyopaque) css.math_values.TreeCounts {
     const node: *NodeBase = @ptrCast(@alignCast(context));
     const parent = node.parent_node orelse return .{ .index = 1, .count = 1 };
+    // The element's style reads its position from both ends: its parent's
+    // children are affected by positional rules (Blink schedules its
+    // TreeCountingInvalidationSet with the :nth-* flags,
+    // StyleEngine::ScheduleNthPseudoInvalidations). An element parent only:
+    // the invalidation never handles a change under a Document or a shadow
+    // root.
+    if (parent.node_type == NodeBase.ELEMENT_NODE) if (instanceOf(parent)) |parent_element| if (element_style.of(parent_element)) |state| {
+        state.structure.forward = true;
+        state.structure.backward = true;
+    };
     const element = instanceOf(node);
     const document = if (element) |e| interfaces.Node.get_ownerDocument(e) catch null else null;
     const version = if (document) |d| refcount.treeVersion(d) else null;
@@ -3866,6 +3881,22 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old_
     styleAttributeChanged(element, local_name, value, namespace);
 }
 
+/// DOM insert and remove steps, at each link and unlink of `node` under
+/// `parent` (dom.mutation calls it beside every refcount.linkChild and
+/// refcount.unlinkChildHeld, one call per tree version move): the style
+/// invalidation's (invalidation.childListChanged). `previous` and `next`
+/// are its siblings at the change.
+pub fn childListChanged(parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase, next: ?*NodeBase, inserted: bool) void {
+    invalidation.childListChanged(parent, node, previous, next, inserted);
+}
+
+/// DOM "replace data" for `node`, after its tree version move
+/// (CharacterData's owner calls it beside refcount.characterDataChanged):
+/// the style invalidation's (invalidation.characterDataChanged).
+pub fn characterDataChanged(node: *NodeBase) void {
+    invalidation.characterDataChanged(node);
+}
+
 /// A style attribute whose value mentions a transition or an animation
 /// opens its node document's gate. One scan, of style attribute values
 /// only.
@@ -3931,6 +3962,14 @@ pub fn recalculateStyles(document: *runtime.Instance) void {
     engine.observeEnvironment(hooks.environmentRevision(document)) catch {};
     engine.observeTopLayer(@import("../top_layer.zig").revisionOf(document)) catch {};
     engine.observeFocusVisible(@import("../focus_matching.zig").focusVisibleRevision(document)) catch {};
+    // The active sheets first when they are missing or behind the sheets,
+    // as Blink's Document::UpdateStyleAndLayoutTree updates the active
+    // style before it recalculates (StyleEngine::UpdateActiveStyle): a build
+    // moves the generation, and inputs read before it would make the next
+    // update a full walk again for nothing. Only then: every forced read
+    // comes here, and the clean ones must stay a few loads
+    // (tests/perf's style.geometry-read).
+    if (if (engine.active) |*a| a.sheets_version != engine.sheets_version else true) _ = engine.ensureActive(document) catch {};
     const inputs: AnimationGate.Inputs = .{
         .key = .{ .tree_version = engine.styleTreeVersion(document), .generation = engine.generation, .slot_version = engine.slotVersion(), .singletons = singletonKey(document) },
         .sheets_version = engine.sheets_version,

@@ -190,7 +190,8 @@ const Keep = struct {
     /// The traced root holding the wrapper's anchor (v8_NodeWrapper_Root),
     /// OWNED, or null - no wrapper, or one kept by its detached realm.
     root: ?*anyopaque = null,
-    /// Kept by an edge from its detached realm's global object instead.
+    /// Kept by an edge from its detached realm's global object instead, until
+    /// the last keep ends (`release` withdraws it).
     retained: bool = false,
 };
 
@@ -556,7 +557,7 @@ fn holdKept(isolate: *ffi.Isolate, instance: *runtime.Instance, slot: *NodeWrapp
     const wrapper_cache = @import("wrapper_cache.zig");
     if (wrapper_cache.detachedHolderOf(instance)) |holder| {
         if (!kept.retained) {
-            wrapper_cache.retainOnGlobal(holder, @ptrCast(slot));
+            wrapper_cache.retainKept(holder, @ptrCast(slot));
             kept.retained = true;
         }
         if (kept.root) |root| ffi.v8_NodeWrapper_Unroot(root);
@@ -634,7 +635,25 @@ pub fn release(instance: *runtime.Instance) void {
     entry.count -= 1;
     if (entry.count != 0) return;
     if (entry.root) |root| ffi.v8_NodeWrapper_Unroot(root);
+    // A detached realm's kept node: its retained store's edge goes with the
+    // last keep, as a root does in an attached realm (wrapper_cache
+    // syncEntry; lane keepaudit1, queue 245) - a node an element task held
+    // past its frame's detach is collectable again once that task is
+    // dropped.
+    if (entry.retained) withdrawRetained(instance);
     if (registry.keeps.remove(instance)) registry.keeps_guard.noteRemoval(&registry.keeps);
+}
+
+/// `instance`'s last keep ended in a detached realm: the retained store's edge
+/// to its wrapper (`holdKept`, `detachRealm`) is withdrawn. Nothing when the
+/// realm has ended, or its wrapper was severed with the node
+/// (`nodeDestroyed`): what the store keeps then reaches nothing.
+fn withdrawRetained(instance: *runtime.Instance) void {
+    const wrapper_cache = @import("wrapper_cache.zig");
+    const holder = wrapper_cache.detachedHolderOf(instance) orelse return;
+    const slot = slotOfInstance(instance) orelse return;
+    if (slot.isEmpty()) return;
+    wrapper_cache.withdrawKept(holder, @ptrCast(slot));
 }
 
 fn unmatchedRelease(instance: *runtime.Instance) void {
@@ -643,7 +662,8 @@ fn unmatchedRelease(instance: *runtime.Instance) void {
 
 /// A realm is detached (WrapperCache.detach, `holder` its global object):
 /// each kept, wrapped node of it is kept by an edge from that global instead
-/// of a root on its anchor, as the cache's own entries are.
+/// of a root on its anchor, as the cache's own entries are - until its last
+/// keep ends (`release`).
 pub fn detachRealm(cache_storage: *anyopaque, holder: *ffi.Value) void {
     const isolate = ffi.v8_Isolate_GetCurrent() orelse return;
     const registry = registryOf(isolate) orelse return;
@@ -662,7 +682,7 @@ pub fn detachRealm(cache_storage: *anyopaque, holder: *ffi.Value) void {
         const entry = registry.liveKeep(instance) orelse continue;
         const slot = slotOfInstance(instance) orelse continue;
         if (slot.isEmpty() or entry.retained) continue;
-        @import("wrapper_cache.zig").retainOnGlobal(holder, @ptrCast(slot));
+        @import("wrapper_cache.zig").retainKept(holder, @ptrCast(slot));
         entry.retained = true;
         if (entry.root) |root| ffi.v8_NodeWrapper_Unroot(root);
         entry.root = null;
