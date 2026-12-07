@@ -15,6 +15,7 @@
 //!   references of the template callbacks.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const dom = @import("dom");
@@ -212,7 +213,7 @@ pub fn registerExternalReferences() void {
     const ext_refs = @import("external_references.zig");
     var refs: [32]usize = undefined;
     const count = v8.v8_CrossOrigin_ExternalReferences(&refs, refs.len);
-    std.debug.assert(count <= refs.len);
+    invariant.assert(count <= refs.len, @src());
     for (refs[0..@min(count, refs.len)]) |ref| ext_refs.registerPointer(ref);
 }
 

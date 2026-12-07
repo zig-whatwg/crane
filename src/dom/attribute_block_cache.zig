@@ -68,6 +68,7 @@
 //! (runtime.Context stays valid and inert until its agent ends), and the
 //! timer manager's end drops what is armed.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const element_data = @import("element_data.zig");
 const document_state = @import("document_state.zig");
@@ -128,7 +129,7 @@ pub const DocumentCache = struct {
     /// unconfirmed timer still points at it.
     pub fn end(self: *DocumentCache) void {
         if (self.owner) |owner| {
-            std.debug.assert(owner.attribute_blocks == self);
+            invariant.assert(owner.attribute_blocks == self, @src());
             owner.attribute_blocks = null;
             self.owner = null;
         }
@@ -152,7 +153,7 @@ pub const DocumentCache = struct {
     /// Start the 10 s. False when the document's realm has no timers (or
     /// none that are background timers), or arming failed.
     fn arm(self: *DocumentCache) bool {
-        std.debug.assert(self.timer == null and self.owner != null);
+        invariant.assert(self.timer == null and self.owner != null, @src());
         const timer = self.document.ctx.getOptionalTimer() orelse return false;
         const id = timer.setBackgroundTimeout(keep_ms, fire, self, dropped);
         if (id == 0) return false;

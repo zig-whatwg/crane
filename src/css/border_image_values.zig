@@ -1,6 +1,7 @@
 //! CSS Backgrounds 3 §§5.1–5.7: border-image property adapters and serialization.
 //! Component values, math, computation, URLs and currentcolor keep their owners.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const quads = @import("image_quad.zig");
@@ -25,7 +26,7 @@ pub fn parse(options: properties.ParseOptions, longhand: Longhand, stream: *prop
         .border_image_width => quads.parse(options, stream, .width),
         .border_image_outset => quads.parse(options, stream, .outset),
         .border_image_repeat => if (keywords.Repeat.parse(stream, true)) |v| .{ .image_repeat = v } else null,
-        else => unreachable,
+        else => invariant.fail(@src(), "only border-image longhands reach this"),
     };
 }
 
@@ -40,7 +41,7 @@ pub fn parseShorthand(options: properties.ParseOptions, stream: *properties.Stre
 /// and non-none full expansion follow Chrome+Safari. Design reference:
 /// WebKit ShorthandSerializer::serializeBorderImage; no engine code copied.
 pub fn serialize(vs: []const properties.Assigned, mode: properties.ShorthandMode, out: *std.ArrayList(u8), allocator: Allocator) Allocator.Error!bool {
-    std.debug.assert(vs.len == longhands.len);
+    invariant.assert(vs.len == longhands.len, @src());
     if (mode == .computed) {
         // 1. Q174: source none hides only the computed shorthand's components.
         if (vs[0].value.isKeyword(.none)) {
@@ -95,6 +96,6 @@ pub fn isInitial(longhand: Longhand, value: Value) bool {
             break :blk true;
         },
         .border_image_source, .border_image_repeat => false,
-        else => unreachable,
+        else => invariant.fail(@src(), "only border-image longhands reach this"),
     };
 }

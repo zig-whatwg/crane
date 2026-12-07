@@ -1,4 +1,5 @@
 //! CSS Scroll Snap 1 §§4.1 and 5.2: canonical keyword-only pairs.
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokens = @import("tokenizer.zig");
@@ -22,7 +23,7 @@ pub fn consume(longhand: properties.Longhand, stream: *Stream) ?Value {
     return switch (longhand) {
         .scroll_snap_type => snapType(stream),
         .scroll_snap_align => snapAlign(stream),
-        else => unreachable,
+        else => invariant.fail(@src(), "only longhands of the scroll_snap grammar reach this"),
     };
 }
 

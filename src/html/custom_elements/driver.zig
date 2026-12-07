@@ -1,5 +1,6 @@
 //! HTML §4.13.6: select the relevant agent and invoke its queued reactions.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const callbacks = @import("callbacks");
@@ -68,7 +69,7 @@ pub fn end(scope: runtime.CEReactions.Scope) void {
     }
     // Neither the receiver nor any realm survives by assumption. The engine
     // suspends the agent's pending exception while the popped queue invokes.
-    const agent = scope.agent orelse unreachable;
+    const agent = scope.agent orelse invariant.fail(@src(), "a scope that runs reactions has an agent");
     engine.withPendingExceptionSetAside(agent, invokeCurrentQueue, state) catch {
         // NotSupported/termination guarantees the closure did not run. Pop
         // without script and defer the elements until the exception unwinds.
@@ -92,7 +93,7 @@ fn enqueue(state: *AgentState, element: *runtime.Instance, reaction: Reaction) !
     const schedule = try state.enqueue({}, element, element.ctx, reaction, acquireRoot);
     ce.markEnqueued(element);
     if (!schedule) return;
-    const agent = element.ctx.agent orelse unreachable;
+    const agent = element.ctx.agent orelse invariant.fail(@src(), "an element that enqueues a reaction has an agent");
     engine.queueMicrotask(agent, runBackup, state) catch {
         // No microtask was accepted. Drop the queued work; it must not stay
         // held on a queue that no future checkpoint will visit.

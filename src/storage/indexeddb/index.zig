@@ -26,6 +26,7 @@
 //! https://w3c.github.io/IndexedDB/#idbindex
 
 const std = @import("std");
+const invariant = @import("invariant");
 const IDBObjectStore = @import("object_store.zig").IDBObjectStore;
 const IDBRequest = @import("request.zig").IDBRequest;
 const IDBCursor = @import("cursor.zig").IDBCursor;
@@ -78,7 +79,7 @@ pub const IndexData = struct {
     }
     pub fn release(self: *IndexData) void {
         const before = self.references.fetchSub(1, .acq_rel);
-        std.debug.assert(before > 0);
+        invariant.assert(before > 0, @src());
         if (before != 1) return;
         self.allocator.free(self.name);
         if (self.key_path) |path| self.allocator.free(path);
@@ -136,7 +137,7 @@ pub const IDBIndex = struct {
     }
 
     pub fn attachData(self: *Self, data: *IndexData) std.mem.Allocator.Error!void {
-        std.debug.assert(self.data == null);
+        invariant.assert(self.data == null, @src());
         if (self.owned_name == null) self.owned_name = try self.allocator.dupe(u8, data.name);
         data.retain();
         self.data = data;

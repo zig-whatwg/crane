@@ -166,6 +166,11 @@ has to end right before the samples.)
 | `style.geometry-read-insert-3000` | an empty text node appended to the tree, then `clientHeight` of a card, over 3,000 elements: a child-list change no style reads (until lane stylerecalc1 batch 3 it left the whole document's style to the read) | |
 | `style.geometry-read-text-3000` | a byline's text changed, then `clientHeight` of a card, over 3,000 elements: no style reads that text (lane stylerecalc1 batch 3) | |
 | `style.geometry-read-prepend-3000` | a card put first in the section and removed again, each followed by `clientHeight`, over 3,000 elements: the first card's `:first-child` state moves twice (lane stylerecalc1 batch 3) | |
+| `style.geometry-read-has-append-100` | under a `:has()` sheet, a row no `:has()` argument names appended to a feed and removed again, each followed by `clientHeight`, over 100 elements: a news page's churn (lane stylerecalc1 batch 4, queue 219; until then every child-list change under a `:has()` sheet left the whole document's style to the read) | |
+| `style.geometry-read-has-append-3000` | the same over 3,000 elements | |
+| `style.geometry-read-has-insert-100` | under the same sheet, a `.badge` put into one card's byline and taken out, each followed by `clientHeight`, over 100 elements: the card is the `:has()` anchor on its path, and an argument matching any element makes every insertion walk up for anchors - the walk against the whole-document update it replaces, on a small page | |
+| `style.geometry-read-has-insert-3000` | the same over 3,000 elements | |
+| `style.geometry-read-has-toggle-3000` | under the same sheet, a class a `:has()` argument names toggled on one card's byline span, then `clientHeight`, over 3,000 elements: the card resolves, not the document | |
 | `style.computed-read-toggle` | the same class change, then `getComputedStyle(card).display` of another card over 3,000 elements: one lineage resolved | |
 | `style.adopted-set` | `document.adoptedStyleSheets =` one of two 4-sheet arrays, in turn: the observable array attribute's setter (the sequence conversion, then set the length to 0 and the set steps per sheet; lanes hleakcss1 and oarray2, 2026-11-29) | |
 | `style.adopted-push-pop` | `push` then `pop` of a sheet on a 4-sheet adoptedStyleSheets: the array's set, deleteProperty and get traps | |

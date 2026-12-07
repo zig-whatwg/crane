@@ -4,6 +4,7 @@
 //! https://drafts.csswg.org/cssom/#serialize-an-identifier
 
 const std = @import("std");
+const invariant = @import("invariant");
 
 /// "To serialize an identifier means to create a string represented by the
 /// concatenation of, for each character of the identifier:" the steps below.
@@ -101,7 +102,7 @@ fn isDigit(c: u21) bool {
 /// single SPACE (U+0020)."
 fn escapeAsCodePoint(allocator: std.mem.Allocator, out: *std.ArrayList(u8), c: u21) !void {
     var buf: [16]u8 = undefined;
-    const text = std.fmt.bufPrint(&buf, "\\{x} ", .{c}) catch unreachable;
+    const text = std.fmt.bufPrint(&buf, "\\{x} ", .{c}) catch |err| invariant.unexpected(err, @src());
     try out.appendSlice(allocator, text);
 }
 
@@ -110,7 +111,7 @@ fn appendCodePoint(allocator: std.mem.Allocator, out: *std.ArrayList(u8), c: u21
     // character itself" too: its three-byte encoding.
     if (c >= 0xD800 and c <= 0xDFFF) return out.appendSlice(allocator, &.{ 0xED, 0x80 | @as(u8, @intCast((c >> 6) & 0x3F)), 0x80 | @as(u8, @intCast(c & 0x3F)) });
     var buf: [4]u8 = undefined;
-    const n = std.unicode.utf8Encode(c, &buf) catch std.unicode.utf8Encode(0xFFFD, &buf) catch unreachable;
+    const n = std.unicode.utf8Encode(c, &buf) catch std.unicode.utf8Encode(0xFFFD, &buf) catch |err| invariant.unexpected(err, @src());
     try out.appendSlice(allocator, buf[0..n]);
 }
 

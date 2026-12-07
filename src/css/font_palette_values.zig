@@ -1,6 +1,7 @@
 //! CSS Fonts 4 §9.1 and Color 5 §11.1: owned palette mixes, without rendering.
 //! Q8/Q22 retain authored weights; Q33 simplifies only equivalent palettes.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokens = @import("tokenizer.zig");
@@ -160,7 +161,7 @@ const Weights = struct {
         return result;
     }
     fn effective(self: Weights, entry: Entry) f64 {
-        std.debug.assert(self.known);
+        invariant.assert(self.known, @src());
         return if (entry.weight) |weight| weight.literal.value else self.omitted;
     }
 };

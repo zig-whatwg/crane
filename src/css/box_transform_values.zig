@@ -1,6 +1,7 @@
 //! CSS Transforms 1 §§3–5,12 and Transforms 2 §§8–10,16.
 //! Shared functions own argument grammar; this owner composes their matrices.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const functions = @import("transform_functions.zig");
@@ -370,7 +371,7 @@ fn compose(result: *Matrix, function: functions.Function, next: Matrix) void {
                 .scaleY => &.{1},
                 .scaleZ => &.{2},
                 .scale3d => &.{ 0, 1, 2 },
-                else => unreachable,
+                else => invariant.fail(@src(), "only the scale kinds reach this prong"),
             };
             for (columns) |column| for (0..4) |row| {
                 result[column * 4 + row] *= next[column * 4 + column];
@@ -388,7 +389,7 @@ fn compose(result: *Matrix, function: functions.Function, next: Matrix) void {
                 .rotate, .rotateZ => .{ 0, 1 },
                 .rotateX => .{ 1, 2 },
                 .rotateY => .{ 0, 2 },
-                else => unreachable,
+                else => invariant.fail(@src(), "only the rotate kinds reach this prong"),
             };
             const p = pair[0];
             const q = pair[1];

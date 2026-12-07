@@ -2,6 +2,7 @@
 //! Design reference: Blink css_parsing_utils::ConsumeGridTrackList and
 //! ConsumeGridTrackRepeatFunction, independently implemented.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const tokens = @import("tokenizer.zig");
 const math = @import("math_values.zig");
@@ -329,7 +330,7 @@ const Parser = struct {
             .integer => unit == .number,
             .flex => unit == .fr,
             .length_percentage => unit.base() == .length or unit == .percent,
-            else => unreachable,
+            else => invariant.fail(@src(), "the parser asks only for an integer, a flex or a length-percentage"),
         };
         if (!valid) return error.Invalid;
         _ = self.stream.next();
@@ -815,7 +816,7 @@ pub fn serializeTemplate(value: Template, out: *std.ArrayList(u8), allocator: Al
                     try size.serialize(out, allocator);
                 }
             },
-            .repeat => unreachable,
+            .repeat => invariant.fail(@src(), "explicit() refused rows with a repeat above"),
         }
     }
     if (!none(value.columns)) {

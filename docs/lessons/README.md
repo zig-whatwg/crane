@@ -664,6 +664,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [Chrome's request header order is its layers, and one of them is a hash map](architecture-chromes-request-header-order-is-layers-and-a-hash-map.md) - Model who in Chrome adds each field, layer by layer; the renderer's layer is a WTF::HashMap iterated in bucket order, so reproduce the table (hash, probing, growth, insertion order) and prove it on measured collisions.
 
+- [Chromium's libc++ linked without the engine brings the engine's link needs](architecture-chromiums-libcxx-linked-without-the-engine-brings-the-engines-link-needs.md) - When a library starts linking the engine's C++ runtime on its own, give it everything the engine's link gave that runtime: its system libraries and its sanitizer arrangements. Run the Linux gate before trusting a green macOS one, because macOS supplies both silently.
+
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
 - ["If the user agent believes" - read where the shipping browser decides it before changing Crane's answer](spec-compliance-the-user-agent-believes-is-the-browsers-mechanism-read-where-chrome-decides-it.md) - **"The user agent believes" is the browser's mechanism, not a reading to tighten: cite where Chrome decides it, and fix the input Crane gets wrong.**
@@ -1516,6 +1518,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [To place a rare timeout, make every run print its timeline](testing-to-place-a-rare-timeout-make-every-run-print-its-timeline.md) - the passes of a rare timeout already show where its time goes: fail on purpose after the real asserts, count real failures by a verdict line, and one window places the bound.
 
+- [A reply sent from a window that closes itself races that window's destruction](testing-a-reply-sent-from-a-closing-window-races-its-own-destruction.md) - Never await an answer a window sends after close(): HTML queues its destruction for the next task and aborts its fetches, so the answer leaves only if the network wins a race of microseconds - fire the close, and let the runner close leftovers.
+
 ### Debugging
 - [A crash record goes to disk before stderr, because stderr may belong to someone who keeps nothing](debugging-a-crash-record-goes-to-disk-before-stderr.md) - Write the crash record that must survive first, to a file chosen at startup, and test it with stderr closed and with a dead pipe. stderr is a courtesy to whoever is watching, not the record.
 - [Partition-scoped bucket sentinels collide across partitions](debugging-partition-scoped-bucket-sentinels-collide-across-partitions.md) - **Guard every partition-scoped sentinel index with `p.id == .<partition>` (or use a globally out-of-range sentinel), and remember Linux `MADV_DONTNEED` exposes accidental metadata decommits immediately where macOS `MADV_FREE_REUSABLE` masks them.**
@@ -1721,6 +1725,8 @@ A lane brief now carries the lessons chosen for its batch.
 - [The OS's own crash report says what the process was running, and who started it](debugging-the-os-crash-report-says-what-the-process-was-running.md) - read the `.ips` (launch time, parent, every thread) before choosing what to reproduce.
 
 - [A fault inside a fault handler spins forever on macOS while its signal is blocked](debugging-a-fault-inside-a-fault-handler-spins-forever-on-macos-while-its-signal-is-blocked.md) - a fatal path unblocks its signals and arms a deadline first, or one more fault in it spins at 100% CPU for hours
+
+- [Debugging: A merged panic call names no check - give each check a callee of its own](debugging-a-merged-panic-call-names-no-check-give-each-check-a-callee-of-its-own.md) - Two failure paths stay apart only if their calls differ: give each check a callee of its own (generic over @src()), and read the message, not the first frame, when Zig's symbolizer has inlined the check away.
 
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**
@@ -2058,3 +2064,7 @@ A lane brief now carries the lessons chosen for its batch.
 - [A native CPU default binds every pool binary to the Mac that built it](workflow-a-native-cpu-default-binds-every-pool-binary-to-the-mac-that-built-it.md) - the macOS pool builds for apple_m1 unless a command names a CPU or target; a binary frozen on an M4 dies with SIGILL elsewhere
 - [A cancelled window leaves its out dir - re-queue it with --out-exists=move-aside](workflow-a-cancelled-window-leaves-its-out-dir-re-queue-with-move-aside.md) - a dry run checks the inputs only at the moment it runs; re-queue a cancelled A/B with --out-exists=move-aside and a fresh dry run.
 - [One window per owner, and no mirror move while its home is in a window](workflow-one-window-per-owner-and-no-move-while-the-home-is-in-a-window.md) - combine a batch's windows on one host into one, and chain a crane-remote job refused with exit 3 behind the blocking window with queue-wait.
+- [A mirror's home follows its last job - pin a mirror you will reuse, and rename one you deleted](workflow-a-mirrors-home-follows-its-last-job-pin-a-mirror-you-will-reuse.md) - a mirror goes where its last job went: pin it for a series of jobs, and never reuse a deleted mirror's name.
+- [Workflow: A module every file imports must reach every compile, not only the graph](workflow-a-module-every-file-imports-must-reach-every-compile-not-only-the-graph.md) - A file is compiled by every module that includes it; an import added to the graph alone breaks the compiles the graph does not own. Only the whole test build shows them. (Also Zig 0.17: name an unused error parameter `_`; optimize modes are .safe/.fast.)
+- [A Zig package tarball with a top directory can hash two ways](workflow-a-zig-package-tarball-with-a-top-directory-can-hash-two-ways.md) - A content hash is only as stable as the unpacking: pin an archive that needs no top-directory stripping, and fetch it into every cache from the pinned URL alone.
+- [A console smoke is bounded by a timeout and SIGINT](workflow-a-console-smoke-is-bounded-by-a-timeout-and-sigint.md) - Every long-running binary in a pool job gets a wall-clock bound in the command itself: a job that never ends holds a slot and every window waiting to drain it.

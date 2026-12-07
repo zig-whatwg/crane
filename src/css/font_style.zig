@@ -1,5 +1,6 @@
 //! CSS Fonts4 §2.4: oblique angles keep their specified units until compute.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const math = @import("math_values.zig");
@@ -62,7 +63,7 @@ pub const Oblique = struct {
                     // Preserve any remaining typed expression; never invent.
                     return .{ .font_oblique = try create(allocator, .{ .calculation = computed }) };
                 };
-                std.debug.assert(number.unit == .deg);
+                invariant.assert(number.unit == .deg, @src());
                 break :blk number.value;
             },
         };

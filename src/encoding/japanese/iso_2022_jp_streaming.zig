@@ -3,6 +3,7 @@
 //! Wraps the byte-by-byte ISO-2022-JP decoder/encoder for the slice-based streaming API.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const streaming = @import("../streaming.zig");
 const iso_2022_jp_impl = @import("iso_2022_jp.zig");
 const Decoder = @import("../encoding.zig").Decoder;
@@ -59,7 +60,7 @@ pub fn decode(decoder: *Decoder, input: []const u8, output: []u16, is_last: bool
 }
 
 fn decodeUnits(comptime Unit: type, decoder: *Decoder, input: []const u8, output: []Unit, is_last: bool) if (Unit == u16) streaming.DecodeResult else streaming.DecodeToUtf8Result {
-    std.debug.assert(decoder.state == .iso_2022_jp or decoder.state == .neutral);
+    invariant.assert(decoder.state == .iso_2022_jp or decoder.state == .neutral, @src());
     if (decoder.state == .neutral) decoder.state = .{ .iso_2022_jp = .{
         .state = .ascii,
         .output_state = .ascii,
@@ -121,7 +122,7 @@ fn decodeUnits(comptime Unit: type, decoder: *Decoder, input: []const u8, output
             } else {
                 const count = writeUtf8CodePoint(output, written.*, value) orelse {
                     // Restore both the input cursor and the prepended queue.
-                    std.debug.assert(can_fill_output);
+                    invariant.assert(can_fill_output, @src());
                     byte_decoder = checkpoint;
                     result.bytes_consumed = input_before;
                     result.status = .output_full;
@@ -140,7 +141,7 @@ pub fn encode(
     output: []u8,
     is_last: bool,
 ) streaming.EncodeResult {
-    std.debug.assert(encoder.state == .iso_2022_jp or encoder.state == .neutral);
+    invariant.assert(encoder.state == .iso_2022_jp or encoder.state == .neutral, @src());
 
     if (encoder.state == .neutral) {
         encoder.state = .{ .iso_2022_jp = .{

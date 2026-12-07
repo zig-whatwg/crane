@@ -18,6 +18,7 @@
 //! Spec: https://w3c.github.io/touch-events/#touchevent-interface
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -71,7 +72,7 @@ const Modifiers = struct {
 };
 
 fn touchSlot(buffer: []u8, list: List, index: usize) engine.TracedSlot {
-    return .{ .name = std.fmt.bufPrint(buffer, "{s}.{d}", .{ @tagName(list), index }) catch unreachable };
+    return .{ .name = std.fmt.bufPrint(buffer, "{s}.{d}", .{ @tagName(list), index }) catch |err| invariant.unexpected(err, @src()) };
 }
 
 fn listSlot(list: List) engine.TracedSlot {

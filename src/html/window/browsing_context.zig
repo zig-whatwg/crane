@@ -24,6 +24,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const log = std.log.scoped(.browsing_context);
 const infra = @import("infra");
@@ -878,7 +879,7 @@ pub const BrowsingContext = struct {
     /// owner released it and this was the last hold. Returns whether it was
     /// freed - the caller reads nothing of it then.
     pub fn releaseFromWindow(self: *BrowsingContext) bool {
-        std.debug.assert(self.window_holds > 0);
+        invariant.assert(self.window_holds > 0, @src());
         self.window_holds -= 1;
         if (self.window_holds != 0 or !self.owner_released) return false;
         self.deinit();

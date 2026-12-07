@@ -13,6 +13,7 @@
 //! Spec: https://dom.spec.whatwg.org/#concept-document
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const enums = @import("enums");
 const fetch = @import("fetch");
@@ -821,9 +822,9 @@ pub const InternalState = struct {
     /// Roll back a newly allocated container when its first child allocation
     /// fails. An existing sibling or policy is never discarded by this path.
     pub fn discardEmptyInteractionState(self: *InternalState, shared: *InteractionState) void {
-        std.debug.assert(self.interaction_state == shared);
+        invariant.assert(self.interaction_state == shared, @src());
         if (shared.permissions_policy != null or shared.attribute_blocks != null) return;
-        std.debug.assert(shared.top_layer == null and shared.autofocus == null and shared.saved_form_state == null);
+        invariant.assert(shared.top_layer == null and shared.autofocus == null and shared.saved_form_state == null, @src());
         self.interaction_state = null;
         self.allocator.destroy(shared);
     }

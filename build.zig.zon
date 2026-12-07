@@ -48,6 +48,21 @@
             .hash = "N-V-__8AAE5yBwD_bLZNt1HvBZCk6poKiYnxBFzEuwomFCsa",
             .lazy = true,
         },
+        // BoringSSL - TLS for libcurl (the network's; queue 276): the
+        // revision Chromium 157.0.8103.51's DEPS pins (boringssl_revision
+        // 5b83e5d1abf0), compiled from its checked-in generated source lists
+        // (gen/sources.json) by src/platform/kit/curl/boringssl_build.zig.
+        // Apache-2.0 (THIRD_PARTY_NOTICES.md). From boringssl.googlesource.com,
+        // the host Chromium's DEPS fetches it from, whose archive has no top
+        // directory: the build's fetch of GitHub's codeload tarball of the
+        // same commit kept its top directory and hashed differently
+        // (N-V-__8AACkfeA4A-cu7..., against this content hash, which `zig
+        // fetch` gives for both URLs).
+        .boringssl = .{
+            .url = "https://boringssl.googlesource.com/boringssl/+archive/5b83e5d1abf0ae0033ae52ab579d906b67633b2c.tar.gz",
+            .hash = "N-V-__8AACkfeA4Xius8UCnAnXfFZCrMmxzpwfxvtqGJRrpI",
+            .lazy = true,
+        },
         .expat = .{
             .url = "https://codeload.github.com/libexpat/libexpat/tar.gz/a76b1174c1ea52abb639a4c69d52b630a8a106a2",
             .hash = "N-V-__8AAHS_IAg9aWt4o7t4EMnGUP7EhLnbi0wWDkz9vHYe",
@@ -56,13 +71,16 @@
         // libcurl - HTTP client library for Fetch network requests. Crane's
         // fork, zig-whatwg/curl branch crane/8.18.0: curl 8.18.0 with the Zig
         // packaging of allyourcodebase/curl 5184bb9 (building its own tree),
-        // CURLOPT_HTTP_LENIENT (HTTP/1 responses read as browsers read them)
-        // and a CONNECT_ONLY connection left raw when ALPN says h2 (the
-        // WebSocket transport speaks RFC 8441 itself). Both are drafted for
-        // upstream curl (THIRD_PARTY_NOTICES.md).
+        // CURLOPT_HTTP_LENIENT (HTTP/1 responses read as browsers read them),
+        // a CONNECT_ONLY connection left raw when ALPN says h2 (the
+        // WebSocket transport speaks RFC 8441 itself), and CURLOPT_SSL_FUNCTION
+        // (branch crane/8.18.0-boringssl1: a per-connection SSL callback,
+        // where kit/curl sets what only an SSL takes - ALPS, ECH GREASE,
+        // trust anchor IDs - as Chrome sets them). Drafted for upstream curl
+        // (THIRD_PARTY_NOTICES.md).
         .curl = .{
-            .url = "git+https://github.com/zig-whatwg/curl#8300fa889e5e2177068328fcf14eec240375cbc1",
-            .hash = "curl-8.18.0-mFDAWBgwYAB4EgZYstPNBgx259yfzbzdyxj4Ybex-lkT",
+            .url = "git+https://github.com/zig-whatwg/curl#5d923a1bbcc6ed8ad20397aa78ba5c3aec75e2e4",
+            .hash = "curl-8.18.0-mFDAWHQ3YACUj0QXUyCTa_BsoVRGb4dKAPM-w8ulyLdK",
             .lazy = true, // Only fetch when fetch module is used
         },
         // mbedTLS - TLS for libcurl, and WebCrypto's PSA/RSA/NIST-KW: the

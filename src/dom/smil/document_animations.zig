@@ -55,6 +55,7 @@
 //!
 //! lint-impls: hook for SVGAnimationElement, SVGSVGElement
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const webidl = @import("webidl");
@@ -1020,7 +1021,7 @@ fn recomputeValues(document: *runtime.Instance, state: *DocumentState) void {
                         .value => |value| candidate.value = value,
                         .computed => candidate.computed = true,
                     },
-                    else => unreachable,
+                    else => invariant.fail(@src(), "only set and animate reach the CSS candidates"),
                 }
                 css_candidates.append(allocator, candidate) catch continue;
                 // SVG 2's geometry properties are also SVG DOM lengths

@@ -28,6 +28,7 @@
 //! RepeatMatcher refuses it.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 
 pub const Error = error{
@@ -192,7 +193,7 @@ const Parser = struct {
             '+' => {
                 try code.append(self.allocator, .{ .split = .{ .a = start, .b = body_end + 1 } });
             },
-            else => unreachable,
+            else => invariant.fail(@src(), "q is ?, * or +, checked above"),
         }
     }
 };

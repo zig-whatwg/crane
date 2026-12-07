@@ -25,6 +25,7 @@
 //!
 //! Lane svgtyped1, batch B, #96.
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const interfaces = @import("interfaces");
 const values = @import("svg_values.zig");
@@ -198,7 +199,7 @@ fn unitPixels(unit: LengthUnit, ctx: Context, depth: u8) ?f64 {
         .vh, .vb, .svh, .svb, .lvh, .lvb, .dvh, .dvb => viewportUnits(ctx.element)[1] / 100,
         .vmin, .svmin, .lvmin, .dvmin => @min(viewportUnits(ctx.element)[0], viewportUnits(ctx.element)[1]) / 100,
         .vmax, .svmax, .lvmax, .dvmax => @max(viewportUnits(ctx.element)[0], viewportUnits(ctx.element)[1]) / 100,
-        else => unreachable,
+        else => invariant.fail(@src(), "absolute units returned above; this switch has every relative unit"),
     };
 }
 
