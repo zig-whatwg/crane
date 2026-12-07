@@ -65,6 +65,7 @@
 //! documents that asked for one are BORROWED identities, checked by slab
 //! generation before every use.
 const std = @import("std");
+const invariant = @import("invariant");
 const log = std.log.scoped(.rendering);
 const engine = @import("engine");
 const runtime = @import("runtime");
@@ -653,7 +654,7 @@ fn schedule(frames: *Frames) void {
     // one opportunity per refresh.
     const due = frames.nextRefreshAtOrAfter(@max(now, frames.last_render_opportunity_ns + 1));
     const wait_ns = due - now;
-    const wait_ms: u64 = if (wait_ns <= 0) 0 else @intCast(std.math.divCeil(i64, wait_ns, std.time.ns_per_ms) catch unreachable);
+    const wait_ms: u64 = if (wait_ns <= 0) 0 else @intCast(std.math.divCeil(i64, wait_ns, std.time.ns_per_ms) catch |err| invariant.unexpected(err, @src()));
     const id = timers.setTimeout(wait_ms, frameTimerFired, frames);
     // 0 is the failure sentinel; leaving timer_id null lets a later request
     // retry.

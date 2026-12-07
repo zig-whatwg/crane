@@ -4,6 +4,7 @@
 //! Design reference: Blink CSSMathExpressionNode's typed comparison and
 //! arithmetic simplification (independent implementation, not copied).
 const std = @import("std");
+const invariant = @import("invariant");
 const tokens = @import("tokenizer.zig");
 const Allocator = std.mem.Allocator;
 const Error = Allocator.Error || error{Invalid};
@@ -959,7 +960,7 @@ pub fn fromTypedNumeric(allocator: Allocator, source: *const NumericExpression, 
     expression.root = try builder.simplify(root);
     expression.wrapper = !is_unit;
     if (is_unit) {
-        std.debug.assert(root.tag == .numeric);
+        invariant.assert(root.tag == .numeric, @src());
         const raw = root.numeric.value;
         const n = raw * (root.numeric.unit.absoluteScale() orelse 1);
         // Fractions in an <integer> context round only at computed time.
@@ -1381,7 +1382,7 @@ const Builder = struct {
         if (children.len == 1 and (tag == .sum or tag == .product)) return children[0];
         var typ = children[0].typ;
         switch (tag) {
-            .random, .numeric, .symbol, .anchor, .function, .sibling_index, .sibling_count => unreachable,
+            .random, .numeric, .symbol, .anchor, .function, .sibling_index, .sibling_count => invariant.fail(@src(), "callers build only sums, products, negations, inversions and comparisons"),
             .negate => {},
             .invert => typ = if (self.context_free) try @import("typed_om/numeric.zig").invertType(typ) else typ.invert(),
             .product => for (children[1..]) |child| {
@@ -1437,7 +1438,7 @@ const Builder = struct {
         }
         for (root.children) |*child| child.* = try self.simplify(child.*);
         switch (root.tag) {
-            .numeric => unreachable,
+            .numeric => invariant.fail(@src(), "a numeric root returned above"),
             .anchor => return root, // Resolving the anchor needs layout (Q15).
             .symbol, .sibling_index, .sibling_count => return root,
             .min, .max, .clamp => return self.comparison(root),
@@ -1739,7 +1740,7 @@ fn trig(kind: Function, a: f64, angle: bool) f64 {
         .sin => @sin(radians),
         .cos => @cos(radians),
         .tan => std.math.tan(radians),
-        else => unreachable,
+        else => invariant.fail(@src(), "only sin, cos and tan call trig"),
     };
 }
 

@@ -39,6 +39,7 @@
 //! while frozen, a turn returns at once and runs nothing (unused).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const platform = @import("platform");
 const engine = @import("engine");
@@ -723,7 +724,7 @@ pub const EventLoop = struct {
     /// The loop's suspend, resume and discard steps run on its own thread:
     /// its queue and groups are not locked.
     fn assertOwnThread(self: *const Self) void {
-        if (std.debug.runtime_safety) std.debug.assert(std.Thread.getCurrentId() == self.owner_thread);
+        if (std.debug.runtime_safety) invariant.assert(std.Thread.getCurrentId() == self.owner_thread, @src());
     }
 
     /// The network thread's news for `fetches` wakes this loop's wait (its
@@ -1260,7 +1261,7 @@ pub const EventLoop = struct {
         const end = self.tasks.items.len;
         // Until this drain is done, any queued task may be runnable.
         self.waiting = 0;
-        std.debug.assert(!self.draining);
+        invariant.assert(!self.draining, @src());
         self.draining = true;
         self.drain_kept = 0;
         self.drain_read = 0;
@@ -1914,14 +1915,14 @@ pub const EventLoop = struct {
         const self: *Self = @ptrCast(@alignCast(ptr));
         // A task with a document may be dropped without running (drainTasks):
         // it must be able to free what it carries.
-        std.debug.assert(task.document == null or task.drop != null);
+        invariant.assert(task.document == null or task.drop != null, @src());
         // "Update the rendering" is queued by `queueRenderingTask`, which
         // places it at its refresh moment.
-        std.debug.assert(task.source != .rendering);
+        invariant.assert(task.source != .rendering, @src());
         // An input event from outside the page: its own queue (stated at
         // TaskSource.user_input).
         if (task.source == .user_input) {
-            std.debug.assert(task.document == null);
+            invariant.assert(task.document == null, @src());
             self.input_tasks.append(self.allocator, task) catch {
                 if (task.drop) |drop| drop(task.context);
             };
@@ -1948,8 +1949,8 @@ pub const EventLoop = struct {
     /// (`render_mark`); otherwise it is the end of the queue. `task.source`
     /// is `.rendering`.
     pub fn queueRenderingTask(self: *Self, task: Task, due_ns: i64) void {
-        std.debug.assert(task.source == .rendering);
-        std.debug.assert(task.document == null);
+        invariant.assert(task.source == .rendering, @src());
+        invariant.assert(task.document == null, @src());
         const at = blk: {
             // A drain walks the queue by index: never insert under it.
             if (self.draining) break :blk self.tasks.items.len;

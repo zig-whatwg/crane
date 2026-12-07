@@ -27,6 +27,7 @@
 //! Single-threaded: a compilation is made, fed and ended on its agent's thread.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 
@@ -76,7 +77,7 @@ pub const Compilation = struct {
 
     /// Off every list, and freed.
     fn destroy(self: *Compilation) void {
-        std.debug.assert(self.native == null);
+        invariant.assert(self.native == null, @src());
         self.realm_node.unlink();
         const list = self.agent;
         list.remove(self);

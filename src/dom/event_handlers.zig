@@ -24,6 +24,7 @@
 //!
 //! lint-impls: hook for EventTarget, Element
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -160,7 +161,7 @@ pub fn compileRaw(target: *runtime.Instance, event_type: []const u8, source: Raw
 /// WebKit-prefixed attributes have mixed-case event types. BORROWED from
 /// `name`, or static.
 pub fn eventTypeOf(name: []const u8) []const u8 {
-    std.debug.assert(name.len > 2);
+    invariant.assert(name.len > 2, @src());
     inline for (.{ "onwebkitanimationend", "onwebkitanimationiteration", "onwebkitanimationstart", "onwebkittransitionend" }) |legacy| {
         if (std.mem.eql(u8, name, legacy)) return comptime eventType(legacy);
     }

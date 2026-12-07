@@ -21,6 +21,7 @@
 //! goes (TimedElement.detach), and `detachAll` leaves the ones still here
 //! on no container.
 const std = @import("std");
+const invariant = @import("invariant");
 const time_mod = @import("time.zig");
 const timed = @import("timed_element.zig");
 
@@ -135,7 +136,7 @@ pub const TimeContainer = struct {
 
     /// Schedule `element` (`now`: the document timeline's time).
     pub fn schedule(self: *TimeContainer, element: *TimedElement, now: Time) Allocator.Error!void {
-        std.debug.assert(element.container == null);
+        invariant.assert(element.container == null, @src());
         // The first element of a running timeline need not catch up on the
         // time before it came.
         if (self.elements.items.len == 0 and self.started) self.latest_update_time = self.elapsed(now);

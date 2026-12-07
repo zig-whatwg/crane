@@ -23,6 +23,7 @@
 //! lint-impls: hook for HTMLIFrameElement, Window
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Hook = @import("hook.zig").Hook;
 const runtime = @import("runtime");
 const SandboxingFlagSet = @import("sandboxing.zig").SandboxingFlagSet;
@@ -184,7 +185,7 @@ pub const Popups = struct {
     /// The scope's end, after the Browser's: `closeAll` ran, so nothing is
     /// left to end - only the list's storage.
     pub fn deinit(self: *Popups) void {
-        std.debug.assert(self.integrations.items.len == 0);
+        invariant.assert(self.integrations.items.len == 0, @src());
         self.integrations.deinit(self.allocator);
     }
 };

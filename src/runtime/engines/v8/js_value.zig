@@ -58,6 +58,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const v8 = @import("ffi.zig");
 const runtime = @import("runtime");
 const pointer_tag = @import("pointer_tag.zig");
@@ -339,13 +340,13 @@ pub const JSValue = union(enum) {
     /// Convert JSValue to V8 Value for passing back to JavaScript
     pub fn toV8(self: JSValue, isolate: *v8.Isolate) *v8.Value {
         return switch (self) {
-            .undefined_value => v8.v8_Undefined(isolate) orelse unreachable,
-            .null_value => v8.v8_Null(isolate) orelse unreachable,
-            .boolean => |b| v8.v8_Boolean_New(isolate, b) orelse unreachable,
+            .undefined_value => v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined"),
+            .null_value => v8.v8_Null(isolate) orelse invariant.fail(@src(), "an isolate always has null"),
+            .boolean => |b| v8.v8_Boolean_New(isolate, b) orelse invariant.fail(@src(), "an isolate always has true and false"),
             .number => |n| @ptrCast(v8.v8_Number_New(isolate, n)),
             // WTF-8: its lone surrogates kept.
             .string => |s| @import("conversions.zig").newStringFromWtf8(isolate, s.data) orelse
-                (v8.v8_Undefined(isolate) orelse unreachable),
+                (v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined")),
             .global => |g| blk: {
                 // Global handles are already Global<Value>* - return directly
                 // setReturnValue expects Global pointers
@@ -354,13 +355,13 @@ pub const JSValue = union(enum) {
             .instance => {
                 // Instance needs proper wrapping via template registry
                 // For now return undefined - caller should use instanceToV8()
-                return v8.v8_Undefined(isolate) orelse unreachable;
+                return v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined");
             },
             .local => |l| blk: {
                 // Local handle - need to persist to Global for safe return
                 // Use v8_Value_Persist to convert Local to Global
                 const global = v8.v8_Value_Persist(isolate, l.ptr);
-                break :blk if (global) |g| @ptrCast(g) else v8.v8_Undefined(isolate) orelse unreachable;
+                break :blk if (global) |g| @ptrCast(g) else v8.v8_Undefined(isolate) orelse invariant.fail(@src(), "an isolate always has undefined");
             },
         };
     }

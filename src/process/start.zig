@@ -30,6 +30,7 @@
 //! before any frame exists (third_party/blink/renderer/core/core_initializer.h).
 
 const std = @import("std");
+const invariant = @import("invariant");
 const builtin = @import("builtin");
 
 pub const Phase = enum(u8) {
@@ -140,7 +141,7 @@ const Start = struct {
     }
 
     fn finish(self: *Start, has_snapshot: bool) void {
-        std.debug.assert(self.word.load(.acquire).phase == .starting);
+        invariant.assert(self.word.load(.acquire).phase == .starting, @src());
         self.word.store(.{ .phase = .running, .has_snapshot = has_snapshot }, .release);
         self.unlockInstalls();
     }
@@ -306,7 +307,7 @@ pub fn overrideMade() void {
 /// hook.zig: an override was restored.
 pub fn overrideRestored() void {
     const before = state.test_overrides.fetchSub(1, .acq_rel);
-    std.debug.assert(before > 0);
+    invariant.assert(before > 0, @src());
     if (before == 1) {
         if (state.test_override_observer) |observer| observer.last_restored(observer.ctx);
     }

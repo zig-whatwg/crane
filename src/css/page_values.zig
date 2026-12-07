@@ -1,6 +1,7 @@
 //! Paged Media 3 §§4.2–4.3/7.1–7.3 and CSSOM §6.4.7.
 //! This module uses Crane's CSS tokenizer and existing numeric parser.
 const std = @import("std");
+const invariant = @import("invariant");
 const tokens = @import("tokenizer.zig");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
@@ -190,7 +191,7 @@ pub fn descriptor(allocator: Allocator, kind: Descriptor, input: []const u8) All
             const name = keyword(stream.next(), &.{ "upright", "rotate-left", "rotate-right" }) orelse return null;
             try out.appendSlice(allocator, name);
         },
-        .marks, .bleed => unreachable,
+        .marks, .bleed => invariant.fail(@src(), "marks and bleed returned null above"),
     }
     if (!stream.atEnd()) return null;
     return try out.toOwnedSlice(allocator);

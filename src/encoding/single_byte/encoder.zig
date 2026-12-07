@@ -6,6 +6,7 @@
 //! Generic encoder for all 28 single-byte encodings.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const streaming = @import("../streaming.zig");
 const Encoder = @import("../encoding.zig").Encoder;
 const index_gen = @import("index_generator.zig");
@@ -25,7 +26,7 @@ pub fn encode(
     is_last: bool,
 ) streaming.EncodeResult {
     _ = is_last; // Single-byte encoding doesn't need is_last
-    std.debug.assert(encoder.state == .neutral);
+    invariant.assert(encoder.state == .neutral, @src());
 
     // Get the index from encoding
     const index = &encoder.encoding.single_byte_index.?;

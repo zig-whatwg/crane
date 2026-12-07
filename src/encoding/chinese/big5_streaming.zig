@@ -3,6 +3,7 @@
 //! Wraps the byte-by-byte Big5 decoder/encoder for the slice-based streaming API.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const streaming = @import("../streaming.zig");
 const big5_impl = @import("big5.zig");
 const Decoder = @import("../encoding.zig").Decoder;
@@ -23,7 +24,7 @@ pub fn decode(
     output: []u16,
     is_last: bool,
 ) streaming.DecodeResult {
-    std.debug.assert(decoder.state == .big5 or decoder.state == .neutral);
+    invariant.assert(decoder.state == .big5 or decoder.state == .neutral, @src());
     if (decoder.state == .neutral) {
         decoder.state = .{ .big5 = .{ .big5_lead = 0, .pending_code_point = null } };
     }
@@ -94,7 +95,7 @@ pub fn decodeToUtf8(
     output: []u8,
     is_last: bool,
 ) streaming.DecodeToUtf8Result {
-    std.debug.assert(decoder.state == .big5 or decoder.state == .neutral);
+    invariant.assert(decoder.state == .big5 or decoder.state == .neutral, @src());
     if (decoder.state == .neutral) {
         decoder.state = .{ .big5 = .{ .big5_lead = 0, .pending_code_point = null } };
     }
@@ -179,7 +180,7 @@ pub fn encode(
     output: []u8,
     is_last: bool,
 ) streaming.EncodeResult {
-    std.debug.assert(encoder.state == .big5 or encoder.state == .neutral);
+    invariant.assert(encoder.state == .big5 or encoder.state == .neutral, @src());
 
     if (encoder.state == .neutral) {
         encoder.state = .{ .big5 = .{ .pending_high_surrogate = null } };

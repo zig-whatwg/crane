@@ -1,6 +1,7 @@
 //! CSS Text4/5 values, independent of line layout. Numeric children keep
 //! their declaration's parse scope and compute before the value is inherited.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const values = @import("style_values.zig");
 const tokens = @import("tokenizer.zig");
@@ -292,7 +293,7 @@ pub fn parse(options: properties.ParseOptions, property: properties.Longhand, st
             }
             return Value.kw(keyword(stream, &.{ .auto, .none, .inter_word, .inter_character }) orelse return null);
         },
-        else => unreachable,
+        else => invariant.fail(@src(), "only longhands of the text_value grammar reach this"),
     }
 }
 

@@ -27,6 +27,7 @@
 //! html.forms.form_state's; this file is the data and its owner.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const document_state = @import("document_state.zig");
@@ -59,7 +60,7 @@ fn appendString(allocator: Allocator, out: *std.ArrayList(u8), text: []const u8)
 
 fn appendCount(allocator: Allocator, out: *std.ArrayList(u8), count: usize) Allocator.Error!void {
     var buffer: [20]u8 = undefined;
-    try appendString(allocator, out, std.fmt.bufPrint(&buffer, "{d}", .{count}) catch unreachable);
+    try appendString(allocator, out, std.fmt.bufPrint(&buffer, "{d}", .{count}) catch |err| invariant.unexpected(err, @src()));
 }
 
 /// The bytes for `forms` (Blink DocumentState::ToStateVector), owned by

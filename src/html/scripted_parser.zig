@@ -34,6 +34,7 @@
 //! ```
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 
 // Import runtime for DOM types
@@ -99,11 +100,11 @@ pub const OwnedScriptLoader = struct {
     loader: ?ScriptLoader,
 
     pub fn load(self: *const OwnedScriptLoader, url: []const u8) ?[]const u8 {
-        return (self.loader orelse unreachable).load(url);
+        return (self.loader orelse invariant.fail(@src(), "an owned script loader has its loader until deinit")).load(url);
     }
 
     pub fn deinit(self: *OwnedScriptLoader) void {
-        const loader = self.loader orelse unreachable;
+        const loader = self.loader orelse invariant.fail(@src(), "an owned script loader is deinitialized once");
         self.loader = null;
         loader.release(loader.context);
     }
@@ -494,7 +495,7 @@ pub const DocumentParser = struct {
 
         pub fn deinit(self: ActiveCall) void {
             const parser = self.parser;
-            std.debug.assert(parser.active_calls > 0);
+            invariant.assert(parser.active_calls > 0, @src());
             parser.active_calls -= 1;
             const document = if (parser.active_calls == 0) parser.active_document else null;
             if (parser.active_calls == 0) parser.active_document = null;
@@ -543,7 +544,7 @@ pub const DocumentParser = struct {
     /// until it ends (`parsers_on_stack`), replaced or not. The call holds
     /// the Document.
     fn enterStack(self: *DocumentParser) void {
-        std.debug.assert(!self.on_stack);
+        invariant.assert(!self.on_stack, @src());
         const internal = document_internals.getInternal(self.document) orelse return;
         self.next_on_stack = internal.parsers_on_stack;
         internal.parsers_on_stack = self;
@@ -574,8 +575,8 @@ pub const DocumentParser = struct {
     pub fn release(self: *DocumentParser) void {
         self.references -= 1;
         if (self.references != 0) return;
-        std.debug.assert(self.pump_depth == 0);
-        std.debug.assert(self.active_calls == 0);
+        invariant.assert(self.pump_depth == 0, @src());
+        invariant.assert(self.active_calls == 0, @src());
         // The structures' counted references end while the adapter that
         // took them is still here.
         self.tree_builder.releaseStructureHolds();

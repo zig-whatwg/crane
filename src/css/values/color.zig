@@ -22,6 +22,7 @@
 //! - Hashless hex (quirks mode only): ffffff, fff
 
 const std = @import("std");
+const invariant = @import("invariant");
 const tokenizer = @import("../tokenizer.zig");
 const Token = tokenizer.Token;
 const TokenType = tokenizer.TokenType;
@@ -586,7 +587,7 @@ fn predefinedToSrgb(space: Space, components: [3]f64) [3]f64 {
             .a98_rgb => std.math.copysign(std.math.pow(f64, @abs(v), 563.0 / 256.0), v),
             .prophoto_rgb => if (@abs(v) <= 16.0 / 512.0) v / 16 else std.math.copysign(std.math.pow(f64, @abs(v), 1.8), v),
             .rec2020 => linearRec2020(v),
-            else => unreachable,
+            else => invariant.fail(@src(), "srgb and the xyz spaces returned above"),
         };
     }
     if (space == .srgb_linear) {
@@ -614,7 +615,7 @@ fn predefinedToSrgb(space: Space, components: [3]f64) [3]f64 {
             .{ 26158966.0 / 99577255.0, 472592308.0 / 697040785.0, 8267143.0 / 139408157.0 },
             .{ 0, 19567812.0 / 697040785.0, 295819943.0 / 278816314.0 },
         },
-        else => unreachable,
+        else => invariant.fail(@src(), "srgb, srgb-linear and the xyz spaces returned above"),
     };
     const xyz = matrixVector(matrix, linear);
     return xyzToSrgb(if (space == .prophoto_rgb) d50ToD65(xyz) else xyz);
@@ -960,7 +961,7 @@ pub const SystemColor = enum(u8) {
             .selecteditem => .selecteditemtext,
             .accentcolortext => .accentcolor,
             .accentcolor => .accentcolortext,
-            else => unreachable, // deprecated: `standard` first
+            else => invariant.fail(@src(), "a deprecated system color maps through standard() first"),
         };
     }
 };
@@ -988,7 +989,7 @@ fn forcedLightRgb(c: SystemColor) u32 {
         .selecteditem => 0x37006e,
         .selecteditemtext => 0xffffff,
         .visitedtext => 0x00009f,
-        else => unreachable, // deprecated: `standard` first
+        else => invariant.fail(@src(), "a deprecated system color maps through standard() first"),
     };
 }
 
@@ -1015,7 +1016,7 @@ fn forcedDarkRgb(c: SystemColor) u32 {
         .selecteditem => 0x1aebff,
         .selecteditemtext => 0x000000,
         .visitedtext => 0xffff00,
-        else => unreachable, // deprecated: `standard` first
+        else => invariant.fail(@src(), "a deprecated system color maps through standard() first"),
     };
 }
 
@@ -1040,7 +1041,7 @@ fn lightRgb(c: SystemColor) u32 {
         .selecteditem => 0x1967d2,
         .selecteditemtext => 0xffffff,
         .visitedtext => 0x551a8b,
-        else => unreachable, // deprecated: `standard` first
+        else => invariant.fail(@src(), "a deprecated system color maps through standard() first"),
     };
 }
 
@@ -1061,7 +1062,7 @@ fn darkRgb(c: SystemColor) u32 {
         .selecteditem => 0x99c8ff,
         .selecteditemtext => 0x3b3b3b,
         .visitedtext => 0xd0adf0,
-        else => unreachable, // deprecated: `standard` first
+        else => invariant.fail(@src(), "a deprecated system color maps through standard() first"),
     };
 }
 

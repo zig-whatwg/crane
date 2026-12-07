@@ -1,6 +1,7 @@
 //! CSS Font Loading3 §3.1 find-matching-font-faces input, with no DOM state.
 //! Requests own names; views borrow only until their ComputedStyle changes.
 const std = @import("std");
+const invariant = @import("invariant");
 const properties = @import("properties.zig");
 const declarations = @import("declarations.zig");
 const cascade = @import("cascade.zig");
@@ -143,7 +144,7 @@ pub fn parseForFontLoading(options: Options, text: []const u8) Allocator.Error!?
     // The font grammar always supplies a nonempty family list; only scalar
     // components can remain unavailable. No family is inferred from a font
     // name or from the host while constructing this value-only request.
-    const entries = familyEntries(style) orelse unreachable;
+    const entries = familyEntries(style) orelse invariant.fail(@src(), "the font grammar always supplies a family list");
     const copied = try family.Families.create(options.allocator, entries);
     defer copied.unref();
     // Font Loading §3.1 has no declaration tree: all names get document scope,

@@ -41,6 +41,11 @@ pub const Input = struct {
     mode: internal_request.RequestMode,
     destination: internal_request.Destination,
     user_activation: bool = false,
+    /// Whether the current URL is potentially trustworthy, when the caller
+    /// has decided it already (HTTP-network-or-cache fetch decides it once
+    /// per hop for Accept-Encoding, the client hints and these headers);
+    /// null: decide it here.
+    trustworthy: ?bool = null,
 
     /// `request`'s own.
     pub fn of(request: *const InternalRequest) Input {
@@ -72,7 +77,7 @@ pub const Headers = struct {
 pub fn headersFor(allocator: Allocator, input: Input) Allocator.Error!?Headers {
     // 1. If r's current URL is not a potentially trustworthy URL, return.
     if (input.url_list.len == 0) return null;
-    if (!isPotentiallyTrustworthyUrl(input.url_list[input.url_list.len - 1])) return null;
+    if (!(input.trustworthy orelse isPotentiallyTrustworthyUrl(input.url_list[input.url_list.len - 1]))) return null;
     return .{
         // 2. Set the Sec-Fetch-Dest header for r.
         .dest = destToken(input.destination),
@@ -151,7 +156,9 @@ pub fn droppedUrlsSite(allocator: Allocator, origin: internal_request.RequestOri
 /// Secure Contexts 3.2 "Is url potentially trustworthy?": about:blank and
 /// about:srcdoc, a data: URL, or a URL whose origin is potentially
 /// trustworthy (https, wss, file, a loopback host, localhost).
-fn isPotentiallyTrustworthyUrl(url: []const u8) bool {
+/// Secure Contexts "is url potentially trustworthy?" - the one decision
+/// HTTP-network-or-cache fetch makes per hop (http_fetch.httpRequestHeaders).
+pub fn isPotentiallyTrustworthyUrl(url: []const u8) bool {
     // 1. "about:blank" or "about:srcdoc".
     if (std.mem.eql(u8, url, "about:blank") or std.mem.eql(u8, url, "about:srcdoc")) return true;
     const parts = csp_check.urlParts(url);

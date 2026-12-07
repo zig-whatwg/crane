@@ -11,6 +11,7 @@
 //! text track change notification, which a track made by addTextTrack()
 //! has as much as a track element's (track-change-event.html).
 const std = @import("std");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const engine = @import("engine");
 const interfaces = @import("interfaces");
@@ -176,7 +177,7 @@ fn cueList(track: *runtime.Instance) ?*runtime.Instance {
     return internal(track).cues;
 }
 fn regionSlot(buffer: []u8, region: *runtime.Instance) engine.TracedSlot {
-    return .{ .name = std.fmt.bufPrint(buffer, "region:{x}", .{@intFromPtr(region)}) catch unreachable };
+    return .{ .name = std.fmt.bufPrint(buffer, "region:{x}", .{@intFromPtr(region)}) catch |err| invariant.unexpected(err, @src()) };
 }
 /// A VTTRegion this track's WebVTT file made: kept by an edge (its wrapper
 /// is made now - a file has a handful of REGION blocks) until src changes.

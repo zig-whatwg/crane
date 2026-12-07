@@ -28,6 +28,7 @@
 //!   bad-string or a bad-url token, and the parser rejects it.
 
 const std = @import("std");
+const invariant = @import("invariant");
 const Allocator = std.mem.Allocator;
 
 /// A CSS token (CSS Syntax 3 section 4).
@@ -111,7 +112,7 @@ pub const Tokenizer = struct {
         var tokens: std.ArrayList(Token) = .empty;
         errdefer tokens.deinit(self.allocator);
         while (true) {
-            const token = self.nextToken() catch unreachable;
+            const token = self.nextToken() catch |err| invariant.unexpected(err, @src());
             try tokens.append(self.allocator, token);
             if (token.tag == .eof) break;
         }
