@@ -150,7 +150,7 @@ fn contains(names: []const []const u8, name: []const u8) bool {
 /// The asset `asset` of a fake build in `dir`, written and listed.
 fn assetMembers(a: std.mem.Allocator, io: Io, dir: Io.Dir, asset: package.Asset, channel: Channel, debug: package.Debug) ![]const []const u8 {
     const base = try dir.realPathFileAlloc(io, ".", a);
-    const list = try package.entries(a, asset, channel, .{
+    const list = try package.assetEntries(a, asset, channel, .{
         .zig_out = try std.fs.path.join(a, &.{ base, "zig-out" }),
         .repo = base,
         .info_path = try std.fs.path.join(a, &.{ base, "x.info" }),

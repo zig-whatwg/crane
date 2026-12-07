@@ -1221,7 +1221,7 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     try Io.Dir.cwd().createDirPath(io, out);
     for ([_]package.Asset{ .cli, .symbols, .lib }) |kind| {
         const asset = try std.fmt.allocPrint(a, "{s}/{s}.tar.gz", .{ out, try package.assetName(a, kind, tag, t.name) });
-        const files = try package.write(c.gpa, io, asset, try package.topDirectory(a, kind, tag, t.name), try package.entries(a, kind, channel, layout));
+        const files = try package.write(c.gpa, io, asset, try package.topDirectory(a, kind, tag, t.name), try package.assetEntries(a, kind, channel, layout));
         const stat = try Io.Dir.cwd().statFile(io, asset, .{});
         c.log.line("{s}: {s} ({d} files, {d} MB)", .{ t.name, asset, files, stat.size >> 20 });
         if (try scanAsset(c, asset, c.paths.home, builderUser(c)) != 0) {

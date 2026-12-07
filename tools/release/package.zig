@@ -39,7 +39,7 @@ pub const Asset = enum {
 /// What each asset holds, for `channel` - the binary under the channel's
 /// own name (bin/crane-nightly for a nightly, never bin/crane, so a nightly
 /// linked onto PATH never shadows a release - tools/crane_channel.zig).
-pub fn entries(a: Allocator, asset: Asset, channel: Channel, layout: Layout) Allocator.Error![]const Entry {
+pub fn assetEntries(a: Allocator, asset: Asset, channel: Channel, layout: Layout) Allocator.Error![]const Entry {
     const name = channel.binaryName();
     const bin = try std.fs.path.join(a, &.{ layout.zig_out, "bin" });
     const lib = try std.fs.path.join(a, &.{ layout.zig_out, "lib" });
