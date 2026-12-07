@@ -1912,15 +1912,6 @@ firefox.result  = wpt.fyi run 4877168468033536: 1/2 (ERROR, Firefox 160, 2358bd4
 safari.result   = wpt.fyi run 6479119966273536: 1/2 (ERROR, Safari 27.2, 2358bd4835)
 revisit         = when https://github.com/web-platform-tests/wpt/issues/65463 is resolved
 
-[referrer-policy/generic/inheritance/popup-inheritance-form-submission.html]
-kind            = test-bug
-why             = the test asserts the test page's own document.referrer instead of the popup's, so its one subtest fails at the same assertion in Chrome, Firefox, Safari and Crane
-upstream        = https://github.com/web-platform-tests/wpt/issues/65464
-chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
-firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
-safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
-revisit         = when https://github.com/web-platform-tests/wpt/issues/65464 is resolved
-
 # needs-renderer (lane blk4, 2026-11-19; main's OK 9:02 AM ET): generation 231's messages.
 
 [css/css-grid/parsing/grid-content-sized-columns-resolution.html]
