@@ -156,6 +156,20 @@ pub fn main(init: std.process.Init) !void {
         triggerPanic();
     } else if (std.mem.eql(u8, args[1], "panic")) {
         triggerPanic();
+    } else if (std.mem.eql(u8, args[1], "image-table-cost")) {
+        // Queue 268a's start cost: the module table installSignalHandlers
+        // records, timed over many runs (not a test: a measurement's probe).
+        const runs: u64 = 2000;
+        var t0: std.c.timespec = undefined;
+        var t1: std.c.timespec = undefined;
+        _ = std.c.clock_gettime(.MONOTONIC, &t0);
+        for (0..runs) |_| crash_handler.recordImages();
+        _ = std.c.clock_gettime(.MONOTONIC, &t1);
+        const ns: u64 = @intCast((t1.sec - t0.sec) * std.time.ns_per_s + (t1.nsec - t0.nsec));
+        const images = crash_handler.loadedImages().len;
+        var buf: [256]u8 = undefined;
+        const line = std.fmt.bufPrint(&buf, "image table: {d} images, {d} ns per recording ({d} ns per image), {d} runs\n", .{ images, ns / runs, ns / runs / @max(images, 1), runs }) catch "";
+        _ = std.c.write(1, line.ptr, line.len);
     } else if (std.mem.eql(u8, args[1], "panic-context")) {
         // The Context line (queue 270): the CLI, three tabs open.
         crash_handler.setEntry(.cli);

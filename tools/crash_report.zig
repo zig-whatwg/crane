@@ -1175,7 +1175,7 @@ fn lockReporters(allocator: std.mem.Allocator, log_dir: []const u8) !std.c.fd_t 
 /// is never torn or lost by another writer), first ending a last line that
 /// has no newline.
 fn appendSent(allocator: std.mem.Allocator, sent_path: []const u8, line: []const u8) !void {
-    const path = try allocator.dupeZ(u8, sent_path);
+    const path = try allocator.dupeSentinel(u8, sent_path, 0);
     defer allocator.free(path);
     const fd = std.c.open(path, .{ .ACCMODE = .WRONLY, .APPEND = true, .CREAT = true, .CLOEXEC = true, .NOFOLLOW = true }, @as(c_uint, 0o600));
     if (fd < 0) return error.RecordFailed;
