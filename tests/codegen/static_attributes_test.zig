@@ -18,12 +18,16 @@ const attrs = [_]types.Attribute{
     .{ .name = "title", .idlType = .{ .type = "DOMString" }, .readonly = true, .extAttrs = &.{} },
 };
 
-/// The text of `pub const <name> = .{ ... };` in `output`.
+/// The text of `pub const <name> = .{ ... };` in `output` - or, for a
+/// table whose rows go through webidl.exposure (GH #216), of
+/// `pub const <name> = webidl.exposure.<filter>(..., .{ ... });`.
 fn table(output: []const u8, name: []const u8) ![]const u8 {
     var header_buf: [128]u8 = undefined;
-    const header = try std.fmt.bufPrint(&header_buf, "pub const {s} = .{{", .{name});
+    const header = try std.fmt.bufPrint(&header_buf, "pub const {s} = ", .{name});
     const start = std.mem.indexOf(u8, output, header) orelse return error.TableMissing;
-    const end = std.mem.indexOfPos(u8, output, start, "};") orelse return error.TableUnterminated;
+    const literal_end = std.mem.indexOfPos(u8, output, start, "};");
+    const filtered_end = std.mem.indexOfPos(u8, output, start, "});");
+    const end = if (literal_end) |l| (if (filtered_end) |f| @min(l, f) else l) else filtered_end orelse return error.TableUnterminated;
     return output[start..end];
 }
 
