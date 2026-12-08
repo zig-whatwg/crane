@@ -1032,17 +1032,22 @@ fn unchangedValuesReachNoStyle() !void {
         \\callbacks = 0;
     );
     _ = try resolutionsDuring(page, "$('card3').clientHeight;");
-    // The class, id, a data-* attribute and the style attribute set to the
-    // values they have: no style, but the mutation record and the custom
-    // element's callback all the same (DOM "change an attribute").
+    // The class, id and a data-* attribute set to the values they have: no
+    // style, but the mutation record and the custom element's callback all
+    // the same (DOM "change an attribute").
     try expectResolutions(page, "unchanged values",
         \\$('card5').className = $('card5').className;
         \\$('card5').id = 'card5';
         \\$('card5').setAttribute('data-kind', $('card5').getAttribute('data-kind'));
-        \\$('card5').setAttribute('style', 'outline-color: red');
         \\same.className = 'a';
         \\$('card20').clientHeight;
     , 0, 0);
+    // The style attribute set to the value it has is parsed again (CSSOM's
+    // attribute change steps; Blink's Element::StyleAttributeChanged and
+    // WebKit's StyledElement::styleAttributeChanged reparse it and
+    // invalidate the element): its relative URLs may resolve against
+    // another base. Its element alone, keeping its subtree.
+    try expectResolutions(page, "an unchanged style attribute", "$('card5').setAttribute('style', 'outline-color: red'); $('card20').clientHeight;", 1, 3);
     try page.run(
         \\if (records.length + observer.takeRecords().length !== 4) throw new Error('records: ' + records.length);
         \\if (callbacks !== 1) throw new Error('callbacks: ' + callbacks);
@@ -1106,19 +1111,85 @@ fn repeatedChangesWalkOncePerUpdate() !void {
     try page.run(
         \\if (getComputedStyle($('title3')).color === 'rgb(70, 71, 72)') throw new Error('title3 still hot');
     );
-    // A child-list change (a removal: an element must leave the tree before
-    // its address can be reused) forgets every memo: the next change walks.
-    try expectWalks(page, "a toggle, a removal, a toggle", "$('card4').classList.add('hot'); $('card30').remove(); $('card4').classList.remove('hot'); getComputedStyle($('card9')).display;", 2);
+    // A removal of an element no memo names, or of none of their ancestors,
+    // keeps the memos: no walked root left the tree.
+    try expectWalks(page, "a toggle, another card removed, a toggle", "$('card4').classList.add('hot'); $('card30').remove(); $('card4').classList.remove('hot'); getComputedStyle($('card9')).display;", 1);
+    // A removal of a walked root, or of an ancestor of one, forgets every
+    // memo before that root can be freed and its address reused: the next
+    // change walks.
+    try expectWalks(page, "a toggle, the root removed and put back, a toggle", "$('card6').classList.add('hot'); { const c = $('card6'), n = c.nextSibling, p = c.parentNode; c.remove(); p.insertBefore(c, n); } $('card6').classList.remove('hot'); getComputedStyle($('card9')).display;", 2);
+    try expectWalks(page, "a toggle, the root's parent removed and put back, a toggle", "$('card7').classList.add('hot'); { const s = $('section'), p = s.parentNode, n = s.nextSibling; s.remove(); p.insertBefore(s, n); } $('card7').classList.remove('hot'); getComputedStyle($('card9')).display;", 2);
     try page.run(
         \\$('card20').clientHeight;
         \\if (getComputedStyle($('title4')).color === 'rgb(70, 71, 72)') throw new Error('title4 still hot');
+        \\if (getComputedStyle($('title6')).color === 'rgb(70, 71, 72)') throw new Error('title6 still hot');
+        \\if (getComputedStyle($('title7')).color === 'rgb(70, 71, 72)') throw new Error('title7 still hot');
         \\if (getComputedStyle($('title1')).color === 'rgb(70, 71, 72)') throw new Error('title1 hot');
         \\if (getComputedStyle($('title2')).color === 'rgb(70, 71, 72)') throw new Error('title2 hot');
     );
 }
 
-test "changes of an ancestor-position class between updates walk each root's descendants once, and a descendant read, a style update or a removal makes the next change walk again" {
+test "changes of an ancestor-position class between updates walk each root's descendants once, and a descendant read, a style update or the removal of a walked root makes the next change walk again" {
     try helpers.onFreshThread(repeatedChangesWalkOncePerUpdate);
+}
+
+/// A non-subject :has() anchor's descendants, walked for its subjects, are
+/// walked once between style updates however many insertions and removals
+/// under it reach the anchor (Blink schedules the anchor's :has()
+/// invalidation sets and walks them at the next update;
+/// css/selectors/invalidation/has-complexity.html times out otherwise).
+fn hasAnchorWalksOncePerUpdate() !void {
+    const page = try openHasCards(
+        \\main:has(span) .subject { color: rgb(90, 91, 92); }
+        \\main:has(span) span { color: rgb(93, 94, 95); }
+    , "<main id=\"m\"><div id=\"box\"><span></span></div><div id=\"subj\" class=\"subject\"></div></main>");
+    defer page.close();
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    try expectWalks(page, "200 spans appended under the anchor", "for (let i = 0; i < 200; i++) $('box').append(document.createElement('span')); getComputedStyle($('card9')).display;", 1);
+    try page.run(
+        \\$('card20').clientHeight;
+        \\if (getComputedStyle($('subj')).color !== 'rgb(90, 91, 92)') throw new Error('subject: ' + getComputedStyle($('subj')).color);
+        \\if (getComputedStyle($('box').lastChild).color !== 'rgb(93, 94, 95)') throw new Error('last span: ' + getComputedStyle($('box').lastChild).color);
+    );
+    try expectWalks(page, "100 spans removed one by one under the anchor", "for (let i = 0; i < 100; i++) $('box').lastChild.remove(); getComputedStyle($('card9')).display;", 1);
+    try page.run(
+        \\$('box').replaceChildren();
+        \\$('card20').clientHeight;
+        \\if (getComputedStyle($('subj')).color === 'rgb(90, 91, 92)') throw new Error('subject still matches');
+    );
+}
+
+test "a non-subject :has() anchor's descendants are walked once between style updates, however many insertions and removals under it reach it, to exact values" {
+    try helpers.onFreshThread(hasAnchorWalksOncePerUpdate);
+}
+
+/// The style attribute set to its own text is parsed again, and so is a
+/// CSSOM change that serializes to the text it had: a relative URL resolves
+/// against the base URL in force (css/cssom/css-style-attr-decl-block.html,
+/// "Changes to CSS declaration block after a base URL change").
+fn styleAttributeReparsesItsText() !void {
+    const page = try openHasCards("", "");
+    defer page.close();
+    try page.run(
+        \\globalThis.base = document.createElement('base');
+        \\base.href = 'https://example.com/one/';
+        \\document.head.append(base);
+        \\globalThis.el = document.createElement('div');
+        \\el.setAttribute('style', 'background-image: url(./a.png);');
+        \\$('card4').append(el);
+        \\if (!getComputedStyle(el).backgroundImage.includes('/one/a.png')) throw new Error('first: ' + getComputedStyle(el).backgroundImage);
+        \\base.href = 'https://example.com/two/';
+        \\el.style.setProperty('background-image', 'url(./a.png)');
+        \\if (el.getAttribute('style') !== 'background-image: url(./a.png);') throw new Error('text: ' + el.getAttribute('style'));
+        \\if (!getComputedStyle(el).backgroundImage.includes('/two/a.png')) throw new Error('after setProperty: ' + getComputedStyle(el).backgroundImage);
+        \\base.href = 'https://example.com/three/';
+        \\el.setAttribute('style', el.getAttribute('style'));
+        \\if (!getComputedStyle(el).backgroundImage.includes('/three/a.png')) throw new Error('after setAttribute: ' + getComputedStyle(el).backgroundImage);
+    );
+}
+
+test "the style attribute set to its own text, or a CSSOM change that serializes to it, is parsed again against the base URL in force" {
+    try helpers.onFreshThread(styleAttributeReparsesItsText);
 }
 
 /// Every element's values - its own, and its ::before's and ::after's
