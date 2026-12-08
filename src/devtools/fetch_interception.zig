@@ -979,6 +979,17 @@ fn jobOf(side: *BrowserSide, door: *WorkerDoor, request: *const InternalRequest,
     }
 }
 
+/// The resourceType a page's held request pauses with, its patterns match
+/// and its authRequired names: Chrome's interceptor reports the request's
+/// blink::mojom::ResourceType, and a fetch() is kXhr - "XHR" where its
+/// Network events say "Fetch" (probe9 step 9 and probe10 F5: a page's
+/// fetch() pauses "XHR" on its page session and on the browser session;
+/// worker_fetch_observer's interceptionTypeOf, the same rule).
+fn interceptionTypeOf(request: *const InternalRequest) N.ResourceType {
+    const t = fetch_observer.resourceTypeOf(request);
+    return if (t == .Fetch) .XHR else t;
+}
+
 /// The door whose page or browser sessions may hold `side`'s requests now:
 /// none while no session has Fetch enabled on a page of the context or on
 /// the browser target - read without a lock, so a fetch then takes no lock
@@ -1052,7 +1063,7 @@ fn holdPage(side: *BrowserSide, request: *const InternalRequest, network_request
     const door = interceptingDoor(side) orelse return false;
     const who = fetch_observer.attributed(side, request) orelse return false;
     const fetch_clock: u64 = if (fetch_observer.requestInfo(side, request.request_id)) |info| info.fetch_clock else 0;
-    const resource_type = fetch_observer.resourceTypeOf(request);
+    const resource_type = interceptionTypeOf(request);
     const url = matchedUrl(request);
     const override = if (answer != null) side.interceptions.takeResponseOverride(request.request_id) else null;
     const Pick = struct {
@@ -1160,7 +1171,7 @@ fn emitAuthRequired(side: *BrowserSide, to: union(enum) { page: *PageSession, br
         .requestId = idText(id, &id_buffer),
         .request = n_request,
         .frameId = &frame_buffer,
-        .resourceType = fetch_observer.resourceTypeOf(request),
+        .resourceType = interceptionTypeOf(request),
         .authChallenge = .{
             .source = switch (challenge.source) {
                 .server => .Server,
@@ -1191,7 +1202,7 @@ fn emitBrowserPaused(side: *BrowserSide, entry: *const BrowserInterceptor, who: 
     const params = pausedParams(arena_state.allocator(), request, network_request, answer, .{
         .request_id = idText(id, &id_buffer),
         .frame_id = &frame_buffer,
-        .resource_type = fetch_observer.resourceTypeOf(request),
+        .resource_type = interceptionTypeOf(request),
         .network_id = if (fetch_observer.networkWatched(side, who.tab)) fetch_observer.requestIdTextFor(side.token, request.request_id, &network_buffer) else null,
     }) catch return;
     entry.emit(F.requestPaused, params);
@@ -1208,7 +1219,7 @@ fn emitPaused(side: *BrowserSide, holder: *PageSession, who: fetch_observer.Attr
     const params = pausedParams(arena_state.allocator(), request, network_request, answer, .{
         .request_id = idText(id, &id_buffer),
         .frame_id = &frame_buffer,
-        .resource_type = fetch_observer.resourceTypeOf(request),
+        .resource_type = interceptionTypeOf(request),
         .network_id = fetch_observer.requestIdText(holder, request.request_id, &network_buffer),
     }) catch return;
     holder.emit(F.requestPaused, params);
