@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testing = std.testing;
 const crash_handler = @import("crash_handler");
 const cli_fixtures = @import("cli_fixtures");
@@ -292,12 +293,15 @@ test "crash log: a signal's header line names the signal and its address, or no 
     try testing.expectEqualStrings("2000-02-29T00:00:00Z pid=7 crane 2026-12-03 (4248b0462) ReleaseSafe linux-x86_64 signal: SIGABRT (Aborted)\n", out.written());
 }
 
-test "crash log: a header stays one line - a message's control characters become spaces, and it is capped" {
+test "crash log: a header stays one line - a panic's later lines follow it indented, each control character a space, and it is capped" {
     var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
-    try crash_handler.writeLogHeader(&out.writer, cli1_info, .{ .panic = "line one\nline two\ttab\r" }, 0, 1);
-    try testing.expectStringEndsWith(out.written(), "panic: line one line two tab \n");
-    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, out.written(), "\n"));
+    // Queue 270: an invariant panic's line 2 is its free text (`what`): the
+    // header keeps line 1, the log keeps the rest under it, indented - never
+    // a line the reporter reads.
+    try crash_handler.writeLogHeader(&out.writer, cli1_info, .{ .panic = "line one\nline two\ttab\r\nline three" }, 0, 1);
+    try testing.expectStringEndsWith(out.written(), "panic: line one\n    line two tab \n    line three\n");
+    try testing.expectEqual(@as(usize, 3), std.mem.count(u8, out.written(), "\n"));
 
     out.clearRetainingCapacity();
     const long = rep('x', crash_handler.max_log_message_len + 100);
@@ -495,6 +499,300 @@ test "crash log: a crash whose stderr pipe's reader has gone (an MCP client that
     const log = try readLog(log_path);
     defer testing.allocator.free(log);
     errdefer std.debug.print("\nlog:\n{s}\n", .{log});
+    const entries = try entriesOf(testing.allocator, log);
+    defer testing.allocator.free(entries);
+    try testing.expectEqual(@as(usize, 1), entries.len);
+    try expectEntry(entries[0], "panic: intentional crash fixture panic");
+}
+
+// ============================================================================
+// Chrome's crash model (queue 268a, 270; [ruling infra1-6], -7, -8)
+// ============================================================================
+
+test "crash_handler (268a): the banner names the program's build ID" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    var info = cli1_info;
+    info.build_id = "4c4c44c2555531441a2e1234567890ab";
+    try crash_handler.writeHeader(&out.writer, info, .{ .panic = "p" });
+    try testing.expect(std.mem.indexOf(u8, out.written(), "\nBuild ID:   4c4c44c2555531441a2e1234567890ab\n") != null);
+}
+
+/// A build ID of `len` bytes counting up from `first`.
+fn testImage(start: usize, size: usize, first: u8, len: u8, crane: bool) crash_handler.Image {
+    var image: crash_handler.Image = .{ .start = start, .size = size, .format = .macho, .crane = crane, .build_id_len = len };
+    for (0..len) |i| image.build_id[i] = first +% @as(u8, @intCast(i));
+    return image;
+}
+
+test "crash log (268a): Images lists the modules the frames reach, re-indexed in the order they are reached; Frames gives each frame's module and offset inside it, never an address" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    const images = [_]crash_handler.Image{
+        testImage(0x1000_0000, 0x4000, 0xa0, 16, false), // reached by no frame
+        testImage(0x2000_0000, 0x10000, 0x01, 16, true),
+        testImage(0x3000_0000, 0x2000, 0xf0, 16, false),
+    };
+    try crash_handler.writeModuleSections(&out.writer, &images, "aarch64", &.{ 0x2000_0010, 0x3000_0020, 0x2000_0030, 0x5 });
+    try testing.expectEqualStrings(
+        \\Images:
+        \\  0 macho aarch64 0102030405060708090a0b0c0d0e0f10 0x10000 crane
+        \\  1 macho aarch64 f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff 0x2000 system
+        \\Frames:
+        \\  0 0x10
+        \\  1 0x20
+        \\  0 0x30
+        \\  - ?
+        \\
+    , out.written());
+    // An ELF image's 20-byte build ID is written whole.
+    out.clearRetainingCapacity();
+    var elf = testImage(0x40_0000, 0x1000, 0x10, 20, true);
+    elf.format = .elf;
+    try crash_handler.writeModuleSections(&out.writer, &.{elf}, "x86_64", &.{0x40_0ff0});
+    try testing.expectEqualStrings("Images:\n  0 elf x86_64 101112131415161718191a1b1c1d1e1f20212223 0x1000 crane\nFrames:\n  0 0xff0\n", out.written());
+}
+
+test "crash log (270): the Context line's thread is a role from an allowlist, never the thread's own name" {
+    const cases = [_]struct { []const u8, bool, []const u8 }{
+        .{ "crane-browser", false, "browser" },
+        .{ "crane-network", false, "network" },
+        .{ "crane-storage", false, "storage" },
+        .{ "devtools", false, "devtools" },
+        .{ "devtools-read", false, "devtools" },
+        .{ "mcp-http-conn", false, "devtools" },
+        .{ "crane-worker", false, "worker" },
+        .{ "crane-nightly", true, "main" },
+        .{ "crane-browser", true, "main" },
+        .{ "crane-browserX", false, "other" },
+        .{ "alice-secret", false, "other" },
+        .{ "", false, "other" },
+    };
+    for (cases) |case| try testing.expectEqualStrings(case[2], crash_handler.roleOfThreadName(case[0], case[1]));
+}
+
+test "crash log (270): uptime and open tabs are sent as buckets" {
+    const s = std.time.ns_per_s;
+    const uptimes = [_]struct { u64, []const u8 }{
+        .{ 0, "lt10s" },        .{ 10 * s - 1, "lt10s" },     .{ 10 * s, "lt1m" },   .{ 59 * s, "lt1m" },
+        .{ 60 * s, "lt10m" },   .{ 3599 * s, "lt1h" },        .{ 3600 * s, "lt1d" }, .{ 86399 * s, "lt1d" },
+        .{ 86400 * s, "ge1d" }, .{ 400 * 86400 * s, "ge1d" },
+    };
+    for (uptimes) |u| try testing.expectEqualStrings(u[1], crash_handler.uptimeBucket(u[0]));
+    const tabs = [_]struct { u32, []const u8 }{ .{ 0, "0" }, .{ 1, "1" }, .{ 2, "2-4" }, .{ 4, "2-4" }, .{ 5, "5-9" }, .{ 9, "5-9" }, .{ 10, "10+" }, .{ 4000, "10+" } };
+    for (tabs) |t| try testing.expectEqualStrings(t[1], crash_handler.tabsBucket(t[0]));
+}
+
+test "crash log (270): the Context line" {
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer out.deinit();
+    try crash_handler.writeContextLine(&out.writer, .{ .entry = .cli, .thread = "main", .uptime_ns = 5 * std.time.ns_per_s, .tabs = 3 });
+    try testing.expectEqualStrings("Context: entry=cli thread=main uptime=lt10s tabs=2-4\n", out.written());
+    out.clearRetainingCapacity();
+    // A process whose front end set no entry (a test fixture) says none.
+    try crash_handler.writeContextLine(&out.writer, .{ .thread = "worker", .uptime_ns = 2 * 86400 * std.time.ns_per_s, .tabs = 12 });
+    try testing.expectEqualStrings("Context: thread=worker uptime=ge1d tabs=10+\n", out.written());
+}
+
+/// The build ID a program file carries, lower-case hex: a Mach-O's LC_UUID
+/// or an ELF's NT_GNU_BUILD_ID note, read from the file on disk (the handler
+/// reads the image mapped in memory). OWNED; null when it has none.
+fn fileBuildId(allocator: std.mem.Allocator, bytes: []const u8) !?[]u8 {
+    const le = std.builtin.Endian.little;
+    if (bytes.len >= 32 and std.mem.readInt(u32, bytes[0..4], le) == 0xfeedfacf) {
+        const ncmds = std.mem.readInt(u32, bytes[16..20], le);
+        var off: usize = 32;
+        for (0..ncmds) |_| {
+            const cmd = std.mem.readInt(u32, bytes[off..][0..4], le);
+            const size = std.mem.readInt(u32, bytes[off + 4 ..][0..4], le);
+            if (cmd == 0x1b) return try std.fmt.allocPrint(allocator, "{x}", .{bytes[off + 8 .. off + 24]});
+            off += size;
+        }
+        return null;
+    }
+    if (bytes.len >= 64 and std.mem.eql(u8, bytes[0..4], "\x7fELF") and bytes[4] == 2) {
+        const phoff: usize = @intCast(std.mem.readInt(u64, bytes[32..40], le));
+        const phentsize = std.mem.readInt(u16, bytes[54..56], le);
+        const phnum = std.mem.readInt(u16, bytes[56..58], le);
+        for (0..phnum) |i| {
+            const ph = bytes[phoff + i * phentsize ..];
+            if (std.mem.readInt(u32, ph[0..4], le) != 4) continue; // PT_NOTE
+            const offset: usize = @intCast(std.mem.readInt(u64, ph[8..16], le));
+            const filesz: usize = @intCast(std.mem.readInt(u64, ph[32..40], le));
+            var n = offset;
+            while (n + 12 <= offset + filesz) {
+                const namesz = std.mem.readInt(u32, bytes[n..][0..4], le);
+                const descsz = std.mem.readInt(u32, bytes[n + 4 ..][0..4], le);
+                const kind = std.mem.readInt(u32, bytes[n + 8 ..][0..4], le);
+                const name_at = n + 12;
+                const desc_at = name_at + std.mem.alignForward(usize, namesz, 4);
+                if (kind == 3 and namesz == 4 and std.mem.eql(u8, bytes[name_at .. name_at + 4], "GNU\x00")) {
+                    return try std.fmt.allocPrint(allocator, "{x}", .{bytes[desc_at .. desc_at + descsz]});
+                }
+                n = desc_at + std.mem.alignForward(usize, descsz, 4);
+            }
+        }
+    }
+    return null;
+}
+
+/// The lines of an entry's section (`Images:`, `Frames:`): each indented
+/// line after its heading, without the indent.
+fn sectionLines(allocator: std.mem.Allocator, entry: []const u8, heading: []const u8) ![]const []const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    errdefer list.deinit(allocator);
+    var lines = std.mem.splitScalar(u8, entry, '\n');
+    var inside = false;
+    while (lines.next()) |l| {
+        if (inside) {
+            if (!std.mem.startsWith(u8, l, "  ")) break;
+            try list.append(allocator, l[2..]);
+        } else if (std.mem.eql(u8, l, heading)) inside = true;
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+/// Run the crash fixture in `mode` with its crash log at `log_path`.
+fn runFixture(mode: []const u8, log_path: []const u8) !std.process.RunResult {
+    const flag = try std.fmt.allocPrint(testing.allocator, "--crash-log={s}", .{log_path});
+    defer testing.allocator.free(flag);
+    return std.process.run(testing.allocator, testing.io, .{ .argv = &.{ cli_fixtures.crash_fixture, mode, flag } });
+}
+
+test "crash log (268a): an entry lists the fixture's own module with the build ID its file carries, and its frames as offsets inside it" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try scratchPath(&tmp);
+    defer testing.allocator.free(dir);
+    const log_path = try std.fs.path.join(testing.allocator, &.{ dir, "crashes.log" });
+    defer testing.allocator.free(log_path);
+    const res = try runFixture("panic", log_path);
+    testing.allocator.free(res.stdout);
+    testing.allocator.free(res.stderr);
+
+    const log = try readLog(log_path);
+    defer testing.allocator.free(log);
+    errdefer std.debug.print("\nlog:\n{s}\n", .{log});
+    const images = try sectionLines(testing.allocator, log, "Images:");
+    defer testing.allocator.free(images);
+    const frames = try sectionLines(testing.allocator, log, "Frames:");
+    defer testing.allocator.free(frames);
+    // The fixture's own module: its build ID is the one its file carries.
+    const file = try std.Io.Dir.cwd().readFileAlloc(testing.io, cli_fixtures.crash_fixture, testing.allocator, .limited(512 << 20));
+    defer testing.allocator.free(file);
+    const want_id = (try fileBuildId(testing.allocator, file)) orelse return error.FixtureHasNoBuildId;
+    defer testing.allocator.free(want_id);
+    var crane_index: ?[]const u8 = null;
+    var crane_size: u64 = 0;
+    for (images) |line| {
+        var words = std.mem.splitScalar(u8, line, ' ');
+        const index = words.next().?;
+        const format = words.next().?;
+        const arch = words.next().?;
+        const id = words.next().?;
+        const size = words.next().?;
+        const owner = words.next().?;
+        if (!std.mem.eql(u8, owner, "crane")) continue;
+        try testing.expectEqualStrings(if (builtin.os.tag.isDarwin()) "macho" else "elf", format);
+        try testing.expectEqualStrings(@tagName(builtin.cpu.arch), arch);
+        try testing.expectEqualStrings(want_id, id);
+        crane_index = index;
+        crane_size = try std.fmt.parseInt(u64, size[2..], 16);
+    }
+    const ci = crane_index orelse return error.NoCraneImage;
+    // Its frames: offsets inside it (the panicking function's, at least).
+    var inside: usize = 0;
+    for (frames) |line| {
+        var words = std.mem.splitScalar(u8, line, ' ');
+        if (!std.mem.eql(u8, words.next().?, ci)) continue;
+        const offset = try std.fmt.parseInt(u64, words.next().?[2..], 16);
+        try testing.expect(offset < crane_size);
+        inside += 1;
+    }
+    try testing.expect(inside >= 2);
+    // The sections come before the symbolized trace, which stays as it was.
+    try testing.expect(std.mem.indexOf(u8, log, "Frames:").? < std.mem.indexOf(u8, log, "crash_fixture.zig").?);
+}
+
+test "crash log (270): an entry's Context line names how the process started, its thread, its uptime and its open tabs" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try scratchPath(&tmp);
+    defer testing.allocator.free(dir);
+    const log_path = try std.fs.path.join(testing.allocator, &.{ dir, "crashes.log" });
+    defer testing.allocator.free(log_path);
+    // The fixture says it is the CLI and opens three tabs, then panics on
+    // its main thread, and a second time on a thread named crane-network.
+    for ([_][]const u8{ "panic-context", "panic-network-thread" }) |mode| {
+        const res = try runFixture(mode, log_path);
+        testing.allocator.free(res.stdout);
+        testing.allocator.free(res.stderr);
+    }
+    const log = try readLog(log_path);
+    defer testing.allocator.free(log);
+    errdefer std.debug.print("\nlog:\n{s}\n", .{log});
+    const entries = try entriesOf(testing.allocator, log);
+    defer testing.allocator.free(entries);
+    try testing.expectEqual(@as(usize, 2), entries.len);
+    try testing.expect(std.mem.indexOf(u8, entries[0], "\nContext: entry=cli thread=main uptime=lt10s tabs=2-4\n") != null);
+    try testing.expect(std.mem.indexOf(u8, entries[1], "\nContext: entry=cli thread=network uptime=lt10s tabs=0\n") != null);
+}
+
+test "crash log (270): eight crashes at once leave eight whole entries, none inside another" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try scratchPath(&tmp);
+    defer testing.allocator.free(dir);
+    const log_path = try std.fs.path.join(testing.allocator, &.{ dir, "crashes.log" });
+    defer testing.allocator.free(log_path);
+    const flag = try std.fmt.allocPrint(testing.allocator, "--crash-log={s}", .{log_path});
+    defer testing.allocator.free(flag);
+    var children: [8]std.process.Child = undefined;
+    for (&children) |*child| {
+        child.* = try std.process.spawn(testing.io, .{ .argv = &.{ cli_fixtures.crash_fixture, "panic", flag }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore });
+    }
+    for (&children) |*child| _ = try child.wait(testing.io);
+    const log = try readLog(log_path);
+    defer testing.allocator.free(log);
+    errdefer std.debug.print("\nlog:\n{s}\n", .{log});
+    const entries = try entriesOf(testing.allocator, log);
+    defer testing.allocator.free(entries);
+    try testing.expectEqual(@as(usize, 8), entries.len);
+    for (entries) |entry| {
+        try expectEntry(entry, "panic: intentional crash fixture panic");
+        // One header per entry: another crash's never lands inside it.
+        try testing.expectEqual(@as(usize, 1), std.mem.count(u8, entry, " pid="));
+    }
+}
+
+test "crash log (270): a crash waits about 5 s for a crashes.log another process holds locked, never 30, then writes its entry" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try scratchPath(&tmp);
+    defer testing.allocator.free(dir);
+    const log_path = try std.fs.path.joinZ(testing.allocator, &.{ dir, "crashes.log" });
+    defer testing.allocator.free(log_path);
+    const fd = std.c.open(log_path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, @as(c_uint, 0o600));
+    try testing.expect(fd >= 0);
+    defer _ = std.c.close(fd);
+    var lock = std.mem.zeroes(std.c.Flock);
+    lock.type = std.c.F.WRLCK;
+    lock.whence = std.c.SEEK.SET;
+    try testing.expectEqual(@as(c_int, 0), std.c.fcntl(fd, std.c.F.SETLK, &lock));
+
+    var started: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &started);
+    const res = try runFixture("panic", log_path);
+    testing.allocator.free(res.stdout);
+    testing.allocator.free(res.stderr);
+    var ended: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &ended);
+    const elapsed_ms = (ended.sec - started.sec) * 1000 + @divTrunc(ended.nsec - started.nsec, std.time.ns_per_ms);
+    errdefer std.debug.print("\nthe crash took {d} ms\n", .{elapsed_ms});
+    try testing.expect(elapsed_ms >= 4500);
+    try testing.expect(elapsed_ms < 20_000);
+    const log = try readLog(log_path);
+    defer testing.allocator.free(log);
     const entries = try entriesOf(testing.allocator, log);
     defer testing.allocator.free(entries);
     try testing.expectEqual(@as(usize, 1), entries.len);

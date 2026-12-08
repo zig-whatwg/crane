@@ -12,6 +12,7 @@
 //!     crane_release build-target <target> --tag=<tag> --sha=<short> --out=<dir> [--repo=<dir>]
 //!     crane_release prune [--dry-run]
 //!     crane_release symbols-upload <nightly tag>
+//!     crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>
 //!     crane_release install-units [--dry-run]
 //!     crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
 //!     crane_release install-runner [--dry-run]
@@ -117,6 +118,7 @@ const remote_shell = @import("release_remote");
 const retention = @import("release_retention");
 const sentry = @import("release_sentry");
 const scan = @import("release_scan");
+const panic_sites = @import("release_panic_sites");
 const smoke = @import("release_smoke");
 const targets = @import("release_targets");
 const window_common = @import("window_common");
@@ -297,6 +299,7 @@ const usage =
     \\       crane_release build-target <target> --tag=<tag> --sha=<short sha> --out=<dir> [--repo=<dir>]
     \\       crane_release prune [--dry-run]
     \\       crane_release symbols-upload <nightly tag>
+    \\       crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>
     \\       crane_release install-units [--dry-run]
     \\       crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
     \\       crane_release install-runner [--dry-run]
@@ -342,6 +345,18 @@ pub fn main(init: std.process.Init) !u8 {
     if (std.mem.eql(u8, command, "slot-exec")) return slotExec(&c, args[2..]);
     if (std.mem.eql(u8, command, "ci-hook")) return ciHook(&c, if (args.len > 2) args[2] else "");
     if (std.mem.eql(u8, command, "scan")) return scanCommand(&c, args[2..]);
+    // Its own arguments: three positional ones, which the shared loop below
+    // refuses ([ruling infra2-9]).
+    if (std.mem.eql(u8, command, "panic-sites")) {
+        const parsed = panic_sites.parseArgs(args[2..]) catch |err| {
+            log.line("crane_release panic-sites: {s}", .{if (err == error.Offset) "the module offset is hex (0x optional)" else "usage: crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>"});
+            return 2;
+        };
+        return panicSites(&c, parsed.tag, parsed.target, parsed.offset, parsed.dry_run) catch |err| {
+            log.line("panic-sites: FAILED: {t}", .{err});
+            return 1;
+        };
+    }
     if (std.mem.eql(u8, command, "nightly-hold")) return nightlyHold(&c);
     if (std.mem.eql(u8, command, "nightly-end")) return nightlyEnd(&c);
     var target_list: ?[]const u8 = null;
@@ -584,11 +599,17 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
     // The debug information goes to Sentry (a dry run uploads too: debug
     // files are keyed by their IDs) and to server1's 90-day archive before
     // anything is published; a failed upload publishes nothing (queue 268a).
+    // A dry run's assets never replace a nightly's (package.localDirs).
+    const dirs = try package.localDirs(c.arena, c.paths.assets, tag, lib_tag, c.dry_run);
+    for (dirs.replaced) |d| {
+        Io.Dir.cwd().deleteTree(io, d) catch {};
+        try Io.Dir.cwd().createDirPath(io, d);
+    }
     try uploadSymbols(c, staging, tag, chosen.items);
-    try archiveSymbols(c, staging, tag, chosen.items);
+    try archiveSymbols(c, staging, tag, chosen.items, dirs.symbols);
 
-    const final = try std.fs.path.join(c.arena, &.{ c.paths.builds, tag });
-    const lib_final = try std.fs.path.join(c.arena, &.{ c.paths.builds, lib_tag });
+    const final = dirs.cli;
+    const lib_final = dirs.lib;
     for ([_][2][]const u8{ .{ staging, final }, .{ lib_staging, lib_final } }) |pair| {
         Io.Dir.cwd().deleteTree(io, pair[1]) catch {};
         try Io.Dir.cwd().rename(pair[0], Io.Dir.cwd(), pair[1], io);
@@ -694,11 +715,10 @@ fn uploadSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const 
 /// The symbols assets to server1's archive, ~/crane-release-assets/symbols/
 /// <tag>/, kept 90 days (`retention.symbols_keep_days`) - for a crash report
 /// Sentry can no longer symbolize: `crane_release symbols-upload <tag>`.
-fn archiveSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const targets.Target) !void {
+fn archiveSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const targets.Target, into: []const u8) !void {
     const a = c.arena;
     const io = c.io;
     const root = try std.fs.path.join(a, &.{ c.paths.assets, "symbols" });
-    const into = try std.fs.path.join(a, &.{ root, tag });
     try Io.Dir.cwd().createDirPath(io, into);
     for (chosen) |t| {
         const asset = try std.fmt.allocPrint(a, "{s}.tar.gz", .{try package.assetName(a, .symbols, tag, t.name)});
@@ -733,6 +753,85 @@ fn symbolsUpload(c: *Context, tag: []const u8) !u8 {
     }
     try uploadSymbols(c, dir, tag, chosen.items);
     return 0;
+}
+
+/// `panic-sites <tag> <target> <offset>` (queue 270, tools/release/
+/// panic_sites.zig): the checks a crash frame's merged panic call stands
+/// for. The program and its debug file are unpacked from the nightly's
+/// assets kept here (builds/<tag>/ and symbols/<tag>/) into a scratch
+/// directory, deleted after; the frame's module offset becomes an address
+/// at the program's load address; llvm-dwarfdump finds its function,
+/// llvm-objdump its block and every branch into it, llvm-symbolizer each
+/// branch's inline chain. Zig cannot keep such calls apart:
+/// codeberg.org/ziglang/zig/issues/37915.
+fn panicSites(c: *Context, tag: []const u8, target_name: []const u8, offset: u64, dry_run: bool) !u8 {
+    const t = targets.byName(target_name) orelse {
+        c.log.line("panic-sites: no target {s} (linux-x86_64, linux-arm64, macos-arm64, macos-x86_64)", .{target_name});
+        return 2;
+    };
+    const scratch = try std.fmt.allocPrint(c.arena, "{s}/tmp/panic-sites-{s}-{s}", .{ c.paths.assets, tag, t.name });
+    Io.Dir.cwd().deleteTree(c.io, scratch) catch {};
+    try Io.Dir.cwd().createDirPath(c.io, scratch);
+    defer Io.Dir.cwd().deleteTree(c.io, scratch) catch {};
+    // A dry run's assets are apart from the nightly's (package.localDirs).
+    const dirs = try package.localDirs(c.arena, c.paths.assets, tag, tag, dry_run);
+    const cli = try std.fmt.allocPrint(c.arena, "{s}/{s}.tar.gz", .{ dirs.cli, try package.assetName(c.arena, .cli, tag, t.name) });
+    const symbols = try std.fmt.allocPrint(c.arena, "{s}/{s}.tar.gz", .{ dirs.symbols, try package.assetName(c.arena, .symbols, tag, t.name) });
+    _ = try c.capture(null, &.{ "tar", "-xzf", cli, "-C", scratch });
+    _ = try c.capture(null, &.{ "tar", "-xzf", symbols, "-C", scratch });
+    const bin = try std.fmt.allocPrint(c.arena, "{s}/{s}/bin", .{ scratch, try package.topDirectory(c.arena, .cli, tag, t.name) });
+    const program = try std.fmt.allocPrint(c.arena, "{s}/crane-nightly", .{bin});
+    const debug = switch (t.builder) {
+        .macos => try std.fmt.allocPrint(c.arena, "{s}/crane-nightly.dSYM/Contents/Resources/DWARF/crane-nightly", .{bin}),
+        .linux => try std.fmt.allocPrint(c.arena, "{s}/crane-nightly.debug", .{bin}),
+    };
+    const bytes = try Io.Dir.cwd().readFileAlloc(c.io, program, c.arena, .limited(2 << 30));
+    const load = panic_sites.loadAddress(bytes) orelse {
+        c.log.line("panic-sites: {s} has no load address I can read", .{program});
+        return 1;
+    };
+    const address = load + offset;
+    const at_text = try std.fmt.allocPrint(c.arena, "0x{x}", .{address});
+    const lookup = try c.capture(null, &.{ "llvm-dwarfdump", try std.fmt.allocPrint(c.arena, "--lookup={s}", .{at_text}), debug });
+    const function = panic_sites.parseLookup(lookup) orelse {
+        c.log.line("panic-sites: {s} (offset 0x{x}) is in no function of {s}", .{ at_text, offset, debug });
+        return 1;
+    };
+    const disassembly = try c.capture(null, &.{ "llvm-objdump", "-d", "--no-show-raw-insn", try std.fmt.allocPrint(c.arena, "--start-address=0x{x}", .{function.low}), try std.fmt.allocPrint(c.arena, "--stop-address=0x{x}", .{function.high}), program });
+    const insns = try panic_sites.parseDisassembly(c.arena, disassembly);
+    const at = panic_sites.indexAt(insns, address) orelse {
+        c.log.line("panic-sites: no instruction at {s}", .{at_text});
+        return 1;
+    };
+    const block = panic_sites.blockStart(insns, at);
+    const sites = try panic_sites.sitesInto(c.arena, insns, block);
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(c.arena, &.{ "llvm-symbolizer", try std.fmt.allocPrint(c.arena, "--obj={s}", .{debug}), "--output-style=JSON", "--inlines", at_text });
+    for (sites) |site| try argv.append(c.arena, try std.fmt.allocPrint(c.arena, "0x{x}", .{site.address}));
+    const chains = try panic_sites.parseSymbolizer(c.arena, try c.capture(null, argv.items));
+
+    var buffer: [4096]u8 = undefined;
+    var out = Io.File.stdout().writerStreaming(c.io, &buffer);
+    const w = &out.interface;
+    try w.print("panic-sites: {s} {s}, module offset 0x{x} = 0x{x} (load address 0x{x}): {s} {s}\n", .{ tag, t.name, offset, address, load, insns[at].mnemonic, chainText(c.arena, if (chains.len > 0) chains[0] else &.{}) });
+    try w.print("  its block starts at 0x{x} (offset 0x{x}) and is entered from {d} place(s):\n", .{ block, block - load, sites.len });
+    for (sites, 0..) |site, i| {
+        const chain = if (i + 1 < chains.len) chains[i + 1] else &.{};
+        try w.print("  0x{x} (offset 0x{x}) {s}{s}: {s}\n", .{ site.address, site.address - load, site.mnemonic, if (site.fallthrough) " (falls through unless it never returns)" else "", chainText(c.arena, chain) });
+    }
+    try w.print("  (Zig merges a function's panic calls: {s})\n", .{panic_sites.zig_issue});
+    try w.flush();
+    return 0;
+}
+
+/// An inline chain as `function (file:line:column) <- caller (...)`.
+fn chainText(a: std.mem.Allocator, chain: []const panic_sites.InlineFrame) []const u8 {
+    if (chain.len == 0) return "?";
+    var text: std.ArrayList(u8) = .empty;
+    for (chain, 0..) |f, i| {
+        text.print(a, "{s}{s} ({s}:{d}:{d})", .{ if (i == 0) "" else " <- ", f.function, f.file, f.line, f.column }) catch return "?";
+    }
+    return text.items;
 }
 
 /// The nightly's builds and holds, as tools/release/phases.zig runs them:

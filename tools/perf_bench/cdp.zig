@@ -30,12 +30,16 @@ pub const WebSocket = struct {
     /// The masking keys' source: a counter is enough (the mask defends
     /// proxies from cache poisoning, not secrets).
     next_mask: u32 = 0x5eed1234,
+    /// Held by each frame written: a reader thread answers pings
+    /// (`readText`) while another thread sends (perf_bench load).
+    write_mutex: Io.Mutex = .init,
 
     /// Connect to ws://127.0.0.1:<port><path> and complete the handshake.
     pub fn connect(self: *WebSocket, io: Io, port: u16, path: []const u8) !void {
         const address: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.loopback(port) };
         self.io = io;
         self.next_mask = 0x5eed1234;
+        self.write_mutex = .init;
         self.stream = try address.connect(io, .{ .mode = .stream });
         errdefer self.stream.close(io);
         self.reader = self.stream.reader(io, &self.in_buf);
@@ -64,6 +68,8 @@ pub const WebSocket = struct {
 
     /// Send one text message, masked.
     pub fn sendText(self: *WebSocket, data: []const u8) !void {
+        self.write_mutex.lockUncancelable(self.io);
+        defer self.write_mutex.unlock(self.io);
         var header: [14]u8 = undefined;
         const mask = std.mem.toBytes(self.next_mask);
         self.next_mask = self.next_mask *% 1664525 +% 1013904223;
@@ -120,6 +126,8 @@ pub const WebSocket = struct {
     }
 
     fn sendControl(self: *WebSocket, opcode: u8, data: []const u8) !void {
+        self.write_mutex.lockUncancelable(self.io);
+        defer self.write_mutex.unlock(self.io);
         var header: [14]u8 = undefined;
         const mask = std.mem.toBytes(self.next_mask);
         const n = encodeHeader(&header, data.len, mask);

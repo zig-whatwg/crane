@@ -223,3 +223,28 @@ test "the library asset: the self-contained archive, its link line, the snapshot
     try testing.expectEqualStrings("libcrane-nightly-2026-12-08-linux-x86_64", try package.assetName(a, .lib, "nightly-2026-12-08", "linux-x86_64"));
     try testing.expectEqualStrings("libcrane-nightly-2026-12-08-linux-x86_64", try package.topDirectory(a, .lib, "nightly-2026-12-08", "linux-x86_64"));
 }
+
+test "a dry run keeps its assets apart from the nightly's: builds/dryrun/ and symbols/dryrun/, which the next dry run replaces (infra2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The published nightly's: what symbols-upload and panic-sites read for
+    // 90 days.
+    const night = try package.localDirs(a, "/h/crane-release-assets", "nightly-2026-12-08", "libcrane-nightly-2026-12-08", false);
+    try testing.expectEqualStrings("/h/crane-release-assets/builds/nightly-2026-12-08", night.cli);
+    try testing.expectEqualStrings("/h/crane-release-assets/builds/libcrane-nightly-2026-12-08", night.lib);
+    try testing.expectEqualStrings("/h/crane-release-assets/symbols/nightly-2026-12-08", night.symbols);
+    try testing.expectEqual(@as(usize, 0), night.replaced.len);
+    // A dry run of the same day: never one of those (3a's dry run on 12-07
+    // replaced that night's builds/nightly-2026-12-07).
+    const dry = try package.localDirs(a, "/h/crane-release-assets", "nightly-2026-12-08", "libcrane-nightly-2026-12-08", true);
+    try testing.expectEqualStrings("/h/crane-release-assets/builds/dryrun/nightly-2026-12-08", dry.cli);
+    try testing.expectEqualStrings("/h/crane-release-assets/builds/dryrun/libcrane-nightly-2026-12-08", dry.lib);
+    try testing.expectEqualStrings("/h/crane-release-assets/symbols/dryrun/nightly-2026-12-08", dry.symbols);
+    try testing.expectEqual(@as(usize, 2), dry.replaced.len);
+    try testing.expectEqualStrings("/h/crane-release-assets/builds/dryrun", dry.replaced[0]);
+    try testing.expectEqualStrings("/h/crane-release-assets/symbols/dryrun", dry.replaced[1]);
+    for ([_][]const u8{ dry.cli, dry.lib, dry.symbols }) |d| {
+        for ([_][]const u8{ night.cli, night.lib, night.symbols }) |n| try testing.expect(!std.mem.eql(u8, d, n) and !std.mem.startsWith(u8, d, n));
+    }
+}
