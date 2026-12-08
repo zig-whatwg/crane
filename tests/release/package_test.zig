@@ -38,14 +38,14 @@ test "a package round-trips through std's gzip and tar readers, modes and tree i
     defer gpa.free(dsym);
     const license = try p.join(gpa, base, "in/LICENSE");
     defer gpa.free(license);
-    const absent = try p.join(gpa, base, "in/bin/whatwg_snapshot.bin");
+    const absent = try p.join(gpa, base, "in/bin/crane_snapshot.bin");
     defer gpa.free(absent);
     const out = try p.join(gpa, base, "crane-nightly-2026-11-28-macos-arm64.tar.gz");
     defer gpa.free(out);
 
     const files = try package.write(gpa, io, out, "crane-nightly-2026-11-28-macos-arm64", &.{
         .{ .from = crane, .to = "bin/crane" },
-        .{ .from = absent, .to = "bin/whatwg_snapshot.bin", .optional = true },
+        .{ .from = absent, .to = "bin/crane_snapshot.bin", .optional = true },
         .{ .from = dsym, .to = "bin/crane.dSYM" },
         .{ .from = license, .to = "LICENSE" },
     });
@@ -110,7 +110,7 @@ fn fakeBuild(io: Io, dir: Io.Dir, channel: Channel) !void {
     try dir.createDirPath(io, try std.fmt.bufPrint(&buffer, "zig-out/bin/{s}.dSYM/Contents/Resources/DWARF", .{name}));
     try dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&buffer, "zig-out/bin/{s}.dSYM/Contents/Resources/DWARF/{s}", .{ name, name }), .data = "dwarf" });
     try dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&buffer, "zig-out/bin/{s}", .{name}), .data = "\x7fELF fake" });
-    try dir.writeFile(io, .{ .sub_path = "zig-out/bin/whatwg_snapshot.bin", .data = "snapshot" });
+    try dir.writeFile(io, .{ .sub_path = "zig-out/bin/crane_snapshot.bin", .data = "snapshot" });
     try dir.createDirPath(io, "zig-out/lib");
     try dir.writeFile(io, .{ .sub_path = "zig-out/lib/libcrane.a", .data = "!<arch>" });
     try dir.writeFile(io, .{ .sub_path = "zig-out/lib/crane-link.txt", .data = "-lm\n" });

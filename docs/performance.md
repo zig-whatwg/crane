@@ -431,9 +431,10 @@ zig-out/bin/perf_bench run --suite=tests/perf/elements.json --root=tests/perf --
   page stays live) and closed at the end (the console exits as on Ctrl+D) - in the pressure pass
   of a lane's cost pair `repl <url> --proxy=direct --remote-debugging-port=<port>` instead, ended by
   SIGTERM ("The collected reading follows the critical memory-pressure notice") - started in its build's
-  own directory: the console restores the `whatwg_snapshot.bin` beside its executable, and only
-  without one searches from its working directory, so even that fallback is the build's own
-  (docs/lessons/testing-a-runner-finds-its-snapshot-from-its-working-directory.md). Every row
+  own directory: the console restores the snapshot built into it (GitHub #211; a console from
+  before read the snapshot file beside its executable), and nothing it reads by a relative path is
+  another build's (docs/lessons/testing-a-runner-finds-its-snapshot-from-its-working-directory.md);
+  `perf_bench check` refuses a console whose launch says it started without its snapshot. Every row
   records the flags exactly (`engines.zig`).
 - The harness's own costs are their own rows: `overhead.empty` (per sample) and
   `startup.idle-page` (launch to first load). No other row includes a launcher's time.
@@ -479,8 +480,9 @@ On the measuring host, from a checkout with the engines pinned:
 zig build perf-bench -j2                     # zig-out/bin/perf_bench (std only; seconds)
 zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1      # Crane's release build (+ zig-out/bin/repl.modes)
 grep -qE '^target_cpu=apple_m1([+-][a-z0-9_]+)*$' zig-out/bin/repl.modes  # the model it is for, never native
-# copy zig-out/bin/{repl,whatwg_snapshot.bin,repl.modes} to <safe>/ before the next build replaces them
-zig build repl-exe -j2 -Dwpt-runner-release-fast -Dcpu=apple_m1 # the ReleaseFast column; copy the same three to <fast>/
+# copy zig-out/bin/{repl,repl.modes} to <safe>/ before the next build replaces them (the snapshot
+# is inside repl; a console from before GitHub #211 also needs the snapshot file beside it)
+zig build repl-exe -j2 -Dwpt-runner-release-fast -Dcpu=apple_m1 # the ReleaseFast column; copy the same to <fast>/
 
 # Crane's pins (the browsers' pins are written by their setup scripts on the host); `optimize`
 # and `target_cpu` are the build's own repl.modes lines. For the ReleaseFast build:
@@ -707,8 +709,9 @@ crane-pool.sh queue chat.local <mirror> cost --est <min> \
      --tree-head=.<lane>/tree.head --stop-file=<bins>/STOP-chat.local'
 ```
 
-Each console dir is a frozen release console (repl, repl.modes, whatwg_snapshot.bin, SHA256SUMS
-over them, and BUILD_INFO naming its commit and `v8=<version>`). Before anything is measured the
+Each console dir is a frozen release console (repl, repl.modes - and, for a console from before
+GitHub #211, the snapshot file it reads beside itself - SHA256SUMS over them, and BUILD_INFO naming
+its commit and `v8=<version>`). Before anything is measured the
 window refuses, with exit 2 and the reason: an `--out` that exists (an earlier run's records
 would be read as this window's; `--out-exists=move-aside` renames it with a stamp), a console
 that does not match its SHA256SUMS, is not the ReleaseSafe release build for `apple_m1`, or
@@ -720,7 +723,8 @@ the pair's own noise - lane gatefix2, 2026-11-29; two commits under the flag are
 `tree.head` is not the tip (`--tree-differs=<reason>` measures anyway and prints the reason), a
 host outside the timing hosts, chat.local and chat3.local, named by the Mac's LocalHostName
 (`--any-host`: a mechanism run, never a figure), and a `perf_bench
-check` that fails. It writes the pins itself, then runs D (the default pass, `--runs=7`), M (the
+check` that fails (an engine with no result for its page, or a Crane console that says it started
+without its snapshot). It writes the pins itself, then runs D (the default pass, `--runs=7`), M (the
 memory pass: `MallocLargeCache=0 MallocMaxMagazines=1`, `--collected`, `--memory-runs=9`) and C
 (`perf_bench cost`), each pass after a quiet-host gate - and, before C, P (the pressure pass) for
 just the pages whose memory-pass figures are over the bar and not cleared by rule (a), when there

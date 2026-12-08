@@ -604,7 +604,7 @@ pub fn cxxLibrary(b: *std.Build, resolved: *const Resolved) ?engine_build.CxxLib
 /// the build root.
 const snapshot_generator_source = "src/runtime/engines/v8/snapshot_generator.zig";
 
-/// V8's startup data: Crane's heap snapshot, `whatwg_snapshot.bin`, which
+/// V8's startup data: Crane's heap snapshot, `crane_snapshot.bin`, which
 /// every program that runs V8 restores its isolates from (snapshot_loader.zig)
 /// - written by this build's snapshot generator (snapshot_generator.zig, an
 /// executable of its own) and built into every product (`request.products`,
@@ -659,8 +659,8 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
     // (`request.products.embed`: an anonymous import of the browser module's
     // startup data, which waits for this run), and the `snapshot` step's
     // install copies it to the install prefix's bin/ - zig-out/bin/
-    // whatwg_snapshot.bin - making that directory. The generator was handed
-    // "zig-out/bin/whatwg_snapshot.bin" to write itself, and a fresh checkout
+    // crane_snapshot.bin - making that directory. The generator was handed
+    // "zig-out/bin/crane_snapshot.bin" to write itself, and a fresh checkout
     // has no zig-out/bin: the snapshot step failed with FileNotFound there
     // (server1's first native run, 2026-11-07); crane-remote.sh's `mkdir -p
     // zig-out/bin` hid it on the pool's hosts.
@@ -676,14 +676,14 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
     // --libc-runtimes <dir>` - without them the step fails, naming -fqemu,
     // rather than a binary shipping without its startup data). Until lane
     // rel2 a cross build installed none: the linux-arm64 and macos-x86_64
-    // nightlies of 2026-11-27 shipped without whatwg_snapshot.bin. A target
+    // nightlies of 2026-11-27 shipped without crane_snapshot.bin. A target
     // of another OS (an iOS phone) runs nothing here: its products carry no
     // startup data, say so (`request.products.none`), and start V8 without
     // one (build/product_startup.zig).
     const gen_snapshot = engine_build.startupRun(b, runs_gen_exe, request);
     expectQuietSuccess(gen_snapshot);
-    const product_blob = gen_snapshot.addOutputFileArg("whatwg_snapshot.bin");
-    const install_snapshot = b.addInstallBinFile(product_blob, "whatwg_snapshot.bin");
+    const product_blob = gen_snapshot.addOutputFileArg("crane_snapshot.bin");
+    const install_snapshot = b.addInstallBinFile(product_blob, "crane_snapshot.bin");
 
     // Create a build step for manual snapshot generation
     const snapshot_step = b.step("snapshot", "Generate V8 heap snapshot with WebIDL interfaces");
@@ -703,7 +703,7 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
         prepare_run(b, gen_snapshot);
         prepare_run(b, run_snapshot_gen);
     }
-    const test_blob = gen_test_snapshot.addOutputFileArg("whatwg_snapshot.bin");
+    const test_blob = gen_test_snapshot.addOutputFileArg("crane_snapshot.bin");
     request.test_options.addOptionPath("path", test_blob);
     // What every program that runs the engine may read when it starts - the
     // tests' copy (tests/v8 by path, and every test build's Browsers by

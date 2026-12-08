@@ -4,10 +4,10 @@
 //! -Dsnapshot-generator-optimize).
 //!
 //! The generator (src/runtime/engines/v8/snapshot_generator.zig) is a
-//! build-time tool that runs once per build and writes
-//! zig-out/bin/whatwg_snapshot.bin. Every artifact that starts a Browser
-//! restores that file - the WPT runner, gc_bench, the console - whatever mode
-//! each of them is built in: the blob is a function of the source, not of the
+//! build-time tool that runs once per build and writes crane_snapshot.bin.
+//! Every artifact that starts a Browser restores it - built into the WPT
+//! runner, gc_bench, the console (GitHub #211) - whatever mode each of them
+//! is built in: the blob is a function of the source, not of the
 //! optimizer (V8 names each callback by its index in the external reference
 //! table, and every registration takes the next index, repeats included -
 //! docs/lessons/architecture-a-snapshot-s-external-reference-table-must-not-

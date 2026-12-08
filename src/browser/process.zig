@@ -91,9 +91,8 @@ pub const OwnSnapshot = union(enum) {
 
 /// This build's own snapshot.
 ///
-/// The process searched zig-out/bin/whatwg_snapshot.bin, then
-/// ./whatwg_snapshot.bin and ../whatwg_snapshot.bin, relative to the working
-/// directory: every run from the repository root restored a snapshot tracked
+/// The process searched the working directory's zig-out/bin/, ./ and ../ for
+/// the snapshot file: every run from the repository root restored a snapshot tracked
 /// in git for nine months (docs/lessons/
 /// debugging-a-tracked-build-artifact-shadows-the-build.md), and on
 /// 2026-12-03 main's tests in a shared pool mirror restored a lane's, built
