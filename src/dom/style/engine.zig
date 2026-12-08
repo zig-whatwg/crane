@@ -4342,19 +4342,19 @@ pub fn matchesFullscreenSheet(document: *runtime.Instance) bool {
 /// none`; an element with `display: contents` has no box of its own (it is
 /// "delegating its rendering to its children").
 pub fn isBeingRendered(element: *runtime.Instance) Error!bool {
-    return renderedInFlatTree(element, false, false);
+    return renderedInFlatTree(null, element, false, false);
 }
 
 /// HTML 6.6.2 also accepts an element delegating rendering to its children.
 /// Accepting its own display:contents does not bypass a hidden ancestor.
 pub fn isBeingRenderedOrDelegating(element: *runtime.Instance) Error!bool {
-    return renderedInFlatTree(element, true, false);
+    return renderedInFlatTree(null, element, true, false);
 }
 
 /// HTML focusability and CSS UI 4 §6.3. Reuse the target's style read for
 /// CSS inertness, without changing the general rendering predicates.
 pub fn isRenderedForFocus(element: *runtime.Instance) Error!bool {
-    return renderedInFlatTree(element, true, true);
+    return renderedInFlatTree(null, element, true, true);
 }
 
 /// Whether `element` generates a principal box, as far as computed style
@@ -4364,7 +4364,7 @@ pub fn isRenderedForFocus(element: *runtime.Instance) Error!bool {
 /// LayoutObject" (dom.containing_block reads it; lane io2). An element
 /// whose style cannot be resolved has none.
 pub fn generatesPrincipalBox(element: *runtime.Instance) bool {
-    return renderedInFlatTree(element, false, false) catch false;
+    return renderedInFlatTree(null, element, false, false) catch false;
 }
 
 /// `element`'s parent in the flat tree, when it is an element: its assigned
@@ -4380,7 +4380,8 @@ pub fn flatTreeParentElement(element: *runtime.Instance) ?*runtime.Instance {
     };
 }
 
-fn renderedInFlatTree(element: *runtime.Instance, comptime accepts_contents: bool, comptime check_interactivity: bool) Error!bool {
+/// `selection`: the resource selection asking, if one is (its count).
+fn renderedInFlatTree(selection: ?*ResourceSelection, element: *runtime.Instance, comptime accepts_contents: bool, comptime check_interactivity: bool) Error!bool {
     const node = instance_bridge.getNodeBase(element) orelse return false;
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return false;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return false;
@@ -4389,6 +4390,7 @@ fn renderedInFlatTree(element: *runtime.Instance, comptime accepts_contents: boo
     // Resolve the flat-tree lineage ONCE; every ancestor's cached style is
     // guaranteed current immediately after this call, avoiding an O(depth^2)
     // loop of redundant resolvedStyle calls.
+    ResourceSelection.noteRead(selection);
     const style = (try resolvedStyle(element, null)) orelse return false;
     if (style.display().box == .none) return false;
     if (!accepts_contents and style.display().box == .contents) return false;
@@ -4397,6 +4399,7 @@ fn renderedInFlatTree(element: *runtime.Instance, comptime accepts_contents: boo
     // Chrome's extra propagation anticipates unmerged WHATWG/html#10956
     // (crbug.com/413291835); the current text and WPT require this rule.
     if (check_interactivity and style.keyword(.interactivity) == .inert) return false;
+    if (ResourceSelection.sharing(selection)) |shared| return sharedLineage(shared, node);
     var current: *NodeBase = node;
     while (true) {
         var slotted = false;
@@ -4406,6 +4409,7 @@ fn renderedInFlatTree(element: *runtime.Instance, comptime accepts_contents: boo
             .element => |p| {
                 current = p;
                 const e = instanceOf(current) orelse return false;
+                ResourceSelection.noteRead(selection);
                 const st = element_style.existingOf(e) orelse return false;
                 const c = st.cached orelse return false;
                 const s = c.style;
@@ -4446,18 +4450,150 @@ fn resourceFlatParent(node: *NodeBase) FlatParent {
     return parent;
 }
 
+/// One rendering step's resource selection (resource_loading.renderingSteps,
+/// font_loading.selectUsedFonts): what it asked the style engine, passed to
+/// the eligibility helpers below. GitHub #119: on news pages the selection
+/// took 45-74% of the Browser thread, each element's and text's eligibility
+/// reading every flat-tree ancestor's style again.
+///
+/// A selection made with an allocator (`init`) shares answers between the
+/// nodes it asks about: what each node's flat-tree lineage answered is kept
+/// for the step, so N elements and texts read each style a bounded number of
+/// times instead of once per descendant. No script runs during the step and
+/// no node moves, so an answer holds for all of it. Blink and WebKit select a
+/// style's images when that element's style is resolved, each element once
+/// (Blink ElementStyleResources::LoadPendingResources, WebKit
+/// Style::loadPendingResources). A selection with no allocator (`.{}`)
+/// shares nothing.
+pub const ResourceSelection = struct {
+    allocator: ?Allocator = null,
+    /// isCssImageResourceOrigin's answer for a node: its resource flat-tree
+    /// lineage has no display:none and reaches the document.
+    origin: std.AutoHashMapUnmanaged(*NodeBase, bool) = .empty,
+    /// renderedInFlatTree's walk for a node: whether its flat-tree ancestors'
+    /// cached styles let it render (none is display:none or skips its
+    /// contents, and the walk reaches the document).
+    lineage: std.AutoHashMapUnmanaged(*NodeBase, bool) = .empty,
+    /// fontStyleForText's check: whether a node or a DOM ancestor of it is a
+    /// textarea.
+    in_textarea: std.AutoHashMapUnmanaged(*NodeBase, bool) = .empty,
+    /// One walk's nodes, before its answer is known.
+    chain: std.ArrayListUnmanaged(*NodeBase) = .empty,
+    /// The styles the selection read: each resolution and each cached style
+    /// an eligibility walk looked at (tests).
+    style_reads: usize = 0,
+
+    pub fn init(allocator: Allocator) ResourceSelection {
+        return .{ .allocator = allocator };
+    }
+
+    pub fn deinit(self: *ResourceSelection) void {
+        const allocator = self.allocator orelse return;
+        self.origin.deinit(allocator);
+        self.lineage.deinit(allocator);
+        self.in_textarea.deinit(allocator);
+        self.chain.deinit(allocator);
+    }
+
+    pub fn noteRead(selection: ?*ResourceSelection) void {
+        if (selection) |s| s.style_reads += 1;
+    }
+
+    /// `selection`, when it shares answers.
+    fn sharing(selection: ?*ResourceSelection) ?*ResourceSelection {
+        const s = selection orelse return null;
+        return if (s.allocator != null) s else null;
+    }
+
+    /// Record `answer` for every node of the walk just made.
+    fn settle(self: *ResourceSelection, map: *std.AutoHashMapUnmanaged(*NodeBase, bool), answer: bool) Allocator.Error!bool {
+        for (self.chain.items) |visited| try map.put(self.allocator.?, visited, answer);
+        return answer;
+    }
+};
+
+/// isCssImageResourceOrigin's lineage walk from `node`, sharing answers: a
+/// node's answer is its own display's and then its resource flat parent's,
+/// so every node a walk passes gets the answer the walk ends with.
+fn sharedOrigin(selection: *ResourceSelection, node: *NodeBase) Error!bool {
+    selection.chain.clearRetainingCapacity();
+    var current = node;
+    const answer = while (true) {
+        if (selection.origin.get(current)) |known| break known;
+        try selection.chain.append(selection.allocator.?, current);
+        const instance = instanceOf(current) orelse break false;
+        ResourceSelection.noteRead(selection);
+        const style = (try resolvedStyle(instance, null)) orelse break false;
+        if (style.display().box == .none) break false;
+        switch (resourceFlatParent(current)) {
+            .root => break true,
+            .none => break false,
+            .element => |parent| current = parent,
+        }
+    };
+    return selection.settle(&selection.origin, answer);
+}
+
+/// renderedInFlatTree's ancestor walk from `node`, sharing answers: a node's
+/// answer is its flat parent's cached style's and then the parent's own
+/// answer, so every node a walk passes gets the answer the walk ends with.
+fn sharedLineage(selection: *ResourceSelection, node: *NodeBase) Error!bool {
+    selection.chain.clearRetainingCapacity();
+    var current = node;
+    const answer = while (true) {
+        if (selection.lineage.get(current)) |known| break known;
+        try selection.chain.append(selection.allocator.?, current);
+        var slotted = false;
+        switch (flatParent(current, &slotted)) {
+            .root => break true,
+            .none => break false,
+            .element => |parent| {
+                const e = instanceOf(parent) orelse break false;
+                ResourceSelection.noteRead(selection);
+                const st = element_style.existingOf(e) orelse break false;
+                const c = st.cached orelse break false;
+                if (c.style.display().box == .none) break false;
+                if (@import("content_visibility.zig").contentsSkipped(e, c.style)) break false;
+                current = parent;
+            },
+        }
+    };
+    return selection.settle(&selection.lineage, answer);
+}
+
+/// fontStyleForText's textarea check from `start` up the DOM parents,
+/// sharing answers: a node is in a textarea when it or any ancestor is one.
+fn sharedInTextarea(selection: *ResourceSelection, start: ?*NodeBase) Error!bool {
+    selection.chain.clearRetainingCapacity();
+    var ancestor = start;
+    const answer = while (ancestor) |current| : (ancestor = current.parent_node) {
+        if (selection.in_textarea.get(current)) |known| break known;
+        try selection.chain.append(selection.allocator.?, current);
+        const instance = instanceOf(current) orelse continue;
+        if (instance.stateAs(interfaces.HTMLTextAreaElement.State) != null) break true;
+    } else false;
+    return selection.settle(&selection.in_textarea, answer);
+}
+
 /// Firefox/Safari fetch descendant CSS images in skipped contents (liaison
 /// Q5 browser probe); all three exclude display:none and absent flat-tree
 /// nodes. This deliberately has its own walk so the generic rendered
 /// predicate's content-visibility rule does not change image requests.
 pub fn isCssImageResourceOrigin(element: *runtime.Instance) Error!bool {
+    return isCssImageResourceOriginIn(null, element);
+}
+
+/// `isCssImageResourceOrigin`, for a resource selection.
+pub fn isCssImageResourceOriginIn(selection: ?*ResourceSelection, element: *runtime.Instance) Error!bool {
     const node = instance_bridge.getNodeBase(element) orelse return false;
     if (node.node_type != NodeBase.ELEMENT_NODE or !node.is_connected) return false;
     const document = (interfaces.Node.get_ownerDocument(element) catch null) orelse return false;
     if ((interfaces.Document.get_defaultView(document) catch null) == null) return false;
+    if (ResourceSelection.sharing(selection)) |shared| return sharedOrigin(shared, node);
     var current = node;
     while (true) {
         const instance = instanceOf(current) orelse return false;
+        ResourceSelection.noteRead(selection);
         const style = (try resolvedStyle(instance, null)) orelse return false;
         if (style.display().box == .none) return false;
         switch (resourceFlatParent(current)) {
@@ -4473,20 +4609,25 @@ pub fn isCssImageResourceOrigin(element: *runtime.Instance) Error!bool {
 /// Fonts inside skipped contents do not start loading (Chrome/Firefox,
 /// liaison Q5). An element's own box can render while its text is skipped.
 /// HELD, as `computedStyle` holds.
-pub fn fontStyleForText(node: *NodeBase) Error!?HeldStyle {
+pub fn fontStyleForText(selection: ?*ResourceSelection, node: *NodeBase) Error!?HeldStyle {
     if (node.node_type != NodeBase.TEXT_NODE or !node.is_connected) return null;
     // HTML 15.5.17: a textarea renders its current value, not its source
     // children. The control consumer reads that value through the interface.
-    var ancestor = node.parent_node;
-    while (ancestor) |current| : (ancestor = current.parent_node) {
-        const instance = instanceOf(current) orelse continue;
-        if (instance.stateAs(interfaces.HTMLTextAreaElement.State) != null) return null;
+    if (ResourceSelection.sharing(selection)) |shared| {
+        if (try sharedInTextarea(shared, node.parent_node)) return null;
+    } else {
+        var ancestor = node.parent_node;
+        while (ancestor) |current| : (ancestor = current.parent_node) {
+            const instance = instanceOf(current) orelse continue;
+            if (instance.stateAs(interfaces.HTMLTextAreaElement.State) != null) return null;
+        }
     }
     const parent = switch (resourceFlatParent(node)) {
         .element => |element| instanceOf(element) orelse return null,
         .root, .none => return null,
     };
-    if (!try isCssImageResourceOrigin(parent) or !try isBeingRenderedOrDelegating(parent)) return null;
+    if (!try isCssImageResourceOriginIn(selection, parent) or !try renderedInFlatTree(selection, parent, true, false)) return null;
+    ResourceSelection.noteRead(selection);
     const style = (try resolvedStyle(parent, null)) orelse return null;
     return if (contentsSkipped(parent, style)) null else try held_style.hold(parent.ctx, style);
 }
@@ -4494,8 +4635,9 @@ pub fn fontStyleForText(node: *NodeBase) Error!?HeldStyle {
 /// Q62's control probe: only a rendered control's displayed text and
 /// first-available-font metrics request fonts, including empty controls.
 /// HELD, as `computedStyle` holds.
-pub fn fontStyleForControl(element: *runtime.Instance) Error!?HeldStyle {
-    if (!try isCssImageResourceOrigin(element) or !try isBeingRendered(element)) return null;
+pub fn fontStyleForControl(selection: ?*ResourceSelection, element: *runtime.Instance) Error!?HeldStyle {
+    if (!try isCssImageResourceOriginIn(selection, element) or !try renderedInFlatTree(selection, element, false, false)) return null;
+    ResourceSelection.noteRead(selection);
     const style = (try resolvedStyle(element, null)) orelse return null;
     return if (contentsSkipped(element, style)) null else try held_style.hold(element.ctx, style);
 }
@@ -4504,10 +4646,69 @@ pub fn fontStyleForControl(element: *runtime.Instance) Error!?HeldStyle {
 /// generated text uses its originating element for flat-tree/contents
 /// eligibility, while font matching reads the pseudo-element's style (the
 /// caller's, held).
-pub fn generatedTextSelectsFonts(element: *runtime.Instance) Error!bool {
-    if (!try isCssImageResourceOrigin(element) or !try isBeingRenderedOrDelegating(element)) return false;
+pub fn generatedTextSelectsFonts(selection: ?*ResourceSelection, element: *runtime.Instance) Error!bool {
+    if (!try isCssImageResourceOriginIn(selection, element) or !try renderedInFlatTree(selection, element, true, false)) return false;
+    ResourceSelection.noteRead(selection);
     const origin = (try resolvedStyle(element, null)) orelse return false;
     return !contentsSkipped(element, origin);
+}
+
+/// Tests: every eligibility answer one resource selection gives over
+/// `document`'s shadow-including tree equals a fresh walk's - the answers a
+/// selection shares between nodes (ResourceSelection) must be the ones each
+/// node's own walk gives. Whether a style is answered, not which: a volatile
+/// style is a new one on every read. Returns the nodes checked.
+pub fn resourceEligibilityAgreesForTest(document: *runtime.Instance) !usize {
+    if (!builtin.is_test) @compileError("resourceEligibilityAgreesForTest is for tests");
+    const allocator = std.testing.allocator;
+    const root = instance_bridge.getNodeBase(document) orelse return error.NoDocument;
+    var nodes = try @import("../tree_helpers.zig").getShadowIncludingInclusiveDescendants(allocator, root);
+    defer nodes.deinit();
+    var selection = ResourceSelection.init(allocator);
+    defer selection.deinit();
+    var checked: usize = 0;
+    for (nodes.items()) |node| {
+        const instance = instanceOf(node) orelse continue;
+        if (node.node_type == NodeBase.TEXT_NODE) {
+            const shared = try fontStyleForText(&selection, node);
+            defer if (shared) |held| held.release();
+            const fresh = try fontStyleForText(null, node);
+            defer if (fresh) |held| held.release();
+            if ((shared == null) != (fresh == null)) {
+                std.debug.print("fontStyleForText differs: shared {} fresh {}\n", .{ shared != null, fresh != null });
+                return error.EligibilityDiffers;
+            }
+            checked += 1;
+            continue;
+        }
+        if (node.node_type != NodeBase.ELEMENT_NODE) continue;
+        const local = if (element_data.of(instance)) |data| data.localName() else "?";
+        inline for (.{ "origin", "rendered", "delegating", "generated" }) |which| {
+            const shared = try eligibilityForTest(which, &selection, instance);
+            const fresh = try eligibilityForTest(which, null, instance);
+            if (shared != fresh) {
+                std.debug.print("{s} differs on <{s}>: shared {} fresh {}\n", .{ which, local, shared, fresh });
+                return error.EligibilityDiffers;
+            }
+        }
+        const shared = try fontStyleForControl(&selection, instance);
+        defer if (shared) |held| held.release();
+        const fresh = try fontStyleForControl(null, instance);
+        defer if (fresh) |held| held.release();
+        if ((shared == null) != (fresh == null)) {
+            std.debug.print("fontStyleForControl differs on <{s}>: shared {} fresh {}\n", .{ local, shared != null, fresh != null });
+            return error.EligibilityDiffers;
+        }
+        checked += 1;
+    }
+    return checked;
+}
+
+fn eligibilityForTest(comptime which: []const u8, selection: ?*ResourceSelection, element: *runtime.Instance) Error!bool {
+    if (comptime std.mem.eql(u8, which, "origin")) return isCssImageResourceOriginIn(selection, element);
+    if (comptime std.mem.eql(u8, which, "rendered")) return renderedInFlatTree(selection, element, false, false);
+    if (comptime std.mem.eql(u8, which, "delegating")) return renderedInFlatTree(selection, element, true, false);
+    return generatedTextSelectsFonts(selection, element);
 }
 
 fn contentsSkipped(element: *runtime.Instance, style: *const ComputedStyle) bool {
