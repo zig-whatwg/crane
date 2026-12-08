@@ -12,7 +12,7 @@
 //!     crane_release build-target <target> --tag=<tag> --sha=<short> --out=<dir> [--repo=<dir>]
 //!     crane_release prune [--dry-run]
 //!     crane_release symbols-upload <nightly tag>
-//!     crane_release panic-sites <nightly tag> <target> <module offset>
+//!     crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>
 //!     crane_release install-units [--dry-run]
 //!     crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
 //!     crane_release install-runner [--dry-run]
@@ -299,7 +299,7 @@ const usage =
     \\       crane_release build-target <target> --tag=<tag> --sha=<short sha> --out=<dir> [--repo=<dir>]
     \\       crane_release prune [--dry-run]
     \\       crane_release symbols-upload <nightly tag>
-    \\       crane_release panic-sites <nightly tag> <target> <module offset>
+    \\       crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>
     \\       crane_release install-units [--dry-run]
     \\       crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
     \\       crane_release install-runner [--dry-run]
@@ -416,11 +416,13 @@ pub fn main(init: std.process.Init) !u8 {
         };
     }
     if (std.mem.eql(u8, command, "panic-sites")) {
-        if (args.len < 5) {
-            log.line("usage: crane_release panic-sites <nightly tag> <target> <module offset>", .{});
+        const dry = args.len > 2 and std.mem.eql(u8, args[2], "--dry-run");
+        const rest = args[if (dry) 3 else 2..];
+        if (rest.len < 3) {
+            log.line("usage: crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>", .{});
             return 2;
         }
-        return panicSites(&c, args[2], args[3], args[4]) catch |err| {
+        return panicSites(&c, rest[0], rest[1], rest[2], dry) catch |err| {
             log.line("panic-sites: FAILED: {t}", .{err});
             return 1;
         };
@@ -597,11 +599,17 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
     // The debug information goes to Sentry (a dry run uploads too: debug
     // files are keyed by their IDs) and to server1's 90-day archive before
     // anything is published; a failed upload publishes nothing (queue 268a).
+    // A dry run's assets never replace a nightly's (package.localDirs).
+    const dirs = try package.localDirs(c.arena, c.paths.assets, tag, lib_tag, c.dry_run);
+    for (dirs.replaced) |d| {
+        Io.Dir.cwd().deleteTree(io, d) catch {};
+        try Io.Dir.cwd().createDirPath(io, d);
+    }
     try uploadSymbols(c, staging, tag, chosen.items);
-    try archiveSymbols(c, staging, tag, chosen.items);
+    try archiveSymbols(c, staging, tag, chosen.items, dirs.symbols);
 
-    const final = try std.fs.path.join(c.arena, &.{ c.paths.builds, tag });
-    const lib_final = try std.fs.path.join(c.arena, &.{ c.paths.builds, lib_tag });
+    const final = dirs.cli;
+    const lib_final = dirs.lib;
     for ([_][2][]const u8{ .{ staging, final }, .{ lib_staging, lib_final } }) |pair| {
         Io.Dir.cwd().deleteTree(io, pair[1]) catch {};
         try Io.Dir.cwd().rename(pair[0], Io.Dir.cwd(), pair[1], io);
@@ -707,11 +715,10 @@ fn uploadSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const 
 /// The symbols assets to server1's archive, ~/crane-release-assets/symbols/
 /// <tag>/, kept 90 days (`retention.symbols_keep_days`) - for a crash report
 /// Sentry can no longer symbolize: `crane_release symbols-upload <tag>`.
-fn archiveSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const targets.Target) !void {
+fn archiveSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const targets.Target, into: []const u8) !void {
     const a = c.arena;
     const io = c.io;
     const root = try std.fs.path.join(a, &.{ c.paths.assets, "symbols" });
-    const into = try std.fs.path.join(a, &.{ root, tag });
     try Io.Dir.cwd().createDirPath(io, into);
     for (chosen) |t| {
         const asset = try std.fmt.allocPrint(a, "{s}.tar.gz", .{try package.assetName(a, .symbols, tag, t.name)});
@@ -757,7 +764,7 @@ fn symbolsUpload(c: *Context, tag: []const u8) !u8 {
 /// llvm-objdump its block and every branch into it, llvm-symbolizer each
 /// branch's inline chain. Zig cannot keep such calls apart:
 /// codeberg.org/ziglang/zig/issues/37915.
-fn panicSites(c: *Context, tag: []const u8, target_name: []const u8, offset_text: []const u8) !u8 {
+fn panicSites(c: *Context, tag: []const u8, target_name: []const u8, offset_text: []const u8, dry_run: bool) !u8 {
     const t = targets.byName(target_name) orelse {
         c.log.line("panic-sites: no target {s} (linux-x86_64, linux-arm64, macos-arm64, macos-x86_64)", .{target_name});
         return 2;
@@ -771,8 +778,10 @@ fn panicSites(c: *Context, tag: []const u8, target_name: []const u8, offset_text
     Io.Dir.cwd().deleteTree(c.io, scratch) catch {};
     try Io.Dir.cwd().createDirPath(c.io, scratch);
     defer Io.Dir.cwd().deleteTree(c.io, scratch) catch {};
-    const cli = try std.fmt.allocPrint(c.arena, "{s}/builds/{s}/{s}.tar.gz", .{ c.paths.assets, tag, try package.assetName(c.arena, .cli, tag, t.name) });
-    const symbols = try std.fmt.allocPrint(c.arena, "{s}/symbols/{s}/{s}.tar.gz", .{ c.paths.assets, tag, try package.assetName(c.arena, .symbols, tag, t.name) });
+    // A dry run's assets are apart from the nightly's (package.localDirs).
+    const dirs = try package.localDirs(c.arena, c.paths.assets, tag, tag, dry_run);
+    const cli = try std.fmt.allocPrint(c.arena, "{s}/{s}.tar.gz", .{ dirs.cli, try package.assetName(c.arena, .cli, tag, t.name) });
+    const symbols = try std.fmt.allocPrint(c.arena, "{s}/{s}.tar.gz", .{ dirs.symbols, try package.assetName(c.arena, .symbols, tag, t.name) });
     _ = try c.capture(null, &.{ "tar", "-xzf", cli, "-C", scratch });
     _ = try c.capture(null, &.{ "tar", "-xzf", symbols, "-C", scratch });
     const bin = try std.fmt.allocPrint(c.arena, "{s}/{s}/bin", .{ scratch, try package.topDirectory(c.arena, .cli, tag, t.name) });
