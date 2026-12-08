@@ -15,10 +15,14 @@
 //!   ELF - so a build for another OS writes that OS's archive;
 //! - writes the link line the rest needs (`linkLine`): `-l<lib>` for each
 //!   system library, `-framework <name>` for each framework, which the
-//!   release ships as lib/crane-link.txt.
+//!   release ships as lib/crane-link.txt. A glibc target's line also names
+//!   glibc's own split libraries (`glibc_split_libs`, GitHub #225): a Zig
+//!   link adds libm by itself, so the graph never names it, and a system
+//!   cc links only what it is told.
 //!
 //!   bundle_archive --zig=<zig> --out=<archive> --link-line=<file>
-//!                  [--lib=<name>]... [--framework=<name>]... <archive>...
+//!                  --target=<os>-<abi> [--lib=<name>]... [--framework=<name>]...
+//!                  <archive>...
 //!
 //! std only.
 
@@ -52,16 +56,26 @@ pub fn formatOf(bytes: []const u8) Format {
     return .gnu;
 }
 
-/// The link line a program needs beside the bundled archive: each system
-/// library as -l<name>, then each framework as -framework <name>, in the
-/// order given, each once; one line ending in a newline.
-/// TODO(infra2 D, red stub): `os` and `abi` are not read yet.
+/// glibc's libraries apart from libc itself, which a program linked by a
+/// system cc must name (GitHub #225: the 12-08 linux-x86_64 libcrane failed
+/// a gcc/GNU ld link on libm's nearbyint, pow, atan2...). Before glibc 2.34
+/// - the release's floor is 2.31 - libpthread, libdl and librt are
+/// libraries of their own; from 2.34 they are empty stubs, so naming them
+/// costs nothing there. libm is its own library in every glibc.
+pub const glibc_split_libs = [_][]const u8{ "m", "pthread", "dl", "rt" };
+
+/// The link line a program needs beside the bundled archive, for a target
+/// whose OS and ABI tags are `os` and `abi` (std.Target's names): each
+/// system library as -l<name> - the graph's, then for a glibc target
+/// (linux, an ABI of the gnu family) `glibc_split_libs` - then each
+/// framework as -framework <name>, in the order given, each once; one line
+/// ending in a newline.
 pub fn linkLine(arena: Allocator, os: []const u8, abi: []const u8, libs: []const []const u8, frameworks: []const []const u8) ![]const u8 {
-    _ = os;
-    _ = abi;
     var out: std.ArrayList(u8) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
-    for (libs) |l| {
+    const glibc = std.mem.eql(u8, os, "linux") and std.mem.startsWith(u8, abi, "gnu");
+    const all_libs = if (glibc) try std.mem.concat(arena, []const u8, &.{ libs, &glibc_split_libs }) else libs;
+    for (all_libs) |l| {
         if ((try seen.getOrPut(arena, try std.fmt.allocPrint(arena, "l:{s}", .{l}))).found_existing) continue;
         if (out.items.len > 0) try out.append(arena, ' ');
         try out.print(arena, "-l{s}", .{l});
@@ -95,6 +109,7 @@ pub fn main(init: std.process.Init) !u8 {
     var zig: ?[]const u8 = null;
     var out: ?[]const u8 = null;
     var link_out: ?[]const u8 = null;
+    var target: ?[]const u8 = null;
     var libs: std.ArrayList([]const u8) = .empty;
     var frameworks: std.ArrayList([]const u8) = .empty;
     var inputs: std.ArrayList([]const u8) = .empty;
@@ -105,6 +120,8 @@ pub fn main(init: std.process.Init) !u8 {
             out = a["--out=".len..];
         } else if (std.mem.startsWith(u8, a, "--link-line=")) {
             link_out = a["--link-line=".len..];
+        } else if (std.mem.startsWith(u8, a, "--target=")) {
+            target = a["--target=".len..];
         } else if (std.mem.startsWith(u8, a, "--lib=")) {
             try libs.append(arena, a["--lib=".len..]);
         } else if (std.mem.startsWith(u8, a, "--framework=")) {
@@ -114,10 +131,13 @@ pub fn main(init: std.process.Init) !u8 {
             return 2;
         } else try inputs.append(arena, a);
     }
-    if (zig == null or out == null or link_out == null or inputs.items.len == 0) {
-        std.log.err("usage: bundle_archive --zig=<zig> --out=<archive> --link-line=<file> [--lib=<name>]... [--framework=<name>]... <archive>...", .{});
+    const dash = if (target) |t| std.mem.indexOfScalar(u8, t, '-') else null;
+    if (zig == null or out == null or link_out == null or dash == null or inputs.items.len == 0) {
+        std.log.err("usage: bundle_archive --zig=<zig> --out=<archive> --link-line=<file> --target=<os>-<abi> [--lib=<name>]... [--framework=<name>]... <archive>...", .{});
         return 2;
     }
+    const os = target.?[0..dash.?];
+    const abi = target.?[dash.? + 1 ..];
 
     // The format from the first input (Crane's own archive).
     var head: [64 << 10]u8 = undefined;
@@ -136,6 +156,6 @@ pub fn main(init: std.process.Init) !u8 {
             return 1;
         }
     }
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = link_out.?, .data = try linkLine(arena, "", "", libs.items, frameworks.items) });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = link_out.?, .data = try linkLine(arena, os, abi, libs.items, frameworks.items) });
     return 0;
 }
