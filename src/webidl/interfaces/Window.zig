@@ -335,9 +335,9 @@ pub const Window = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "location", "href" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_location, .{ "location", "href" } },
+        });
 
         /// [LegacyLenientThis] attributes: do NOT throw TypeError on invalid this
         /// Getters return undefined, setters silently return
@@ -670,7 +670,7 @@ pub const Window = struct {
         pub const lazy_properties = webidl.exposure.attributes("Window", implemented, .{});
 
         pub const has_constructor = false;
-        pub const unforgeable_members = .{ "window", "document", "location", "top" };
+        pub const unforgeable_members = webidl.exposure.rows(.{ .{ implemented.get_window, "window" }, .{ implemented.get_document, "document" }, .{ implemented.get_location, "location" }, .{ implemented.get_top, "top" } });
 
         /// WebIDL 2.5.6 special operations, own or inherited (the derived-most):
         /// the function that runs each. The binding installs indexed and named

@@ -218,10 +218,10 @@ pub const Element = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "classList", "value" },
-            .{ "part", "value" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_classList, .{ "classList", "value" } },
+            .{ implemented.get_part, .{ "part", "value" } },
+        });
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
         /// and only those implemented (GH #216: webidl.exposure)

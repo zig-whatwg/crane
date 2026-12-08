@@ -358,7 +358,7 @@ pub const Navigator = struct {
         pub const lazy_properties = webidl.exposure.attributes("Navigator", implemented, .{});
 
         pub const has_constructor = false;
-        pub const unforgeable_members = .{"epubReadingSystem"};
+        pub const unforgeable_members = webidl.exposure.rows(.{.{ implemented.get_epubReadingSystem, "epubReadingSystem" }});
 
         /// [SecureContext] members - their own, their partial interface's or
         /// their mixin's: hidden in a realm that is not a secure context

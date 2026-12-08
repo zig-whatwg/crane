@@ -15,7 +15,8 @@ test "LegacyUnforgeable metadata identifies attributes and operations" {
     defer testing.allocator.free(path);
     const output = try std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .limited(1024 * 1024));
     defer testing.allocator.free(output);
-    try testing.expect(std.mem.indexOf(u8, output, "pub const unforgeable_members = .{ \"fixed\", \"fixedOperation\" };") != null);
+    // GH #216: only exposed members are unforgeable own properties.
+    try testing.expect(std.mem.indexOf(u8, output, "pub const unforgeable_members = webidl.exposure.rows(.{ .{ implemented.get_fixed, \"fixed\" }, .{ implemented.call_fixedOperation, \"fixedOperation\" } });") != null);
     const plain_path = try std.fs.path.join(testing.allocator, &.{ root, "interfaces/OptionalConstructor.zig" });
     defer testing.allocator.free(plain_path);
     const plain = try std.Io.Dir.cwd().readFileAlloc(testing.io, plain_path, testing.allocator, .limited(1024 * 1024));

@@ -721,13 +721,16 @@ pub fn writeMetadata(
             try writer.writeAll("        \n");
             try writer.writeAll("        /// [PutForwards] attributes: setting the attribute forwards to a property on the value\n");
             try writer.writeAll("        /// Format: { \"attrName\", \"forwardedProperty\" }\n");
-            try writer.writeAll("        pub const put_forwards_attributes = .{\n");
+            // GH #216: only an exposed attribute's (its getter implemented).
+            try writer.writeAll("        pub const put_forwards_attributes = webidl.exposure.rows(.{\n");
             for (own_attributes) |attr| {
                 if (extattr_mod.getPutForwards(attr.extAttrs)) |forwarded| {
-                    try writer.print("            .{{ \"{s}\", \"{s}\" }},\n", .{ attr.name, forwarded });
+                    const getter = try sanitizeFunctionName(std.heap.page_allocator, attr.name);
+                    defer if (getter.ptr != attr.name.ptr) std.heap.page_allocator.free(getter);
+                    try writer.print("            .{{ implemented.get_{s}, .{{ \"{s}\", \"{s}\" }} }},\n", .{ getter, attr.name, forwarded });
                 }
             }
-            try writer.writeAll("        };\n");
+            try writer.writeAll("        });\n");
         }
     }
 
@@ -1062,25 +1065,36 @@ pub fn writeMetadata(
     // WebIDL 3.7.6/3.7.7: only annotated members are own,
     // non-configurable properties. A stringifier attribute's toString
     // operation shares its unforgeability (WebIDL stringifiers).
-    var unforgeable: std.ArrayList([]const u8) = .empty;
-    defer unforgeable.deinit(std.heap.page_allocator);
+    // GH #216: each with the function whose `implemented` answer decides
+    // whether it is exposed at all - a hidden member is no unforgeable own
+    // property, so no instance is born with it (wrapper_cache's born-changed
+    // rule reads this list).
+    const Unforgeable = struct { name: []const u8, function: []const u8 };
+    var unforgeable: std.ArrayList(Unforgeable) = .empty;
+    defer {
+        for (unforgeable.items) |u| std.heap.page_allocator.free(u.function);
+        unforgeable.deinit(std.heap.page_allocator);
+    }
     for (own_attributes) |attr| {
         if (!hasExtendedAttribute(attr.extAttrs, "LegacyUnforgeable")) continue;
-        try unforgeable.append(std.heap.page_allocator, attr.name);
-        if (hasExtendedAttribute(attr.extAttrs, "Stringifier")) try unforgeable.append(std.heap.page_allocator, "toString");
+        const getter = try sanitizeFunctionName(std.heap.page_allocator, attr.name);
+        defer if (getter.ptr != attr.name.ptr) std.heap.page_allocator.free(getter);
+        try unforgeable.append(std.heap.page_allocator, .{ .name = attr.name, .function = try std.fmt.allocPrint(std.heap.page_allocator, "get_{s}", .{getter}) });
+        if (hasExtendedAttribute(attr.extAttrs, "Stringifier")) try unforgeable.append(std.heap.page_allocator, .{ .name = "toString", .function = try std.fmt.allocPrint(std.heap.page_allocator, "get_{s}", .{getter}) });
     }
     for (own_operations) |op| {
         if (op.static or !hasExtendedAttribute(op.extAttrs, "LegacyUnforgeable")) continue;
         const name = op.name orelse if (op.special == .stringifier) "toString" else continue;
-        try unforgeable.append(std.heap.page_allocator, name);
+        const function = if (op.name) |n| try std.fmt.allocPrint(std.heap.page_allocator, "call_{s}", .{n}) else try std.heap.page_allocator.dupe(u8, "serialize");
+        try unforgeable.append(std.heap.page_allocator, .{ .name = name, .function = function });
     }
     if (unforgeable.items.len != 0) {
-        try writer.writeAll("        pub const unforgeable_members = .{");
-        for (unforgeable.items, 0..) |name, i| {
+        try writer.writeAll("        pub const unforgeable_members = webidl.exposure.rows(.{");
+        for (unforgeable.items, 0..) |u, i| {
             if (i != 0) try writer.writeAll(", ");
-            try writer.print("\"{s}\"", .{name});
+            try writer.print(".{{ implemented.{s}, \"{s}\" }}", .{ u.function, u.name });
         }
-        try writer.writeAll("};\n");
+        try writer.writeAll("});\n");
     }
 
     // WebIDL 2.5.6: which function runs each special operation - an
