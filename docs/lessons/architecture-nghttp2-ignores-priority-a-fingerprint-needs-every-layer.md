@@ -25,4 +25,13 @@ Crane's own WebSocket session (src/platform/kit/curl/websocket_h2.zig) writes it
 
 **Fix**: Patch each layer at its own seam. The library gets an option, the client gets options, and Crane's own session follows the same constants (kit/curl options.zig `chrome_http2_settings_list`, which is the one source for both). Then test on the wire: a test server that parses the client's raw frames before its own HTTP/2 session reads them (tests/fetch/net2_h2_server.zig).
 
+**Then the full A/B found a second layer's assumption** (2026-12-08). Once Crane advertised Chrome's SETTINGS_HEADER_TABLE_SIZE of 65536, six cross-origin cases of `resource-timing/interim-response-times.h2.html` failed with COMPRESSION_ERROR:
+- wptserve applies the client's size to its encoder and sends a fresh connection's interim HEADERS, which open with a table size update, ahead of its SETTINGS ACK.
+- nghttp2 raised its decoder's limit only at that ACK.
+- Chrome sets the decoder's limit to the advertised size when the session starts (SpdySession::InitializeInternal).
+
+The fork's second commit raises the limit when the SETTINGS frame is sent. A new test server mode, `table_update_before_ack`, reproduces wptserve's order.
+
+Copying a browser's advertised values is half the work: **each value also carries the browser's tolerance for how peers act on it**, and the library under you may not share that tolerance.
+
 **Takeaway**: **A wire fingerprint is written by several layers. Read each layer's send path - not its API docs, which still list the deprecated parameter - before deciding where a fix goes, and prove it with a server that reads raw frames.**
