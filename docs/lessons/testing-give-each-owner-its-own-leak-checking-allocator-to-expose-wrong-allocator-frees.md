@@ -1,7 +1,7 @@
 # Testing: Give each owner its own leak-checking allocator to expose wrong-allocator frees
 
 **Date**: 2026-12-08
-**Lesson**: When two owners share memory across an API (a connection and its server, a caller and a store), a test that gives both the same allocator cannot see a block made by one and freed by the other; give each its own leak-checking allocator (`std.heap.DebugAllocator`), end the shorter-lived one, and read the survivor.
+**Lesson**: When two owners share memory across an API (a connection and its server, a caller and a store), a test that gives both the same allocator cannot see a block made by one and freed by the other; give each its own leak-checking allocator (the test runner's `@import("root").poisoning.DebugAllocator`, which the test-allocator lint requires over a bare `std.heap.DebugAllocator`), end the shorter-lived one, and read the survivor.
 
 **Why**: A free with the wrong allocator is harmless while both allocators are one heap - which is every Crane Browser today: a realm's allocator and its Browser's supplements' are the same general allocator. The bug waits for the day the owners' lifetimes or heaps diverge (several Browsers sharing a Profile, GH #208) and then appears as a use-after-free far from its cause.
 
