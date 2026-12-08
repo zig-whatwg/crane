@@ -57,6 +57,29 @@ build Crane from source: $from_source
 EOF
 }
 
+# The Crane mark - crane-www's assets/mark.svg: three plates in 2:1
+# dimetric projection, the lower two filled with a gap between them, the
+# top one an empty dashed outline - rasterized for a terminal cell twice as
+# tall as it is wide (22 columns by 12 rows), with the wordmark beside it.
+# tests/release/install_logo_test.zig rasterizes the SVG's three paths and
+# holds these lines to it, so the art keeps the mark's proportions.
+logo() {
+	cat <<'LOGO'
+        ..  ..
+    .-          -.
+ .'                '.
+   --            --
+       '-....-'
+    ...########...       C R A N E
+   '##############'
+      ''######''
+  ..####..''..####..
+'####################'
+   ''############''
+        ''##''
+LOGO
+}
+
 say() { printf '%s\n' "$*"; }
 err() { printf 'install: %s\n' "$*" >&2; }
 die() {
