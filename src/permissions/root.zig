@@ -56,6 +56,8 @@ pub const Origin = types.Origin;
 
 // Rules used by the live WebIDL query implementation (no native registry).
 pub const query = @import("query.zig");
+// WebDriver's Set Permission name rule (Permissions B.1.1 step 4).
+pub const automation = @import("automation.zig");
 pub const OverrideStore = @import("override_store.zig").OverrideStore;
 pub const ChangeBatch = @import("change_batch.zig").ChangeBatch;
 pub const BrowserStore = @import("browser_store.zig").BrowserStore;
@@ -85,5 +87,6 @@ test {
     _ = status;
     _ = permissions;
     _ = query;
+    _ = automation;
     _ = @import("change_batch.zig");
 }

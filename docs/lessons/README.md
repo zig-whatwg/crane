@@ -1038,6 +1038,8 @@ A lane brief now carries the lessons chosen for its batch.
 - [A rejected promise is not a cancelled request](spec-compliance-a-rejected-promise-is-not-a-cancelled-request.md) - Probe the server side, not just the promise: the page's view and the network's view of one fetch can differ, and each is its own mechanism to match by golden rule 2.
 - [An optional step every browser takes is not optional](spec-compliance-an-optional-step-every-browser-takes-is-not-optional.md) - Before ruling "Crane already matches", run the cross-browser test: an optional spec step that all three browsers take is the spec for Crane, and only a test against the browsers shows a step Crane never took.
 
+- [A WebDriver remote end accepts only the permission names its own browser keeps a state for](spec-compliance-a-webdriver-remote-end-accepts-only-its-own-permission-names.md) - A remote end's permission names are its browser's own permissions: check each driver's source before you cite it, and derive Crane's list from the permissions Crane itself keeps.
+
 ### Codegen
 - [Unforgeable accessors must be installed on derived instances](codegen-unforgeable-accessors-must-be-installed-on-derived-instances.md) - An inherited WebIDL member still needs explicit instance installation when the engine template does not inherit that property representation.
 - [Constructor arity removes only trailing optional arguments](codegen-constructor-arity-removes-only-trailing-optional-arguments.md) - Test non-trailing optional arguments explicitly; optional, nullable, variadic and overloaded cases alone do not cover the effective-list algorithm.
