@@ -5592,6 +5592,10 @@ pub fn build(b: *std.Build) void {
                 },
             }),
         });
+        // Its platform's C is the test graph's (Debug: full UBSan, whose
+        // failed checks call the runtime); an optimized root links no UBSan
+        // runtime by itself, so it bundles one, as crane does.
+        if (shared_c.compilesFull()) report_fixture_exe.bundle_ubsan_rt = true;
         platform_build.installDebugInfo(b, report_fixture_exe, b.addInstallArtifact(report_fixture_exe, .{}));
         const cli_fixtures_options = b.addOptions();
         cli_fixtures_options.addOptionPath("crash_fixture", crash_fixture_exe.getEmittedBin());
