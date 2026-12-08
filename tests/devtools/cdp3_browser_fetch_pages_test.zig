@@ -325,10 +325,10 @@ test "a browser connection that enabled Fetch closes with a page request held: t
     var url_buffer: [128]u8 = undefined;
     var params_buffer: [192]u8 = undefined;
     try fx.ok("Page.navigate", try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\"}}", .{try fx.url(&url_buffer, "/page.html?close")}), fx.page_session);
-    try startFetch(&fx, "closed", "/data.json?close");
+    try startFetch(&fx, "afterClose", "/data.json?close");
     const paused = try other.waitEvent("Fetch.requestPaused");
     paused.deinit();
     other.close();
     other_open = false;
-    try expectStatus(&fx, "closed");
+    try expectStatus(&fx, "afterClose");
 }
