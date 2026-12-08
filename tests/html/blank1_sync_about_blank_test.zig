@@ -283,3 +283,30 @@ fn insertionUpdatesUrl() !void {
 test "an iframe inserted with src about:blank?foo shows about:blank?foo at once" {
     try onFreshThread(insertionUpdatesUrl);
 }
+
+// ---------------------------------------------------------------------------
+// D5 ([ruling blank1-1]): a GET form's "mutate action URL" for about:, as for
+// the schemes HTML lists - the query, empty here, is set, so the URL keeps
+// its "?". All three browsers set the query for every scheme but mailto and
+// javascript (Blink form_submission.cc FormSubmission::Create, Gecko
+// HTMLFormSubmission.cpp FSURLEncoded::GetEncodedSubmission, WebKit
+// FormSubmission.cpp FormSubmission::requestURL); Chrome 157 and Firefox 161
+// commit about:blank? (lane blank1's probe).
+// ---------------------------------------------------------------------------
+
+fn emptyGetFormSetsItsQuery() !void {
+    const browser = try open("<!doctype html><body>");
+    defer browser.deinit();
+    try run(browser,
+        \\const f = document.createElement('form');
+        \\f.target = 'p'; f.action = 'about:blank';
+        \\document.body.append(f); f.submit();
+        \\globalThis.w = window.open('', 'p');
+    );
+    try settle(browser);
+    try expectValue(browser, "w.document.URL", "about:blank?");
+}
+
+test "a GET form with no fields aimed at about:blank navigates to about:blank?" {
+    try onFreshThread(emptyGetFormSetsItsQuery);
+}
