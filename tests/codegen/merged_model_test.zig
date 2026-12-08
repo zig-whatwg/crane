@@ -224,14 +224,36 @@ test "codegen writes zig fmt-clean files, so a regeneration diffs cleanly agains
     defer out.deinit();
     try generate(out.root, &.{ fixture_idl, fixture_supplementary });
 
-    for ([_][]const u8{ "interfaces/Window.zig", "interfaces/root.zig", "typedefs/WindowProxy.zig", "typedefs/root.zig", "dictionaries/ExtraOptions.zig", "dictionaries/root.zig", "impls_tmp/Window.zig" }) |sub_path| {
-        const written = try out.read(sub_path);
-        defer testing.allocator.free(written);
-        const formatted = try zigFmt(testing.allocator, written);
-        defer testing.allocator.free(formatted);
-        testing.expectEqualStrings(formatted, written) catch |err| {
-            std.debug.print("{s} is not zig fmt-clean\n", .{sub_path});
-            return err;
+    // Every file the run wrote, in every directory it writes: each one is
+    // written once, already formatted - no pass reads the tree back and
+    // rewrites it (queue 257: those in-place rewrites were what a loaded
+    // host's writeback throttling stalled).
+    var checked: usize = 0;
+    for (generated_dirs ++ [_][]const u8{"impls_tmp"}) |dir_name| {
+        const dir_path = try std.fs.path.join(testing.allocator, &.{ out.root, dir_name });
+        defer testing.allocator.free(dir_path);
+        var dir = std.Io.Dir.cwd().openDir(testing.io, dir_path, .{ .iterate = true }) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
         };
+        defer dir.close(testing.io);
+        var it = dir.iterate();
+        while (try it.next(testing.io)) |entry| {
+            if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".zig")) continue;
+            const sub_path = try std.fs.path.join(testing.allocator, &.{ dir_name, entry.name });
+            defer testing.allocator.free(sub_path);
+            const written = try out.read(sub_path);
+            defer testing.allocator.free(written);
+            const formatted = try zigFmt(testing.allocator, written);
+            defer testing.allocator.free(formatted);
+            testing.expectEqualStrings(formatted, written) catch |err| {
+                std.debug.print("{s} is not zig fmt-clean\n", .{sub_path});
+                return err;
+            };
+            checked += 1;
+        }
     }
+    // The fixture's files at least: Window, WindowProxy, ExtraOptions and
+    // their roots, the string typedefs, Window's impl stub.
+    try testing.expect(checked >= 7);
 }
