@@ -306,14 +306,21 @@ pub const Features = struct {
     descendant_walks: u64 = 0,
     /// The walk memos' epoch (`Subjects.walked`): it moves at every style
     /// update that consumed this document's handled changes and at every
-    /// child-list change, so no memo outlives either. A memo never compares a
-    /// serial: an element is removed from the tree (a child-list change)
-    /// before it can be freed and its address reused by another, so a memo
-    /// naming an address names the element it was made for.
+    /// removal that takes a walked root out of the tree (`noteRemoved`), so
+    /// no memo outlives either. A memo never compares a serial: an element
+    /// is removed from the tree (a child-list change) before it can be freed
+    /// and its address reused by another, so a memo naming an address names
+    /// the element it was made for.
     walk_epoch: u64 = 1,
     /// The engine's handled-change count when the epoch last moved for a
     /// style update (`noteStyleUpdate`), so one change moves it once.
     walk_epoch_handled: u64 = std.math.maxInt(u64),
+    /// The roots every set's memo holds in `memo_roots_epoch`, for
+    /// `noteRemoved`; past its capacity, any removal moves the epoch.
+    memo_roots: [memo_roots_capacity]usize = undefined,
+    memo_roots_len: u8 = 0,
+    memo_roots_overflow: bool = false,
+    memo_roots_epoch: u64 = 0,
 
     /// How the compounds that read each part of the tree's structure
     /// (ElementStyle.Structure) relate to their selector's subject: empty
@@ -332,6 +339,48 @@ pub const Features = struct {
         /// earlier siblings changed.
         adjacent: Relation = .{},
     };
+
+    const memo_roots_capacity = 16;
+
+    fn noteMemoRoot(self: *Features, root: usize) void {
+        if (self.memo_roots_epoch != self.walk_epoch) {
+            self.memo_roots_epoch = self.walk_epoch;
+            self.memo_roots_len = 0;
+            self.memo_roots_overflow = false;
+        }
+        for (self.memo_roots[0..self.memo_roots_len]) |known| if (known == root) return;
+        if (self.memo_roots_len == memo_roots_capacity) {
+            self.memo_roots_overflow = true;
+            return;
+        }
+        self.memo_roots[self.memo_roots_len] = root;
+        self.memo_roots_len += 1;
+    }
+
+    /// `removed` has just left the tree, still held (refcount.
+    /// unlinkChildHeld): when it or a node under it is a root a memo of
+    /// this epoch names, move the epoch, before that root can be freed and
+    /// its address reused. Any other removal keeps the memos - a script
+    /// removing children one by one under a walked root (WPT's
+    /// css/selectors/invalidation/has-complexity.html) walks it once per
+    /// update. The check walks the removed subtree, which the removal's own
+    /// steps visit anyway (DOM "remove": each shadow-including descendant's
+    /// removing steps).
+    fn noteRemoved(self: *Features, removed: *NodeBase) void {
+        if (self.memo_roots_epoch != self.walk_epoch) return;
+        if (self.memo_roots_len == 0 and !self.memo_roots_overflow) return;
+        if (self.memo_roots_overflow or self.holdsMemoRootIn(removed)) self.walk_epoch +%= 1;
+    }
+
+    fn holdsMemoRootIn(self: *const Features, removed: *NodeBase) bool {
+        var at: ?*NodeBase = removed;
+        while (at) |node| : (at = nextInSubtree(node, removed, true)) {
+            if (node.node_type != NodeBase.ELEMENT_NODE) continue;
+            const address = @intFromPtr(node);
+            for (self.memo_roots[0..self.memo_roots_len]) |root| if (root == address) return true;
+        }
+        return false;
+    }
 
     /// Move the walk memos' epoch when a style update consumed the handled
     /// changes since the last one (StyleEngine.Rare.invalidation.pending
@@ -922,7 +971,14 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // style invalidation is skipped: DOM "change an attribute" still queued
     // its mutation record and custom element callback, and the attribute's
     // own change steps ran. A removal and an addition are each a change.
-    if (sameValue(old, new)) {
+    // The style attribute is the exception: its text is parsed again
+    // whatever it was (CSSOM's attribute change steps set the declarations
+    // to the result of parsing it; Blink's Element::StyleAttributeChanged
+    // and WebKit's StyledElement::styleAttributeChanged reparse and
+    // invalidate unconditionally), and a relative URL in it resolves
+    // against the base URL in force - so may a CSSOM change that serializes
+    // to the text it had (css/cssom/css-style-attr-decl-block.html).
+    if (which != .style and sameValue(old, new)) {
         handled(engine);
         return;
     }
@@ -947,6 +1003,9 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     if (inUseShadowTree(node)) return;
     const features = featuresOf(engine) orelse return;
     if (features.opaque_selector) return;
+    // A style update since the last handled change makes every walk memo
+    // stale (`invalidateDescendantsOnce`).
+    features.noteStyleUpdate(engine);
     var change = changeOf(features, which, local_name, old, new);
     const relation = change.relation;
     if (relation.document) return;
@@ -974,7 +1033,7 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     var own = relation;
     if (by_sets) own.ancestor = false;
     if (!invalidate(node, keepsSubtree(own) and !node.is_shadow_host)) return;
-    if (by_sets and !invalidateDescendantsOnce(features, engine, node, &change.sets)) return;
+    if (by_sets and !invalidateDescendantsOnce(features, node, &change.sets)) return;
     if (!invalidateSiblings(node, relation)) return;
     handled(engine);
 }
@@ -1027,14 +1086,12 @@ fn keepsSubtree(relation: Relation) bool {
 }
 
 /// `invalidateDescendants` for the sets in `sets` that have not walked
-/// `root` since the last style update or child-list change. A set's memo
+/// `root` since the last style update or the removal of a walked root (the
+/// caller noted the update first: `Features.noteStyleUpdate`). A set's memo
 /// stands only while `root` is still invalidated and no read resolved it
 /// since (Walk.resolved): a read of anything under it resolves it first, and
 /// may have resolved a descendant the walk marked.
-fn invalidateDescendantsOnce(features: *Features, engine: *engine_mod.StyleEngine, root: *NodeBase, sets: *SetList) bool {
-    // A style update consumed the handled changes since the last one: every
-    // memo is stale.
-    features.noteStyleUpdate(engine);
+fn invalidateDescendantsOnce(features: *Features, root: *NodeBase, sets: *SetList) bool {
     const element = root.registeredInstance() orelse return invalidateDescendants(features, root, sets.items[0..sets.len]);
     const state = element_style.existingOf(element);
     const memo_holds = if (state) |s| (if (s.cached) |c| c.invalidated and !s.walk.resolved else false) else false;
@@ -1046,7 +1103,10 @@ fn invalidateDescendantsOnce(features: *Features, engine: *engine_mod.StyleEngin
     }
     if (todo.len == 0) return true;
     if (!invalidateDescendants(features, root, todo.items[0..todo.len])) return false;
-    if (memo_holds) for (todo.items[0..todo.len]) |set| set.noteWalked(features.walk_epoch, address);
+    if (memo_holds) {
+        for (todo.items[0..todo.len]) |set| set.noteWalked(features.walk_epoch, address);
+        features.noteMemoRoot(address);
+    }
     return true;
 }
 
@@ -1557,8 +1617,14 @@ fn invalidateHasAnchor(features: *Features, anchor: *NodeBase) bool {
         var own = outer;
         own.ancestor = false;
         if (!invalidate(anchor, keepsSubtree(own))) return false;
-        const sets = [_]*const Subjects{&features.has_subjects};
-        if (!invalidateDescendants(features, anchor, &sets)) return false;
+        // Once between updates, however many changes under it reach the
+        // anchor (Blink schedules the anchor's :has() invalidation sets and
+        // walks them at the next update; WPT's
+        // css/selectors/invalidation/has-complexity.html appends and removes
+        // 25,000 elements under one).
+        var sets: SetList = .{};
+        _ = sets.add(&features.has_subjects);
+        if (!invalidateDescendantsOnce(features, anchor, &sets)) return false;
         return invalidateSiblings(anchor, outer);
     }
     return invalidateStructural(anchor, outer);
@@ -1582,9 +1648,11 @@ pub fn childListChanged(parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase
     // subtree, a template's contents in this document).
     if (!parent.is_connected) return detachedChangeHandled(parent);
     const styled = styledDocument(parent) orelse return;
-    // An element leaves the tree before it can be freed: no walk memo may
-    // outlive a child-list change (Features.walk_epoch).
-    styled.features.walk_epoch +%= 1;
+    // A style update since the last handled change makes every walk memo
+    // stale, and a removed walked root forgets them all before it can be
+    // freed (Features.walk_epoch).
+    styled.features.noteStyleUpdate(styled.engine);
+    if (!inserted) styled.features.noteRemoved(node);
     if (childListInvalidation(styled.features, parent, node, previous, next, inserted)) handled(styled.engine);
 }
 
