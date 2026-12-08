@@ -3388,6 +3388,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "release_sentry", .module = b.createModule(.{ .root_source_file = b.path("tools/release/sentry.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_notes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/notes.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_panic_sites", .module = b.createModule(.{ .root_source_file = b.path("tools/release/panic_sites.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "crane_channel", .module = release_channel },
             // The one-line installer at the repository's root (`install`),
             // which tests/release/install_test.zig runs: a path option, so
