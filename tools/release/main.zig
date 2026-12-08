@@ -543,7 +543,7 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
         .short_sha = short_sha,
         .staging = staging,
         .chosen = chosen.items,
-        .done_note = try std.fmt.allocPrint(c.arena, "{s}: done with this host", .{tag}),
+        .done_note = try nightly_hold.doneNote(c.arena, tag, c.dry_run),
     };
     const failed = phases.run(nr.runner(), builders.items);
     if (failed != 0) {
@@ -936,7 +936,7 @@ const Holds = struct { here: bool = false, mac: bool = false };
 /// the nightly: an ALERT says a window may start in front of its builds
 /// there.
 fn holdQueue(c: *Context, tag: []const u8, held: *bool, where: nightly_hold.Where) void {
-    const args = nightly_hold.holdArgs(c.arena, tag) catch return;
+    const args = nightly_hold.holdArgs(c.arena, tag, c.dry_run) catch return;
     if (c.keeper(where, args)) |_| {
         held.* = true;
     } else |err| switch (where) {
@@ -950,7 +950,7 @@ fn holdQueue(c: *Context, tag: []const u8, held: *bool, where: nightly_hold.Wher
 fn releaseQueue(c: *Context, held: *bool, where: nightly_hold.Where, note: []const u8) void {
     if (!held.*) return;
     held.* = false;
-    c.keeper(where, &nightly_hold.unholdArgs(note)) catch {};
+    c.keeper(where, &nightly_hold.unholdArgs(note, c.dry_run)) catch {};
 }
 
 fn releaseQueues(c: *Context, holds: *Holds, note: []const u8) void {

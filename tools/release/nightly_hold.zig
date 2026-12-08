@@ -60,7 +60,9 @@ pub const Where = union(enum) {
 };
 
 /// `hold nightly <lease> "<tag>: the nightly builds here"`.
-pub fn holdArgs(arena: Allocator, tag: []const u8) ![]const []const u8 {
+/// TODO(infra2 C, red stub): `dry_run` is not read yet.
+pub fn holdArgs(arena: Allocator, tag: []const u8, dry_run: bool) ![]const []const u8 {
+    _ = dry_run;
     const args = try arena.alloc([]const u8, 4);
     args[0] = "hold";
     args[1] = who;
@@ -69,8 +71,19 @@ pub fn holdArgs(arena: Allocator, tag: []const u8) ![]const []const u8 {
     return args;
 }
 
+/// The unhold note once a host's last build is done. TODO(infra2 C, red stub).
+pub fn doneNote(arena: Allocator, tag: []const u8, dry_run: bool) ![]const u8 {
+    _ = dry_run;
+    return std.fmt.allocPrint(arena, "{s}: done with this host", .{tag});
+}
+
+/// A dry run's hold lease. TODO(infra2 C, red stub).
+pub const dry_run_lease_minutes: u32 = lease_minutes;
+
 /// `unhold nightly <note>`: idempotent on the keeper's side.
-pub fn unholdArgs(note: []const u8) [3][]const u8 {
+/// TODO(infra2 C, red stub): `dry_run` is not read yet.
+pub fn unholdArgs(note: []const u8, dry_run: bool) [3][]const u8 {
+    _ = dry_run;
     return .{ "unhold", who, note };
 }
 
