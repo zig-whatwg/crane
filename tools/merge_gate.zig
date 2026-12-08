@@ -5052,3 +5052,23 @@ test "gh's issue state: open, closed, and nothing else (#210)" {
     try testing.expect(parseIssueState("") == null);
     try testing.expect(parseIssueState("{\"message\":\"Not Found\"}") == null);
 }
+
+const fixture_flaky = @embedFile("merge_gate_fixtures/tabclose1-gate-linux-flaky-0ac5c9936.log");
+
+test "fixture, a real Linux gate whose one failure was the FLAKY GitHub #199 owns: the test run names it, every other gate in the log reads as before (#210)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try nativeItems(ar, "gate-linux.log", parseRemoteLog(fixture_flaky).?);
+    var test_all: ?Item = null;
+    for (items) |it| {
+        if (it.problem) |p| std.debug.print("{t}: {s}\n", .{ it.kind, p });
+        try testing.expect(it.problem == null);
+        if (it.kind == .test_all) test_all = it else try testing.expectEqual(@as(usize, 0), it.flaky.len);
+    }
+    try testing.expectEqual(@as(usize, 5), items.len);
+    const t = test_all.?;
+    try testing.expectEqual(@as(usize, 1), t.flaky.len);
+    try testing.expectEqualStrings("tests-devtools", t.flaky[0].suite);
+    try testing.expectEqualStrings(flaky_name, t.flaky[0].name);
+}
