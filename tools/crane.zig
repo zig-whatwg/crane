@@ -677,6 +677,22 @@ fn logDirectoryName(for_channel: crane_channel.Channel) platform.DataDirectoryNa
     return .{ .display = name.display, .id = name.id };
 }
 
+/// `--smoke-crash=merged-checks` (queue 270): three of Zig's integer
+/// overflow checks in one function (200 + 30 + 30 + 30 in a u8), the second
+/// of which fails. In ReleaseSafe
+/// LLVM tail-merges a function's identical panic calls, so the crash's frame
+/// is one call standing for every check that branches to it, its DWARF line
+/// often 0 (codeberg.org/ziglang/zig/issues/37915): what `crane_release
+/// panic-sites <tag> <target> <offset>` lists the candidate checks of, from
+/// the frame's module offset a crash report carries.
+noinline fn smokeMergedChecks(values: [4]u8) u8 {
+    var sum: u8 = values[0];
+    sum += values[1];
+    sum += values[2];
+    sum += values[3];
+    return sum;
+}
+
 pub fn main(init: std.process.Init) !u8 {
     _ = platform.attachSignalStack();
     crash_handler.installSignalHandlers(build_info);
@@ -737,6 +753,12 @@ pub fn main(init: std.process.Init) !u8 {
 
     if (options.smoke_crash) {
         @panic("crane --smoke-crash test panic");
+    }
+    if (options.smoke_crash_merged) {
+        // Values the optimizer cannot see: a volatile read.
+        var buffer: [4]u8 = .{ 200, 30, 30, 30 };
+        const values: *volatile [4]u8 = &buffer;
+        _ = smokeMergedChecks(values.*);
     }
 
     if (options.version) {

@@ -874,6 +874,10 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
             options.smoke_crash = true;
             continue;
         }
+        if (std.mem.eql(u8, arg, "--smoke-crash=merged-checks")) {
+            options.smoke_crash_merged = true;
+            continue;
+        }
         if (std.mem.eql(u8, arg, crash_report.reporter_switch)) {
             options.send_crash_report = true;
             continue;
