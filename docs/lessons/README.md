@@ -1047,6 +1047,9 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A WebDriver remote end accepts only the permission names its own browser keeps a state for](spec-compliance-a-webdriver-remote-end-accepts-only-its-own-permission-names.md) - A remote end's permission names are its browser's own permissions: check each driver's source before you cite it, and derive Crane's list from the permissions Crane itself keeps.
 
+- [Chrome decides interception reach when a loader factory is made](spec-compliance-chrome-decides-interception-reach-when-a-loader-factory-is-made.md) - Before modelling a DevTools domain's reach as "enabled or not", probe the order of enable and factory creation; Chrome's answers follow loader-factory lifetimes, which a per-document clock reproduces.
+- [A paused request's resourceType is the interceptor's, not the Network type](spec-compliance-a-paused-requests-resource-type-is-the-interceptors-not-the-network-type.md) - When you change a protocol field to match Chrome, find every consumer that used it as a stand-in for another field and the matching rules built on it, and probe the matching as well as the report.
+
 ### Codegen
 - [Unforgeable accessors must be installed on derived instances](codegen-unforgeable-accessors-must-be-installed-on-derived-instances.md) - An inherited WebIDL member still needs explicit instance installation when the engine template does not inherit that property representation.
 - [Constructor arity removes only trailing optional arguments](codegen-constructor-arity-removes-only-trailing-optional-arguments.md) - Test non-trailing optional arguments explicitly; optional, nullable, variadic and overloaded cases alone do not cover the effective-list algorithm.

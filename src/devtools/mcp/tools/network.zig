@@ -568,7 +568,16 @@ pub fn handleRequestPaused(session: *Session, page: *Page, params: std.json.Obje
     const arena = scratch.allocator();
 
     const frame_id = session_mod.str(params.get("frameId"));
-    const resource_type = mapCdpResourceType(session_mod.str(params.get("resourceType")));
+    // The request's type as chrome-devtools-mcp's Puppeteer knows it: Puppeteer
+    // pairs requestPaused with the request's Network.requestWillBeSent (by
+    // networkId) and makes HTTPRequest.resourceType() from that event's type,
+    // falling back to the paused event's resourceType when none matches
+    // (puppeteer NetworkManager #onRequestPaused / #onRequest). The paused
+    // resourceType is the interceptor's ("XHR" for a fetch(), as Chrome's:
+    // fetch_interception.interceptedAs), so a mock for "fetch" reads the
+    // Network record's type ([ruling cdp3-8]).
+    const network_type: ?[]const u8 = if (params.get("networkId")) |id| (if (id == .string) (if (page.network.byRequestId(id.string)) |r| r.resource_type else null) else null) else null;
+    const resource_type = network_type orelse mapCdpResourceType(session_mod.str(params.get("resourceType")));
     const req_val = params.get("request") orelse {
         try postContinue(session, arena, page.session_id, request_id);
         return;

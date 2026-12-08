@@ -125,6 +125,10 @@ const Info = struct {
 /// The relay's requests in flight (WorkerRelay.net), on the worker's thread.
 pub const State = struct {
     next_request: u64 = 1,
+    /// A dedicated or shared worker's main script request (its first request
+    /// with a worker's destination), once it started: its page's sessions
+    /// hear of it under the worker's target id (`pageScriptEvent`).
+    main_script: u64 = 0,
     requests: std.AutoHashMapUnmanaged(u64, Info) = .empty,
     /// Its tombstones, bounded (infra.tombstones; tools/lint_tombstones.zig).
     requests_guard: TombstoneGuard = .{},
@@ -220,6 +224,8 @@ fn willSendRequest(context: *anyopaque, request: *const InternalRequest) u64 {
     info.response_seen = false;
     info.pending_data = 0;
 
+    if (mainScriptStarts(relay, request, id)) pageScriptRequest(relay, request);
+
     var buffer: [16]*WorkerSession = undefined;
     const list = sessionsOn(relay, &buffer);
     if (list.len == 0) return id;
@@ -253,6 +259,72 @@ fn willSendRequest(context: *anyopaque, request: *const InternalRequest) u64 {
     return id;
 }
 
+/// Whether `request` (its id `id`) is the start of the relay's main script:
+/// a dedicated or shared worker's first request with a worker's
+/// destination - HTML's "run a worker" fetch (a module worker's static
+/// imports come after it, with the same destination). Recorded.
+fn mainScriptStarts(relay: *WorkerRelay, request: *const InternalRequest, id: u64) bool {
+    if (relay.kind == .service or relay.net.main_script != 0) return false;
+    switch (request.destination) {
+        .worker, .sharedworker => {},
+        else => return false,
+    }
+    relay.net.main_script = id;
+    return true;
+}
+
+fn isMainScript(relay: *const WorkerRelay, request: *const InternalRequest) bool {
+    return relay.net.main_script != 0 and relay.net.main_script == request.request_id;
+}
+
+/// The Network requestId `request` goes by where its events go: a main
+/// script's is the worker's target id (Chrome names the browser's script
+/// fetch by the worker's DevTools token, its target id:
+/// devtools_instrumentation.cc OnWorkerMainScriptRequestWillBeSent and
+/// MaybeAssignResourceRequestId; probe10 W1-W2), any other the relay's own.
+fn networkIdOf(relay: *const WorkerRelay, request: *const InternalRequest, main: bool, buffer: *[48]u8) []const u8 {
+    if (main) if (relay.target_id) |id| {
+        @memcpy(buffer[0..id.text.len], &id.text);
+        return buffer[0..id.text.len];
+    };
+    return requestIdText(relay, request.request_id, buffer);
+}
+
+/// A dedicated or shared worker's main script starts: its page's sessions
+/// - the frame that made the worker, a shared worker's creator - hear
+/// Network.requestWillBeSent (Chrome: devtools_instrumentation.cc
+/// OnWorkerMainScriptRequestWillBeSent, called by worker_script_fetcher.cc
+/// with the worker's ancestor frame, dispatches NetworkHandler::RequestSent
+/// with the worker's token as requestId, loaderId "", initiator Other;
+/// Chromium 461c62b66d, BSD-3, reproduced, not copied). Its two ExtraInfo
+/// events follow from the network (`extraInfo`); no responseReceived or
+/// loadingFinished - nothing else reports the browser's script fetch to the
+/// frame (probe10 W1, W2, W4: the same three for a 404). A nested worker's
+/// creator is a worker, whose loop has no page observer: nothing (W3). The
+/// frame's network idleness does not count it: it is no page's request
+/// (fetch_observer's, W5).
+fn pageScriptRequest(relay: *WorkerRelay, request: *const InternalRequest) void {
+    const target = relay.target_id orelse return;
+    var arena_state = std.heap.ArenaAllocator.init(relay.allocator);
+    defer arena_state.deinit();
+    const n_request = events.requestOf(arena_state.allocator(), request, 0) catch return;
+    var frame_buffer: [32]u8 = ids.frameId(relay.door.browser_token, relay.frame).text;
+    const params: N.requestWillBeSent.Params = .{
+        .requestId = &target.text,
+        .loaderId = "",
+        .documentURL = n_request.url,
+        .request = n_request,
+        .timestamp = events.monotonicSeconds(),
+        .wallTime = events.wallSeconds(),
+        .initiator = .{ .type = .other },
+        .redirectHasExtraInfo = false,
+        .type = .Script,
+        .frameId = &frame_buffer,
+        .hasUserGesture = request.user_activation,
+    };
+    PageExtraInfo.post(relay, request, N.requestWillBeSent.method, json_rpc.encodeParams(relay.allocator, N.requestWillBeSent, params) catch return);
+}
+
 fn redirectReceived(context: *anyopaque, request: *const InternalRequest, response: *const InternalResponse) void {
     const relay = relayOf(context);
     const info = relay.net.requests.getPtr(request.request_id) orelse return;
@@ -276,7 +348,8 @@ fn servedFromCache(context: *anyopaque, request: *const InternalRequest) void {
 /// network (fetch_observer's requestSent, the same event).
 fn requestSent(context: *anyopaque, request: *const InternalRequest, network_request: *const fetch.network.NetworkRequest) void {
     const relay = relayOf(context);
-    if (relay.kind == .shared) return;
+    const main = isMainScript(relay, request);
+    if (relay.kind == .shared and !main) return;
     var arena_state = std.heap.ArenaAllocator.init(relay.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -285,8 +358,8 @@ fn requestSent(context: *anyopaque, request: *const InternalRequest, network_req
     if (events.headerOf(&headers, "host") == null) if (events.hostOf(network_request.url)) |host| events.putHeader(arena, &headers, "Host", host) catch return;
     events.sortHeaders(&headers);
     var id_buffer: [48]u8 = undefined;
-    extraInfo(relay, request, N.requestWillBeSentExtraInfo, .{
-        .requestId = requestIdText(relay, request.request_id, &id_buffer),
+    extraInfo(relay, request, main, N.requestWillBeSentExtraInfo, .{
+        .requestId = networkIdOf(relay, request, main, &id_buffer),
         .associatedCookies = &.{},
         .headers = .{ .object = headers },
         .connectTiming = .{ .requestTime = events.monotonicSeconds() },
@@ -296,7 +369,8 @@ fn requestSent(context: *anyopaque, request: *const InternalRequest, network_req
 /// Network.responseReceivedExtraInfo: the network's head as it came.
 fn responseHeadReceived(context: *anyopaque, request: *const InternalRequest, network_response: *const fetch.network.NetworkResponse) void {
     const relay = relayOf(context);
-    if (relay.kind == .shared) return;
+    const main = isMainScript(relay, request);
+    if (relay.kind == .shared and !main) return;
     if (relay.net.requests.getPtr(request.request_id)) |info| info.extra_info = true;
     var arena_state = std.heap.ArenaAllocator.init(relay.allocator);
     defer arena_state.deinit();
@@ -305,8 +379,8 @@ fn responseHeadReceived(context: *anyopaque, request: *const InternalRequest, ne
     for (network_response.headers) |h| events.putHeader(arena, &headers, h.name, h.value) catch return;
     events.sortHeaders(&headers);
     var id_buffer: [48]u8 = undefined;
-    extraInfo(relay, request, N.responseReceivedExtraInfo, .{
-        .requestId = requestIdText(relay, request.request_id, &id_buffer),
+    extraInfo(relay, request, main, N.responseReceivedExtraInfo, .{
+        .requestId = networkIdOf(relay, request, main, &id_buffer),
         .blockedCookies = &.{},
         .headers = .{ .object = headers },
         .resourceIPAddressSpace = events.addressSpaceOf(network_response.remote_ip),
@@ -315,8 +389,11 @@ fn responseHeadReceived(context: *anyopaque, request: *const InternalRequest, ne
 }
 
 /// An ExtraInfo event where Chrome sends it: a service worker's own
-/// sessions; a dedicated worker's page (`PageExtraInfo`).
-fn extraInfo(relay: *WorkerRelay, request: *const InternalRequest, comptime E: type, params: E.Params) void {
+/// sessions; a dedicated worker's page (`PageExtraInfo`); a dedicated or
+/// shared worker's MAIN SCRIPT's, its page's (`main`: the network service
+/// reports the browser's script fetch to its ancestor frame).
+fn extraInfo(relay: *WorkerRelay, request: *const InternalRequest, main: bool, comptime E: type, params: E.Params) void {
+    if (main) return PageExtraInfo.post(relay, request, E.method, json_rpc.encodeParams(relay.allocator, E, params) catch return);
     switch (relay.kind) {
         .shared => {},
         .service => {
@@ -421,8 +498,9 @@ fn bypassCache(context: *anyopaque, request: *const InternalRequest) bool {
     return false;
 }
 
-/// A dedicated worker's ExtraInfo event on its way to its page's sessions,
-/// from the worker's thread to its owner's loop. It carries only owned bytes
+/// A worker's Network event on its way to its page's sessions - a dedicated
+/// worker's ExtraInfo, a dedicated or shared worker's main script's events
+/// (`pageScriptRequest`) - from the worker's thread to its owner's loop. It carries only owned bytes
 /// and ids - the event's params, encoded, the page's tab id and the
 /// Browser's network context (Browser memory, alive while the Browser's
 /// loop runs) - never a pointer into the worker. When it runs, on the
@@ -434,7 +512,10 @@ fn bypassCache(context: *anyopaque, request: *const InternalRequest) bool {
 const PageExtraInfo = struct {
     allocator: Allocator,
     network: *fetch.network.NetworkContext,
+    /// The page's tab - 0 for a shared worker, whose page is its creator's
+    /// frame's (`frame`), found when the task runs.
     tab: u64,
+    frame: u64,
     method: []const u8,
     /// OWNED.
     params: []u8,
@@ -445,7 +526,7 @@ const PageExtraInfo = struct {
         const network = request.network orelse return allocator.free(params);
         const link = relay.link orelse return allocator.free(params);
         const self = allocator.create(PageExtraInfo) catch return allocator.free(params);
-        self.* = .{ .allocator = allocator, .network = network, .tab = relay.tab, .method = method, .params = params };
+        self.* = .{ .allocator = allocator, .network = network, .tab = relay.tab, .frame = relay.frame, .method = method, .params = params };
         // A closed owner loop drops it (TaskSink.post).
         _ = link.owner_sink.post(.{ .run = run, .drop = drop, .data = self, .source = .internal });
     }
@@ -455,7 +536,17 @@ const PageExtraInfo = struct {
         defer drop(data);
         const o = self.network.observerHere() orelse return;
         const side = fetch_observer.sideOf(o.context) orelse return;
-        fetch_observer.emitToTab(side, self.tab, self.method, self.params);
+        const tab = if (self.tab != 0) self.tab else tabOfFrame(side, self.frame) orelse return;
+        fetch_observer.emitToTab(side, tab, self.method, self.params);
+    }
+
+    /// The tab of navigable `frame` of the side's Browser, while it stands.
+    fn tabOfFrame(side: *@import("browser_side.zig").BrowserSide, frame: u64) ?u64 {
+        const browser = side.browser orelse return null;
+        const navigables = @import("dom").browser_state.existingNavigablesIn(browser.scope) orelse return null;
+        const bc = navigables.byId(frame) orelse return null;
+        if (bc.is_closed) return null;
+        return bc.getTop().id;
     }
 
     fn drop(data: ?*anyopaque) void {
@@ -670,8 +761,9 @@ fn interceptionTypeOf(request: *const InternalRequest) N.ResourceType {
         .worker, .sharedworker, .serviceworker => return .Other,
         else => {},
     }
-    const t = events.resourceTypeOf(request);
-    return if (t == .Fetch) .XHR else t;
+    // A fetch() or an EventSource is blink's kXhr: "XHR" (fetch_interception.
+    // interceptedAs; probe12).
+    return fetch_interception.interceptedAs(events.resourceTypeOf(request));
 }
 
 /// The type a worker's request reports in its Network events: a page's
@@ -807,7 +899,7 @@ fn hold(relay: *WorkerRelay, holder: Holder, request: *const InternalRequest, ne
         .request_id = fetch_interception.idText(id, &id_buffer),
         .frame_id = frameIdOf(relay, request, &frame_buffer),
         .resource_type = resource_type,
-        .network_id = requestIdText(relay, request.request_id, &network_buffer),
+        .network_id = networkIdOf(relay, request, isMainScript(relay, request), &network_buffer),
     }) catch return true;
     switch (holder) {
         .own => |e| e.session.emit(F.requestPaused, params),
