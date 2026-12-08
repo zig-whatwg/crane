@@ -475,8 +475,8 @@ pub fn parseEntry(allocator: std.mem.Allocator, text: []const u8) !Entry {
 /// lines (indented four, right after the header) and the symbolized trace
 /// are neither. A section with any item that does not read as
 /// crash_handler.zig writes it is dropped whole (the entry is then sent
-/// the old way); an image without a build ID stays, and its frames are not
-/// sent.
+/// the old way), and so are both when Crane's own module has no build ID;
+/// another image without a build ID stays, and its frames are not sent.
 fn parseSections(allocator: std.mem.Allocator, body: []const u8, context: *ContextTags, modules: *std.ArrayList(Module), module_frames: *std.ArrayList(ModuleFrame)) !void {
     const Section = enum { none, images, frames };
     var section: Section = .none;
@@ -510,7 +510,13 @@ fn parseSections(allocator: std.mem.Allocator, body: []const u8, context: *Conte
     for (module_frames.items) |f| if (f.module >= modules.items.len) {
         valid = false;
     };
-    if (!valid or modules.items.len == 0 or module_frames.items.len == 0) {
+    // Crane's own module without a build ID (a build whose linker wrote
+    // none: Zig's own ELF linker, a Debug build on Linux) names no debug
+    // file its offsets could be symbolized from: the old way sends more.
+    const crane_has_id = for (modules.items) |m| {
+        if (m.crane and m.build_id.len > 0) break true;
+    } else false;
+    if (!valid or !crane_has_id or modules.items.len == 0 or module_frames.items.len == 0) {
         modules.clearRetainingCapacity();
         module_frames.clearRetainingCapacity();
     }

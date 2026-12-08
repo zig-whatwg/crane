@@ -5568,22 +5568,26 @@ pub fn build(b: *std.Build) void {
         // The report fixture (lane cli3): the crash handler, the crash log
         // and the opt-in reporter wired as the front ends wire them, on the
         // testing platform, whose host requests reach loopback servers only.
+        // ReleaseSafe, as the crash fixture and the shipped programs are:
+        // the build ID a report's debug_meta names is written by the linker
+        // an optimized build uses (Zig's own ELF linker, a Debug build's on
+        // Linux, writes none).
         const report_fixture_handler_mod = b.createModule(.{
             .root_source_file = b.path("tools/crash_handler.zig"),
             .target = target,
-            .optimize = optimize,
+            .optimize = .ReleaseSafe,
         });
         const report_fixture_exe = b.addExecutable(.{
             .name = "cli_report_fixture",
             .root_module = b.createModule(.{
                 .root_source_file = b.path("tests/cli/report_fixture.zig"),
                 .target = target,
-                .optimize = optimize,
+                .optimize = .ReleaseSafe,
                 .strip = false,
                 .link_libc = true,
                 .imports = &.{
                     .{ .name = "crash_handler", .module = report_fixture_handler_mod },
-                    .{ .name = "crash_report", .module = crashReportModule(b, target, optimize, testing_graph.platform, report_fixture_handler_mod) },
+                    .{ .name = "crash_report", .module = crashReportModule(b, target, .ReleaseSafe, testing_graph.platform, report_fixture_handler_mod) },
                     .{ .name = "platform", .module = testing_graph.platform },
                 },
             }),
