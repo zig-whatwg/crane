@@ -377,8 +377,12 @@ pub const WorkerHandlers = struct {
 /// thread reads as it holds a request; Chrome's browser session takes the
 /// requests of the workers made while it is enabled, after their own
 /// targets' sessions (devtools_instrumentation.cc
-/// WillCreateURLLoaderFactoryParams::Run; probes tmp/probes/cdp2/probe9*.mjs).
-/// Pages on the browser session are queue 288 (F3c2d).
+/// WillCreateURLLoaderFactoryParams::Run; probes tmp/probes/cdp2/probe9*.mjs),
+/// and the requests of the pages whose factories are made while it is
+/// enabled - a navigation as it starts, a document at its commit, a page's
+/// frames and dedicated workers again when a session on the page enables or
+/// disables Fetch (lane cdp3 F3c2d; tmp/probes/cdp3/probe10.mjs, probe11.mjs;
+/// fetch_interception.zig holdPage, remakeFactories).
 pub const BrowserHandlers = struct {
     pub const Fetch = struct {
         /// A tab session shares the browser target's handler set
