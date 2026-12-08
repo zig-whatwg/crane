@@ -59,32 +59,49 @@ pub const Where = union(enum) {
     host: []const u8,
 };
 
-/// `hold nightly <lease> "<tag>: the nightly builds here"`.
-/// TODO(infra2 C, red stub): `dry_run` is not read yet.
+// A dry run (`crane_release nightly --dry-run`, [ruling infra2-8]) holds the
+// same hosts under its own name, `dry_run_who`, so neither run's unhold
+// clears the other's hold, and its reason names its dry-run tag
+// (dryrun/<tag>), so nobody reads tonight's nightly into it. It runs outside
+// the unit - no ExecStopPost releases its holds if it dies - so its lease is
+// its own, `dry_run_lease_minutes`, and it is not renewed: a dry run that
+// outlives it loses the hold, and the keeper raises an ALERT as it lapses.
+
+/// A dry run's holder name in each host's ~/crane-wq/holds/.
+pub const dry_run_who = "nightly-dryrun";
+
+/// A dry run's hold lease: 4 h (a warm dry run takes about 1-1.5 h).
+pub const dry_run_lease_minutes: u32 = 4 * 60;
+
+/// The holder name of a nightly, or of a dry run.
+pub fn whoOf(dry_run: bool) []const u8 {
+    return if (dry_run) dry_run_who else who;
+}
+
+/// `hold nightly <lease> "<tag>: the nightly builds here"`, or a dry run's
+/// `hold nightly-dryrun <lease> "dryrun/<tag>: a dry run builds here
+/// (nothing is published)"`.
 pub fn holdArgs(arena: Allocator, tag: []const u8, dry_run: bool) ![]const []const u8 {
-    _ = dry_run;
     const args = try arena.alloc([]const u8, 4);
     args[0] = "hold";
-    args[1] = who;
-    args[2] = try std.fmt.allocPrint(arena, "{d}", .{lease_minutes});
-    args[3] = try std.fmt.allocPrint(arena, "{s}: the nightly builds here", .{tag});
+    args[1] = whoOf(dry_run);
+    args[2] = try std.fmt.allocPrint(arena, "{d}", .{if (dry_run) dry_run_lease_minutes else lease_minutes});
+    args[3] = if (dry_run)
+        try std.fmt.allocPrint(arena, "dryrun/{s}: a dry run builds here (nothing is published)", .{tag})
+    else
+        try std.fmt.allocPrint(arena, "{s}: the nightly builds here", .{tag});
     return args;
 }
 
-/// The unhold note once a host's last build is done. TODO(infra2 C, red stub).
+/// The unhold note once a host's last build is done.
 pub fn doneNote(arena: Allocator, tag: []const u8, dry_run: bool) ![]const u8 {
-    _ = dry_run;
-    return std.fmt.allocPrint(arena, "{s}: done with this host", .{tag});
+    return std.fmt.allocPrint(arena, "{s}{s}: done with this host", .{ if (dry_run) "dryrun/" else "", tag });
 }
 
-/// A dry run's hold lease. TODO(infra2 C, red stub).
-pub const dry_run_lease_minutes: u32 = lease_minutes;
-
-/// `unhold nightly <note>`: idempotent on the keeper's side.
-/// TODO(infra2 C, red stub): `dry_run` is not read yet.
+/// `unhold nightly <note>` (a dry run's: `unhold nightly-dryrun <note>`):
+/// idempotent on the keeper's side.
 pub fn unholdArgs(note: []const u8, dry_run: bool) [3][]const u8 {
-    _ = dry_run;
-    return .{ "unhold", who, note };
+    return .{ "unhold", whoOf(dry_run), note };
 }
 
 /// `alert nightly <text>`: an ALERT line in the host's window-queue events.
