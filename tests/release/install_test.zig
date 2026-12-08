@@ -798,7 +798,7 @@ test "install: --help says what it does and touches nothing" {
     defer f.deinit();
     const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--help"}, &.{});
     try expectOk(r);
-    for ([_][]const u8{ "crane-nightly", "--version", "--uninstall", "--list", "--rollback", "--bin-dir", "--modify-path", "CRANE_INSTALL_DIR" }) |word| try expectContains(r.stdout, word);
+    for ([_][]const u8{ "crane-nightly", "--version", "--uninstall", "--list", "--rollback", "--bin-dir", "--modify-path", "CRANE_INSTALL_DIR", "--components=<list>", crash_flag_note }) |word| try expectContains(r.stdout, word);
     try testing.expect(!f.exists("home/.crane"));
     const unknown = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--frobnicate"}, &.{});
     try testing.expect(unknown.code != 0);
@@ -953,6 +953,7 @@ test "install: on a terminal it asks once, on the terminal: y turns crash report
         _ = try oneNightly(&f);
         const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{"--cli"}, &.{.{ "CRANE_TEST_INPUT", case[0] }});
         try expectOk(r);
+        try expectContains(r.stdout, crash_note_short);
         try expectContains(r.stdout, crash_question);
         try testing.expectEqualStrings(case[1], (try readSettings(f, "Linux")).?);
         // Asked once: the next install does not ask again, whatever is
@@ -970,7 +971,26 @@ test "install: on a terminal it asks once, on the terminal: y turns crash report
 
 /// What the installer prints when it cannot draw its menu and was given no
 /// option: the flags, and examples of the one-liner with them.
-const flag_words = [_][]const u8{ "--components=cli,lib,symbols", "--cli", "--lib", "--symbols", "--crash-reports=on|off", "| bash -s -- --cli" };
+const flag_words = [_][]const u8{ "--components=cli,lib,symbols", "--cli", "--lib", "--symbols", "--crash-reports=on|off", crash_flag_note, "| bash -s -- --cli" };
+
+/// Where crash reports go and what they hold, wherever the choice is
+/// offered ([ruling inst1-5]): the flags' line, the line before the y/N
+/// question, and the menu's lines under its row beside the mark and alone.
+const crash_flag_note = "(to Sentry; no personal data; default off)";
+const crash_note_short = "Crash reports go to Sentry (sentry.io) and hold only the build, OS, crash kind and stack offsets - no URLs, pages, files or identifiers.";
+const crash_note_beside = [_][]const u8{
+    "Sent to the Crane developers' Sentry",
+    "(sentry.io): build, OS, crash kind,",
+    "stack offsets. Never URLs, pages,",
+    "files, environment, location or IDs.",
+    "See crane-nightly crash-reports show",
+};
+const crash_note_alone = [_][]const u8{
+    "Sent to the Crane developers' Sentry (sentry.io): the",
+    "build, OS, crash kind and stack offsets. Never URLs,",
+    "pages, files, environment, location or IDs of you.",
+    "See crane-nightly crash-reports show",
+};
 
 /// The menu's last line: once it is on the terminal, the menu reads keys.
 const menu_ready = "q quits";
@@ -1407,6 +1427,9 @@ test "install: from 80x24 the mark settles beside the menu, once (CRANE_NO_ANIMA
     try testing.expectEqual(@as(usize, 30), std.mem.count(u8, settled.screen, "\x1b[1;1H"));
     try expectContains(settled.screen, "-==-");
     for ([_][]const u8{ "C R A N E", "The browser, minus the pixels.", "nightly-2026-12-03" }) |word| try expectContains(settled.screen, word);
+    // Under the crash-report row, beside the mark: where reports go and
+    // what they hold ([ruling inst1-5]), each line whole in the column.
+    for (crash_note_beside) |line| try expectContains(settled.screen, line);
     const still = try f.runTerminal(linux_x86, &.{}, &.{.{ "CRANE_NO_ANIMATION", "1" }}, .{ .steps = quit });
     try testing.expectEqual(@as(usize, 1), std.mem.count(u8, still.screen, "\x1b[1;1H"));
     try expectContains(still.screen, "-==-");
@@ -1416,6 +1439,7 @@ test "install: from 80x24 the mark settles beside the menu, once (CRANE_NO_ANIMA
         try testing.expect(std.mem.indexOf(u8, small.screen, "\x1b[1;1H") == null);
         try testing.expect(std.mem.indexOf(u8, small.screen, "-==-") == null);
         for ([_][]const u8{ "C R A N E", "> [x] Program", "  [ ] Crash reports" }) |word| try expectContains(small.screen, word);
+        for (crash_note_alone) |line| try expectContains(small.screen, line);
         try expectSameTerminal(small);
     }
 }

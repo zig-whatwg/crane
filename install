@@ -62,7 +62,8 @@ choose instead and skip the menu (CI, Docker, a plain terminal):
                     the same, one at a time (they combine)
   --crash-reports=on|off
                     send crash reports to the Crane developers, or not, without
-                    being asked (otherwise asked once; the default is off)
+                    being asked (otherwise asked once)
+                    (to Sentry; no personal data; default off)
 
 With other options and none of these, the program is installed.
 
@@ -519,7 +520,7 @@ install: no menu here ($1). Choose what to install with flags:
   --components=cli,lib,symbols
                          any of them at once
   --crash-reports=on|off send crash reports to the Crane developers, or not
-                         (the default is off)
+                         (to Sentry; no personal data; default off)
 
 For example:
   $one_liner -s -- --cli
@@ -618,6 +619,18 @@ set_crash_reports() {
 crash_choice=""
 crash_moved=0
 
+# Where a crash report goes and what it holds, wherever the choice is
+# offered ([ruling inst1-5]): tools/crash_report.zig's allowlist, as
+# README's "Crash reports" lists it - the build, OS, crash kind and stack
+# offsets; never the command line, the environment, URLs, page content,
+# files, the location or any identifier of the person or the machine. One
+# line before the y/N question; under the menu's row, wrapped for its
+# column, beside the mark (5 lines of 36) and alone (4 of 54); `|` ends a
+# line.
+crash_note_short="Crash reports go to Sentry (sentry.io) and hold only the build, OS, crash kind and stack offsets - no URLs, pages, files or identifiers."
+crash_note_beside="Sent to the Crane developers' Sentry|(sentry.io): build, OS, crash kind,|stack offsets. Never URLs, pages,|files, environment, location or IDs.|See crane-nightly crash-reports show"
+crash_note_alone="Sent to the Crane developers' Sentry (sentry.io): the|build, OS, crash kind and stack offsets. Never URLs,|pages, files, environment, location or IDs of you.|See crane-nightly crash-reports show"
+
 settle_crash_reports() {
 	if [ -n "$crash_reports" ]; then
 		set_crash_reports "$crash_reports"
@@ -633,6 +646,7 @@ settle_crash_reports() {
 		# asked, and the answer is the default.
 		set_crash_reports off
 	elif [ -t 2 ] && (: </dev/tty) 2>/dev/null; then
+		say "$crash_note_short" >&2
 		printf 'Send crash reports to the Crane developers? [y/N] ' >&2
 		answer=""
 		read -r answer </dev/tty || answer=""
@@ -1392,14 +1406,20 @@ crash_text() {
 	fi
 }
 
-# The menu: the wordmark, the nightly, the four rows, a notice, the keys.
+# The menu: the wordmark, the nightly, the four rows and what the crash
+# reports hold, a notice, the keys. Beside the mark, from row 2: 22 rows;
+# alone, from row 1: 20, the wordmark and the tagline on one line.
 draw_choices() {
 	{
 		r=$menu_top
 		menu_at "$r"
 		printf '%sC R A N E%s' "$sgr_wordmark" "$plain"
-		r=$((r + 1))
-		menu_at "$r"
+		if [ $with_mark = 1 ]; then
+			r=$((r + 1))
+			menu_at "$r"
+		else
+			printf '   '
+		fi
 		printf '%sThe browser, minus the pixels.%s' "$sgr_tagline" "$plain"
 		r=$((r + 2))
 		menu_at "$r"
@@ -1410,13 +1430,23 @@ draw_choices() {
 		part_item 3 "$want_symbols" "$symbols_sum" "Debug symbols" "a crash names its source lines" "$symbols_size"
 		if [ "$crash_choice" = on ]; then crash_box='[x]'; else crash_box='[ ]'; fi
 		item 4 "$crash_box" "Crash reports" "" "$(crash_text)" yes
-		r=$((r + 1))
+		if [ $with_mark = 1 ]; then note=$crash_note_beside; else note=$crash_note_alone; fi
+		old_ifs=$IFS
+		IFS='|'
+		set -f
+		for line in $note; do
+			menu_at "$r"
+			printf '  %s%s%s' "$sgr_tagline" "$line" "$plain"
+			r=$((r + 1))
+		done
+		set +f
+		IFS=$old_ifs
 		menu_at "$r"
 		printf '%s' "$notice1"
 		r=$((r + 1))
 		menu_at "$r"
 		printf '%s' "$notice2"
-		r=$((r + 2))
+		r=$((r + 1))
 		menu_at "$r"
 		printf '%sarrows or j/k move, space checks%s' "$dim" "$plain"
 		r=$((r + 1))
@@ -1547,7 +1577,7 @@ choose_in_menu() {
 	if [ "$cols" -ge 80 ] && [ "$rows" -ge 24 ]; then
 		with_mark=1
 		menu_col=43
-		menu_top=3
+		menu_top=2
 	else
 		with_mark=0
 		menu_col=3
