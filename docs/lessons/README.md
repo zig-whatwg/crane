@@ -1524,6 +1524,10 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A reply sent from a window that closes itself races that window's destruction](testing-a-reply-sent-from-a-closing-window-races-its-own-destruction.md) - Never await an answer a window sends after close(): HTML queues its destruction for the next task and aborts its fetches, so the answer leaves only if the network wins a race of microseconds - fire the close, and let the runner close leftovers.
 
+- [Testing: A process-wide reading in a shared test process is measured from the event, not from before it](testing-a-process-wide-reading-in-a-shared-test-process-is-measured-from-the-event-not-before-it.md) - in a test process shared with other tests and a runtime, a process-wide figure's base moves: measure the event from a reading taken at it.
+- [Testing: A file rewritten in place under write load waits on writeback - write it once](testing-a-file-rewritten-in-place-under-write-load-waits-on-writeback-write-it-once.md) - build a generated file's final bytes in memory and write once; skip a file whose bytes are already there.
+- [Testing: An event another thread sends on its own schedule is checked by its order, not by its absence](testing-an-event-another-thread-sends-on-its-own-schedule-is-checked-by-order-not-absence.md) - settle past the step that sends it and assert where it falls in the order.
+
 ### Debugging
 - [A crash record goes to disk before stderr, because stderr may belong to someone who keeps nothing](debugging-a-crash-record-goes-to-disk-before-stderr.md) - Write the crash record that must survive first, to a file chosen at startup, and test it with stderr closed and with a dead pipe. stderr is a courtesy to whoever is watching, not the record.
 - [Partition-scoped bucket sentinels collide across partitions](debugging-partition-scoped-bucket-sentinels-collide-across-partitions.md) - **Guard every partition-scoped sentinel index with `p.id == .<partition>` (or use a globally out-of-range sentinel), and remember Linux `MADV_DONTNEED` exposes accidental metadata decommits immediately where macOS `MADV_FREE_REUSABLE` masks them.**
