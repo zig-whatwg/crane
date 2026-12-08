@@ -40,8 +40,8 @@
 //!   exemption, build-difference, handle-baseline, handle-unsettled and
 //!   worklist-removal (the list entry's key), verify (a test path: it
 //!   clears the unstable WPT verify entries of that file only, and every
-//!   entry it clears is printed), and evidence-stands (`<path>\t<the
-//!   evidence's tree>\t<why>`: below). An id
+//!   entry it clears is printed), evidence-stands (`<path>\t<the
+//!   evidence's tree>\t<why>`: below), and flaky (GitHub #210: below). An id
 //!   counts only when tmp/plans/held-files.md has a line from main (` main:`)
 //!   or a `USER RULING` line carrying `[ruling <id>]`: a lane cannot rule on
 //!   its own findings.
@@ -115,6 +115,20 @@
 //! default <main checkout>/wpt-results/lanes) whose tree is an ancestor of the
 //! merge base - each with no more than max(3, 5%) fewer tests (`floorAllows`).
 //! With no reference on an OS the floor is noted and not checked.
+//!
+//! A known flake (GitHub #210): a `zig build test` or test-browser run
+//! whose only failures are the launcher's FLAKY verdicts (`flakyVerdicts`:
+//! each `error: '<name>' failed:` followed by `FLAKY <name> (...)`, the
+//! batch lines counting nothing else, the Build Summary's failed tests
+//! those verdicts and its failed steps their suites, nothing crashed or
+//! timed out) counts when each verdict has a `flaky` ruling of main's -
+//! `<suite>\t<test name>\t#<issue>\t<main commit>`, the exact suite and
+//! test - whose commit is one of main's, whose issue is open (gh, `Issues`:
+//! unreadable is refused) and none of whose test's files (`testFiles`) the
+//! branch changes. It clears that test's FLAKY only: a FAIL, an
+//! ORDER-DEPENDENT, a crash in the summary or any other failure beside it
+//! leaves the run refused, and a run with a FLAKY is never a per-suite
+//! floor reference. Each cleared test is printed with its ruling.
 //!
 //! Every count it accepts is printed with the line it matched (lesson
 //! workflow-a-count-is-a-claim-about-its-pattern...). Exit: 0 every gate has
@@ -361,6 +375,35 @@ pub const ProcessGit = struct {
         return if (r.term.success()) r.stdout else null;
     }
 };
+
+/// The real issue states (GitHub #210): `gh api repos/<repo>/issues/<n>
+/// --jq .state`, run where main runs merge_gate, with gh signed in there.
+/// Anything but "open" or "closed" - gh missing, offline, signed out - is
+/// null, and the `flaky` ruling is refused.
+pub const GhIssues = struct {
+    io: Io,
+    repo: []const u8 = "zig-whatwg/crane",
+
+    pub fn issues(self: *GhIssues) Issues {
+        return .{ .ctx = self, .stateFn = stateImpl };
+    }
+
+    fn stateImpl(ctx: *anyopaque, arena: Allocator, number: u32) anyerror!?IssueState {
+        const self: *GhIssues = @ptrCast(@alignCast(ctx));
+        const path = try std.fmt.allocPrint(arena, "repos/{s}/issues/{d}", .{ self.repo, number });
+        const r = std.process.run(arena, self.io, .{ .argv = &.{ "gh", "api", path, "--jq", ".state" } }) catch return null;
+        if (!r.term.success()) return null;
+        return parseIssueState(r.stdout);
+    }
+};
+
+/// gh's `.state` of an issue: "open" or "closed"; anything else is null.
+pub fn parseIssueState(text: []const u8) ?IssueState {
+    const t = mem.trim(u8, text, " \t\r\n");
+    if (mem.eql(u8, t, "open")) return .open;
+    if (mem.eql(u8, t, "closed")) return .closed;
+    return null;
+}
 
 // ---------------------------------------------------------------------------
 // A crane-remote job log.
@@ -1246,13 +1289,20 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
             if (problem == null and inv.piped) problem = "its output goes through a pipe, so the job's exit status is the pipe's last command's";
             if (problem == null and !reconciled) problem = try std.fmt.allocPrint(arena, "NOT RECONCILED: {d} `zig build` invocations but {d} Build Summary lines (give each `--summary line`)", .{ invs.items.len, cut.parts.len });
             var verify_files: []const []const u8 = &.{};
+            var flaky: []const Flaky = &.{};
             if (problem == null) {
                 const sec = cut.parts[k];
                 try shown.append(arena, try shownLine(arena, file, .{ .line_no = sec.summary.line_no, .line = sec.summary.line }));
-                if (!sec.summary.ok()) problem = try std.fmt.allocPrint(arena, "its Build Summary is not all steps succeeded: {s}", .{sec.summary.line});
-                if (problem == null) if (findLine(sec.text, sec.first_line, isFailureLine)) |f| {
-                    problem = try std.fmt.allocPrint(arena, "a failure line: {s}", .{try shownLine(arena, file, f)});
-                };
+                const failed = !sec.summary.ok() or findLine(sec.text, sec.first_line, isFailureLine) != null;
+                // A test run whose only failures are FLAKY verdicts counts
+                // only by a `flaky` ruling for each (GitHub #210, `check`).
+                const only_flaky: ?[]const Flaky = if (failed and (kind == .test_all or kind == .test_browser)) try flakyVerdicts(arena, file, sec) else null;
+                if (only_flaky) |list| flaky = list else {
+                    if (!sec.summary.ok()) problem = try std.fmt.allocPrint(arena, "its Build Summary is not all steps succeeded: {s}", .{sec.summary.line});
+                    if (problem == null) if (findLine(sec.text, sec.first_line, isFailureLine)) |f| {
+                        problem = try std.fmt.allocPrint(arena, "a failure line: {s}", .{try shownLine(arena, file, f)});
+                    };
+                }
                 if (problem == null) switch (kind) {
                     .test_all => {
                         for ([_][]const u8{ "-Dspec=", "-Dtest-filter=", "-Dtest-file=" }) |narrow| if (inv.argPrefixed(narrow) != null) {
@@ -1312,7 +1362,7 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                 };
             }
             const suites: []const SuiteCount = if (kind == .test_all and problem == null) try suiteCounts(arena, cut.parts[k].text) else &.{};
-            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args, .suites = suites });
+            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args, .suites = suites, .flaky = if (problem == null) flaky else &.{} });
         }
     }
     return items.items;
@@ -1928,18 +1978,134 @@ pub const FlakyKey = struct {
     commit: []const u8,
 
     pub fn parse(key: []const u8) ?FlakyKey {
-        _ = key;
-        return null; // TODO(#210): red stub
+        var it = mem.splitScalar(u8, key, '\t');
+        const suite = it.next() orelse return null;
+        const name = it.next() orelse return null;
+        const issue_text = it.next() orelse return null;
+        const commit = mem.trim(u8, it.next() orelse return null, " ");
+        if (it.next() != null) return null;
+        if (suite.len == 0 or mem.indexOfScalar(u8, suite, ' ') != null or name.len == 0) return null;
+        const digits = if (mem.startsWith(u8, issue_text, "#")) issue_text[1..] else issue_text;
+        const issue = std.fmt.parseInt(u32, digits, 10) catch return null;
+        if (issue == 0) return null;
+        if (commit.len < 7 or commit.len > 40) return null;
+        for (commit) |c| if (!std.ascii.isHex(c)) return null;
+        return .{ .suite = suite, .name = name, .issue = issue, .commit = commit };
     }
 };
 
 /// The files of a test (GitHub #210): every path of `tree` whose name is
-/// the file part of the test's name.
+/// the file part of the test's name - Zig names a test `<module path>.test.
+/// <its description>`, and the last part of the module path is its file's
+/// name (`cdpt2_target_lifecycle_test.test.G7: ...` is a test of
+/// cdpt2_target_lifecycle_test.zig; `dom.node.test.x` one of a node.zig).
+/// Every file of that name counts, wherever it is: a branch that changes
+/// any of them may have made the flake. None when the name has no file part
+/// (a root module's `test.x`) or no such file exists.
 pub fn testFiles(arena: Allocator, name: []const u8, tree: []const []const u8) ![]const []const u8 {
-    _ = arena;
-    _ = name;
-    _ = tree;
-    return &.{}; // TODO(#210): red stub
+    const at = mem.indexOf(u8, name, ".test.") orelse return &.{};
+    const module_path = name[0..at];
+    const stem = module_path[if (mem.lastIndexOfScalar(u8, module_path, '.')) |dot| dot + 1 else 0..];
+    if (stem.len == 0) return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    for (tree) |p| {
+        const base = std.fs.path.basename(p);
+        if (base.len == stem.len + ".zig".len and mem.startsWith(u8, base, stem) and mem.endsWith(u8, base, ".zig")) try out.append(arena, p);
+    }
+    return out.items;
+}
+
+/// What a Build Summary line counts as failed: its failed steps and failed
+/// tests (GitHub #210). Null when it counts anything else - a crashed or a
+/// timed-out test is never a flake's - or cannot be read. The shape is
+/// Zig 0.17's (lib/compiler/Maker.zig): `N/M steps succeeded (S skipped, F
+/// failed); P/T tests passed (S skipped, F failed, C crashed, O timed out)`.
+pub const SummaryFailures = struct { steps: u32 = 0, tests: u32 = 0 };
+
+pub fn summaryFailures(line: []const u8) ?SummaryFailures {
+    const prefix = "Build Summary: ";
+    if (!mem.startsWith(u8, line, prefix)) return null;
+    var out: SummaryFailures = .{};
+    var parts = mem.splitSequence(u8, line[prefix.len..], "; ");
+    while (parts.next()) |part| {
+        const is_steps = mem.indexOf(u8, part, " steps succeeded") != null;
+        const is_tests = mem.indexOf(u8, part, " tests passed") != null;
+        if (is_steps == is_tests) return null;
+        const open = mem.indexOfScalar(u8, part, '(') orelse continue;
+        if (!mem.endsWith(u8, part, ")")) return null;
+        var items = mem.splitSequence(u8, part[open + 1 .. part.len - 1], ", ");
+        while (items.next()) |item| {
+            const sp = mem.indexOfScalar(u8, item, ' ') orelse return null;
+            const n = std.fmt.parseInt(u32, item[0..sp], 10) catch return null;
+            const word = item[sp + 1 ..];
+            if (mem.eql(u8, word, "skipped")) continue;
+            if (!mem.eql(u8, word, "failed")) return null;
+            if (is_steps) out.steps += n else out.tests += n;
+        }
+    }
+    return out;
+}
+
+/// The tests a test step's section shows FLAKY, when those verdicts are all
+/// its failures (GitHub #210): every `error: '<name>' failed:` line is
+/// followed by the launcher's `FLAKY <name> (...)` verdict; every batch
+/// line counts no FAIL, ORDER-DEPENDENT, NOT-RUN or LAUNCHER-ERROR, and
+/// each suite's FLAKY count is the number of verdicts under it; the Build
+/// Summary's failed tests are those verdicts and its failed steps their
+/// suites, with nothing crashed or timed out. Null otherwise - and when
+/// nothing in it is FLAKY - so every other failure stays a problem.
+pub fn flakyVerdicts(arena: Allocator, file: []const u8, sec: Section) !?[]const Flaky {
+    const counted = summaryFailures(sec.summary.line) orelse return null;
+    const SuiteFlaky = struct { name: []const u8, counted: u64, seen: u64 = 0 };
+    var suites: std.ArrayList(SuiteFlaky) = .empty;
+    var list: std.ArrayList(Flaky) = .empty;
+    var current: ?[]const u8 = null;
+    var n = sec.first_line;
+    var lines = mem.splitScalar(u8, sec.text, '\n');
+    while (lines.next()) |raw| : (n += 1) {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (mem.startsWith(u8, l, "test_launcher: ")) {
+            const rest = l["test_launcher: ".len..];
+            const colon = mem.indexOf(u8, rest, ": seed ") orelse continue;
+            const batch = mem.indexOf(u8, rest, ", batch ") orelse continue;
+            const name = rest[0..colon];
+            const counts = rest[batch..];
+            for ([_][]const u8{ " FAIL ", " ORDER-DEPENDENT ", " NOT-RUN ", " LAUNCHER-ERROR " }) |key| {
+                if ((numberAfter(counts, key) orelse 0) != 0) return null;
+            }
+            const k = numberAfter(counts, " FLAKY ") orelse 0;
+            current = name;
+            if (k == 0) continue;
+            const seen = for (suites.items) |*s| {
+                if (mem.eql(u8, s.name, name)) break s;
+            } else null;
+            if (seen) |s| s.counted += k else try suites.append(arena, .{ .name = name, .counted = k });
+            continue;
+        }
+        if (!mem.startsWith(u8, l, "error:")) continue;
+        const head = "error: '";
+        const tail = "' failed:";
+        if (!mem.startsWith(u8, l, head) or !mem.endsWith(u8, l, tail) or l.len < head.len + tail.len) return null;
+        const name = l[head.len .. l.len - tail.len];
+        const verdict_raw = lines.next() orelse return null;
+        n += 1;
+        const verdict = mem.trim(u8, mem.trimEnd(u8, verdict_raw, "\r"), " \t");
+        if (!mem.startsWith(u8, verdict, "FLAKY ")) return null;
+        const after = verdict["FLAKY ".len..];
+        if (!mem.startsWith(u8, after, name)) return null;
+        const rest = after[name.len..];
+        if (rest.len != 0 and !mem.startsWith(u8, rest, " (")) return null;
+        const suite = current orelse return null;
+        const owner = for (suites.items) |*s| {
+            if (mem.eql(u8, s.name, suite)) break s;
+        } else return null;
+        owner.seen += 1;
+        try list.append(arena, .{ .suite = suite, .name = name, .shown = try shownLine(arena, file, .{ .line_no = n, .line = verdict }) });
+    }
+    if (list.items.len == 0) return null;
+    for (suites.items) |s| if (s.seen != s.counted) return null;
+    if (counted.tests != list.items.len or counted.steps != suites.items.len) return null;
+    return list.items;
 }
 
 /// A GitHub issue's state, behind a seam the tests replace (GitHub #210):
@@ -2104,7 +2270,8 @@ pub fn floorItems(arena: Allocator, files: []const EvidenceFile) ![]const Item {
     for (files) |f| {
         const log = parseRemoteLog(f.text) orelse continue;
         for (try nativeItems(arena, f.path, log)) |it| {
-            if (it.kind == .test_all and it.problem == null and it.suites.len > 0) try out.append(arena, it);
+            // A run with a FLAKY is no reference, ruled or not (#210).
+            if (it.kind == .test_all and it.problem == null and it.flaky.len == 0 and it.suites.len > 0) try out.append(arena, it);
         }
     }
     return out.items;
@@ -2226,6 +2393,62 @@ pub const Context = struct {
     /// The evidence's rulings and held-files, for `evidence-stands`.
     rulings: []Ruling = &.{},
     held: []const u8 = "",
+    /// Where a `flaky` ruling's issue state is read (GitHub #210).
+    issues: ?Issues = null,
+    /// The tip's files (cached): where a FLAKY test's file is found.
+    tip_files: ?[]const []const u8 = null,
+
+    fn tipFiles(c: *Context) ![]const []const u8 {
+        if (c.tip_files) |f| return f;
+        const out = (try c.git.run(c.arena, &.{ "ls-tree", "-r", "--name-only", "-z", c.tip })) orelse "";
+        var list: std.ArrayList([]const u8) = .empty;
+        var it = mem.tokenizeScalar(u8, out, 0);
+        while (it.next()) |p| {
+            const t = mem.trim(u8, p, "\n");
+            if (t.len > 0) try list.append(c.arena, t);
+        }
+        c.tip_files = list.items;
+        return list.items;
+    }
+
+    /// Whether every FLAKY verdict of `it` has a `flaky` ruling that holds
+    /// (GitHub #210): main's (`[ruling <id>]` in held-files) and naming the
+    /// suite and the exact test; its commit one of main's (a flake is known
+    /// only where main showed it); its issue open (the flake still has an
+    /// owner); and no file of the test changed by the branch (else the flake
+    /// may be the branch's). `lines` says, per test, what cleared it.
+    fn flakyRuled(c: *Context, it: Item) !struct { problem: ?[]const u8 = null, lines: []const []const u8 = &.{} } {
+        var lines: std.ArrayList([]const u8) = .empty;
+        for (it.flaky) |f| {
+            const what = try std.fmt.allocPrint(c.arena, "FLAKY {s} in {s} ({s})", .{ f.name, f.suite, f.shown });
+            const r = for (c.rulings) |*r| {
+                if (r.kind != .flaky) continue;
+                const k = FlakyKey.parse(r.key) orelse continue;
+                if (mem.eql(u8, k.suite, f.suite) and mem.eql(u8, k.name, f.name)) break r;
+            } else return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: no `flaky` ruling names it (<id>\\tflaky\\t{s}\\t<the test's name>\\t#<the issue that owns it>\\t<the main commit it was seen at>)", .{ what, f.suite }) };
+            r.used = true;
+            const k = FlakyKey.parse(r.key).?;
+            var buf: [256]u8 = undefined;
+            const src = rulingSource(c.held, r.id, &buf) orelse
+                return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: rulings.txt:{d} cites ruling {s}, but held-files has no `[ruling {s}]` line from main or the user", .{ what, r.line_no, r.id, r.id }) };
+            const commit = (try c.git.resolve(c.arena, k.commit)) orelse
+                return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: [ruling {s}] names {s}, which is no commit here", .{ what, r.id, k.commit }) };
+            if (!try c.git.isAncestor(c.arena, commit, c.main_ref))
+                return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: [ruling {s}]: {s} is not a commit of main's ({s}): a flake is known only where main showed it", .{ what, r.id, commit[0..10], c.main_ref }) };
+            const state = if (c.issues) |is| try is.state(c.arena, k.issue) else null;
+            switch (state orelse return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: [ruling {s}]: the state of issue #{d} cannot be read, and the ruling counts only while the issue is open", .{ what, r.id, k.issue }) }) {
+                .open => {},
+                .closed => return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: [ruling {s}]: issue #{d} is closed: the flake has no owner, so it is no known flake", .{ what, r.id, k.issue }) },
+            }
+            const files = try testFiles(c.arena, f.name, try c.tipFiles());
+            if (files.len == 0) return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: [ruling {s}]: no file of the tip is the test's, so whether the branch changes it cannot be told", .{ what, r.id }) };
+            for (files) |p| if (c.lane_at_tip.contains(p))
+                return .{ .problem = try std.fmt.allocPrint(c.arena, "{s}: [ruling {s}]: the branch changes {s}, the test's file: the flake may be the branch's", .{ what, r.id, p }) };
+            const t = mem.trim(u8, src, " ");
+            try lines.append(c.arena, try std.fmt.allocPrint(c.arena, "FLAKY {s} {s} cleared by [ruling {s}]: issue #{d} open; seen at main {s}; {s} unchanged by the branch; {s}; {s}", .{ f.suite, f.name, r.id, k.issue, commit[0..10], try mem.join(c.arena, ", ", files), f.shown, t[0..@min(t.len, 240)] }));
+        }
+        return .{ .lines = lines.items };
+    }
 
     fn laneSet(c: *Context, tree: []const u8) !PathSet {
         if (c.lane_sets.get(tree)) |s| return s;
@@ -2445,7 +2668,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         try report.refused("tip: {s} has no merge base with {s}", .{ tip, opts.main_ref });
         return report;
     };
-    var ctx: Context = .{ .arena = arena, .git = git, .tip = tip, .main_ref = opts.main_ref, .tip_base = tip_base, .lane_at_tip = .empty, .rulings = ev.rulings, .held = held };
+    var ctx: Context = .{ .arena = arena, .git = git, .tip = tip, .main_ref = opts.main_ref, .tip_base = tip_base, .lane_at_tip = .empty, .rulings = ev.rulings, .held = held, .issues = opts.issues };
     const lane_paths = try git.names(arena, tip_base, tip, null);
     for (lane_paths) |p| try ctx.lane_at_tip.put(arena, p, {});
     try report.note("lane {s} tip {s}, merge base with {s} {s}: {d} paths changed", .{ opts.lane, tip, opts.main_ref, tip_base[0..10], lane_paths.len });
@@ -2504,6 +2727,17 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                 if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
                 continue;
             }
+            // A run whose only failures are FLAKY verdicts: each needs a
+            // `flaky` ruling that holds (GitHub #210).
+            var flaky_lines: []const []const u8 = &.{};
+            if (it.flaky.len > 0) {
+                const fr = try ctx.flakyRuled(it);
+                if (fr.problem) |p| {
+                    if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
+                    continue;
+                }
+                flaky_lines = fr.lines;
+            }
             if (need.kind == .verify_plain or need.kind == .verify_tsan) {
                 var uncovered: ?[]const u8 = null;
                 for (changed_tests.items) |t| {
@@ -2535,6 +2769,10 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                 try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
             }
             if (floor_line) |s| {
+                try report.ok("  {s}", .{s});
+                try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
+            }
+            for (flaky_lines) |s| {
                 try report.ok("  {s}", .{s});
                 try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
             }
@@ -2977,6 +3215,8 @@ pub fn main(init: std.process.Init) !u8 {
     };
     var pg: ProcessGit = .{ .io = io };
     const git = pg.git();
+    var gh: GhIssues = .{ .io = io };
+    opts.issues = gh.issues();
     // The main checkout: where evidence and held-files live by default.
     const common = (try git.run(arena, &.{ "rev-parse", "--path-format=absolute", "--git-common-dir" })) orelse {
         try w.writeAll("merge_gate: not in a git checkout\n");
@@ -4804,4 +5044,11 @@ test "a test's files: every path whose name is the file part of the test's name 
     // No file part, or no such file: none (and the ruling is refused).
     try testing.expectEqual(@as(usize, 0), (try testFiles(ar, "test.top level", &tree)).len);
     try testing.expectEqual(@as(usize, 0), (try testFiles(ar, "gone_test.test.a", &tree)).len);
+}
+
+test "gh's issue state: open, closed, and nothing else (#210)" {
+    try testing.expectEqual(IssueState.open, parseIssueState("open\n").?);
+    try testing.expectEqual(IssueState.closed, parseIssueState("closed\n").?);
+    try testing.expect(parseIssueState("") == null);
+    try testing.expect(parseIssueState("{\"message\":\"Not Found\"}") == null);
 }
