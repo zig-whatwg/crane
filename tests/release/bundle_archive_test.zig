@@ -26,9 +26,28 @@ test "the link line: each system library and framework once, in order" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    try testing.expectEqualStrings("-lm -lpthread -ldl\n", try bundle.linkLine(a, &.{ "m", "pthread", "m", "dl" }, &.{}));
-    try testing.expectEqualStrings("-framework CoreFoundation -framework Security\n", try bundle.linkLine(a, &.{}, &.{ "CoreFoundation", "Security", "CoreFoundation" }));
-    try testing.expectEqualStrings("\n", try bundle.linkLine(a, &.{}, &.{}));
+    try testing.expectEqualStrings("-lm -lpthread -ldl\n", try bundle.linkLine(a, "macos", "none", &.{ "m", "pthread", "m", "dl" }, &.{}));
+    try testing.expectEqualStrings("-framework CoreFoundation -framework Security\n", try bundle.linkLine(a, "macos", "none", &.{}, &.{ "CoreFoundation", "Security", "CoreFoundation" }));
+    try testing.expectEqualStrings("\n", try bundle.linkLine(a, "macos", "none", &.{}, &.{}));
+}
+
+test "the link line of a glibc target names glibc's split libraries: a system cc links only what it is told (#225)" {
+    // GitHub #225: the 12-08 linux-x86_64 libcrane's crane-link.txt was `-lgcc_s`,
+    // and a gcc/GNU ld link of examples/c-consumer failed on libm's symbols
+    // (nearbyint, pow, atan2...). A Zig link adds libm by itself, so the graph
+    // never names it, and the release's own check linked with zig cc. Before
+    // glibc 2.34 (the floor is 2.31) libm, libpthread, libdl and librt are
+    // libraries of their own.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqualStrings("-lgcc_s -lm -lpthread -ldl -lrt\n", try bundle.linkLine(a, "linux", "gnu", &.{"gcc_s"}, &.{}));
+    // Each once, the graph's own first.
+    try testing.expectEqualStrings("-lm -lgcc_s -lpthread -ldl -lrt\n", try bundle.linkLine(a, "linux", "gnu", &.{ "m", "gcc_s" }, &.{}));
+    try testing.expectEqualStrings("-lm -lpthread -ldl -lrt\n", try bundle.linkLine(a, "linux", "gnueabihf", &.{}, &.{}));
+    // Not another C library's, nor macOS's (libSystem holds them).
+    try testing.expectEqualStrings("-lgcc_s\n", try bundle.linkLine(a, "linux", "musl", &.{"gcc_s"}, &.{}));
+    try testing.expectEqualStrings("-framework Security\n", try bundle.linkLine(a, "macos", "none", &.{}, &.{"Security"}));
 }
 
 test "zig ar appends every input's members in order, then writes the symbol table" {

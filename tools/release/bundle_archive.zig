@@ -55,7 +55,10 @@ pub fn formatOf(bytes: []const u8) Format {
 /// The link line a program needs beside the bundled archive: each system
 /// library as -l<name>, then each framework as -framework <name>, in the
 /// order given, each once; one line ending in a newline.
-pub fn linkLine(arena: Allocator, libs: []const []const u8, frameworks: []const []const u8) ![]const u8 {
+/// TODO(infra2 D, red stub): `os` and `abi` are not read yet.
+pub fn linkLine(arena: Allocator, os: []const u8, abi: []const u8, libs: []const []const u8, frameworks: []const []const u8) ![]const u8 {
+    _ = os;
+    _ = abi;
     var out: std.ArrayList(u8) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     for (libs) |l| {
@@ -133,6 +136,6 @@ pub fn main(init: std.process.Init) !u8 {
             return 1;
         }
     }
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = link_out.?, .data = try linkLine(arena, libs.items, frameworks.items) });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = link_out.?, .data = try linkLine(arena, "", "", libs.items, frameworks.items) });
     return 0;
 }
