@@ -125,7 +125,7 @@ const window_common = @import("window_common");
 const nightly_hold = @import("release_nightly_hold");
 const Channel = @import("crane_channel").Channel;
 
-const repo_slug = "zig-whatwg/crane";
+const repo_slug = notes_text.repo_slug;
 const repo_url = "https://github.com/" ++ repo_slug ++ ".git";
 const engine_version = "15.7.112.43";
 
@@ -543,7 +543,7 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
         .short_sha = short_sha,
         .staging = staging,
         .chosen = chosen.items,
-        .done_note = try std.fmt.allocPrint(c.arena, "{s}: done with this host", .{tag}),
+        .done_note = try nightly_hold.doneNote(c.arena, tag, c.dry_run),
     };
     const failed = phases.run(nr.runner(), builders.items);
     if (failed != 0) {
@@ -931,7 +931,7 @@ const Holds = struct { here: bool = false, mac: bool = false };
 /// the nightly: an ALERT says a window may start in front of its builds
 /// there.
 fn holdQueue(c: *Context, tag: []const u8, held: *bool, where: nightly_hold.Where) void {
-    const args = nightly_hold.holdArgs(c.arena, tag) catch return;
+    const args = nightly_hold.holdArgs(c.arena, tag, c.dry_run) catch return;
     if (c.keeper(where, args)) |_| {
         held.* = true;
     } else |err| switch (where) {
@@ -945,7 +945,7 @@ fn holdQueue(c: *Context, tag: []const u8, held: *bool, where: nightly_hold.Wher
 fn releaseQueue(c: *Context, held: *bool, where: nightly_hold.Where, note: []const u8) void {
     if (!held.*) return;
     held.* = false;
-    c.keeper(where, &nightly_hold.unholdArgs(note)) catch {};
+    c.keeper(where, &nightly_hold.unholdArgs(note, c.dry_run)) catch {};
 }
 
 fn releaseQueues(c: *Context, holds: *Holds, note: []const u8) void {
@@ -1123,7 +1123,8 @@ fn slotExec(c: *Context, args: []const []const u8) !u8 {
 /// `ci-hook started|completed`: the GitHub Actions runner's job hooks
 /// (ACTIONS_RUNNER_HOOK_JOB_STARTED / _COMPLETED in ~/actions-runner/.env,
 /// written by install-runner). Every job on the runner holds a pool build
-/// slot for its whole length, whatever its workflow defines: GitHub runs a
+/// slot for its whole length - the reserved CI slot, ~/crane-slots/ci
+/// (pool_slot.zig, queue 282) - whatever its workflow defines: GitHub runs a
 /// workflow as the run's commit defines it, so a re-run of a run queued
 /// before the workflow took a slot would otherwise run unslotted (main's
 /// ruling, 2026-11-28). The holder is the job's Runner.Worker, which lives
@@ -1147,11 +1148,13 @@ fn ciHook(c: *Context, phase: []const u8) !u8 {
         // Run as the job's first step after the hook: the hook's slot is
         // this job's already; a second would nest (main, 12:43 PM ET).
         const slot = if (try pool_slot.liveSlotNamed(c.arena, c.io, host, name)) |n| held: {
-            c.log.line("ci-hook: the runner's job hook holds build slot {d} for {s} already: taking none", .{ n, name });
+            c.log.line("ci-hook: the runner's job hook holds build slot {s} for {s} already: taking none", .{ try pool_slot.slotName(c.arena, n), name });
             break :held n;
         } else (try pool_slot.claimAs(c.arena, c.io, host, c.env, name, worker, c.log)).slot orelse return 0;
+        // The reserved CI slot is `ci` (queue 282): CRANE_POOL_SLOT=ci.
+        const slot_name = try pool_slot.slotName(c.arena, slot);
         for ([_][]const u8{ "GITHUB_ENV", "GITHUB_OUTPUT" }) |file| if (c.env.get(file)) |path| {
-            const line = if (std.mem.eql(u8, file, "GITHUB_ENV")) try std.fmt.allocPrint(c.arena, "{s}={d}\n", .{ pool_slot.env_slot, slot }) else try std.fmt.allocPrint(c.arena, "slot={d}\n", .{slot});
+            const line = if (std.mem.eql(u8, file, "GITHUB_ENV")) try std.fmt.allocPrint(c.arena, "{s}={s}\n", .{ pool_slot.env_slot, slot_name }) else try std.fmt.allocPrint(c.arena, "slot={s}\n", .{slot_name});
             appendFile(c.io, path, line) catch |err| c.log.line("ci-hook: {s}: {t}; the job finds its slot by the holder's name", .{ file, err });
         };
         return 0;

@@ -678,6 +678,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A rendering step must not pay a walk of the tree for each item it handles](architecture-a-rendering-step-must-not-pay-a-walk-per-item.md) - Per-frame work multiplies by the page: a comparator or a per-node check that walks the tree is a whole-thread cost on a real site. Compare by ancestor chains, share each ancestor's answer for the step, and pin the cost with a counter.
 
+- [A task that may outlive its initiator keeps a snapshot of it, and its pending state on its target](architecture-a-task-that-may-outlive-its-initiator-keeps-a-snapshot-and-its-state-on-the-target.md) - If a task can outlive the document that queued it, copy what it reads into native values when it is queued, keep its pending state on the object it acts on, and test it by ENDING the initiator's realm first; probe WHEN a WPT reads its result before calling the file fixed.
+
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
 - ["If the user agent believes" - read where the shipping browser decides it before changing Crane's answer](spec-compliance-the-user-agent-believes-is-the-browsers-mechanism-read-where-chrome-decides-it.md) - **"The user agent believes" is the browser's mechanism, not a reading to tighten: cite where Chrome decides it, and fix the input Crane gets wrong.**
@@ -1046,6 +1048,9 @@ A lane brief now carries the lessons chosen for its batch.
 - [A shared worker's failed start tells every SharedWorker connected to it](spec-compliance-a-shared-workers-failed-start-tells-every-client.md) - When a spec algorithm fires at one object but the browsers keep a list of clients, read each engine's fan-out code first: all three tell every client of a failed start, two of three tell none of a termination.
 
 - [A WebDriver remote end accepts only the permission names its own browser keeps a state for](spec-compliance-a-webdriver-remote-end-accepts-only-its-own-permission-names.md) - A remote end's permission names are its browser's own permissions: check each driver's source before you cite it, and derive Crane's list from the permissions Crane itself keeps.
+
+- [Chrome decides interception reach when a loader factory is made](spec-compliance-chrome-decides-interception-reach-when-a-loader-factory-is-made.md) - Before modelling a DevTools domain's reach as "enabled or not", probe the order of enable and factory creation; Chrome's answers follow loader-factory lifetimes, which a per-document clock reproduces.
+- [A paused request's resourceType is the interceptor's, not the Network type](spec-compliance-a-paused-requests-resource-type-is-the-interceptors-not-the-network-type.md) - When you change a protocol field to match Chrome, find every consumer that used it as a stand-in for another field and the matching rules built on it, and probe the matching as well as the report.
 
 ### Codegen
 - [Unforgeable accessors must be installed on derived instances](codegen-unforgeable-accessors-must-be-installed-on-derived-instances.md) - An inherited WebIDL member still needs explicit instance installation when the engine template does not inherit that property representation.
@@ -2101,3 +2106,7 @@ A lane brief now carries the lessons chosen for its batch.
 - [A known flake clears a gate only as its only failure, still owned, and not the branch's](workflow-a-known-flake-clears-a-gate-only-as-its-only-failure-still-owned-and-not-the-branchs.md) - a ruling that clears a failure is bound to exactly that failure: it proves the failure is the run's only one, still has an owner, and could not be the branch's; anything merge_gate cannot read refuses.
 
 - [A signature change's red and green cover only the files you ran](workflow-a-signature-change-s-red-and-green-cover-only-the-files-you-ran.md) - A red and a green of your own files are not a compile of the tree: grep every caller of each changed signature and build their test steps before the first gate.
+
+- [A pool host takes a job only when its probe says the job will work there](workflow-a-pool-host-takes-a-job-only-when-its-probe-says-the-job-will-work-there.md) - When placement can pick a host, the probe checks what the job needs there and placement refuses loudly when no host passes; host scripts detach with fork + setsid, not a session manager a new host may lack.
+- [Before adding a guard, search the tool for the one it already has](workflow-before-adding-a-guard-search-the-tool-for-the-one-it-already-has.md) - The run's own log is the cheapest search: a guard that already runs prints a line every time; read the log and grep the tool before writing a second guard.
+- [Take the verify list from merge_gate's own "verify needs" line](workflow-take-the-verify-list-from-merge-gates-own-verify-needs-line.md) - Copy merge_gate's `verify needs:` line into the gate before it runs, and never verify part of the list in a second log.

@@ -16,6 +16,43 @@ const nightly_hold = @import("release_nightly_hold");
 const remote = @import("release_remote");
 const fixtures = @import("release_fixtures");
 
+test "a dry run's hold and done note name its dry-run tag, so nobody reads tonight's nightly into them" {
+    // 12-08: a dry run's hold on server1 and chat.local read "nightly-2026-12-08:
+    // the nightly builds here" for its 13 h lease.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const dry = try nightly_hold.holdArgs(a, "nightly-2026-12-08", true);
+    try testing.expectEqualStrings("dryrun/nightly-2026-12-08: a dry run builds here (nothing is published)", dry[3]);
+    try testing.expectEqualStrings("dryrun/nightly-2026-12-08: done with this host", try nightly_hold.doneNote(a, "nightly-2026-12-08", true));
+    // The nightly's own are as they were.
+    try testing.expectEqualStrings("nightly-2026-12-08: the nightly builds here", (try nightly_hold.holdArgs(a, "nightly-2026-12-08", false))[3]);
+    try testing.expectEqualStrings("nightly-2026-12-08: done with this host", try nightly_hold.doneNote(a, "nightly-2026-12-08", false));
+}
+
+test "a dry run holds under its own name with a 4 h lease, and each one's unhold names only its own hold" {
+    // [ruling infra2-8]: a dry run runs outside the unit, so no ExecStopPost
+    // releases its holds if it dies; under the nightly's name and lease they
+    // stood 13 h and either run's unhold cleared the other's. A dry run past
+    // its 4 h lease is not renewed: its hold lapses and the keeper ALERTs.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const dry = try nightly_hold.holdArgs(a, "nightly-2026-12-08", true);
+    const real = try nightly_hold.holdArgs(a, "nightly-2026-12-08", false);
+    try testing.expectEqualStrings("nightly-dryrun", dry[1]);
+    try testing.expectEqualStrings("nightly", real[1]);
+    try testing.expectEqual(@as(u32, 240), nightly_hold.dry_run_lease_minutes);
+    try testing.expectEqualStrings("240", dry[2]);
+    try testing.expectEqualStrings(try std.fmt.allocPrint(a, "{d}", .{nightly_hold.lease_minutes}), real[2]);
+    // The keeper keys a hold by its name (crane-wq.sh holds/<who>): each
+    // unhold names its own run's hold and never the other's.
+    try testing.expectEqualStrings(dry[1], nightly_hold.unholdArgs("x", true)[1]);
+    try testing.expectEqualStrings(real[1], nightly_hold.unholdArgs("x", false)[1]);
+    try testing.expect(!std.mem.eql(u8, nightly_hold.unholdArgs("x", false)[1], dry[1]));
+    try testing.expect(!std.mem.eql(u8, nightly_hold.unholdArgs("x", true)[1], real[1]));
+}
+
 test "the hold outlasts the unit's timeout, so a live nightly never loses it" {
     try testing.expectEqualStrings("nightly", nightly_hold.who);
     try testing.expect(nightly_hold.lease_minutes > nightly_hold.unit_timeout_hours * 60);
@@ -26,13 +63,13 @@ test "the keeper's commands: hold, unhold, alert and note, as crane-wq.sh reads 
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const hold = try nightly_hold.holdArgs(a, "nightly-2026-12-07");
+    const hold = try nightly_hold.holdArgs(a, "nightly-2026-12-07", false);
     try testing.expectEqual(@as(usize, 4), hold.len);
     try testing.expectEqualStrings("hold", hold[0]);
     try testing.expectEqualStrings("nightly", hold[1]);
     try testing.expectEqualStrings(try std.fmt.allocPrint(a, "{d}", .{nightly_hold.lease_minutes}), hold[2]);
     try testing.expectEqualStrings("nightly-2026-12-07: the nightly builds here", hold[3]);
-    const unhold = nightly_hold.unholdArgs("nightly-2026-12-07: done with this host");
+    const unhold = nightly_hold.unholdArgs("nightly-2026-12-07: done with this host", false);
     try testing.expectEqualStrings("unhold", unhold[0]);
     try testing.expectEqualStrings("nightly", unhold[1]);
     try testing.expectEqualStrings("nightly-2026-12-07: done with this host", unhold[2]);
@@ -85,7 +122,7 @@ test "on this host: bash runs ~/crane-wq.sh with the arguments as they are" {
     var f: FakeHome = try .init();
     defer f.deinit();
     const a = f.arena.allocator();
-    const argv = try nightly_hold.keeperArgv(a, f.home, .here, try nightly_hold.holdArgs(a, "nightly-2026-12-07"), remote.shellQuote);
+    const argv = try nightly_hold.keeperArgv(a, f.home, .here, try nightly_hold.holdArgs(a, "nightly-2026-12-07", false), remote.shellQuote);
     try testing.expectEqualStrings("bash", argv[0]);
     try testing.expectEqualStrings(try std.fs.path.join(a, &.{ f.home, "crane-wq.sh" }), argv[1]);
     _ = try f.run(argv);

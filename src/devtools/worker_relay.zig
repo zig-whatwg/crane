@@ -442,7 +442,11 @@ pub const WorkerRelay = struct {
     registered: bool = false,
     /// The browser sessions' clock as it opened (fetch_interception.
     /// BrowserFetch): the entries enabled before it reach its requests.
-    /// Written before the worker's thread has the relay.
+    /// Written before the worker's thread has the relay, and - a dedicated
+    /// worker's - again when a session on its page enables or disables Fetch
+    /// (fetch_interception.remakeFactories, Chrome's DedicatedWorkerHosts-
+    /// ForDocument::UpdateSubresourceLoaderFactories; probe11 D2): under the
+    /// browser sessions' list's lock, which every read holds.
     fetch_clock: u64 = 0,
 
     // The worker's thread only.
@@ -902,7 +906,7 @@ test "a hold its fetch drops as its worker closes - before the terminate listene
     // The browser session: compared, never dereferenced here.
     var session: u8 = 0;
     fetch_interception.enableBrowser(browser_fetch, &session, session_link, std.testing.allocator, try std.testing.allocator.alloc(fetch_domain.Pattern, 0), false);
-    defer fetch_interception.disableBrowser(browser_fetch, &.{}, &session);
+    defer fetch_interception.disableBrowser(browser_fetch, &.{}, &.{}, &session);
     const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE, browser_fetch);
     defer door.release();
     const owner = try runtime.TaskSink.create(std.testing.allocator);
@@ -935,7 +939,7 @@ test "a hold its fetch drops as its worker closes - before the terminate listene
 
     // Chrome answers a later decision on it ok ([ruling cdp2-9] Q2).
     const doors = [_]*WorkerDoor{door};
-    switch (fetch_interception.decideBrowser(browser_fetch, &doors, &session, "interception-job-5.0", .{ .@"continue" = .{} }, null)) {
+    switch (fetch_interception.decideBrowser(browser_fetch, &doors, &.{}, &session, "interception-job-5.0", .{ .@"continue" = .{} }, null)) {
         .ok => {},
         .failed => |f| {
             std.debug.print("the decision on the dropped hold answered {d} '{s}', not ok\n", .{ @backingInt(f.code), f.message });
