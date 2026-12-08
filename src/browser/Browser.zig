@@ -98,6 +98,9 @@ const window_agent_hooks: engine.HostHooks = blk: {
 pub const GeneralMemory = enum { crane, host };
 
 pub const BrowserConfig = struct {
+    /// The Profile this Browser shares with others (browser.Profile, lane
+    /// conc1 B1b), or null: its web state is its own. TODO(conc1 B1b).
+    profile: ?*@import("Profile.zig").Profile = null,
     /// The Browser's profile directory (docs/instances.md): its stores
     /// persist under it, and it is the Browser's alone while it lives - a
     /// second live Browser given the same directory fails to start with
