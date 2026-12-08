@@ -28,6 +28,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const runtime = @import("runtime");
 const cookiestore = @import("cookiestore");
+const invariant = @import("invariant");
 
 pub const ChangeType = cookiestore.CookieChangeType;
 pub const Cookie = cookiestore.Cookie;
@@ -58,6 +59,11 @@ pub const CookieChangeListeners = struct {
     /// The registrations' step, or null while no service worker manager
     /// hears this Browser's jar.
     registrations: ?RegistrationsHook = null,
+    /// The jar these listeners hear (`hearJar`) - the Browser's own, or its
+    /// Profile's, which other Browsers' listeners hear too (lane conc1 B1b)
+    /// - and how: one hearer of it each.
+    jar: ?*cookiestore.CookieJar = null,
+    hearer: cookiestore.jar.Hearer = .{ .hook = .{ .callback = &jarChanged } },
 
     const Entry = struct {
         listener: *runtime.Instance,
@@ -80,6 +86,10 @@ pub const CookieChangeListeners = struct {
     /// With the Browser's scope: every realm is gone, and so is every
     /// listener; what is left is let go.
     pub fn deinit(self: *CookieChangeListeners) void {
+        // A Profile's jar outlives this Browser: it calls these listeners no
+        // more, and no call of another Browser's thread is under way.
+        if (self.jar) |jar| jar.stopHearing(&self.hearer);
+        self.jar = null;
         for (self.entries.items) |entry| if (entry.sink) |sink| sink.release();
         self.entries.deinit(self.allocator);
     }
@@ -100,7 +110,10 @@ pub const CookieChangeListeners = struct {
     /// Become `jar`'s change hook. The Browser does this once, when it makes
     /// its jar and these listeners - before any realm can change the jar.
     pub fn hearJar(self: *CookieChangeListeners, jar: *cookiestore.CookieJar) void {
-        jar.on_change = .{ .callback = &jarChanged, .context = self };
+        invariant.assert(self.jar == null, @src());
+        self.hearer = .{ .hook = .{ .callback = &jarChanged, .context = self } };
+        self.jar = jar;
+        jar.hear(&self.hearer);
     }
 
     /// The Browser's service worker registrations hear every change from
