@@ -86,7 +86,7 @@ test "crash report: the envelope is three lines - its header, the item's, and th
     const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, event_text, .{});
     defer parsed.deinit();
     const event = parsed.value.object;
-    const allowed = [_][]const u8{ "event_id", "timestamp", "platform", "level", "release", "environment", "tags", "contexts", "exception" };
+    const allowed = [_][]const u8{ "event_id", "timestamp", "platform", "level", "release", "environment", "user", "tags", "contexts", "exception" };
     var keys = event.iterator();
     while (keys.next()) |kv| {
         for (allowed) |name| {
@@ -127,6 +127,27 @@ test "crash report: the envelope is three lines - its header, the item's, and th
     try testing.expectEqual(@as(i64, 745), frames[2].object.get("lineno").?.integer);
     try testing.expectEqual(@as(i64, 9), frames[2].object.get("colno").?.integer);
     try testing.expectEqual(true, frames[2].object.get("in_app").?.bool);
+}
+
+test "crash report: the event names no location - its user is an empty geo, so Sentry looks none up from the sender's address" {
+    // Sentry's Relay fills user.geo from the connection's address whenever
+    // the event has none (relay-event-normalization normalize_user_geoinfo,
+    // given the raw client IP whatever the IP settings say), and stops only
+    // for a geo the event already has. NATIVE-3 (2026-12-08) carried
+    // country and city that way. An empty geo is stored as nothing.
+    var prepared = try report.prepare(testing.allocator, leaky_entry, sentry_dsn, "release", "crane/0.1.0");
+    defer prepared.deinit(testing.allocator);
+    var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, prepared.body, "\n"), '\n');
+    _ = lines.next().?;
+    _ = lines.next().?;
+    const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, lines.next().?, .{});
+    defer parsed.deinit();
+    const user = (parsed.value.object.get("user") orelse return error.NoUser).object;
+    try testing.expectEqual(@as(usize, 1), user.count());
+    const geo = (user.get("geo") orelse return error.NoGeo).object;
+    try testing.expectEqual(@as(usize, 0), geo.count());
+    // Nor an address, nor the "{{auto}}" that asks Sentry to take the sender's.
+    try expectAbsent(prepared.body, &.{ "ip_address", "{{auto}}", "\"id\"", "username", "email" });
 }
 
 test "crash report: Zig's safety checks keep their message - fixed ones whole, formatted ones without their values; any other panic sends none" {
