@@ -1270,27 +1270,6 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     // What the binary loads, and its floors.
     const binary = try std.fs.path.join(a, &.{ zig_out, "bin", channel.binaryName() });
     const bytes = try Io.Dir.cwd().readFileAlloc(io, binary, a, .limited(4 << 30));
-
-    // [ruling infra2-7]: no published file names a build host's home - the
-    // program, its debug file (the symbols asset, and what Sentry shows in
-    // every frame) and the library. The flow builds under the release root
-    // (targets.Root), so a hit means a build from somewhere else.
-    if (package.homePath(bytes)) |found| {
-        c.log.line("{s}: {s} names a build host's home ({s}): nothing is published - build under the release root", .{ t.name, binary, found });
-        return error.HomePath;
-    }
-    const program_name = channel.binaryName();
-    const debug_file = switch (t.builder) {
-        .macos => try std.fmt.allocPrint(a, "{s}/bin/{s}.dSYM/Contents/Resources/DWARF/{s}", .{ zig_out, program_name, program_name }),
-        .linux => try std.fmt.allocPrint(a, "{s}.debug", .{binary}),
-    };
-    for ([_][]const u8{ debug_file, try std.fs.path.join(a, &.{ zig_out, "lib", "libcrane.a" }) }) |file| {
-        if (try package.fileHomePath(a, io, file)) |found| {
-            c.log.line("{s}: {s} names a build host's home ({s}): nothing is published - build under the release root", .{ t.name, file, found });
-            return error.HomePath;
-        }
-    }
-    c.log.line("{s}: no build host's home in the program, its debug file or the library", .{t.name});
     const linked = try linkage.read(a, bytes);
     var summary_text: Io.Writer.Allocating = .init(a);
     try linkage.summary(linked, &summary_text.writer);

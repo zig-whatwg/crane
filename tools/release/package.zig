@@ -24,84 +24,21 @@ pub const Layout = struct {
 
 pub const Debug = enum { dsym, debuglink };
 
-// ============================================================================
-// No build host's home in a published file ([ruling infra2-7], 2026-12-08)
-// ============================================================================
-//
-// A program or debug file built from a home directory names it: DWARF's
-// comp_dir and line-table directories, C's __FILE__ strings. Sentry then
-// shows "/Users/<name>/..." in every symbolicated frame, and the public
-// symbols asset carries it. The release flow builds under a neutral root
-// (/opt/crane: targets.Root), so the 12-08 nightly held none; this scan is
-// the guard that keeps it so (tools/release/main.zig buildTarget).
-
-/// The prefixes of a home directory on the release hosts' systems.
-const home_prefixes = [_][]const u8{ "/home/", "/Users/" };
-
-/// How much of a file `fileHomePath` reads at a time. Each read after the
-/// first starts with the previous one's last `scan_overlap` bytes, so a path
-/// across the boundary is seen whole.
+/// How much of a file `fileHomePath` reads at a time. TODO(infra2 C, red stub).
 pub const scan_chunk: usize = 1 << 20;
-const scan_overlap: usize = 4096;
 
-/// A byte a home directory's name starts with.
-fn nameByte(b: u8) bool {
-    return std.ascii.isAlphanumeric(b) or b == '_' or b == '-' or b == '.';
-}
-
-/// A byte of a path as a file holds one: printable ASCII, not a space or a
-/// quote (a NUL, a newline or a quote ends it).
-fn pathByte(b: u8) bool {
-    return b > ' ' and b < 0x7f and b != '"' and b != '\'';
-}
-
-/// The first build-host home path in `bytes` - "/home/<name>..." or
-/// "/Users/<name>...", up to the first byte that cannot be part of a path -
-/// or null. A bare "/home/" with no name after it is not one.
+/// The first build-host home path in `bytes`. TODO(infra2 C, red stub).
 pub fn homePath(bytes: []const u8) ?[]const u8 {
-    var first: ?usize = null;
-    for (home_prefixes) |prefix| {
-        var from: usize = 0;
-        while (std.mem.indexOfPos(u8, bytes, from, prefix)) |at| {
-            const name_at = at + prefix.len;
-            if (name_at < bytes.len and nameByte(bytes[name_at])) {
-                if (first == null or at < first.?) first = at;
-                break;
-            }
-            from = at + 1;
-        }
-    }
-    const start = first orelse return null;
-    var end = start;
-    while (end < bytes.len and pathByte(bytes[end])) end += 1;
-    return bytes[start..end];
+    _ = bytes;
+    return null;
 }
 
-/// The first build-host home path in the file at `path` (`homePath`), read
-/// `scan_chunk` bytes at a time - a debug file is hundreds of MB - as an
-/// allocated copy, or null.
+/// The first build-host home path in the file at `path`. TODO(infra2 C, red stub).
 pub fn fileHomePath(gpa: Allocator, io: Io, path: []const u8) !?[]u8 {
-    var file = try Io.Dir.cwd().openFile(io, path, .{});
-    defer file.close(io);
-    const buffer = try gpa.alloc(u8, scan_overlap + scan_chunk);
-    defer gpa.free(buffer);
-    var kept: usize = 0;
-    var offset: u64 = 0;
-    while (true) {
-        const n = try file.readPositionalAll(io, buffer[kept..][0..scan_chunk], offset);
-        offset += n;
-        const window = buffer[0 .. kept + n];
-        const last = n < scan_chunk;
-        if (homePath(window)) |found| {
-            // A path that runs to the window's end may go on in the next
-            // read: it is taken whole from there (the overlap holds it).
-            const end = (@intFromPtr(found.ptr) - @intFromPtr(window.ptr)) + found.len;
-            if (last or end < window.len) return try gpa.dupe(u8, found);
-        }
-        if (last) return null;
-        kept = @min(scan_overlap, window.len);
-        std.mem.copyForwards(u8, buffer[0..kept], window[window.len - kept ..]);
-    }
+    _ = gpa;
+    _ = io;
+    _ = path;
+    return null;
 }
 
 /// The three assets a target's nightly ships (queue 268, [ruling infra1-6]).
