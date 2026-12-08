@@ -310,3 +310,73 @@ fn emptyGetFormSetsItsQuery() !void {
 test "a GET form with no fields aimed at about:blank navigates to about:blank?" {
     try onFreshThread(emptyGetFormSetsItsQuery);
 }
+
+/// A GET form with a field (a=b), its action `action_script`'s value, aimed
+/// at a same-origin frame that shows a srcdoc document: the URL its
+/// navigation goes to, as the frame's navigate event names it
+/// (destination.url, which the test then cancels), is the action with the
+/// form's query.
+fn formNavigatesWithItsQuery(comptime action_script: []const u8) !void {
+    const browser = try open(
+        \\<!doctype html><body>
+        \\<iframe name=t srcdoc="<p>t"></iframe>
+    );
+    defer browser.deinit();
+    try settle(browser);
+    try run(browser, "globalThis.action = " ++ action_script ++ ";" ++
+        \\
+        \\const frame = document.querySelector('iframe');
+        \\globalThis.destination = 'none';
+        \\frame.contentWindow.navigation.addEventListener('navigate', (e) => {
+        \\  destination = e.destination.url; e.preventDefault();
+        \\});
+        \\const f = document.createElement('form');
+        \\f.target = 't'; f.action = action;
+        \\const input = document.createElement('input');
+        \\input.name = 'a'; input.value = 'b'; f.append(input);
+        \\document.body.append(f); f.submit();
+    );
+    try settle(browser);
+    try expectValue(browser, "destination === action + '?a=b' || destination", "true");
+}
+
+test "a GET form's data: action gets the form's query" {
+    try onFreshThread(struct {
+        fn f() !void {
+            try formNavigatesWithItsQuery("'data:text/html,x'");
+        }
+    }.f);
+}
+
+test "a GET form's blob: action gets the form's query" {
+    try onFreshThread(struct {
+        fn f() !void {
+            try formNavigatesWithItsQuery("URL.createObjectURL(new Blob(['x'], { type: 'text/html' }))");
+        }
+    }.f);
+}
+
+fn javascriptActionKeepsItsUrl() !void {
+    const browser = try open(
+        \\<!doctype html><body>
+        \\<iframe name=t srcdoc="<p>t"></iframe>
+    );
+    defer browser.deinit();
+    try settle(browser);
+    // "javascript: ... Get action URL": the script runs as written - with
+    // the query appended it would end in "?a=b", a syntax error.
+    try run(browser,
+        \\globalThis.ran = false;
+        \\const f = document.createElement('form');
+        \\f.target = 't'; f.action = 'javascript:parent.ran = true';
+        \\const input = document.createElement('input');
+        \\input.name = 'a'; input.value = 'b'; f.append(input);
+        \\document.body.append(f); f.submit();
+    );
+    try settle(browser);
+    try expectValue(browser, "ran", "true");
+}
+
+test "a GET form's javascript: action keeps its URL" {
+    try onFreshThread(javascriptActionKeepsItsUrl);
+}
