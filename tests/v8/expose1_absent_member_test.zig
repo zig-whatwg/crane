@@ -33,7 +33,10 @@ const ProbeImpl = struct {
     pub fn set_label(_: *runtime.Instance, _: u32) anyerror!void {}
     pub fn call_run(_: *runtime.Instance) anyerror!void {}
     pub fn call_static_make(_: *runtime.Instance) anyerror!void {}
-    // No get_absent, call_missing, call_static_gone or call_constructor.
+    pub fn call_twist(_: *runtime.Instance, _: i32) anyerror!void {}
+    // No get_absent, get_hidden ([LegacyUnforgeable]), get_forwarded
+    // ([PutForwards]), call_missing, call_twist__1 (twist's second
+    // overload), call_static_gone or call_constructor.
 };
 
 const Probe = struct {
@@ -47,6 +50,12 @@ const Probe = struct {
         .call_static_make = @hasDecl(ProbeImpl, "call_static_make"),
         .call_static_gone = @hasDecl(ProbeImpl, "call_static_gone"),
         .call_constructor = @hasDecl(ProbeImpl, "call_constructor"),
+        .get_hidden = @hasDecl(ProbeImpl, "get_hidden"),
+        .get_forwarded = @hasDecl(ProbeImpl, "get_forwarded"),
+        // A [PutForwards] setter's steps are the generated file's, and
+        // exist with the getter.
+        .set_forwarded = @hasDecl(ProbeImpl, "get_forwarded"),
+        .call_twist = webidl.exposure.overloadSet("Expose1Probe", "twist", .{ @hasDecl(ProbeImpl, "call_twist"), @hasDecl(ProbeImpl, "call_twist__1") }),
     };
 
     pub const Meta = struct {
@@ -58,16 +67,25 @@ const Probe = struct {
             .{ "present", "get_present", null },
             .{ "absent", "get_absent", null },
             .{ "label", "get_label", "set_label" },
+            .{ "hidden", "get_hidden", null },
+            .{ "forwarded", "get_forwarded", "set_forwarded" },
         });
         pub const eager_properties = webidl.exposure.attributes("Expose1Probe", implemented, .{
             .{ "present", "get_present", null },
             .{ "absent", "get_absent", null },
             .{ "label", "get_label", "set_label" },
+            .{ "hidden", "get_hidden", null },
+            .{ "forwarded", "get_forwarded", "set_forwarded" },
         });
         pub const methods = webidl.exposure.operations(implemented, .{
             .{ "run", "call_run", 0 },
             .{ "missing", "call_missing", 0 },
+            .{ "twist", "call_twist", 1 },
         });
+        // Name lists, left unfiltered: they are read only for the members
+        // the filtered tables install.
+        pub const unforgeable_members = .{"hidden"};
+        pub const put_forwards_attributes = .{.{ "forwarded", "href" }};
         pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "make", "call_static_make", 0 },
             .{ "gone", "call_static_gone", 0 },
@@ -109,6 +127,38 @@ const Probe = struct {
         if (comptime !implemented.call_static_gone) @compileError("ProbeImpl declares no call_static_gone: Expose1Probe.gone is not implemented");
         return try ProbeImpl.call_static_gone(instance);
     }
+    pub fn get_hidden(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_hidden) @compileError("ProbeImpl declares no get_hidden: Expose1Probe.hidden is not implemented");
+        return try ProbeImpl.get_hidden(instance);
+    }
+    pub fn get_forwarded(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_forwarded) @compileError("ProbeImpl declares no get_forwarded: Expose1Probe.forwarded is not implemented");
+        return try ProbeImpl.get_forwarded(instance);
+    }
+    pub fn set_forwarded(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        _ = value;
+        _ = try get_forwarded(instance);
+    }
+    pub fn call_twist(instance: *runtime.Instance, turns: i32) anyerror!void {
+        if (comptime !implemented.call_twist) @compileError("ProbeImpl declares no call_twist: Expose1Probe.twist is not implemented");
+        return try ProbeImpl.call_twist(instance, turns);
+    }
+    /// twist's second overload, gated as codegen gates a later overload:
+    /// the overload table says whether it is implemented.
+    pub fn call_twist__1(instance: *runtime.Instance, how: runtime.DOMString) anyerror!void {
+        if (comptime @hasDecl(ProbeImpl, "call_twist__1")) {
+            return try ProbeImpl.call_twist__1(instance, how);
+        } else {
+            return error.NotImplemented;
+        }
+    }
+    pub const overloads = .{
+        .{ "twist", &[_]webidl.overload_resolution.Overload{
+            .{ .function = "call_twist", .args = &.{.{ .kinds = &.{.numeric} }} },
+            .{ .function = "call_twist__1", .implemented = @hasDecl(ProbeImpl, "call_twist__1"), .args = &.{.{ .kinds = &.{.string} }} },
+        } },
+    };
+
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
         if (comptime !implemented.call_constructor) @compileError("ProbeImpl declares no call_constructor: Expose1Probe's constructor is not implemented");
         return try ProbeImpl.call_constructor(ctx);
@@ -126,7 +176,21 @@ const Host = struct {
         const r: runtime.Context = @ptrCast(@alignCast(data.?));
         const c: *ffi.Context = @ptrCast(@alignCast(r.engine_ctx.?));
         const isolate = ffi.v8_Isolate_GetCurrent().?;
-        v8.V8Interface(Probe).registerGlobal(isolate, c, Probe.Meta.name);
+        const B = v8.V8Interface(Probe);
+        B.registerGlobal(isolate, c, Probe.Meta.name);
+        // An object made from the instance template, where a
+        // [LegacyUnforgeable] member would be an own property.
+        const template = B.createTemplate(isolate);
+        const instance_template = ffi.v8_FunctionTemplate_InstanceTemplate(template);
+        defer ffi.v8_ObjectTemplate_Dispose(instance_template);
+        const object = ffi.v8_ObjectTemplate_NewInstance(instance_template, c) orelse return;
+        defer ffi.v8_Object_Dispose(object);
+        if (comptime @hasDecl(B, "installConditionalUnforgeables")) B.installConditionalUnforgeables(isolate, c, object);
+        const global = ffi.v8_Context_Global(c) orelse return;
+        defer ffi.v8_Object_Dispose(global);
+        const name = ffi.v8_String_NewFromUtf8(isolate, "expose1Probe", 12) orelse return;
+        defer ffi.v8_String_Dispose(name);
+        _ = ffi.v8_Object_Set(global, c, @ptrCast(name), @ptrCast(object));
     }
 };
 
@@ -163,6 +227,23 @@ fn check() !void {
     try expect(page, "['absent', 'missing'].map(n => n in Expose1Probe.prototype).join()", "false,false");
     try expect(page, "[Object.getOwnPropertyDescriptor(Expose1Probe.prototype, 'absent'), Object.getOwnPropertyDescriptor(Expose1Probe.prototype, 'missing')].map(d => d === undefined).join()", "true,true");
     try expect(page, "['gone' in Expose1Probe, Object.getOwnPropertyDescriptor(Expose1Probe, 'gone') === undefined].join()", "false,true");
+    // A [LegacyUnforgeable] or [PutForwards] attribute with no getter is
+    // installed nowhere: not on an instance, not on the prototype.
+    try expect(page, "['hidden' in expose1Probe, 'hidden' in Expose1Probe.prototype, 'forwarded' in expose1Probe, 'forwarded' in Expose1Probe.prototype].join()", "false,false,false,false");
+    // A call the overload resolution algorithm resolves to an overload the
+    // impl lacks throws the TypeError an unmatched call throws - it never
+    // runs another overload's steps. (Overload resolution runs before the
+    // receiver check, so a plain object as `this` reaches it; the first
+    // overload, chosen for a number, then fails that check instead.)
+    try expect(page,
+        \\(() => {
+        \\  const run = (arg) => {
+        \\    try { Expose1Probe.prototype.twist.call({}, arg); return 'ran'; }
+        \\    catch (e) { return e instanceof TypeError && e.message.includes('no overload matches'); }
+        \\  };
+        \\  return [run('a string'), run(1)].join();
+        \\})()
+    , "true,false");
     // No constructor function: the interface object is not constructible.
     try expect(page,
         \\(() => {
