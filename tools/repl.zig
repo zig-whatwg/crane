@@ -259,6 +259,7 @@ fn serveDevtools(allocator: std.mem.Allocator, options: Options, err_out: *std.I
         return 1;
     };
     defer host.stop();
+    browser_cli.countTabsOf(host);
 
     openFirstWindow(host, options) catch {
         try err_out.print("repl: the first tab could not open\n", .{});
@@ -338,6 +339,7 @@ fn serveMcpHttp(allocator: std.mem.Allocator, options: Options, mcp_token: brows
         return 1;
     };
     defer host.stop();
+    browser_cli.countTabsOf(host);
 
     openFirstWindow(host, options) catch {
         try err_out.print("repl: the first page could not open\n", .{});
@@ -2209,11 +2211,20 @@ pub fn main(init: std.process.Init) !u8 {
     };
     defer mcp_token.deinit(allocator);
 
+    // The crash log entry's Context line (queue 270): how this process
+    // serves (serveMcpStdio says mcp itself).
     if (comptime devtools.enabled) {
-        if (options.mcp_port != null) return serveMcpHttp(allocator, options, mcp_token, err_out);
+        if (options.mcp_port != null) {
+            crash_handler.setEntry(.mcp);
+            return serveMcpHttp(allocator, options, mcp_token, err_out);
+        }
         if (options.mcp) return browser_cli.serveMcpStdio(allocator, "repl", options, err_out);
-        if (options.remoteDebugging()) return serveDevtools(allocator, options, err_out);
+        if (options.remoteDebugging()) {
+            crash_handler.setEntry(.cdp);
+            return serveDevtools(allocator, options, err_out);
+        }
     }
+    crash_handler.setEntry(.repl);
 
     // In memory (BrowserConfig's default): nothing is written to disk.
     var proxy_rules = try browser_cli.chromeProxyRules(allocator, options);
@@ -2224,6 +2235,7 @@ pub fn main(init: std.process.Init) !u8 {
     const console_config = browser_cli.browserConfig(console_options, if (proxy_rules) |*rules| rules else null);
     const browser = try Browser.init(allocator, console_config);
     defer browser.deinit();
+    browser_cli.countTabs(browser);
     if (options.viewport) |vp| {
         if (browser.hostTraversableId()) |id| {
             browser_mod.viewport.setWindowBounds(browser.scope, id, .{ .width = vp.width, .height = vp.height }) catch {};

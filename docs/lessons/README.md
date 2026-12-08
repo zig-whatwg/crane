@@ -673,9 +673,10 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A Zig static library records its link inputs but does not absorb them](architecture-a-zig-static-library-records-its-link-inputs-but-does-not-absorb-them.md) - test a shipped library as its users get it: unpacked alone, linked by a plain C program, run
 
-
 - [A default is one record, not the first of many flagged](architecture-a-default-is-one-record-not-the-first-of-many-flagged.md) - A flag that a lookup treats as unique must be set on exactly one record per key; a red for an order-dependent lookup needs the removal that reorders the list.
 - [Keeping a table alive is not enough once the observer that cleans it is gone](architecture-keeping-a-table-alive-is-not-enough-once-the-observer-that-cleans-it-is-gone.md) - Extending an owner's life past teardown extends every pointer its tables hold: make teardown leave nothing the gone cleaner would have cleaned.
+
+- [A rendering step must not pay a walk of the tree for each item it handles](architecture-a-rendering-step-must-not-pay-a-walk-per-item.md) - Per-frame work multiplies by the page: a comparator or a per-node check that walks the tree is a whole-thread cost on a real site. Compare by ancestor chains, share each ancestor's answer for the step, and pin the cost with a counter.
 
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
@@ -1538,6 +1539,8 @@ A lane brief now carries the lessons chosen for its batch.
 - [Testing: A file rewritten in place under write load waits on writeback - write it once](testing-a-file-rewritten-in-place-under-write-load-waits-on-writeback-write-it-once.md) - build a generated file's final bytes in memory and write once; skip a file whose bytes are already there.
 - [Testing: An event another thread sends on its own schedule is checked by its order, not by its absence](testing-an-event-another-thread-sends-on-its-own-schedule-is-checked-by-order-not-absence.md) - settle past the step that sends it and assert where it falls in the order.
 
+- [A wait for an event matches its own marker, and a stopped keeper is waited for](testing-a-wait-for-an-event-matches-its-own-marker-and-a-stopped-keeper-is-waited-for.md) - A wait on an append-only log matches a marker only the awaited event carries; a stopped process counts as stopped once its pid is gone.
+
 ### Debugging
 - [A crash record goes to disk before stderr, because stderr may belong to someone who keeps nothing](debugging-a-crash-record-goes-to-disk-before-stderr.md) - Write the crash record that must survive first, to a file chosen at startup, and test it with stderr closed and with a dead pipe. stderr is a courtesy to whoever is watching, not the record.
 - [Partition-scoped bucket sentinels collide across partitions](debugging-partition-scoped-bucket-sentinels-collide-across-partitions.md) - **Guard every partition-scoped sentinel index with `p.id == .<partition>` (or use a globally out-of-range sentinel), and remember Linux `MADV_DONTNEED` exposes accidental metadata decommits immediately where macOS `MADV_FREE_REUSABLE` masks them.**
@@ -1747,6 +1750,10 @@ A lane brief now carries the lessons chosen for its batch.
 - [Debugging: A merged panic call names no check - give each check a callee of its own](debugging-a-merged-panic-call-names-no-check-give-each-check-a-callee-of-its-own.md) - Two failure paths stay apart only if their calls differ: give each check a callee of its own (generic over @src()), and read the message, not the first frame, when Zig's symbolizer has inlined the check away.
 
 - [Read the page thread's CPU before designing for concurrent loads, and never count about:blank's "complete" as a load](debugging-read-the-page-threads-cpu-before-designing-for-concurrent-loads-and-never-count-about-blank-complete.md) - A concurrency slowdown is one busy thread until a per-thread sample says otherwise - and a readiness poll that accepts about:blank measures nothing.
+
+- [Processes that share a record file need a lock and append-only writes](debugging-processes-that-share-a-record-file-need-a-lock-and-append-only-writes.md) - Shared record files take a lock around read-decide-write and append-only lines; a crash path's lock is a bounded try, never a wait.
+
+- [Chrome's CDP shows only its same-site frames' requests unless it auto-attaches to the others](debugging-chrome-cdp-shows-only-same-site-frames-requests-unless-auto-attached.md) - A CDP request count from Chrome's page session is its same-site frames' count. Auto-attach to the cross-site frames before you compare it with Crane's.
 
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**
@@ -2092,3 +2099,5 @@ A lane brief now carries the lessons chosen for its batch.
 - [A fixed-seed test gate on a warm cache runs only the suites whose binaries changed](workflow-a-fixed-seed-test-gate-on-a-warm-cache-runs-only-the-suites-whose-binaries-changed.md) - a gate makes every test run: a fresh seed, and a per-suite floor against what should have run
 - [A release change is proven by a dry run of its own commit](workflow-a-release-change-is-proven-by-a-dry-run-of-its-own-commit.md) - before a release change merges, run the release on it (`--dry-run --commit`): the hosts' strip, sign and link tools only fail there
 - [A known flake clears a gate only as its only failure, still owned, and not the branch's](workflow-a-known-flake-clears-a-gate-only-as-its-only-failure-still-owned-and-not-the-branchs.md) - a ruling that clears a failure is bound to exactly that failure: it proves the failure is the run's only one, still has an owner, and could not be the branch's; anything merge_gate cannot read refuses.
+
+- [A signature change's red and green cover only the files you ran](workflow-a-signature-change-s-red-and-green-cover-only-the-files-you-ran.md) - A red and a green of your own files are not a compile of the tree: grep every caller of each changed signature and build their test steps before the first gate.

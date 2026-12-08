@@ -19,6 +19,18 @@
 //!   the report; `BoundedStdHandler(seconds)` bounds Zig std's own segfault
 //!   handler and panic for the pool tools (gc_bench, perf_bench, the WPT
 //!   runners), which keep std's output.
+//! - Chrome's crash model (queue 268a, 270; [ruling infra1-6], -7, -8): at
+//!   start-up `installSignalHandlers` records every loaded module (start,
+//!   span, build ID, Crane's or not: `recordImages`, never asked of the
+//!   loader in the crash path). An entry then carries, before its
+//!   symbolized trace, a `Context:` line (how the process started, the
+//!   crashing thread's role, uptime and open-tab buckets) and `Images:` /
+//!   `Frames:` sections: each frame as its module and its offset inside it,
+//!   never an absolute address - what the crash reporter sends, for Sentry
+//!   to symbolize from the uploaded debug files (Crashpad's minidump
+//!   module list and Sentry's native `debug_meta` do the same). The banner
+//!   names the build ID and lists the frames as `<module>+0x<offset>`. The
+//!   entry is written under a bounded lock on the log (`lockLog`).
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -53,6 +65,11 @@ pub const BuildInfo = struct {
     /// trace, after the crash log entry and the opt-in report - may take
     /// before SIGALRM ends the process (`armFatalDeadline`).
     fatal_deadline_s: u32 = 30,
+    /// The program's build ID (lower-case hex: an ELF NT_GNU_BUILD_ID, a
+    /// Mach-O LC_UUID), for the banner's "Build ID:" line: the key its
+    /// debug files are found by (queue 268a). Filled at the crash from the
+    /// module table; empty when the program has none.
+    build_id: []const u8 = "",
 };
 
 /// What `appendCrashLog` did with this crash's entry.
@@ -409,6 +426,420 @@ fn appendRaw(buf: []u8, pos: *usize, s: []const u8) bool {
 }
 
 // ============================================================================
+// Chrome's crash model (queue 268a, 270): modules, frames, context
+// ============================================================================
+
+/// The most modules the table keeps (a Crane process loads a few hundred).
+pub const max_images = 1024;
+/// The longest build ID kept: an ELF SHA-1 build ID is 20 bytes, a Mach-O
+/// UUID 16.
+pub const max_build_id_len = 32;
+/// The most frames an entry's `Frames:` section lists.
+pub const max_frames = 128;
+
+pub const ImageFormat = enum { elf, macho };
+
+/// One loaded module (a program or a shared library): where its first byte
+/// is mapped, how far it reaches, and its build ID.
+pub const Image = struct {
+    start: usize = 0,
+    size: usize = 0,
+    build_id: [max_build_id_len]u8 = @splat(0),
+    build_id_len: u8 = 0,
+    format: ImageFormat = .elf,
+    /// Crane's own code: the module this handler is in.
+    crane: bool = false,
+
+    pub fn buildId(self: *const Image) []const u8 {
+        return self.build_id[0..self.build_id_len];
+    }
+
+    pub fn contains(self: *const Image, address: usize) bool {
+        return address >= self.start and address - self.start < self.size;
+    }
+};
+
+/// The format of the modules this platform loads.
+pub const native_format: ImageFormat = if (is_darwin) .macho else .elf;
+/// The architecture an entry's `Images:` lines name.
+pub const native_arch: []const u8 = @tagName(builtin.cpu.arch);
+
+/// The loaded modules, recorded once at start-up (`recordImages`) - the
+/// crash path never asks the dynamic loader (PLCrashReporter's model:
+/// dyld's and glibc's loader APIs take locks a crashing thread may hold).
+const ImageTable = struct {
+    images: [max_images]Image = undefined,
+    count: std.atomic.Value(usize) = .init(0),
+};
+// process-wide: init-once by installSignalHandlers (recordImages) in main before any thread exists; count publishes it (release/acquire); read only while crashing.
+var image_table: ImageTable = .{};
+
+/// The modules `recordImages` found.
+pub fn loadedImages() []const Image {
+    return image_table.images[0..image_table.count.load(.acquire)];
+}
+
+/// Record every module loaded now (at most `max_images`): its start, span,
+/// build ID, and whether it is Crane's own. Called by
+/// `installSignalHandlers`, in main before any thread exists; a module
+/// loaded later is not in the table, and its frames are sent as in no
+/// module.
+/// - macOS: dyld's image list (`_dyld_image_count`, `_dyld_get_image_header`),
+///   each image's load commands walked in memory: its start is its Mach-O
+///   header (__TEXT's vmaddr plus the slide), its span __TEXT's vmsize, its
+///   build ID LC_UUID.
+/// - Linux: `dl_iterate_phdr`: its start is the load bias plus its lowest
+///   PT_LOAD vaddr, its span to the end of its highest PT_LOAD, its build ID
+///   the PT_NOTE NT_GNU_BUILD_ID.
+/// So a frame's offset is from where the module's own first load address
+/// is mapped, the address a symbolizer adds it to (Sentry's symbolic:
+/// MachObject and ElfObject `load_address`).
+pub fn recordImages() void {
+    const self_address = @intFromPtr(&recordImages);
+    var count: usize = 0;
+    if (comptime is_darwin) {
+        const n = std.c._dyld_image_count();
+        var i: u32 = 0;
+        while (i < n and count < max_images) : (i += 1) {
+            const header = std.c._dyld_get_image_header(i) orelse continue;
+            if (machoImage(@intFromPtr(header), self_address)) |image| {
+                image_table.images[count] = image;
+                count += 1;
+            }
+        }
+    } else if (comptime is_linux and builtin.link_libc) {
+        var walk: LinuxWalk = .{ .self_address = self_address };
+        _ = std.c.dl_iterate_phdr(linuxImage, &walk);
+        count = walk.count;
+    }
+    image_table.count.store(count, .release);
+}
+
+/// A Mach-O load command's head, read from memory (the field types std
+/// names are enums: a raw word is never one of theirs here).
+const RawLoadCommand = extern struct { cmd: u32, cmdsize: u32 };
+const RawSegment64 = extern struct { cmd: u32, cmdsize: u32, segname: [16]u8, vmaddr: u64, vmsize: u64 };
+const lc_segment_64: u32 = 0x19;
+const lc_uuid: u32 = 0x1b;
+
+/// The module whose 64-bit Mach-O header is mapped at `header_address`.
+fn machoImage(header_address: usize, self_address: usize) ?Image {
+    const header: *const std.macho.mach_header_64 = @ptrFromInt(header_address);
+    if (header.magic != std.macho.MH_MAGIC_64) return null;
+    var image: Image = .{ .start = header_address, .format = .macho };
+    var at = header_address + @sizeOf(std.macho.mach_header_64);
+    const end = at + header.sizeofcmds;
+    var i: u32 = 0;
+    while (i < header.ncmds and at + @sizeOf(RawLoadCommand) <= end) : (i += 1) {
+        const command: *align(1) const RawLoadCommand = @ptrFromInt(at);
+        if (command.cmdsize < @sizeOf(RawLoadCommand) or at + command.cmdsize > end) break;
+        if (command.cmd == lc_segment_64 and command.cmdsize >= @sizeOf(RawSegment64)) {
+            const segment: *align(1) const RawSegment64 = @ptrFromInt(at);
+            if (std.mem.eql(u8, segment.segname[0..7], "__TEXT\x00")) image.size = @intCast(segment.vmsize);
+        } else if (command.cmd == lc_uuid and command.cmdsize >= 24) {
+            const uuid: *align(1) const [16]u8 = @ptrFromInt(at + 8);
+            @memcpy(image.build_id[0..16], uuid);
+            image.build_id_len = 16;
+        }
+        at += command.cmdsize;
+    }
+    if (image.size == 0) return null;
+    image.crane = image.contains(self_address);
+    return image;
+}
+
+const LinuxWalk = struct { self_address: usize, count: usize = 0 };
+
+/// dl_iterate_phdr's callback: one module into the table.
+fn linuxImage(info: *std.c.dl_phdr_info, size: usize, data: ?*anyopaque) callconv(.c) c_int {
+    _ = size;
+    const walk: *LinuxWalk = @ptrCast(@alignCast(data orelse return 1));
+    if (walk.count >= max_images) return 1;
+    var low: usize = std.math.maxInt(usize);
+    var high: usize = 0;
+    for (info.phdr[0..info.phnum]) |ph| if (ph.type == .LOAD) {
+        low = @min(low, @as(usize, @intCast(ph.vaddr)));
+        high = @max(high, @as(usize, @intCast(ph.vaddr + ph.memsz)));
+    };
+    if (high <= low) return 0;
+    var image: Image = .{ .start = info.addr +% low, .size = high - low, .format = .elf };
+    for (info.phdr[0..info.phnum]) |ph| if (ph.type == .NOTE) {
+        if (noteBuildId(info.addr +% @as(usize, @intCast(ph.vaddr)), @intCast(ph.memsz), &image)) break;
+    };
+    image.crane = image.contains(walk.self_address);
+    image_table.images[walk.count] = image;
+    walk.count += 1;
+    return 0;
+}
+
+/// The NT_GNU_BUILD_ID note among the notes mapped at `address`, into
+/// `image`; false when there is none.
+fn noteBuildId(address: usize, len: usize, image: *Image) bool {
+    var at = address;
+    const end = address + len;
+    while (at + 12 <= end) {
+        const words: *align(1) const [3]u32 = @ptrFromInt(at);
+        const name_at = at + 12;
+        const desc_at = name_at + std.mem.alignForward(usize, words[0], 4);
+        const next = desc_at + std.mem.alignForward(usize, words[1], 4);
+        if (next > end or next <= at) return false;
+        const name: *align(1) const [4]u8 = @ptrFromInt(name_at);
+        if (words[2] == std.elf.NT_GNU_BUILD_ID and words[0] == 4 and std.mem.eql(u8, name, "GNU\x00")) {
+            const n = @min(words[1], max_build_id_len);
+            const desc: [*]const u8 = @ptrFromInt(desc_at);
+            @memcpy(image.build_id[0..n], desc[0..n]);
+            image.build_id_len = @intCast(n);
+            return true;
+        }
+        at = next;
+    }
+    return false;
+}
+
+/// An entry's `Images:` and `Frames:` sections (queue 268a): the modules
+/// `addresses` reach, re-indexed in the order they are first reached
+/// (`<i> <elf|macho> <arch> <build ID hex, or -> 0x<span> <crane|system>`),
+/// then each address as its module's index and its offset from the
+/// module's start (`<i> 0x<offset>`), or `- ?` when it is in no module.
+/// Never an absolute address. Nothing when there is no address. Every
+/// line of a section is indented, so the crash reporter never reads one as
+/// a frame of the symbolized trace. A caller's writer; no allocation.
+pub fn writeModuleSections(writer: *std.Io.Writer, images: []const Image, arch: []const u8, addresses: []const usize) std.Io.Writer.Error!void {
+    const n = @min(addresses.len, max_frames);
+    if (n == 0) return;
+    var used: [max_frames]usize = undefined;
+    var used_len: usize = 0;
+    var frame_image: [max_frames]?usize = undefined;
+    for (addresses[0..n], 0..) |address, k| {
+        frame_image[k] = null;
+        for (images, 0..) |*image, table_index| {
+            if (!image.contains(address)) continue;
+            const index = std.mem.indexOfScalar(usize, used[0..used_len], table_index) orelse blk: {
+                used[used_len] = table_index;
+                used_len += 1;
+                break :blk used_len - 1;
+            };
+            frame_image[k] = index;
+            break;
+        }
+    }
+    try writer.writeAll("Images:\n");
+    for (used[0..used_len], 0..) |table_index, index| {
+        const image = &images[table_index];
+        try writer.print("  {d} {t} {s} ", .{ index, image.format, arch });
+        if (image.build_id_len == 0) try writer.writeAll("-") else try writer.print("{x}", .{image.buildId()});
+        try writer.print(" 0x{x} {s}\n", .{ image.size, if (image.crane) "crane" else "system" });
+    }
+    try writer.writeAll("Frames:\n");
+    for (addresses[0..n], 0..) |address, k| {
+        if (frame_image[k]) |index| {
+            try writer.print("  {d} 0x{x}\n", .{ index, address - images[used[index]].start });
+        } else try writer.writeAll("  - ?\n");
+    }
+}
+
+/// The banner's frames as `<module>+0x<offset>` (queue 268a): a crash's
+/// stack a person can symbolize with the symbols asset (atos -o
+/// <program>.dSYM -l <load address>, addr2line -e <program>.debug) when no
+/// symbols were beside the program. Crane's module is named `name`, any
+/// other `system`.
+pub fn writeModuleFrames(writer: *std.Io.Writer, images: []const Image, name: []const u8, addresses: []const usize) std.Io.Writer.Error!void {
+    if (addresses.len == 0) return;
+    try writer.writeAll("Module offsets:\n");
+    for (addresses[0..@min(addresses.len, max_frames)]) |address| {
+        const image = for (images) |*image| {
+            if (image.contains(address)) break image;
+        } else null;
+        if (image) |i| {
+            try writer.print("  {s}+0x{x}\n", .{ if (i.crane) name else "system", address - i.start });
+        } else try writer.writeAll("  ?\n");
+    }
+}
+
+/// The build ID of Crane's own module, lower-case hex, into `buffer`;
+/// empty when the table has none.
+pub fn craneBuildId(images: []const Image, buffer: *[2 * max_build_id_len]u8) []const u8 {
+    for (images) |*image| {
+        if (!image.crane) continue;
+        const id = image.buildId();
+        const hex = "0123456789abcdef";
+        for (id, 0..) |byte, i| {
+            buffer[2 * i] = hex[byte >> 4];
+            buffer[2 * i + 1] = hex[byte & 0xf];
+        }
+        return buffer[0 .. 2 * id.len];
+    }
+    return "";
+}
+
+/// How the process was started (the Context line's `entry`): set once by
+/// the front end. "embedder" never occurs: a C embedder's libcrane installs
+/// no crash handler.
+pub const EntryMode = enum { repl, cli, mcp, cdp };
+
+/// The Context line's facts (queue 270, [ruling infra1-8]).
+const ContextState = struct {
+    /// 0 until `setEntry`; then the mode's value plus one.
+    entry: std.atomic.Value(u8) = .init(0),
+    /// The monotonic clock at `installSignalHandlers`, in ns.
+    started_ns: std.atomic.Value(u64) = .init(0),
+    /// The open tabs, as the front end hears them opened and closed.
+    open_tabs: std.atomic.Value(u32) = .init(0),
+};
+// process-wide: the Context line's facts - entry set once by the front end at start, started_ns once by installSignalHandlers, open_tabs an atomic counter the Browser thread's tab events move; read only while crashing.
+var context_state: ContextState = .{};
+
+/// The front end says how it was started. Once, at start.
+pub fn setEntry(mode: EntryMode) void {
+    context_state.entry.store(@as(u8, @backingInt(mode)) + 1, .release);
+}
+
+/// A tab opened (a front end's host-event listener: `tab_created`).
+pub fn tabOpened() void {
+    _ = context_state.open_tabs.fetchAdd(1, .monotonic);
+}
+
+/// The tabs open when the count starts following a Browser.
+pub fn setOpenTabs(tabs: u32) void {
+    context_state.open_tabs.store(tabs, .monotonic);
+}
+
+/// A tab closed (`tab_destroyed`); never below zero.
+pub fn tabClosed() void {
+    var now = context_state.open_tabs.load(.monotonic);
+    while (now > 0) now = context_state.open_tabs.cmpxchgWeak(now, now - 1, .monotonic, .monotonic) orelse return;
+}
+
+/// The crashing thread's role, from an allowlist of the names Crane gives
+/// its threads (platform.spawnThread's `name`; html/worker_thread.zig's
+/// crane-worker): the name itself is never sent.
+pub fn roleOfThreadName(name: []const u8, is_main: bool) []const u8 {
+    if (is_main) return "main";
+    const exact = [_]struct { []const u8, []const u8 }{
+        .{ "crane-browser", "browser" },
+        .{ "crane-network", "network" },
+        .{ "crane-storage", "storage" },
+        .{ "crane-worker", "worker" },
+        .{ "devtools", "devtools" },
+    };
+    for (exact) |e| if (std.mem.eql(u8, name, e[0])) return e[1];
+    if (std.mem.startsWith(u8, name, "devtools-") or std.mem.startsWith(u8, name, "mcp-")) return "devtools";
+    return "other";
+}
+
+/// The time since start-up as a bucket.
+pub fn uptimeBucket(ns: u64) []const u8 {
+    const s = ns / std.time.ns_per_s;
+    if (s < 10) return "lt10s";
+    if (s < 60) return "lt1m";
+    if (s < 600) return "lt10m";
+    if (s < 3600) return "lt1h";
+    if (s < 86400) return "lt1d";
+    return "ge1d";
+}
+
+/// The open tabs as a bucket.
+pub fn tabsBucket(tabs: u32) []const u8 {
+    if (tabs == 0) return "0";
+    if (tabs == 1) return "1";
+    if (tabs < 5) return "2-4";
+    if (tabs < 10) return "5-9";
+    return "10+";
+}
+
+pub const ContextInfo = struct {
+    entry: ?EntryMode = null,
+    thread: []const u8 = "other",
+    uptime_ns: u64 = 0,
+    tabs: u32 = 0,
+};
+
+/// An entry's Context line: `Context: [entry=<mode> ]thread=<role>
+/// uptime=<bucket> tabs=<bucket>`. The reporter sends each as a tag, from
+/// an allowlist of keys and values.
+pub fn writeContextLine(writer: *std.Io.Writer, info: ContextInfo) std.Io.Writer.Error!void {
+    try writer.writeAll("Context: ");
+    if (info.entry) |mode| try writer.print("entry={t} ", .{mode});
+    try writer.print("thread={s} uptime={s} tabs={s}\n", .{ info.thread, uptimeBucket(info.uptime_ns), tabsBucket(info.tabs) });
+}
+
+extern "c" fn pthread_main_np() c_int;
+
+/// The calling thread's role (async-signal-safe: macOS pthread_main_np and
+/// pthread_getname_np of the calling thread read its own pthread record;
+/// Linux prctl(PR_GET_NAME), gettid and getpid are system calls).
+fn currentThreadRole() []const u8 {
+    var buffer: [64:0]u8 = @splat(0);
+    if (comptime is_darwin) {
+        const is_main = pthread_main_np() != 0;
+        const name: []const u8 = if (std.c.pthread_getname_np(std.c.pthread_self(), &buffer, buffer.len) == 0) std.mem.sliceTo(&buffer, 0) else "";
+        return roleOfThreadName(name, is_main);
+    } else if (comptime is_linux) {
+        const linux = std.os.linux;
+        const is_main = linux.gettid() == linux.getpid();
+        const rc = linux.prctl(@backingInt(linux.PR.GET_NAME), @intFromPtr(&buffer), 0, 0, 0);
+        const name: []const u8 = if (linux.errno(rc) == .SUCCESS) std.mem.sliceTo(&buffer, 0) else "";
+        return roleOfThreadName(name, is_main);
+    }
+    return "other";
+}
+
+/// The monotonic clock in ns (async-signal-safe: clock_gettime).
+fn monotonicNs() u64 {
+    if (comptime builtin.link_libc) {
+        var ts: std.c.timespec = .{ .sec = 0, .nsec = 0 };
+        _ = std.c.clock_gettime(.MONOTONIC, &ts);
+        return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    } else if (comptime is_linux) {
+        var ts: std.os.linux.timespec = .{ .sec = 0, .nsec = 0 };
+        _ = std.os.linux.clock_gettime(.MONOTONIC, &ts);
+        return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    }
+    return 0;
+}
+
+/// This crash's Context line facts.
+fn currentContext() ContextInfo {
+    const entry = context_state.entry.load(.acquire);
+    const started = context_state.started_ns.load(.acquire);
+    const now = monotonicNs();
+    return .{
+        .entry = if (entry == 0) null else @fromBackingInt(@intCast(entry - 1)),
+        .thread = currentThreadRole(),
+        .uptime_ns = if (started == 0 or now < started) 0 else now - started,
+        .tabs = context_state.open_tabs.load(.monotonic),
+    };
+}
+
+/// A crash's frames, as the symbolized trace has them: each a return
+/// address less one, the first of a signal the faulting pc itself (std's
+/// StackIterator gives it plus one). Into `buffer`.
+fn captureFrames(buffer: *[max_frames]usize, options: std.debug.StackUnwindOptions) []const usize {
+    const trace = std.debug.captureCurrentStackTrace(options, buffer);
+    const n = trace.return_addresses.len;
+    for (buffer[0..n]) |*address| address.* -|= 1;
+    return buffer[0..n];
+}
+
+/// A crash's frames, captured once and only when first asked for: after
+/// the crash log entry's header line is on disk. Unwinding can fault (a
+/// corrupt frame pointer: tests/cli/fatal_bound_test.zig), and a fault in
+/// the fatal path ends the process at once, so the header goes first
+/// (queue 254), then the frames, then everything they feed.
+const FrameCapture = struct {
+    options: std.debug.StackUnwindOptions,
+    buffer: [max_frames]usize = undefined,
+    frames: ?[]const usize = null,
+
+    fn get(self: *FrameCapture) []const usize {
+        if (self.frames) |f| return f;
+        const f = captureFrames(&self.buffer, self.options);
+        self.frames = f;
+        return f;
+    }
+};
+
+// ============================================================================
 // The crash log (GitHub #113)
 // ============================================================================
 
@@ -605,8 +1036,11 @@ fn reportCrash(key: []const u8) void {
 ///   2026-12-04T04:31:07Z pid=48211 crane 0.1.0 (4248b0462) ReleaseSafe linux-x86_64 signal: SIGSEGV (Segmentation fault) at 0x10
 /// The time is UTC: local time needs the zone files (localtime_r), which a
 /// crash handler may not read. A panic message keeps its first
-/// `max_log_message_len` bytes, each control character a space, so the
-/// header stays one line. Pure.
+/// `max_log_message_len` bytes, each control character a space. Its first
+/// line ends the header line; each later line follows it, indented four
+/// spaces (queue 270: line 2 of a failed invariant is its free text, which
+/// the log keeps and the crash reporter never reads - an indented line is
+/// never one of an entry's sections or frames). Pure.
 pub fn writeLogHeader(writer: *std.Io.Writer, info: BuildInfo, kind: CrashKind, unix_seconds: i64, pid: i64) std.Io.Writer.Error!void {
     const secs: u64 = if (unix_seconds < 0) 0 else @intCast(unix_seconds);
     const epoch: std.time.epoch.EpochSeconds = .{ .secs = secs };
@@ -631,8 +1065,12 @@ pub fn writeLogHeader(writer: *std.Io.Writer, info: BuildInfo, kind: CrashKind, 
     switch (kind) {
         .panic => |msg| {
             try writer.writeAll("panic: ");
-            for (msg[0..@min(msg.len, max_log_message_len)]) |c| {
-                try writer.writeByte(if (c < 0x20 or c == 0x7f) ' ' else c);
+            var lines = std.mem.splitScalar(u8, msg[0..@min(msg.len, max_log_message_len)], '\n');
+            var first = true;
+            while (lines.next()) |line| {
+                if (!first) try writer.writeAll("\n    ");
+                first = false;
+                for (line) |c| try writer.writeByte(if (c < 0x20 or c == 0x7f) ' ' else c);
             }
         },
         .signal => |sig| {
@@ -745,6 +1183,37 @@ fn writeAllFd(fd: std.c.fd_t, bytes: []const u8) void {
     }
 }
 
+/// How long a crash waits for another process's lock on the crash log
+/// (queue 270, [ruling infra1-8]): then it appends unlocked - an entry in
+/// the middle of another beats no entry. Inside the fatal path's bound
+/// (`fatal_deadline_s`, armed after the entry).
+pub const log_lock_wait_ms: u32 = 5000;
+const log_lock_retry_ms: u32 = 50;
+
+/// Lock the crash log for this crash's entry: an fcntl write lock on the
+/// whole file, tried every 50 ms (nanosleep) for at most
+/// `log_lock_wait_ms`, never waited on without a bound (F_SETLKW could wait
+/// forever on a process stopped holding it). Three crashes in one second on
+/// 2026-12-06 wrote three headers in a row and their traces after them.
+/// The lock goes when the file is closed. Async-signal-safe: fcntl and
+/// nanosleep.
+fn lockLog(fd: std.c.fd_t) void {
+    if (comptime !builtin.link_libc) return;
+    var lock = std.mem.zeroes(std.c.Flock);
+    lock.type = std.c.F.WRLCK;
+    lock.whence = std.c.SEEK.SET;
+    var waited: u32 = 0;
+    while (true) {
+        if (std.c.fcntl(fd, std.c.F.SETLK, &lock) == 0) return;
+        const e: std.posix.E = @fromBackingInt(@intCast(std.c._errno().*));
+        if (e != .AGAIN and e != .ACCES and e != .INTR) return;
+        if (waited >= log_lock_wait_ms) return;
+        const pause: std.c.timespec = .{ .sec = 0, .nsec = log_lock_retry_ms * std.time.ns_per_ms };
+        _ = std.c.nanosleep(&pause, null);
+        waited += log_lock_retry_ms;
+    }
+}
+
 /// Append this crash's entry to the crash log: the header line in a write
 /// of its own (so a fault while the trace is symbolized still leaves it),
 /// then the stack trace as `trace` writes it, then a blank line. Only
@@ -753,7 +1222,7 @@ fn writeAllFd(fd: std.c.fd_t, bytes: []const u8) void {
 /// here on the stack; the trace is symbolized as the stderr banner's is.
 /// Called before the stderr banner: a crash whose stderr is a closed pipe
 /// still leaves its entry.
-fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype, key: *EntryKey) LogStatus {
+fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype, capture: *FrameCapture, key: *EntryKey) LogStatus {
     const len = crash_log.path_len.load(.acquire);
     if (len == 0) return .off;
     const path = crash_log.path[0..len :0];
@@ -762,11 +1231,15 @@ fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype, key: *EntryK
         const e: std.posix.E = @fromBackingInt(@intCast(std.c._errno().*));
         return .{ .failed = .{ .path = path, .err = std.enums.tagName(std.posix.E, e) orelse "error" } };
     }
+    // Closing the file gives the lock back.
     defer _ = std.c.close(fd);
+    lockLog(fd);
 
     var ts: std.c.timespec = .{ .sec = 0, .nsec = 0 };
     _ = std.c.clock_gettime(.REALTIME, &ts);
-    var header_buffer: [max_log_message_len + 512]u8 = undefined;
+    // A message's every byte may be a newline, which the header writes as
+    // five (its indent).
+    var header_buffer: [5 * max_log_message_len + 512]u8 = undefined;
     var header: std.Io.Writer = .fixed(&header_buffer);
     writeLogHeader(&header, info, kind, @intCast(ts.sec), @intCast(std.c.getpid())) catch {
         // Cut short (it cannot be: the message is capped): end the line.
@@ -785,6 +1258,12 @@ fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype, key: *EntryK
 
     var buffer: [4096]u8 = undefined;
     var log_writer: LogFileWriter = .init(fd, &buffer);
+    // Chrome's model (queue 268a, 270): the Context line, then the modules
+    // and the frames as offsets inside them - what the crash reporter sends
+    // - before the symbolized trace, which stays for a person.
+    writeContextLine(&log_writer.interface, currentContext()) catch {};
+    // The frames only now, with the header on disk: unwinding can fault.
+    writeModuleSections(&log_writer.interface, loadedImages(), native_arch, capture.get()) catch {};
     trace.write(.{ .writer = &log_writer.interface, .mode = .no_color }) catch {};
     log_writer.interface.flush() catch {};
     writeAllFd(fd, if (log_writer.last == '\n') "\n" else "\n\n");
@@ -838,6 +1317,10 @@ pub fn writeHeader(writer: *std.Io.Writer, info: BuildInfo, kind: CrashKind) std
         info.arch,
         info.zig_version,
     });
+    // The key the program's debug files are found by (queue 268a): with
+    // the module offsets after the trace, what symbolizes a crash of a
+    // program shipped without its symbols.
+    try writer.print("Build ID:   {s}\n", .{if (info.build_id.len > 0) info.build_id else "none"});
     if (info.command) |cmd| {
         if (cmd.len > 0) {
             try writer.print("Command:    {s}\n", .{cmd});
@@ -902,12 +1385,15 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
                 if (effective_info.command == null) {
                     effective_info.command = recordedCommandLine();
                 }
+                var capture: FrameCapture = .{ .options = .{ .first_address = first_address, .allow_unsafe_unwind = true } };
+                var id_buffer: [2 * max_build_id_len]u8 = undefined;
+                effective_info.build_id = craneBuildId(loadedImages(), &id_buffer);
                 // The log first: stderr may be a pipe nobody reads.
                 var key: EntryKey = .{};
                 effective_info.crash_log = appendCrashLog(effective_info, .{ .panic = msg }, PanicTrace{
                     .first_address = first_address,
                     .error_return_trace = @errorReturnTrace(),
-                }, &key);
+                }, &capture, &key);
                 // Then, if the user opted in, the reporter (GitHub #129).
                 if (effective_info.crash_log == .written) reportCrash(key.slice());
                 // Then the bounded tail.
@@ -926,6 +1412,7 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
                         .first_address = first_address,
                         .allow_unsafe_unwind = true,
                     }, stderr) catch break :trace;
+                    writeModuleFrames(stderr.writer, loadedImages(), effective_info.name, capture.get()) catch break :trace;
                     writeFooter(stderr.writer) catch break :trace;
                 }
             } else if (prev == 1) {
@@ -1024,6 +1511,10 @@ pub fn BoundedStdHandler(comptime deadline_s: u32) type {
 pub fn installSignalHandlers(info: BuildInfo) void {
     active_info = info;
     if (comptime builtin.os.tag == .windows or !std.debug.have_segfault_handling_support) return;
+    // Chrome's model (queue 268a, 270): the modules now loaded, and the
+    // time the Context line's uptime counts from - both before any thread.
+    context_state.started_ns.store(monotonicNs(), .release);
+    recordImages();
 
     const act: std.posix.Sigaction = .{
         .handler = .{ .sigaction = handleFatalSignalPosix },
@@ -1103,9 +1594,12 @@ fn handleCrashSignal(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuCont
             effective_info.command = recordedCommandLine();
         }
         const kind: CrashKind = .{ .signal = .{ .name = name, .addr = addr } };
+        var capture: FrameCapture = .{ .options = .{ .context = opt_ctx, .allow_unsafe_unwind = true } };
+        var id_buffer: [2 * max_build_id_len]u8 = undefined;
+        effective_info.build_id = craneBuildId(loadedImages(), &id_buffer);
         // The log first: stderr may be a pipe nobody reads.
         var key: EntryKey = .{};
-        effective_info.crash_log = appendCrashLog(effective_info, kind, SignalTrace{ .context = opt_ctx }, &key);
+        effective_info.crash_log = appendCrashLog(effective_info, kind, SignalTrace{ .context = opt_ctx }, &capture, &key);
         // Then, if the user opted in, the reporter (GitHub #129).
         if (effective_info.crash_log == .written) reportCrash(key.slice());
         // Then the bounded tail.
@@ -1119,6 +1613,7 @@ fn handleCrashSignal(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuCont
                 .context = opt_ctx,
                 .allow_unsafe_unwind = true,
             }, stderr) catch break :trace;
+            writeModuleFrames(stderr.writer, loadedImages(), effective_info.name, capture.get()) catch break :trace;
             writeFooter(stderr.writer) catch break :trace;
         }
     } else if (prev == 1) {
