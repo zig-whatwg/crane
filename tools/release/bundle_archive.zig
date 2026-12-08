@@ -69,7 +69,14 @@ pub fn triple(text: []const u8) ?struct { os: []const u8, abi: []const u8 } {
 
 /// glibc's libraries apart from libc itself, which a program linked by a
 /// system cc must name (GitHub #225: the 12-08 linux-x86_64 libcrane failed
-/// a gcc/GNU ld link on libm's nearbyint, pow, atan2...). Before glibc 2.34
+/// a gcc/GNU ld link on libm's nearbyint, pow, atan2...). The build graph
+/// never carries them: Zig's Module.linkSystemLibrary of a C library's own
+/// name (m, pthread, dl, rt, c: std.zig.target.isLibCLibName) only sets
+/// link_libc and records no system library - the kit's image_codecs links
+/// m and its BoringSSL pthread on Linux, and the 12-08 line still held only
+/// -lgcc_s - and a Zig link then adds libc and libm by itself
+/// ([ruling infra2-15]: this rule lives here, with the release's other
+/// per-target facts, not in build.zig or a platform protocol). Before glibc 2.34
 /// - the release's floor is 2.31 - libpthread, libdl and librt are
 /// libraries of their own; from 2.34 they are empty stubs, so naming them
 /// costs nothing there. libm is its own library in every glibc.
