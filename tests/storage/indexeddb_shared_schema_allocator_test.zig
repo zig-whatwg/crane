@@ -24,8 +24,10 @@ const FakeAgent = @import("idb_fake_agent.zig").FakeAgent;
 const Signal = @import("idb_fake_agent.zig").Signal;
 
 /// A connection's allocator apart from the server's: a Browser that ends
-/// before the schema its connection wrote.
-const Renderer = std.heap.DebugAllocator(.{});
+/// before the schema its connection wrote. The test runner's poisoning
+/// DebugAllocator (tests/test_runner/poisoning.zig): a read after a free
+/// fails too.
+const Renderer = @import("root").poisoning.DebugAllocator(.{});
 
 fn key() server_mod.StorageKey {
     return server_mod.firstPartyKey("https://schema.example");

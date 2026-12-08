@@ -14,7 +14,7 @@ const file = @import("file");
 test "a blob URL is made with the allocator its caller hands the store, and freed with it" {
     var store = file.BlobURLStore.init(std.testing.allocator);
     defer store.deinit();
-    var realm: std.heap.DebugAllocator(.{}) = .init;
+    var realm: @import("root").poisoning.DebugAllocator(.{}) = .init;
     const realm_allocator = realm.allocator();
     const blob = try file.BlobData.init(std.testing.allocator, "body", "text/plain");
     defer blob.deinit();
