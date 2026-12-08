@@ -1586,6 +1586,30 @@ pub const Browser = struct {
             }
         }
         self.tabGone(tab);
+        self.releaseIfNoTabLeft();
+    }
+
+    /// The Browser's last tab is closed: no page is left for its agent to
+    /// keep anything of, and what the closed ones held is garbage. Chrome
+    /// ends the renderer process at this point - RenderProcessHostImpl::
+    /// Cleanup shuts it down once no RenderFrameHost listener, keep-alive,
+    /// shutdown-delay or worker reference is left (content/browser/
+    /// renderer_host/render_process_host_impl.cc, Chromium 157.0.8103.78) -
+    /// and the OS takes back every page's memory with it. A Browser outlives
+    /// its last tab - it is a browser context, which a client may open a tab
+    /// in again (chrome-devtools-mcp never disposes its isolated contexts) -
+    /// so it gives that memory back the way the OS's critical memory pressure
+    /// has it given back (`notifyMemoryPressure`, platform_events.zig): a
+    /// full collection at the loop's next task, then the heap's relief and
+    /// the allocator's release. Without it, the closed pages stayed until
+    /// V8's memory reducer collected them, 30 s after their contexts were
+    /// disposed (GH #138: 87 MB of five closed pages' heap until then). A tab
+    /// closed while others stay open is left to the engine's own pacing, as
+    /// a renderer whose other frames live on is in Chrome.
+    fn releaseIfNoTabLeft(self: *Browser) void {
+        var first: [1]u64 = undefined;
+        if (self.traversableIds(&first) != 0) return;
+        self.notifyMemoryPressure(.critical);
     }
 
     /// Release tab `tab`'s navigations held before their fetch (CDP
