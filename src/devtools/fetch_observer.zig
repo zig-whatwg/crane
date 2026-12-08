@@ -93,6 +93,16 @@ pub const KeptAttribution = struct { tab: u64 = 0, frame: u64 = 0, loader: u64 =
 pub const RequestInfo = struct {
     /// Its interception job (fetch_interception.zig), 0 until first held.
     job: u64 = 0,
+    /// A browser session's own job for it, and that session (compared): each
+    /// interceptor in a chain has its own job, as Chrome's (probe10 F5) - the
+    /// same at that session's response and auth stages.
+    browser_job: u64 = 0,
+    browser_holder: ?*const anyopaque = null,
+    /// The browser sessions' clock its factory noted (fetch_interception.
+    /// BrowserFetch): a navigation's as it started, a subresource's its
+    /// document's (`State.clocks`). The browser sessions enabled before it
+    /// reach it (F3c2d).
+    fetch_clock: u64 = 0,
     /// Redirects followed so far (the interception id's second number).
     hop: u32 = 0,
     /// A redirect's response, from redirect_received to the next
@@ -133,14 +143,23 @@ pub const State = struct {
     /// networkAlmostIdle / networkIdle: Blink's IdlenessDetector counts a
     /// frame's active requests).
     in_flight: std.AutoHashMapUnmanaged(u64, u32) = .empty,
+    /// Each navigable's document's factory clock (fetch_interception.
+    /// clockNow): noted at its commit and when a session on its tab enables
+    /// or disables Fetch (fetch_interception.remakeFactories) - Chrome makes a
+    /// frame's URLLoaderFactory then, and asks the browser sessions' Fetch
+    /// handlers whether to proxy it (devtools_instrumentation.cc
+    /// WillCreateURLLoaderFactoryParams). Gone with its navigable.
+    clocks: std.AutoHashMapUnmanaged(u64, u64) = .empty,
     /// Each map's tombstones, bounded: their keys - navigations, requests,
     /// frames - come and go for as long as the remote end is on the Browser
     /// (infra.tombstones.TombstoneGuard; tools/lint_tombstones.zig).
     navigations_guard: TombstoneGuard = .{},
     requests_guard: TombstoneGuard = .{},
     in_flight_guard: TombstoneGuard = .{},
+    clocks_guard: TombstoneGuard = .{},
 
     pub fn deinit(self: *State, allocator: Allocator) void {
+        self.clocks.deinit(allocator);
         self.navigations.deinit(allocator);
         var it = self.requests.valueIterator();
         while (it.next()) |r| r.deinit(allocator);
@@ -247,6 +266,9 @@ pub fn onMilestone(side: *BrowserSide, milestone: *const host_bridge.Milestone) 
             state.navigations.put(side.allocator, milestone.navigation_id, milestone.navigable_id) catch {};
         },
         .committed => |c| {
+            // Its document's factories are made: the browser sessions enabled
+            // by now reach its requests (F3c2d).
+            noteFactories(side, milestone.navigable_id, fetch_interception.clockNow(side));
             // The document's loader id, in the record the Page domain reads
             // (frames.zig): noted here first, as this hears the milestone
             // before any handler, so a subresource fetch of the new
@@ -255,8 +277,25 @@ pub fn onMilestone(side: *BrowserSide, milestone: *const host_bridge.Milestone) 
             settleNavigation(state, milestone.navigation_id);
         },
         .aborted => settleNavigation(state, milestone.navigation_id),
+        .navigable_destroyed => if (state.clocks.remove(milestone.navigable_id)) state.clocks_guard.noteRemoval(&state.clocks),
         else => {},
     }
+}
+
+/// `navigable`'s document's factories were made when the browser sessions'
+/// clock read `clock` (its commit, fetch_interception.remakeFactories).
+pub fn noteFactories(side: *BrowserSide, navigable: u64, clock: u64) void {
+    const state = &side.fetch_state;
+    state.clocks_guard.beforeInsert(&state.clocks);
+    state.clocks.put(side.allocator, navigable, clock) catch {};
+}
+
+/// Whether a session of `tab` has Network enabled: a request of the tab then
+/// has a Network requestId (a browser session's Fetch.requestPaused names it
+/// as networkId).
+pub fn networkWatched(side: *BrowserSide, tab: u64) bool {
+    var buffer: [1]*PageSession = undefined;
+    return sessionsWith(side, tab, "Network", &buffer).len > 0;
 }
 
 /// The navigation committed or was aborted: its navigable stops being
@@ -429,6 +468,9 @@ fn willSendRequest(context: *anyopaque, request: *const InternalRequest) u64 {
     const entry = state.requests.getOrPut(side.allocator, id) catch return id;
     if (!entry.found_existing) {
         entry.value_ptr.* = .{};
+        // The factory it goes through: a navigation's, made as it starts; a
+        // subresource's, its document's (F3c2d).
+        entry.value_ptr.fetch_clock = if (request.navigation_id != 0) fetch_interception.clockNow(side) else state.clocks.get(who.frame) orelse 0;
         // A subresource fetch's first hop: one more in flight for its frame.
         if (request.request_id == 0 and request.navigation_id == 0) {
             entry.value_ptr.counted_frame = who.frame;
