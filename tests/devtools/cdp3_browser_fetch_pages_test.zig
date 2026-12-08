@@ -104,6 +104,8 @@ fn expectHeldByBrowser(fx: *Fixture, path: []const u8) !void {
 /// browser session (resourceType Document, the page's frame) and continued;
 /// back once the navigation answered.
 fn navigateHeld(fx: *Fixture, path: []const u8) !void {
+    try fx.ok("Page.enable", "{}", fx.page_session);
+    _ = fx.client.?.dropQueued("Page.loadEventFired");
     var url_buffer: [128]u8 = undefined;
     var params_buffer: [192]u8 = undefined;
     const id = try fx.sendOnly("Page.navigate", try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\"}}", .{try fx.url(&url_buffer, path)}), fx.page_session);
@@ -113,6 +115,26 @@ fn navigateHeld(fx: *Fixture, path: []const u8) !void {
     try testing.expectEqualStrings(fx.pageId(), cdp.stringAt(paused.value, "params.frameId").?);
     try continueOn(fx, browser, &paused);
     while (!try fx.answered(id)) {}
+    try awaitLoad(fx);
+}
+
+/// Page.navigate answers at the navigation's ready-to-commit, as Chrome's
+/// PageHandler (ReadyToCommitNavigation): script evaluated right after the
+/// answer can still run in the old document. The new document's load event
+/// (Page enabled on the page session) says it is the page's now.
+fn awaitLoad(fx: *Fixture) !void {
+    const loaded = try fx.awaitEvent("Page.loadEventFired", fx.page_session, null);
+    loaded.deinit();
+}
+
+/// Page.navigate the page to `path` (not held) and wait for its load.
+fn navigateAndLoad(fx: *Fixture, path: []const u8) !void {
+    try fx.ok("Page.enable", "{}", fx.page_session);
+    _ = fx.client.?.dropQueued("Page.loadEventFired");
+    var url_buffer: [128]u8 = undefined;
+    var params_buffer: [192]u8 = undefined;
+    try fx.ok("Page.navigate", try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\"}}", .{try fx.url(&url_buffer, path)}), fx.page_session);
+    try awaitLoad(fx);
 }
 
 test "F1: a page loaded before the browser session's Fetch.enable is not held" {
@@ -244,9 +266,7 @@ test "F6: the browser session holds a page's response at the response stage, and
     var fx = try Fixture.open(gpa.allocator(), .{});
     defer fx.close();
     try fx.ok("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*data.json*\",\"requestStage\":\"Response\"}]}", browser);
-    var url_buffer: [128]u8 = undefined;
-    var params_buffer: [192]u8 = undefined;
-    try fx.ok("Page.navigate", try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\"}}", .{try fx.url(&url_buffer, "/page.html?f6")}), fx.page_session);
+    try navigateAndLoad(&fx, "/page.html?f6");
     try startFetch(&fx, "resp", "/data.json?resp6");
     const paused = try pausedFor(&fx, browser, "resp6");
     defer paused.deinit();
@@ -322,9 +342,7 @@ test "a browser connection that enabled Fetch closes with a page request held: t
     defer if (other_open) other.close();
     const enabled = try other.call("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*data.json*\"}]}", "");
     enabled.deinit();
-    var url_buffer: [128]u8 = undefined;
-    var params_buffer: [192]u8 = undefined;
-    try fx.ok("Page.navigate", try std.fmt.bufPrint(&params_buffer, "{{\"url\":\"{s}\"}}", .{try fx.url(&url_buffer, "/page.html?close")}), fx.page_session);
+    try navigateAndLoad(&fx, "/page.html?close");
     try startFetch(&fx, "afterClose", "/data.json?close");
     const paused = try other.waitEvent("Fetch.requestPaused");
     paused.deinit();

@@ -187,8 +187,17 @@ test "a page whose shared worker's script is never answered still reaches networ
         defer event.deinit();
         if (std.mem.eql(u8, cdp.stringAt(event.value, "params.name").?, "networkIdle")) break;
     }
-    const sent = (try queuedRequestEvent(&fx, "Network.requestWillBeSent", fx.page_session, "/hang?idle")) orelse return error.NoRequestWillBeSent;
-    sent.deinit();
+    // The script is reported on the page's session - its request never ends.
+    // Chrome's browser process starts the fetch at once (probe10 W5: its
+    // requestWillBeSent 16 ms in, networkIdle at 1.0 s); Crane's worker
+    // fetches its script on its own thread once that has started, so the
+    // event may come after networkIdle: what is pinned is that it comes and
+    // that networkIdle did not wait for the request.
+    while (true) {
+        const sent = try fx.awaitEvent("Network.requestWillBeSent", fx.page_session, null);
+        defer sent.deinit();
+        if (std.mem.endsWith(u8, cdp.stringAt(sent.value, "params.request.url") orelse "", "/hang?idle")) break;
+    }
 }
 
 test "a page session's Fetch hold of its dedicated worker's script names it by the worker's target id (networkId), as its Network events do" {
