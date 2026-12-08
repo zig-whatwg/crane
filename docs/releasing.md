@@ -16,7 +16,15 @@ A build is for one channel, `-Dchannel=release|nightly` (default `release`; [`to
 
 The channel is fixed when the binary is built, never read from the name it was started by. The binary finds its snapshot beside its real path: a symlink on PATH is resolved first (macOS `_NSGetExecutablePath` then `realpath`; Linux `/proc/self/exe`), which `tests/cli/crane_cli_test.zig` checks by running a binary through a link. The CLI keeps no profile on disk unless `--user-data-dir` names one; the default directory names are what a host gets from `platform.defaultDataDirectory`.
 
-The one-line installer at the repository's root ([`install`](../install)) installs nightlies; `tests/release/install_test.zig` runs it against fixture releases.
+The one-line installer at the repository's root ([`install`](../install)) installs nightlies; `tests/release/install_test.zig` runs it against fixture releases, its menu on a pseudo-terminal (`script(1)`), and `tests/release/install_logo_test.zig` holds its mark to crane-www's (GitHub #215). It reads the three assets above as the release tool publishes them and puts them in one directory per nightly, `~/.crane/nightly/<tag>/`, so `current`, `previous`, `--rollback` and `--uninstall` cover every part:
+
+| part | from | into `<tag>/` |
+| :--- | :--- | :--- |
+| program (`cli`) | `crane-<tag>-<target>.tar.gz` (the nightly's release, its `SHA256SUMS.txt`) | `bin/crane-nightly`, `bin/whatwg_snapshot.bin`; linked as `~/.local/bin/crane-nightly` |
+| debug symbols (`symbols`) | `crane-<tag>-<target>-symbols.tar.gz` (the same release and sums) | `bin/crane-nightly.dSYM` or `bin/crane-nightly.debug`, beside the program, where `std.debug` looks |
+| library (`lib`) | `libcrane-<tag>-<target>.tar.gz` (the `libcrane-<tag>` release, its own `SHA256SUMS.txt`) | `lib/libcrane.a`, `lib/crane-link.txt`, `lib/whatwg_snapshot.bin`, `include/crane.h`, and `lib/pkgconfig/crane.pc`, which the installer writes from `crane-link.txt` |
+
+A change to these asset names or layouts is a change to the installer too. On a terminal the installer's menu chooses the parts; `--components=cli,lib,symbols` (or `--cli`, `--lib`, `--symbols`) chooses them for CI and Docker; with neither, and no terminal for the menu, it installs nothing and prints the flags.
 
 ## Release host prerequisites
 

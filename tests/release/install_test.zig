@@ -70,6 +70,10 @@ const Terminal = struct {
     rows: u16 = 24,
     cols: u16 = 80,
     steps: []const Step = &.{},
+    /// Whether the mark settles (a second of frames - several on a pool
+    /// Mac, whose sleeps stretch at a test's QoS); without, the
+    /// installer's CRANE_NO_ANIMATION shows it at rest.
+    animate: bool = false,
 };
 
 const Step = struct {
@@ -403,6 +407,7 @@ const Fixture = struct {
         });
         var env = try f.environ(machine, extra_env);
         if (t.term) |term| try env.put("TERM", term);
+        if (!t.animate and env.get("CRANE_NO_ANIMATION") == null) try env.put("CRANE_NO_ANIMATION", "1");
         try env.put("CRANE_TEST_ROWS", try std.fmt.allocPrint(f.a, "{d}", .{t.rows}));
         try env.put("CRANE_TEST_COLS", try std.fmt.allocPrint(f.a, "{d}", .{t.cols}));
         try env.put("CRANE_TEST_DIR", f.base);
@@ -1397,7 +1402,7 @@ test "install: from 80x24 the mark settles beside the menu, once (CRANE_NO_ANIMA
     try fullNightly(&f);
     const quit: []const Step = &.{.{ .wait = menu_ready, .keys = "q" }};
     // Each of the settle's 30 frames is drawn from the top-left corner.
-    const settled = try f.runTerminal(linux_x86, &.{}, &.{}, .{ .steps = quit });
+    const settled = try f.runTerminal(linux_x86, &.{}, &.{}, .{ .steps = quit, .animate = true });
     try testing.expectEqual(@as(u8, 1), settled.code);
     try testing.expectEqual(@as(usize, 30), std.mem.count(u8, settled.screen, "\x1b[1;1H"));
     try expectContains(settled.screen, "-==-");
@@ -1428,10 +1433,7 @@ test "install: the menu's colours - 24-bit with COLORTERM=truecolor, the 256-col
         .{ .env = &.{.{ "NO_COLOR", "1" }}, .mark = null, .selected = "\x1b[7m> [x] Program" },
     };
     for (cases) |case| {
-        var env: std.ArrayList([2][]const u8) = .empty;
-        try env.appendSlice(f.a, case.env);
-        try env.append(f.a, .{ "CRANE_NO_ANIMATION", "1" });
-        const r = try f.runTerminal(linux_x86, &.{}, env.items, .{ .steps = &.{.{ .wait = menu_ready, .keys = "q" }} });
+        const r = try f.runTerminal(linux_x86, &.{}, case.env, .{ .steps = &.{.{ .wait = menu_ready, .keys = "q" }} });
         try testing.expectEqual(@as(u8, 1), r.code);
         try expectContains(r.screen, case.selected);
         if (case.mark) |sgr| try expectContains(r.screen, sgr) else try testing.expect(std.mem.indexOf(u8, r.screen, "38;") == null);
