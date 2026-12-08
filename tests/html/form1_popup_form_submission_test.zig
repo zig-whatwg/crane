@@ -369,3 +369,42 @@ fn formDataReachesOnlyASameOriginTarget() !void {
 test "a planned POST navigation's entry list reaches only a same origin-domain target, as a FormData of its realm" {
     try onFreshThread(formDataReachesOnlyASameOriginTarget);
 }
+
+// ---------------------------------------------------------------------------
+// [ruling form1-2]: "stop loading" a navigable cancels the plans aimed at it
+// and at its descendants - not a plan aimed at a popup.
+// ---------------------------------------------------------------------------
+
+fn stopLoadingCancelsPlansAimedAtItsTree() !void {
+    const browser = try open(
+        \\<!doctype html><body>
+        \\<form id=form></form>
+        \\<iframe id=c name=c srcdoc="x"></iframe>
+    );
+    defer browser.deinit();
+    try until(browser, "(() => { const d = document.getElementById('c').contentDocument; return !!d && d.readyState === 'complete'; })()");
+    // In one task: a plan aimed at the child frame, one aimed at a new popup,
+    // then window.stop(). Blink's FrameLoader::StopAllLoaders and Gecko's
+    // nsDocShell::StopInternal cancel the plans aimed at the stopped frame
+    // and its children; the popup's plan runs.
+    try run(browser,
+        \\(() => {
+        \\  const form = document.getElementById('form');
+        \\  form.target = 'c';
+        \\  form.action = 'about:blank#child';
+        \\  form.submit();
+        \\  form.target = 'q';
+        \\  form.action = 'about:blank#popup';
+        \\  form.submit();
+        \\  window.stop();
+        \\})();
+    );
+    try settle(browser);
+    try run(browser, "globalThis.q = window.open('', 'q');");
+    try expect(browser, "document.getElementById('c').contentDocument.URL === 'about:srcdoc'", "document.getElementById('c').contentDocument.URL");
+    try expect(browser, "q.location.href === 'about:blank#popup'", "q.location.href");
+}
+
+test "stop loading cancels a planned navigation aimed at a child frame, not one aimed at a popup" {
+    try onFreshThread(stopLoadingCancelsPlansAimedAtItsTree);
+}
