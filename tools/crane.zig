@@ -514,6 +514,11 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, mcp_token: browse
         return 1;
     };
     defer host.stop();
+    // The crash log entry's Context line (queue 270): how this process was
+    // started - the CLI (which serves CDP and MCP on its default ports), or
+    // asked for MCP or CDP by name - and its open tabs.
+    crash_handler.setEntry(if (options.mcp_port_explicit and options.mcp_port != null) .mcp else if (options.remote_debugging_pipe or options.remote_debugging_port_explicit) .cdp else .cli);
+    browser_cli.countTabsOf(host);
 
     var logger = Logger.init(allocator, err_out);
 

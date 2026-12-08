@@ -96,6 +96,10 @@ pub const WorkerThread = struct {
         };
         errdefer link.release();
         const thread = try std.Thread.spawn(.{ .stack_size = stack_size, .allocator = allocator }, main, .{self});
+        // Its name, which a crash report's Context line reads as the worker
+        // role (tools/crash_handler.zig, queue 270). macOS names only the
+        // calling thread, so there it stays unnamed (and reads as "other").
+        thread.setName(std.Options.debug_io, "crane-worker") catch {};
         link.setThread(thread);
     }
 

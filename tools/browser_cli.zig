@@ -1145,6 +1145,37 @@ pub fn setUpCrashLog(allocator: std.mem.Allocator, names: @import("platform").Da
     crash_report.armAtStart(allocator, dir, reports);
 }
 
+/// The crash handler's open-tab count (the Context line's `tabs`, queue
+/// 270, [ruling infra1-8]) follows `b`'s tabs: the tabs open now, then each
+/// `tab_created` and `tab_destroyed` it tells its host. The count is the
+/// crash handler's own (process-wide): a crash never reads the Browser,
+/// which may be gone. On the Browser's own thread.
+pub fn countTabs(b: *browser_mod.Browser) void {
+    crash_handler.setOpenTabs(@intCast(@min(b.known_tabs.items.len, std.math.maxInt(u32))));
+    b.addListener(.{ .context = @ptrCast(@constCast(&tab_counter_tag)), .on_event = onTabEvent }) catch {};
+}
+
+/// `countTabs` for a Browser on a thread of its own (BrowserHost).
+pub fn countTabsOf(host: anytype) void {
+    const Run = struct {
+        fn run(_: ?*anyopaque, b: *browser_mod.Browser) void {
+            countTabs(b);
+        }
+    };
+    host.call(null, Run.run) catch {};
+}
+
+/// The tab counter's listener identity (its state is the crash handler's).
+const tab_counter_tag: u8 = 0;
+
+fn onTabEvent(_: *anyopaque, event: *const browser_mod.host_events.Event) void {
+    switch (event.*) {
+        .tab_created => crash_handler.tabOpened(),
+        .tab_destroyed => crash_handler.tabClosed(),
+        else => {},
+    }
+}
+
 /// The reporter process (`--send-crash-report`): send what is pending, if
 /// crash reports are (still) on, and exit. It prints nothing - its stdout
 /// and stderr are /dev/null - and its status is 0 unless nothing could be
@@ -1379,6 +1410,8 @@ pub fn serveMcpStdio(allocator: std.mem.Allocator, program: []const u8, options:
         return 1;
     };
     defer host.stop();
+    crash_handler.setEntry(.mcp);
+    countTabsOf(host);
     openFirstWindow(host, options) catch {
         try err_out.print("{s}: the first page could not open\n", .{program});
         try err_out.flush();

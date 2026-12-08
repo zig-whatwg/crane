@@ -15,14 +15,23 @@
 //!
 //! What is sent (the allowlist): the binary, its version, commit, build
 //! mode, channel, OS and architecture; the crash kind (panic, or the
-//! signal's name and number); the stack frames as function and
-//! repository-relative file:line:column; the panic message only for Zig's
-//! own safety checks (`safetyMessage`, a closed list); the time cut to the
-//! hour. Never: the command line, the environment, URLs, page content,
-//! cookies or storage, memory, addresses, the pid, the exact time, the host
-//! name, any user or machine id - nor any line of the entry this file does
-//! not know. The crash log on disk keeps what it keeps; only what leaves
-//! the machine is filtered.
+//! signal's name and number); the stack frames; the panic message only for
+//! Zig's own safety checks and Crane's own checks' line 1 (`safetyMessage`,
+//! closed grammars); the Context line's allowlisted values (how the process
+//! started, the crashing thread's role, uptime and open-tab buckets); the
+//! time cut to the hour. The frames, in Chrome's model (queue 268a,
+//! [ruling infra1-6]): when the entry has `Images:` and `Frames:` sections
+//! (crash_handler.zig `writeModuleSections`), each module's build ID as
+//! Sentry's `debug_meta` image (debug ID, code ID, size, arch) and each
+//! frame as an offset inside its module (`addr_mode` `rel:<image>`), which
+//! Sentry symbolizes from the debug files the nightly uploads - no function
+//! or file name, never an absolute address; an older entry without them
+//! sends its frames as function and repository-relative file:line:column.
+//! Never: the command line, the environment, URLs, page content, cookies
+//! or storage, memory, absolute addresses, the pid, the exact time, the
+//! host name, a thread's own name, any user or machine id - nor any line of
+//! the entry this file does not know. The crash log on disk keeps what it
+//! keeps; only what leaves the machine is filtered.
 //!
 //! The setting (`decide`): CRANE_CRASH_REPORTS first (0/off/false/no off,
 //! 1/on/true/yes on), then the settings file's `crash-reports=on|off`
@@ -265,6 +274,61 @@ pub const Signal = struct {
     number: u8,
 };
 
+/// One module of an entry's `Images:` section (crash_handler.zig
+/// `writeModuleSections`): slices of the entry, validated.
+pub const Module = struct {
+    /// "elf" or "macho".
+    format: []const u8,
+    arch: []const u8,
+    /// Lower-case hex; empty when the module has none ("-").
+    build_id: []const u8,
+    size: u64,
+    crane: bool,
+};
+
+/// One frame of an entry's `Frames:` section: its module (an index into
+/// `Entry.modules`) and its offset inside it.
+pub const ModuleFrame = struct { module: usize, offset: u64 };
+
+/// The Context line's values, each one of its allowlist's (never a slice of
+/// the entry): null when absent or not on the list.
+pub const ContextTags = struct {
+    entry: ?[]const u8 = null,
+    thread: ?[]const u8 = null,
+    uptime: ?[]const u8 = null,
+    tabs: ?[]const u8 = null,
+};
+
+pub const context_allowlist = struct {
+    pub const entry = [_][]const u8{ "repl", "cli", "mcp", "cdp" };
+    pub const thread = [_][]const u8{ "main", "browser", "network", "storage", "devtools", "worker", "other" };
+    pub const uptime = [_][]const u8{ "lt10s", "lt1m", "lt10m", "lt1h", "lt1d", "ge1d" };
+    pub const tabs = [_][]const u8{ "0", "1", "2-4", "5-9", "10+" };
+};
+
+/// The allowlist's own copy of `value`, or null.
+fn allowed(comptime list: []const []const u8, value: []const u8) ?[]const u8 {
+    for (list) |v| if (std.mem.eql(u8, v, value)) return v;
+    return null;
+}
+
+/// A `Context: k=v ...` line's allowlisted values; any other key or value
+/// is dropped.
+pub fn parseContext(line: []const u8) ContextTags {
+    var tags: ContextTags = .{};
+    var words = std.mem.tokenizeScalar(u8, line["Context:".len..], ' ');
+    while (words.next()) |word| {
+        const eq = std.mem.indexOfScalar(u8, word, '=') orelse continue;
+        const key = word[0..eq];
+        const value = word[eq + 1 ..];
+        if (std.mem.eql(u8, key, "entry")) tags.entry = allowed(&context_allowlist.entry, value);
+        if (std.mem.eql(u8, key, "thread")) tags.thread = allowed(&context_allowlist.thread, value);
+        if (std.mem.eql(u8, key, "uptime")) tags.uptime = allowed(&context_allowlist.uptime, value);
+        if (std.mem.eql(u8, key, "tabs")) tags.tabs = allowed(&context_allowlist.tabs, value);
+    }
+    return tags;
+}
+
 pub const Frame = struct {
     function: ?[]const u8 = null,
     /// Repository-relative (`relativeSourcePath`); null when unknown.
@@ -289,10 +353,19 @@ pub const Entry = struct {
     arch: []const u8,
     kind: Kind,
     frames: []Frame,
+    /// Chrome's model (queue 268a): the `Images:` and `Frames:` sections,
+    /// OWNED; empty for an older build's entry, which sends `frames`.
+    modules: []Module = &.{},
+    module_frames: []ModuleFrame = &.{},
+    context: ContextTags = .{},
 
     pub fn deinit(entry: *Entry, allocator: std.mem.Allocator) void {
         allocator.free(entry.frames);
         entry.frames = &.{};
+        allocator.free(entry.modules);
+        entry.modules = &.{};
+        allocator.free(entry.module_frames);
+        entry.module_frames = &.{};
     }
 };
 
@@ -366,6 +439,12 @@ pub fn parseEntry(allocator: std.mem.Allocator, text: []const u8) !Entry {
     var frames: std.ArrayList(Frame) = .empty;
     errdefer frames.deinit(allocator);
     const body = text[@min(header_end + 1, text.len)..];
+    var context: ContextTags = .{};
+    var modules: std.ArrayList(Module) = .empty;
+    errdefer modules.deinit(allocator);
+    var module_frames: std.ArrayList(ModuleFrame) = .empty;
+    errdefer module_frames.deinit(allocator);
+    try parseSections(allocator, body, &context, &modules, &module_frames);
     // The stack's frames: after "Stack trace:" when an error return trace
     // came first, else every frame line.
     const stack = if (std.mem.indexOf(u8, body, "Stack trace:\n")) |i| body[i + "Stack trace:\n".len ..] else body;
@@ -384,7 +463,92 @@ pub fn parseEntry(allocator: std.mem.Allocator, text: []const u8) !Entry {
         .arch = os_arch[dash + 1 ..],
         .kind = kind,
         .frames = try frames.toOwnedSlice(allocator),
+        .modules = try modules.toOwnedSlice(allocator),
+        .module_frames = try module_frames.toOwnedSlice(allocator),
+        .context = context,
     };
+}
+
+/// An entry's `Context:` line and `Images:` / `Frames:` sections (queue
+/// 268a, 270): each section's heading at the start of a line, its items
+/// indented two spaces, until the next unindented line. A panic's later
+/// lines (indented four, right after the header) and the symbolized trace
+/// are neither. A section with any item that does not read as
+/// crash_handler.zig writes it is dropped whole (the entry is then sent
+/// the old way); an image without a build ID stays, and its frames are not
+/// sent.
+fn parseSections(allocator: std.mem.Allocator, body: []const u8, context: *ContextTags, modules: *std.ArrayList(Module), module_frames: *std.ArrayList(ModuleFrame)) !void {
+    const Section = enum { none, images, frames };
+    var section: Section = .none;
+    var valid = true;
+    var lines = std.mem.splitScalar(u8, body, '\n');
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        if (line[0] != ' ') {
+            section = .none;
+            if (std.mem.startsWith(u8, line, "Context: ")) context.* = parseContext(line);
+            if (std.mem.eql(u8, line, "Images:") and modules.items.len == 0) section = .images;
+            if (std.mem.eql(u8, line, "Frames:") and module_frames.items.len == 0) section = .frames;
+            continue;
+        }
+        if (section == .none) continue;
+        if (!std.mem.startsWith(u8, line, "  ") or (line.len > 2 and line[2] == ' ')) {
+            section = .none;
+            continue;
+        }
+        const item = line[2..];
+        switch (section) {
+            .none => {},
+            .images => if (parseModule(item, modules.items.len)) |m| try modules.append(allocator, m) else {
+                valid = false;
+            },
+            .frames => if (std.mem.eql(u8, item, "- ?")) {} else if (parseModuleFrame(item)) |f| try module_frames.append(allocator, f) else {
+                valid = false;
+            },
+        }
+    }
+    for (module_frames.items) |f| if (f.module >= modules.items.len) {
+        valid = false;
+    };
+    if (!valid or modules.items.len == 0 or module_frames.items.len == 0) {
+        modules.clearRetainingCapacity();
+        module_frames.clearRetainingCapacity();
+    }
+}
+
+/// `<i> <elf|macho> <arch> <build ID hex, or -> 0x<size> <crane|system>`,
+/// its index `index`.
+fn parseModule(item: []const u8, index: usize) ?Module {
+    var words = std.mem.splitScalar(u8, item, ' ');
+    const i = std.fmt.parseUnsigned(usize, words.next() orelse return null, 10) catch return null;
+    if (i != index) return null;
+    const format = words.next() orelse return null;
+    if (!std.mem.eql(u8, format, "elf") and !std.mem.eql(u8, format, "macho")) return null;
+    const arch = words.next() orelse return null;
+    if (arch.len == 0 or arch.len > 16) return null;
+    for (arch) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '_') return null;
+    const id_text = words.next() orelse return null;
+    const id = if (std.mem.eql(u8, id_text, "-")) "" else id_text;
+    if (id.len % 2 != 0 or id.len > 64) return null;
+    for (id) |c| if (!std.ascii.isDigit(c) and !(c >= 'a' and c <= 'f')) return null;
+    const size_text = words.next() orelse return null;
+    if (!std.mem.startsWith(u8, size_text, "0x")) return null;
+    const size = std.fmt.parseUnsigned(u64, size_text[2..], 16) catch return null;
+    const owner = words.next() orelse return null;
+    if (words.next() != null) return null;
+    const crane = std.mem.eql(u8, owner, "crane");
+    if (!crane and !std.mem.eql(u8, owner, "system")) return null;
+    return .{ .format = format, .arch = arch, .build_id = id, .size = size, .crane = crane };
+}
+
+/// `<i> 0x<offset>`.
+fn parseModuleFrame(item: []const u8) ?ModuleFrame {
+    const sp = std.mem.indexOfScalar(u8, item, ' ') orelse return null;
+    const module = std.fmt.parseUnsigned(usize, item[0..sp], 10) catch return null;
+    const offset_text = item[sp + 1 ..];
+    if (!std.mem.startsWith(u8, offset_text, "0x")) return null;
+    const offset = std.fmt.parseUnsigned(u64, offset_text[2..], 16) catch return null;
+    return .{ .module = module, .offset = offset };
 }
 
 /// A trace's frame line, as std.debug writes it:
@@ -480,19 +644,111 @@ pub const safety_messages = [_][]const u8{
 /// <ident>`, `<kind>` one of `invariant_kinds` or `unexpected error <Name>`.
 /// Copies of invariant.zig's exports - the reporter does not link the
 /// module - which tests/cli/cli3_crash_report_test.zig holds equal.
-/// TODO(270): red stub.
-pub const invariant_kinds = [_][]const u8{};
-pub const invariant_unexpected_prefix = "";
-pub const invariant_site_separator = "";
-pub const invariant_fn_separator = "";
+pub const invariant_kinds = [_][]const u8{ "assertion failed", "invariant failed" };
+pub const invariant_unexpected_prefix = "unexpected error ";
+pub const invariant_site_separator = " at ";
+pub const invariant_fn_separator = " in ";
+
+/// Line 1 of a Crane check's panic, read: its kind (one of
+/// `invariant_kinds`, or "unexpected error" with the error's `name`), and
+/// its site - the module (the compile's name for it: an identifier), the
+/// file relative to the module's root, line and column (1-based), and the
+/// function. Slices of the message, each validated against invariant.zig's
+/// grammar (assert1's answers, queue 273): anything else is no check's.
+pub const InvariantSite = struct {
+    kind: []const u8,
+    name: ?[]const u8 = null,
+    module: []const u8,
+    file: []const u8,
+    line: u32,
+    column: u32,
+    function: []const u8,
+
+    /// `<module>:<file>:<line>:<column>`: the check_site tag. Into `buffer`.
+    pub fn site(self: InvariantSite, buffer: []u8) ?[]const u8 {
+        return std.fmt.bufPrint(buffer, "{s}:{s}:{d}:{d}", .{ self.module, self.file, self.line, self.column }) catch null;
+    }
+
+    /// Line 1 rebuilt from its parts (never the text as it came). Into
+    /// `buffer`.
+    pub fn message(self: InvariantSite, buffer: []u8) ?[]const u8 {
+        var b: [256]u8 = undefined;
+        const at = self.site(&b) orelse return null;
+        return if (self.name) |n|
+            std.fmt.bufPrint(buffer, "{s}{s}{s}{s}{s}{s}", .{ invariant_unexpected_prefix, n, invariant_site_separator, at, invariant_fn_separator, self.function }) catch null
+        else
+            std.fmt.bufPrint(buffer, "{s}{s}{s}{s}{s}", .{ self.kind, invariant_site_separator, at, invariant_fn_separator, self.function }) catch null;
+    }
+};
+
+/// `message` read as line 1 of a Crane check's panic, or null.
+pub fn parseInvariant(message: []const u8) ?InvariantSite {
+    var kind: []const u8 = "";
+    var name: ?[]const u8 = null;
+    var rest: []const u8 = "";
+    for (invariant_kinds) |k| {
+        if (std.mem.startsWith(u8, message, k) and std.mem.startsWith(u8, message[k.len..], invariant_site_separator)) {
+            kind = k;
+            rest = message[k.len + invariant_site_separator.len ..];
+        }
+    }
+    if (kind.len == 0) {
+        if (!std.mem.startsWith(u8, message, invariant_unexpected_prefix)) return null;
+        const after = message[invariant_unexpected_prefix.len..];
+        const sep = std.mem.indexOf(u8, after, invariant_site_separator) orelse return null;
+        if (!isIdentifier(after[0..sep])) return null;
+        kind = "unexpected error";
+        name = after[0..sep];
+        rest = after[sep + invariant_site_separator.len ..];
+    }
+    // The site has no space: the first " in " ends it.
+    const fn_at = std.mem.indexOf(u8, rest, invariant_fn_separator) orelse return null;
+    const at = rest[0..fn_at];
+    const function = rest[fn_at + invariant_fn_separator.len ..];
+    if (!isIdentifier(function)) return null;
+    const c3 = std.mem.lastIndexOfScalar(u8, at, ':') orelse return null;
+    const c2 = std.mem.lastIndexOfScalar(u8, at[0..c3], ':') orelse return null;
+    const c1 = std.mem.indexOfScalar(u8, at, ':') orelse return null;
+    if (c1 >= c2) return null;
+    const module = at[0..c1];
+    const file = at[c1 + 1 .. c2];
+    const line = positiveDecimal(at[c2 + 1 .. c3]) orelse return null;
+    const column = positiveDecimal(at[c3 + 1 ..]) orelse return null;
+    if (!isIdentifier(module) or !isModuleFile(file)) return null;
+    return .{ .kind = kind, .name = name, .module = module, .file = file, .line = line, .column = column, .function = function };
+}
+
+/// A file named relative to its module's root: `[A-Za-z0-9_./-]+` ending
+/// `.zig`, with no empty, `.` or `..` segment (so neither a leading `/`
+/// nor `//`).
+fn isModuleFile(file: []const u8) bool {
+    if (file.len == 0 or file.len > 200 or !std.mem.endsWith(u8, file, ".zig")) return false;
+    for (file) |c| if (!std.ascii.isAlphanumeric(c) and c != '_' and c != '.' and c != '/' and c != '-') return false;
+    var segments = std.mem.splitScalar(u8, file, '/');
+    while (segments.next()) |seg| {
+        if (seg.len == 0 or std.mem.eql(u8, seg, ".") or std.mem.eql(u8, seg, "..")) return false;
+    }
+    return true;
+}
+
+/// A decimal number above zero, digits only.
+fn positiveDecimal(text: []const u8) ?u32 {
+    if (text.len == 0 or text.len > 9) return null;
+    for (text) |c| if (!std.ascii.isDigit(c)) return null;
+    const n = std.fmt.parseUnsigned(u32, text, 10) catch return null;
+    return if (n == 0) null else n;
+}
 
 /// The text sent for a panic `message`, written into `buffer`: one of
-/// `safety_messages` as it is; one of the safety checks that format values
+/// `safety_messages` as it is; line 1 of a Crane check's panic rebuilt from
+/// its parts (`parseInvariant`); one of the safety checks that format values
 /// with its values dropped (an index, a length, a sentinel), keeping only
 /// the code's own identifiers (an error's or a union field's name); null for
 /// any other panic, which sends only its call site.
 pub fn safetyMessage(buffer: []u8, message: []const u8) ?[]const u8 {
     for (safety_messages) |m| if (std.mem.eql(u8, message, m)) return m;
+    // Crane's own checks (src/base/invariant.zig): line 1, rebuilt.
+    if (parseInvariant(message)) |site| return site.message(buffer);
     // Prefix, a text the message must also hold, and what is sent.
     const valued = [_]struct { []const u8, []const u8, []const u8 }{
         .{ "index out of bounds: index ", ", len ", "index out of bounds" },
@@ -545,6 +801,9 @@ const JsonFrame = struct {
     filename: ?[]const u8 = null,
     lineno: ?u32 = null,
     colno: ?u32 = null,
+    /// Chrome's model: the offset inside the module `addr_mode` names.
+    instruction_addr: ?[]const u8 = null,
+    addr_mode: ?[]const u8 = null,
     in_app: bool,
 };
 
@@ -560,7 +819,25 @@ const JsonException = struct {
     type: []const u8,
     value: ?[]const u8 = null,
     mechanism: JsonMechanism,
-    stacktrace: struct { frames: []const JsonFrame },
+    stacktrace: struct {
+        frames: []const JsonFrame,
+        /// "none" for module frames: their addresses are already the ones
+        /// the crash's own trace symbolized (a return address less one).
+        instruction_addr_adjustment: ?[]const u8 = null,
+    },
+};
+
+/// A module of Sentry's native `debug_meta` (develop.sentry.dev, "Debug
+/// Meta Interface"): its debug ID, its code ID (ELF: the whole build ID),
+/// its size, and image_addr 0, so each frame's address is its offset
+/// inside it (`addr_mode` "rel:<index>").
+const JsonImage = struct {
+    type: []const u8,
+    debug_id: []const u8,
+    code_id: ?[]const u8 = null,
+    image_addr: []const u8 = "0x0",
+    image_size: u64,
+    arch: []const u8,
 };
 
 const JsonEvent = struct {
@@ -570,26 +847,100 @@ const JsonEvent = struct {
     level: []const u8 = "fatal",
     release: []const u8,
     environment: []const u8,
-    tags: struct { channel: []const u8, binary: []const u8, build: []const u8, commit: []const u8 },
+    tags: struct {
+        channel: []const u8,
+        binary: []const u8,
+        build: []const u8,
+        commit: []const u8,
+        entry: ?[]const u8 = null,
+        thread: ?[]const u8 = null,
+        uptime: ?[]const u8 = null,
+        tabs: ?[]const u8 = null,
+        check_site: ?[]const u8 = null,
+        check_fn: ?[]const u8 = null,
+    },
     contexts: struct { os: struct { name: []const u8 }, device: struct { arch: []const u8 } },
+    debug_meta: ?struct { images: []const JsonImage } = null,
     exception: struct { values: []const JsonException },
 };
+
+/// A build ID's debug ID, as Sentry (symbolic's DebugId) and Breakpad make
+/// it: a Mach-O UUID as it is; an ELF build ID's first 16 bytes (zero-padded)
+/// as a little-endian GUID - the first three fields byte-swapped. Into
+/// `buffer`; null for an ID that is not hex.
+pub fn debugId(buffer: *[36]u8, format: []const u8, build_id_hex: []const u8) ?[]const u8 {
+    var bytes: [16]u8 = @splat(0);
+    const n = @min(build_id_hex.len / 2, 16);
+    for (0..n) |i| bytes[i] = std.fmt.parseUnsigned(u8, build_id_hex[2 * i .. 2 * i + 2], 16) catch return null;
+    if (std.mem.eql(u8, format, "elf")) {
+        std.mem.reverse(u8, bytes[0..4]);
+        std.mem.reverse(u8, bytes[4..6]);
+        std.mem.reverse(u8, bytes[6..8]);
+    }
+    const hex = std.fmt.bytesToHex(bytes, .lower);
+    _ = std.fmt.bufPrint(buffer, "{s}-{s}-{s}-{s}-{s}", .{ hex[0..8], hex[8..12], hex[12..16], hex[16..20], hex[20..32] }) catch return null;
+    return buffer;
+}
+
+/// Sentry's name of an architecture.
+fn sentryArch(arch: []const u8) []const u8 {
+    if (std.mem.eql(u8, arch, "aarch64")) return "arm64";
+    return arch;
+}
 
 /// Write the Sentry event for `entry`: the allowlist's fields and nothing
 /// else. `event_id` is 32 lower-case hex digits, random per event;
 /// `channel` is the sending binary's (the log is its channel's).
 pub fn writeEvent(allocator: std.mem.Allocator, writer: *std.Io.Writer, entry: Entry, event_id: []const u8, channel: []const u8) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
     // Sentry wants the outermost frame first; the log has the crash first.
-    const frames = try allocator.alloc(JsonFrame, entry.frames.len);
-    defer allocator.free(frames);
-    for (entry.frames, 0..) |frame, i| {
-        frames[entry.frames.len - 1 - i] = .{
-            .function = frame.function,
-            .filename = frame.file,
-            .lineno = frame.line,
-            .colno = frame.column,
-            .in_app = frame.in_app,
-        };
+    var frames: std.ArrayList(JsonFrame) = .empty;
+    var images: std.ArrayList(JsonImage) = .empty;
+    if (entry.modules.len > 0) {
+        // Chrome's model (queue 268a): a module with a build ID is a
+        // debug_meta image; a frame is sent as an offset inside its module,
+        // or not at all when its module has no build ID.
+        const index_of = try arena.alloc(?usize, entry.modules.len);
+        for (entry.modules, 0..) |m, i| {
+            index_of[i] = null;
+            if (m.build_id.len == 0) continue;
+            const id = try arena.create([36]u8);
+            const debug_id = debugId(id, m.format, m.build_id) orelse continue;
+            index_of[i] = images.items.len;
+            try images.append(arena, .{
+                .type = m.format,
+                .debug_id = debug_id,
+                .code_id = if (std.mem.eql(u8, m.format, "elf")) m.build_id else null,
+                .image_size = m.size,
+                .arch = sentryArch(m.arch),
+            });
+        }
+        var i = entry.module_frames.len;
+        while (i > 0) {
+            i -= 1;
+            const f = entry.module_frames[i];
+            const image = index_of[f.module] orelse continue;
+            try frames.append(arena, .{
+                .instruction_addr = try std.fmt.allocPrint(arena, "0x{x}", .{f.offset}),
+                .addr_mode = try std.fmt.allocPrint(arena, "rel:{d}", .{image}),
+                .in_app = entry.modules[f.module].crane,
+            });
+        }
+    } else {
+        var i = entry.frames.len;
+        while (i > 0) {
+            i -= 1;
+            const frame = entry.frames[i];
+            try frames.append(arena, .{
+                .function = frame.function,
+                .filename = frame.file,
+                .lineno = frame.line,
+                .colno = frame.column,
+                .in_app = frame.in_app,
+            });
+        }
     }
     var timestamp: [20]u8 = undefined;
     _ = try std.fmt.bufPrint(&timestamp, "{s}:00:00Z", .{entry.hour});
@@ -599,17 +950,27 @@ pub fn writeEvent(allocator: std.mem.Allocator, writer: *std.Io.Writer, entry: E
     else
         try std.fmt.bufPrint(&release_buffer, "{s}@{s}+{s}", .{ entry.binary, entry.version, entry.commit });
     var message_buffer: [256]u8 = undefined;
+    var site_buffer: [256]u8 = undefined;
+    var check_site: ?[]const u8 = null;
+    var check_fn: ?[]const u8 = null;
+    const adjustment: ?[]const u8 = if (entry.modules.len > 0) "none" else null;
     const exception: JsonException = switch (entry.kind) {
-        .panic => |message| .{
-            .type = "panic",
-            .value = safetyMessage(&message_buffer, message),
-            .mechanism = .{ .type = "panic" },
-            .stacktrace = .{ .frames = frames },
+        .panic => |message| blk: {
+            if (parseInvariant(message)) |site| {
+                check_site = site.site(&site_buffer);
+                check_fn = site.function;
+            }
+            break :blk .{
+                .type = "panic",
+                .value = safetyMessage(&message_buffer, message),
+                .mechanism = .{ .type = "panic" },
+                .stacktrace = .{ .frames = frames.items, .instruction_addr_adjustment = adjustment },
+            };
         },
         .signal => |signal| .{
             .type = signal.name,
             .mechanism = .{ .type = "signalhandler", .meta = .{ .signal = .{ .number = signal.number, .name = signal.name } } },
-            .stacktrace = .{ .frames = frames },
+            .stacktrace = .{ .frames = frames.items, .instruction_addr_adjustment = adjustment },
         },
     };
     const event: JsonEvent = .{
@@ -617,11 +978,23 @@ pub fn writeEvent(allocator: std.mem.Allocator, writer: *std.Io.Writer, entry: E
         .timestamp = &timestamp,
         .release = release,
         .environment = channel,
-        .tags = .{ .channel = channel, .binary = entry.binary, .build = entry.build, .commit = entry.commit },
+        .tags = .{
+            .channel = channel,
+            .binary = entry.binary,
+            .build = entry.build,
+            .commit = entry.commit,
+            .entry = entry.context.entry,
+            .thread = entry.context.thread,
+            .uptime = entry.context.uptime,
+            .tabs = entry.context.tabs,
+            .check_site = check_site,
+            .check_fn = check_fn,
+        },
         .contexts = .{
             .os = .{ .name = if (std.mem.eql(u8, entry.os, "macos")) "macOS" else if (std.mem.eql(u8, entry.os, "linux")) "Linux" else entry.os },
             .device = .{ .arch = entry.arch },
         },
+        .debug_meta = if (images.items.len > 0) .{ .images = images.items } else null,
         .exception = .{ .values = &.{exception} },
     };
     try std.json.Stringify.value(event, .{ .emit_null_optional_fields = false }, writer);
@@ -769,8 +1142,58 @@ pub fn post(allocator: std.mem.Allocator, prepared: Prepared, ctx: Context) bool
     return status >= 200 and status < 300;
 }
 
+/// Beside the log: the reporters' lock (queue 270, [ruling infra1-8]).
+pub const lock_file_name = "crashes.lock";
+/// How long a reporter waits for another to finish: then it leaves what is
+/// pending to the next start.
+pub const lock_wait_ms: u64 = 30_000;
+const lock_retry_ms: u64 = 100;
+
+/// Take the reporters' lock, an flock on crashes.lock: one reporter at a
+/// time reads the pending keys and sends them. Three crashes in one second
+/// on 2026-12-06 started three reporters, which each read the same keys,
+/// sent them all and rewrote the sent record whole: 8 events for 4 entries.
+/// flock, not fcntl: a lock of each open, so two reporters' opens conflict
+/// even inside one process. The descriptor holds it; closing it gives it
+/// back. Never in a fatal path: only the reporter and a start take it.
+fn lockReporters(allocator: std.mem.Allocator, log_dir: []const u8) !std.c.fd_t {
+    const path = try std.fs.path.joinZ(allocator, &.{ log_dir, lock_file_name });
+    defer allocator.free(path);
+    const fd = std.c.open(path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true, .NOFOLLOW = true }, @as(c_uint, 0o600));
+    if (fd < 0) return error.LockFailed;
+    errdefer _ = std.c.close(fd);
+    var waited: u64 = 0;
+    while (std.c.flock(fd, std.c.LOCK.EX | std.c.LOCK.NB) != 0) {
+        if (waited >= lock_wait_ms) return error.LockBusy;
+        platform.sleepThread(lock_retry_ms * std.time.ns_per_ms);
+        waited += lock_retry_ms;
+    }
+    return fd;
+}
+
+/// Append `line` to the sent record in one write (O_APPEND: a record line
+/// is never torn or lost by another writer), first ending a last line that
+/// has no newline.
+fn appendSent(allocator: std.mem.Allocator, sent_path: []const u8, line: []const u8) !void {
+    const path = try allocator.dupeZ(u8, sent_path);
+    defer allocator.free(path);
+    const fd = std.c.open(path, .{ .ACCMODE = .WRONLY, .APPEND = true, .CREAT = true, .CLOEXEC = true, .NOFOLLOW = true }, @as(c_uint, 0o600));
+    if (fd < 0) return error.RecordFailed;
+    defer _ = std.c.close(fd);
+    var done: usize = 0;
+    while (done < line.len) {
+        const n = std.c.write(fd, line.ptr + done, line.len - done);
+        if (n <= 0) return error.RecordFailed;
+        done += @intCast(n);
+    }
+}
+
 /// Send every pending entry not yet sent, recording each that the server
-/// took. The reporter's whole job, and a start's retry.
+/// took. The reporter's whole job, and a start's retry. Under the
+/// reporters' lock (`lockReporters`): the pending keys and the sent record
+/// are read once the lock is held, and each entry sent or found missing is
+/// recorded at once, one appended line, so a reporter that dies part way
+/// leaves the rest pending and none recorded twice.
 pub fn sendPending(allocator: std.mem.Allocator, ctx: Context) !Summary {
     var summary: Summary = .{};
     const log_path = try std.fs.path.join(allocator, &.{ ctx.log_dir, "crashes.log" });
@@ -779,6 +1202,9 @@ pub fn sendPending(allocator: std.mem.Allocator, ctx: Context) !Summary {
     defer allocator.free(pending_path);
     const sent_path = try std.fs.path.join(allocator, &.{ ctx.log_dir, sent_file_name });
     defer allocator.free(sent_path);
+
+    const lock = try lockReporters(allocator, ctx.log_dir);
+    defer _ = std.c.close(lock);
 
     const pending = try readOrEmpty(allocator, pending_path, 1 << 20);
     defer allocator.free(pending);
@@ -790,33 +1216,28 @@ pub fn sendPending(allocator: std.mem.Allocator, ctx: Context) !Summary {
     const log = try readOrEmpty(allocator, log_path, 64 << 20);
     defer allocator.free(log);
 
-    var record: std.Io.Writer.Allocating = .init(allocator);
-    defer record.deinit();
-    try record.writer.writeAll(sent);
-    if (sent.len != 0 and sent[sent.len - 1] != '\n') try record.writer.writeByte('\n');
+    if (sent.len != 0 and sent[sent.len - 1] != '\n') try appendSent(allocator, sent_path, "\n");
+    var line_buffer: [256]u8 = undefined;
     for (keys) |key| {
         const entry_text = findEntry(log, key) orelse {
             summary.missing += 1;
-            try record.writer.print("{s}\n", .{key});
+            try appendSent(allocator, sent_path, try std.fmt.bufPrint(&line_buffer, "{s}\n", .{key}));
             continue;
         };
         var prepared = prepare(allocator, entry_text, ctx.dsn, ctx.channel, ctx.client) catch {
             // An entry that cannot be read is never sent: recorded, so it is
             // not tried at every start.
             summary.missing += 1;
-            try record.writer.print("{s}\n", .{key});
+            try appendSent(allocator, sent_path, try std.fmt.bufPrint(&line_buffer, "{s}\n", .{key}));
             continue;
         };
         defer prepared.deinit(allocator);
         if (post(allocator, prepared, ctx)) {
             summary.sent += 1;
-            try record.writer.print("{s} event={s}\n", .{ key, prepared.event_id });
+            try appendSent(allocator, sent_path, try std.fmt.bufPrint(&line_buffer, "{s} event={s}\n", .{ key, prepared.event_id }));
         } else {
             summary.failed += 1;
         }
-    }
-    if (summary.sent + summary.missing != 0) {
-        try platform.writeFilePrivate(platform.Str.from(sent_path), platform.Bytes.from(record.written()));
     }
     return summary;
 }
