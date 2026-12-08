@@ -7,9 +7,10 @@
 //! names map another form owner (html.form_past_names). None of them is an
 //! IDL member (requestSubmit() and reset() add steps of their own), and the
 //! state they run on - the form's constructing-entry-list and
-//! firing-submission-events flags, its planned navigation, its past names
-//! map - is the form's. HTMLFormElement installs them here when a form is
-//! made, which is before anyone can hold one.
+//! firing-submission-events flags, its past names map - is the form's.
+//! HTMLFormElement installs them here when a form is made, which is before
+//! anyone can hold one. A form's planned navigation is kept on the navigable
+//! it is aimed at, and its steps are this module's own (below).
 //!
 //! Spec: https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-form-submit
 //!
@@ -19,6 +20,11 @@ const std = @import("std");
 const process_start = @import("process_start.zig");
 const Hook = @import("hook.zig").Hook;
 const runtime = @import("runtime");
+const invariant = @import("invariant");
+const interfaces = @import("interfaces");
+const browser_state = @import("browser_state.zig");
+const navigables = @import("navigables.zig");
+const BrowsingContext = @import("html_core").BrowsingContext;
 
 /// HTML "user navigation involvement" of a submission.
 pub const UserInvolvement = enum { none, activation, browser_ui };
@@ -56,34 +62,6 @@ pub const Implementation = struct {
     /// from that map." Remove each entry of `form` whose element `change`
     /// gave another owner; answer whether `form` still has entries.
     past_names_owner_change: *const fn (form: *runtime.Instance, change: OwnerChange) bool,
-    /// HTML "stop loading" a navigable whose active document is `document`:
-    /// the planned navigations of `document`'s forms whose tasks have not
-    /// run are cancelled - Blink's FrameLoader::StopAllLoaders calls
-    /// LocalFrame::CancelFormSubmission, WebKit's FrameLoader::stopAllLoaders
-    /// cancels the NavigationScheduler (whatwg/html#3730;
-    /// navigating-across-documents/form-submit-and-window-stop.html).
-    cancel_planned_navigations: *const fn (document: *runtime.Instance) void,
-    /// A navigation has started in the navigable whose html_core
-    /// BrowsingContext id is `navigable`: every planned navigation aimed at
-    /// it whose task has not run is cancelled, whatever form planned it, in
-    /// the Browser of `scope` (any instance of that Browser). Not HTML's
-    /// "plan to navigate", which only the form's own next plan cancels:
-    /// golden rule 2, all three browsers - navigating-across-documents/006.html
-    /// and 008.html pass in Chrome 157, Firefox 159 and Safari 27.2 (wpt.fyi
-    /// 94f58d592d). Blink keeps the pending submission on its TARGET frame
-    /// (Frame::ScheduleFormSubmission's form_submit_navigation_task_) and
-    /// FrameLoader::WillStartNavigation -> CancelProvisionalLoaderForNewNavigation
-    /// calls Frame::CancelFormSubmission; WebKit's NavigationScheduler of the
-    /// target frame cancels its scheduled submission when a new load starts.
-    cancel_planned_navigations_to: *const fn (scope: *runtime.Instance, navigable: u64) void,
-    /// Whether a planned navigation aimed at the navigable whose html_core
-    /// BrowsingContext id is `navigable` waits for its task, planned by any
-    /// form of `scope`'s Browser. "The end" asks it before it completes a
-    /// load at the end of the parse (Document's completeLoadUnlessDelayed):
-    /// WebKit's Document::implicitClose waits while the frame's
-    /// NavigationScheduler has a location change pending - a scheduled form
-    /// submission is one.
-    has_planned_navigation_to: *const fn (scope: *runtime.Instance, navigable: u64) bool,
 };
 
 /// Process-wide, written once at start-up (process_start.zig).
@@ -94,27 +72,111 @@ pub fn install(impl: Implementation) void {
     implementation.install(impl);
 }
 
-/// Cancel the planned navigations of `document`'s forms: see
-/// Implementation.cancel_planned_navigations.
+// ============================================================================
+// Planned navigations, by the navigable they are aimed at
+// ============================================================================
+//
+// A form's planned navigation ("plan to navigate", HTML 4.10.22.3) is kept
+// on the navigable "submit" step 22 chose for it - its html_core
+// BrowsingContext's `planned_form_navigation` token - not on the form: the
+// task that navigates is queued on that navigable's window and may run after
+// the form, its document and its realm are gone (lane form1, GH #207;
+// [ruling gate1-2]). One per navigable, whatever form planned it: Blink's
+// target frame keeps one form_submit_navigation_task_ (frame.cc
+// Frame::ScheduleFormSubmission), Gecko's target docshell one
+// mPlannedFormNavigation (nsDocShell::OnFormSubmit).
+
+/// The live navigable whose html_core BrowsingContext id is `navigable`, on
+/// the Browser of `realm`.
+fn navigableById(realm: runtime.Context, navigable: u64) ?*BrowsingContext {
+    if (navigable == 0) return null;
+    const list = browser_state.navigablesOf(realm) orelse return null;
+    return list.byId(navigable);
+}
+
+/// A form planned the navigation `token` aimed at the navigable `navigable`
+/// of `realm`'s Browser: it replaces any plan aimed there before, whose
+/// task then finds its token gone and does nothing ("plan to navigate" step
+/// 3 as the browsers key it: HTMLFormElement states the evidence). False
+/// when that navigable is gone.
+pub fn planNavigationTo(realm: runtime.Context, navigable: u64, token: u64) bool {
+    invariant.assert(token != 0, @src());
+    const target = navigableById(realm, navigable) orelse return false;
+    target.planned_form_navigation = token;
+    return true;
+}
+
+/// The planned navigation `token`'s task runs: whether it is still the plan
+/// aimed at `navigable` - nothing replaced or cancelled it - and, if so, it
+/// is no longer planned ("plan to navigate" step 4.1).
+pub fn takePlannedNavigation(realm: runtime.Context, navigable: u64, token: u64) bool {
+    const target = navigableById(realm, navigable) orelse return false;
+    if (target.planned_form_navigation != token) return false;
+    target.planned_form_navigation = 0;
+    return true;
+}
+
+/// Cancel the planned navigation `token` aimed at `navigable`, if it is
+/// still planned: a form's own cancellation of its last plan (Blink's
+/// cancel_last_submission_, WebKit's m_plannedFormSubmission->cancel()).
+/// A later plan aimed there is not this one, and stays.
+pub fn cancelPlannedNavigation(realm: runtime.Context, navigable: u64, token: u64) void {
+    _ = takePlannedNavigation(realm, navigable, token);
+}
+
+/// A navigation has started in `navigable`: the plan aimed at it, if any,
+/// is cancelled, whatever form planned it. Not HTML's "plan to navigate",
+/// which only the form's own next plan cancels: golden rule 2, all three
+/// browsers - navigating-across-documents/006.html and 008.html pass in
+/// Chrome 157, Firefox 159 and Safari 27.2 (wpt.fyi 94f58d592d). Blink's
+/// FrameLoader::WillStartNavigation -> CancelProvisionalLoaderForNewNavigation
+/// calls Frame::CancelFormSubmission on the target frame; WebKit's
+/// NavigationScheduler of the target frame cancels its scheduled
+/// submission when a new load starts.
+pub fn cancelPlannedNavigationsTo(navigable: *BrowsingContext) void {
+    navigable.planned_form_navigation = 0;
+}
+
+/// Whether a form's planned navigation aimed at `navigable` waits for its
+/// task. "The end" asks it before it completes a load at the end of the
+/// parse (Document's completeLoadUnlessDelayed, dom.navigables
+/// navigationPlanned): WebKit's Document::implicitClose waits while the
+/// frame's NavigationScheduler has a location change pending - a scheduled
+/// form submission is one.
+pub fn hasPlannedNavigationTo(navigable: *const BrowsingContext) bool {
+    return navigable.planned_form_navigation != 0;
+}
+
+/// HTML "stop loading" the navigable whose active document is `document`
+/// (window.stop(), document.open()): the plans aimed at that navigable and
+/// at each of its descendant navigables are cancelled, whatever form
+/// planned them - a plan aimed elsewhere (a popup, a sibling, an ancestor)
+/// stays. Not in the spec yet (whatwg/html#12609); golden rule 2, Chrome
+/// and Firefox ([ruling form1-2]):
+/// - Blink: FrameLoader::StopAllLoaders stops every child frame's loaders,
+///   then calls frame_->CancelFormSubmission(), the submission scheduled on
+///   that frame as its target (chromium 05265ff1edd, core/loader/
+///   frame_loader.cc; core/frame/frame.cc Frame::ScheduleFormSubmission).
+/// - Gecko: nsDocShell::StopInternal calls CancelPlannedFormNavigation() -
+///   the plan OnFormSubmit recorded on the target docshell - then Stop()s
+///   each child docshell (firefox a06cb28d1f4, docshell/base/nsDocShell.cpp,
+///   citing whatwg/html#12609).
+/// - WebKit's stopAllLoaders cancels no NavigationScheduler (WebKit
+///   58184c8b6a3, loader/FrameLoader.cpp): the minority.
+/// Crane cancelled the plans of `document`'s forms, wherever they were
+/// aimed, which none of the three does for a popup.
+/// (navigating-across-documents/form-submit-and-window-stop.html: a
+/// page's own plan, cancelled by its window.stop().)
 pub fn cancelPlannedNavigations(document: *runtime.Instance) void {
-    const impl = implementation.get() orelse return;
-    impl.cancel_planned_navigations(document);
-}
-
-/// Cancel every planned navigation aimed at the navigable `navigable`: see
-/// Implementation.cancel_planned_navigations_to. Nothing before any form
-/// installed the implementation.
-pub fn cancelPlannedNavigationsTo(scope: *runtime.Instance, navigable: u64) void {
-    const impl = implementation.get() orelse return;
-    impl.cancel_planned_navigations_to(scope, navigable);
-}
-
-/// Whether a planned navigation aimed at `navigable` is waiting: see
-/// Implementation.has_planned_navigation_to. None before any form installed
-/// the implementation.
-pub fn hasPlannedNavigationTo(scope: *runtime.Instance, navigable: u64) bool {
-    const impl = implementation.get() orelse return false;
-    return impl.has_planned_navigation_to(scope, navigable);
+    const window = (interfaces.Document.get_defaultView(document) catch null) orelse return;
+    if (browser_state.browsingContextOf(window)) |own| cancelPlannedNavigationsTo(own);
+    const allocator = runtime.allocatorOf(document);
+    var documents = navigables.inclusiveDescendantDocuments(document, allocator);
+    defer documents.deinit(allocator);
+    for (documents.items) |entry| {
+        const descendant = entry.browsing_context orelse continue;
+        cancelPlannedNavigationsTo(descendant);
+    }
 }
 
 /// Submit `form` from `submitter`.

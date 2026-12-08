@@ -678,6 +678,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A rendering step must not pay a walk of the tree for each item it handles](architecture-a-rendering-step-must-not-pay-a-walk-per-item.md) - Per-frame work multiplies by the page: a comparator or a per-node check that walks the tree is a whole-thread cost on a real site. Compare by ancestor chains, share each ancestor's answer for the step, and pin the cost with a counter.
 
+- [A task that may outlive its initiator keeps a snapshot of it, and its pending state on its target](architecture-a-task-that-may-outlive-its-initiator-keeps-a-snapshot-and-its-state-on-the-target.md) - If a task can outlive the document that queued it, copy what it reads into native values when it is queued, keep its pending state on the object it acts on, and test it by ENDING the initiator's realm first; probe WHEN a WPT reads its result before calling the file fixed.
+
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
 - ["If the user agent believes" - read where the shipping browser decides it before changing Crane's answer](spec-compliance-the-user-agent-believes-is-the-browsers-mechanism-read-where-chrome-decides-it.md) - **"The user agent believes" is the browser's mechanism, not a reading to tighten: cite where Chrome decides it, and fix the input Crane gets wrong.**
