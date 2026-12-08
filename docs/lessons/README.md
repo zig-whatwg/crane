@@ -668,6 +668,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A task posted to another thread holds every object it names](architecture-a-task-posted-to-another-thread-holds-every-object-it-names.md) - "The teardown waits for the other thread" protects only what is queued ahead of it; a pause that runs messages out of turn, or a batch that posts after the teardown, breaks that order. Hold what you name, and read what you need before a call that can free its owner.
 
+- [A capped wait costs every idle thread, and hides the wake-ups the loop would lose without it](architecture-a-capped-wait-costs-every-idle-thread-and-hides-the-wakeups-it-would-lose.md) - Measure what an idle instance costs; before removing a poll cap, find what it covered: a bare notify needs a wait on the word read before the look, and a goal polled between turns needs turns its driver can count on.
+
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
 - ["If the user agent believes" - read where the shipping browser decides it before changing Crane's answer](spec-compliance-the-user-agent-believes-is-the-browsers-mechanism-read-where-chrome-decides-it.md) - **"The user agent believes" is the browser's mechanism, not a reading to tighten: cite where Chrome decides it, and fix the input Crane gets wrong.**
