@@ -1288,3 +1288,34 @@ test "a URL list: one per line, blank lines and comments skipped" {
     try testing.expectEqualStrings("https://a.test/", urls[0]);
     try testing.expectEqualStrings("https://b.test/x", urls[1]);
 }
+
+test "the browser's end leaves no process of its tree: a helper that outlives the root is ended too" {
+    if (!proc.supported) return error.SkipZigTest;
+    const io = testing.io;
+    // A root that starts a helper and exits on SIGTERM at once, while its
+    // helper ignores SIGTERM for a while: Chrome's renderers outlive its
+    // browser process by a few hundred ms.
+    var browser: Browser = .{
+        .child = try std.process.spawn(io, .{
+            .argv = &.{ "/bin/sh", "-c", "(trap '' TERM; sleep 2) & sleep 30" },
+            .stdin = .ignore,
+            .stdout = .ignore,
+            .stderr = .ignore,
+            .pgid = 0,
+        }),
+        .pid = undefined,
+        .io = io,
+    };
+    browser.pid = browser.child.id.?;
+    // The helper is up once the tree has three processes (sh, its subshell, the sleeps).
+    var tree: [proc.max_processes]i32 = undefined;
+    var n: usize = 0;
+    for (0..250) |_| {
+        n = proc.members(.{ .root = browser.pid }, &tree);
+        if (n >= 3) break;
+        Io.sleep(io, .fromMilliseconds(20), .awake) catch {};
+    }
+    try testing.expect(n >= 3);
+    browser.end();
+    for (tree[0..n]) |p| try testing.expect(proc.usageOf(p) == null);
+}
