@@ -686,6 +686,10 @@ const Browser = struct {
     }
 
     fn end(self: *Browser) void {
+        // The tree before the signal: a helper the root started outlives it,
+        // reparented, and is found only by its pid afterwards.
+        var tree: [proc.max_processes]i32 = undefined;
+        const n = proc.members(.{ .root = self.pid }, &tree);
         const waiter = std.Thread.spawn(.{}, wait, .{self}) catch null;
         for ([_]std.posix.SIG{ .TERM, .KILL }) |sig| {
             if (self.exited.load(.acquire)) break;
@@ -695,6 +699,17 @@ const Browser = struct {
             while (!self.exited.load(.acquire) and waited < 5_000) : (waited += 20) Io.sleep(self.io, .fromMilliseconds(20), .awake) catch {};
         }
         if (waiter) |t| t.join();
+        // Every helper gone too: given 5 s after the root's end, then killed.
+        var waited: u32 = 0;
+        while (anyAlive(tree[0..n], self.pid) and waited < 5_000) : (waited += 20) Io.sleep(self.io, .fromMilliseconds(20), .awake) catch {};
+        for (tree[0..n]) |p| if (p != self.pid and proc.usageOf(p) != null) std.posix.kill(p, .KILL) catch {};
+        waited = 0;
+        while (anyAlive(tree[0..n], self.pid) and waited < 2_000) : (waited += 20) Io.sleep(self.io, .fromMilliseconds(20), .awake) catch {};
+    }
+
+    fn anyAlive(pids: []const i32, root: i32) bool {
+        for (pids) |p| if (p != root and proc.usageOf(p) != null) return true;
+        return false;
     }
 };
 
