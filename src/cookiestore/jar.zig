@@ -34,6 +34,20 @@ pub const ChangeHook = struct {
     context: ?*anyopaque = null,
 };
 
+/// One of several who hear the jar's changes (`CookieJar.hear`): a
+/// Browser's CookieStore listeners each, when the jar is a Profile's and
+/// several Browsers - each on threads of its own - share it (lane conc1
+/// B1b, GH #208; tmp/plans/conc1-design.md 4.2). Intrusive, so hearing
+/// allocates nothing; the hearer outlives its `stopHearing`.
+pub const Hearer = struct {
+    hook: ChangeHook,
+    /// The jar's list (under its `hearers_mutex`).
+    next: ?*Hearer = null,
+    /// Calls of `hook` under way, on any thread: `stopHearing` returns once
+    /// none is, so a hearer is never called after it stopped.
+    calls: std.atomic.Value(u32) = .init(0),
+};
+
 /// Maximum cookies per domain (per RFC 6265bis recommendations)
 pub const MAX_COOKIES_PER_DOMAIN: usize = 50;
 
@@ -87,14 +101,28 @@ pub const RetrieveOptions = struct {
 /// are what the lock holder calls); a single-threaded caller (a unit test)
 /// may call them unlocked.
 pub const CookieJar = struct {
+    /// A Browser's jar is its Profile's when the Browser shares one
+    /// (runtime.BrowserScope.ScopeOwner; lane conc1 B1b): every Browser of a
+    /// browser context reads and writes one jar, below the network too.
+    pub const scope_owner = .profile;
+
     /// All cookies stored by a composite key
     cookies: std.ArrayListUnmanaged(Cookie),
 
     /// Allocator for the jar
     allocator: std.mem.Allocator,
 
-    /// Told of every change (see `ChangeHook`); null for none.
+    /// Told of every change (see `ChangeHook`); null for none. A single
+    /// owner's hook (a unit test's); a Browser's CookieStore listeners hear
+    /// through `hearers`.
     on_change: ?ChangeHook = null,
+
+    /// Every `Hearer` told of every change (`hear`, `stopHearing`): one
+    /// Browser's listeners for its own jar, each attached Browser's for a
+    /// Profile's. Guarded by `hearers_mutex`, which is never held across a
+    /// hook - a hook runs script, which can change the jar again.
+    hearers: ?*Hearer = null,
+    hearers_mutex: std.Io.Mutex = .init,
 
     /// Protects `cookies`, `pending` and `held` (and so every method here)
     /// for whoever holds it through `lock`/`unlock`; never held across a
@@ -147,13 +175,78 @@ pub const CookieJar = struct {
         defer pending.deinit(self.allocator);
         for (pending.items) |*change| {
             defer change.cookie.deinit();
-            if (self.on_change) |hook| hook.callback(hook.context, change.change_type, &change.cookie);
+            self.tell(change.change_type, &change.cookie);
+        }
+    }
+
+    /// `hearer` is told of every change from now until `stopHearing`.
+    pub fn hear(self: *Self, hearer: *Hearer) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.hearers_mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.hearers_mutex);
+        hearer.next = self.hearers;
+        self.hearers = hearer;
+    }
+
+    /// `hearer` hears nothing more: once this returns, no call to its hook
+    /// is under way or will start. Never from inside its own hook.
+    pub fn stopHearing(self: *Self, hearer: *Hearer) void {
+        {
+            std.Io.Threaded.mutexLockUncancelable(&self.hearers_mutex);
+            defer std.Io.Threaded.mutexUnlock(&self.hearers_mutex);
+            var link = &self.hearers;
+            while (link.*) |current| : (link = &current.next) {
+                if (current == hearer) {
+                    link.* = current.next;
+                    break;
+                }
+            }
+            hearer.next = null;
+        }
+        // A call another thread began before the unlink ends first.
+        while (hearer.calls.load(.acquire) != 0) std.Thread.yield() catch {};
+    }
+
+    fn hasHearers(self: *Self) bool {
+        if (self.on_change != null) return true;
+        std.Io.Threaded.mutexLockUncancelable(&self.hearers_mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.hearers_mutex);
+        return self.hearers != null;
+    }
+
+    /// The most hearers told of one change: one per Browser attached to a
+    /// Profile, which its renderer pool caps far below this
+    /// (tmp/plans/conc1-design.md 4.1).
+    const max_hearers = 64;
+
+    /// Tell `on_change` and every hearer of a change, `cookie` borrowed for
+    /// each call - outside every lock of the jar.
+    fn tell(self: *Self, change_type: ChangeType, cookie: *const Cookie) void {
+        if (self.on_change) |hook| hook.callback(hook.context, change_type, cookie);
+        var told: [max_hearers]*Hearer = undefined;
+        var told_count: usize = 0;
+        {
+            std.Io.Threaded.mutexLockUncancelable(&self.hearers_mutex);
+            defer std.Io.Threaded.mutexUnlock(&self.hearers_mutex);
+            var next = self.hearers;
+            while (next) |hearer| : (next = hearer.next) {
+                if (told_count == told.len) {
+                    std.log.scoped(.cookie_jar).warn("a cookie change reaches only the first {d} hearers of a jar", .{told.len});
+                    break;
+                }
+                _ = hearer.calls.fetchAdd(1, .acq_rel);
+                told[told_count] = hearer;
+                told_count += 1;
+            }
+        }
+        for (told[0..told_count]) |hearer| {
+            hearer.hook.callback(hearer.hook.context, change_type, cookie);
+            _ = hearer.calls.fetchSub(1, .acq_rel);
         }
     }
 
     fn notify(self: *Self, change_type: ChangeType, cookie: *const Cookie) void {
-        const hook = self.on_change orelse return;
-        if (!self.held) return hook.callback(hook.context, change_type, cookie);
+        if (!self.hasHearers()) return;
+        if (!self.held) return self.tell(change_type, cookie);
         // Locked: the hook hears it at `unlock`, about a copy - the cookie
         // may be gone from the store by then. Out of memory, it hears nothing.
         var copy = cookie.clone(self.allocator) catch return;
@@ -914,4 +1007,40 @@ test "CookieJar - the change hook hears inserts, replacements and removals, once
     jar.cookies.items[0].expiry_time = 1;
     jar.removeExpired();
     try std.testing.expectEqual(@as(usize, 2), log.deleted);
+}
+
+test "CookieJar - every hearer hears every change; one that stopped hears no more" {
+    const allocator = std.testing.allocator;
+    var jar = CookieJar.init(allocator);
+    defer jar.deinit();
+    // Two Browsers' listeners on one Profile's jar (lane conc1 B1b).
+    var first_log: HookLog = .{};
+    var second_log: HookLog = .{};
+    var first: Hearer = .{ .hook = .{ .callback = &HookLog.record, .context = &first_log } };
+    var second: Hearer = .{ .hook = .{ .callback = &HookLog.record, .context = &second_log } };
+    jar.hear(&first);
+    jar.hear(&second);
+
+    var cookie = try Cookie.init(allocator, "a", "1");
+    defer cookie.deinit();
+    try cookie.setDomain("example.com");
+    try jar.store(cookie);
+    try std.testing.expectEqual(@as(usize, 1), first_log.changed);
+    try std.testing.expectEqual(@as(usize, 1), second_log.changed);
+
+    // Held: both hear it at unlock, once.
+    jar.lock();
+    try jar.store(cookie);
+    try std.testing.expectEqual(@as(usize, 1), first_log.changed);
+    jar.unlock();
+    try std.testing.expectEqual(@as(usize, 2), first_log.changed);
+    try std.testing.expectEqual(@as(usize, 2), second_log.changed);
+
+    jar.stopHearing(&first);
+    try jar.store(cookie);
+    try std.testing.expectEqual(@as(usize, 2), first_log.changed);
+    try std.testing.expectEqual(@as(usize, 3), second_log.changed);
+    jar.stopHearing(&second);
+    try jar.store(cookie);
+    try std.testing.expectEqual(@as(usize, 3), second_log.changed);
 }
