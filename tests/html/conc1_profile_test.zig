@@ -30,6 +30,9 @@ const Job = struct {
     url: []const u8 = page_url,
     html: ?[]const u8 = null,
     result: bool = false,
+    /// With `want_text`: the completion value as a string (testing.allocator).
+    want_text: bool = false,
+    text: ?[]u8 = null,
     failure: ?anyerror = null,
 
     fn run(ctx: ?*anyopaque, b: *Browser) void {
@@ -48,14 +51,37 @@ const Job = struct {
         const held = try b.evaluateScript(self.source);
         defer held.release();
         const realm = b.getRealm() orelse return error.NoRealm;
+        if (self.want_text) {
+            self.text = try engine.convertToDOMString(realm, held.borrow(), testing.allocator);
+            return;
+        }
         self.result = engine.toBoolean(realm, held.borrow());
     }
 };
+
+/// `source`'s completion value on `host`'s page, as a string (OWNED).
+fn textOn(host: *BrowserHost, source: []const u8) ![]u8 {
+    var job: Job = .{ .source = source, .want_text = true };
+    try host.call(&job, Job.run);
+    if (job.failure) |err| return err;
+    return job.text.?;
+}
 
 fn openPage(host: *BrowserHost, url: []const u8) !void {
     var job: Job = .{ .url = url, .html = "<!doctype html><body></body>" };
     try host.call(&job, Job.run);
     if (job.failure) |err| return err;
+    // The Browser's current realm is the new page's only from its loop's
+    // next turn (it runs on its own thread meanwhile): until then a script
+    // runs in the about:blank page it replaced.
+    var tries: usize = 0;
+    while (tries < 250) : (tries += 1) {
+        const href = try textOn(host, "location.href");
+        defer testing.allocator.free(href);
+        if (std.mem.eql(u8, href, url)) return;
+        std.Io.sleep(testing.io, .fromMilliseconds(20), .awake) catch {};
+    }
+    return error.PageNotShown;
 }
 
 fn truthy(host: *BrowserHost, source: []const u8) !bool {
@@ -98,6 +124,7 @@ test "a shared Profile: a cookie one Browser's page sets by script reads in the 
         defer a.stop();
         try openPage(a, page_url);
         try openPage(b, page_url);
+        try expectOn(b, "location.href === 'http://127.0.0.1/page.html' && document.cookie === ''");
         try expectOn(a, "document.cookie = 'shared=1; path=/'; document.cookie === 'shared=1'");
         try expectOn(b, "document.cookie === 'shared=1'");
     }
@@ -132,7 +159,8 @@ test "a shared Profile: B's cookieStore hears a change A made" {
     try expectOn(b, "heard.join() === 'told=yes,-told'");
 }
 
-/// Answers every request with a cookie: `net=<n>`, n counting requests.
+/// Answers `/set` with a cookie, `net=1`, and anything else (the page's icon
+/// request) with none.
 const CookieServer = struct {
     listener: LoopbackListener,
     thread: ?std.Thread = null,
@@ -161,10 +189,13 @@ const CookieServer = struct {
         var input: [8192]u8 = undefined;
         var reader = stream.reader(testing.io, &input);
         while (std.mem.indexOf(u8, reader.interface.buffered(), "\r\n\r\n") == null) try reader.interface.fillMore();
-        const n = self.served.fetchAdd(1, .acq_rel) + 1;
+        const head = reader.interface.buffered();
+        const line = head[0 .. std.mem.indexOf(u8, head, "\r\n") orelse head.len];
+        const set = std.mem.indexOf(u8, line, " /set ") != null;
+        if (set) _ = self.served.fetchAdd(1, .acq_rel);
         var output: [0]u8 = .{};
         var writer = stream.writer(testing.io, &output);
-        try writer.interface.print("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: net={d}; Path=/\r\nContent-Length: 2\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nok", .{n});
+        try writer.interface.print("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n{s}Content-Length: 2\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nok", .{if (set) "Set-Cookie: net=1; Path=/\r\n" else ""});
         try writer.interface.flush();
     }
 };
@@ -187,6 +218,7 @@ test "a shared Profile: a Set-Cookie on a response A's page fetched reads in B's
     // Below the network: the response's Set-Cookie, stored by A's fetch.
     try expectOn(a, "globalThis.got = null; fetch('/set').then(r => r.text()).then(t => { got = t; }); true");
     try waitOn(a, "got === 'ok'");
+    try testing.expectEqual(@as(u32, 1), server.served.load(.acquire));
     try expectOn(b, "document.cookie === 'net=1'");
 }
 
@@ -211,4 +243,29 @@ test "a Profile with a profile directory is not shared: a Browser made on it wit
     const dir = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
     defer testing.allocator.free(dir);
     try testing.expectError(error.SharedProfileWithDirectory, BrowserHost.start(testing.allocator, .{ .snapshot_path = "", .profile = profile, .profile_dir = dir }));
+}
+
+/// The jar a Browser's pages use, read on its own thread.
+const JarOf = struct {
+    jar: ?*anyopaque = null,
+
+    fn run(ctx: ?*anyopaque, b: *Browser) void {
+        const self: *JarOf = @ptrCast(@alignCast(ctx.?));
+        self.jar = b.cookie_jar;
+    }
+};
+
+test "two Browsers on one Profile hold one jar" {
+    const profile = try Profile.create(testing.allocator, .{});
+    defer profile.release();
+    const a = try start(profile);
+    defer a.stop();
+    const b = try start(profile);
+    defer b.stop();
+    var of_a: JarOf = .{};
+    var of_b: JarOf = .{};
+    try a.call(&of_a, JarOf.run);
+    try b.call(&of_b, JarOf.run);
+    try testing.expect(of_a.jar != null);
+    try testing.expectEqual(of_a.jar, of_b.jar);
 }
