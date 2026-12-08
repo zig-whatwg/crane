@@ -86,29 +86,6 @@ build Crane from source: $from_source
 EOF
 }
 
-# The Crane mark - crane-www's assets/mark.svg: three plates in 2:1
-# dimetric projection, the lower two filled with a gap between them, the
-# top one an empty dashed outline - rasterized for a terminal cell twice as
-# tall as it is wide (22 columns by 12 rows), with the wordmark beside it.
-# tests/release/install_logo_test.zig rasterizes the SVG's three paths and
-# holds these lines to it, so the art keeps the mark's proportions.
-logo() {
-	cat <<'LOGO'
-        ..  ..
-    .-          -.
- .'                '.
-   --            --
-       '-....-'
-    ...########...       C R A N E
-   '##############'
-      ''######''
-  ..####..''..####..
-'####################'
-   ''############''
-        ''##''
-LOGO
-}
-
 say() { printf '%s\n' "$*"; }
 err() { printf 'install: %s\n' "$*" >&2; }
 die() {
@@ -483,6 +460,17 @@ number() {
 	esac
 }
 
+# The terminal's rows and columns (stty size, then tput), 0 when unknown.
+terminal_size() {
+	size=$(stty size </dev/tty 2>/dev/null) || size=""
+	rows=$(number "${size% *}")
+	cols=$(number "${size#* }")
+	if [ "$rows" = 0 ] || [ "$cols" = 0 ]; then
+		rows=$(number "$(tput lines 2>/dev/null || true)")
+		cols=$(number "$(tput cols 2>/dev/null || true)")
+	fi
+}
+
 # Why this terminal cannot draw the menu, printed, or false when it can:
 # CI is set (a CI job's log is no terminal, whatever it says), TERM is
 # unset or dumb, /dev/tty does not open (under `curl ... | bash` stdin is
@@ -511,13 +499,7 @@ why_no_menu() {
 		say "stty cannot read the terminal"
 		return 0
 	fi
-	size=$(stty size </dev/tty 2>/dev/null) || size=""
-	rows=$(number "${size% *}")
-	cols=$(number "${size#* }")
-	if [ "$rows" = 0 ] || [ "$cols" = 0 ]; then
-		rows=$(number "$(tput lines 2>/dev/null || true)")
-		cols=$(number "$(tput cols 2>/dev/null || true)")
-	fi
+	terminal_size
 	if [ "$cols" -lt 60 ] || [ "$rows" -lt 20 ]; then
 		say "this terminal is ${cols}x${rows}, and the menu needs 60x20"
 		return 0
@@ -738,11 +720,615 @@ fi
 # ---- The menu (GitHub #215) ----
 #
 # Drawn on /dev/tty, on the terminal's alternate screen with the cursor
-# hidden; keys read from /dev/tty one at a time (stty -icanon -echo; ISIG
-# stays on, so Ctrl-C is SIGINT and the trap restores the terminal). The
-# terminal's ink with bold and dim; the selected row in crane-www's link
-# blue, #8fb8f0 (256-colour 111), or reverse video where the terminal has
-# fewer colours or NO_COLOR is set.
+# hidden. Keys are read from /dev/tty a byte at a time with the terminal
+# non-canonical, without echo and without signals (stty -icanon -echo
+# -isig): Ctrl-C is a key here (exit 130, as SIGINT gives), never a signal
+# that could land between two commands and leave a read waiting for a key
+# that has gone. A read gives up after half a second (min 0 time 5), so a
+# signal from outside (HUP, INT, TERM) is acted on within that. The EXIT
+# trap restores the saved `stty -g`, the cursor and the main screen.
+#
+# At 80x24 or more: crane-www's mark on the left, settling once as the
+# site's hero does, and the menu on the right under the wordmark
+# ([ruling inst1-3]); from 60x20, the menu alone.
+#
+# Colour, as crane-www's DESIGN.md has it: ink only, the mark in the site's
+# ink ramp, bold and dim, and the selected row in its link blue, #8fb8f0.
+# 24-bit colour where COLORTERM says truecolor or 24bit, the nearest of the
+# 256 colours where the terminal has them, bold and dim alone below that,
+# and no colour with NO_COLOR. On a light background (COLORFGBG's last
+# field 7 or 15) the ramp is inverted: favicon.svg's #1a1b1e ink on
+# #f7f8f9. CRANE_NO_ANIMATION, or a `sleep` that takes no fraction of a
+# second, shows the mark at rest without the settle.
+
+# The Crane mark and its settle, as tests/release/install_logo_test.zig
+# rasterizes them from crane-www's assets/mark.svg (three plates in 2:1
+# dimetric projection, the top one an empty dashed outline) and
+# assets/site.css (settle-top and settle-mid: 0.9 s after 0.1 s along
+# --ease, cubic-bezier(0.16, 1, 0.3, 1)), and holds these lines to that
+# rasterization byte for byte ([ruling inst1-2]): 40 columns by 24 rows, 30
+# frames at 30 a second. "~order" names the frame shown at each step; each
+# distinct frame follows once, after its "~frame <n>". The glyphs, darkest
+# to lightest: .:+*#%@ for the filled plates, - and = for the dashed one.
+mark_frames() {
+	cat <<'MARK'
+~order 0 0 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 15 15 16 17 18 18 19 20 20 20 20 20
+~frame 0
+                  -==-
+              -  ======  -
+            ===  --  --  ===
+       ===- --            -- -===
+  -==- ==-                    -== -==-
+  -==-                            -==-
+   === -==                    ==- ===
+        ==- -=-          -=- -==
+            -==- --##-- -==-
+              -#%%%%%%%%#-
+           #%%%%%%%%%%%%%%%%#
+      *#%%%%%%%%%%@@@@%%%%%%%%%%#*
+  *#%%########%%%%%%%%%%%%########%%#*
+   +*##############################*+
+       +*######################*+
+            +**##########**+
+         *#%#+  +******+  +#%#*
+     *###********+:  :+********###*
++*###**++++++++++++++++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 1
+
+                 ======
+            -==  ==--==  ==-
+        ==  ===          ===  ==
+   -=- ===                    === -=-
+  ===-                            -===
+   ===  -                      -  ===
+    -  -==-                  -==-  -
+         -  ===-        -===  -
+             -=-#%%%%%%#-=-
+            #%%%%%%%%%%%%%%#
+       ##%%%%%%%%@@@@@@%%%%%%%%##
+   ##%#######%%%%%%%%%%%%%%#######%##
+  +*################################*+
+      +*########################*+
+           +**############**+
+         *##*  +********+  *##*
+     *###*******++ :: ++*******###*
++*###**++++++++++++++++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 2
+
+                  ====
+             -=  ======  =-
+         -  ===          ===  -
+    -  ===- -              - -===  -
+  -==- --                      -- -==-
+  -==-                            -==-
+   -=- -==                    ==- -=-
+        ==- ===          === -==
+            -==- %%%%%% -==-
+            #%%%%%%%%%%%%%%#
+        #%%%%%%%%@@@@@@%%%%%%%%#
+    #%%#####%%%%%%%%%%%%%%%%#####%%#
+  *##################################*
+      +*########################*+
+          +***############***+
+         *##+ :+********+: +##*
+     *###******++  ++  ++******###*
++*###**++++++++++++++++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 3
+
+                   --
+              -  ======  -
+            ===  =-  -=  ===
+       -==- ==            == -==-
+  -==- ==-                    -== -==-
+  -==-                            -==-
+   === -=-                    -=- ===
+       -==- -=-          -=- -==-
+            -==- #%%%%# -==-
+             #%%%%%%%%%%%%#
+        *#%%%%%%%@@@@@@%%%%%%%#*
+    ##%%####%%%%%%%%%%%%%%%%####%%##
+  *##################################*
+     +*##########################*+
+          +**##############**+
+         *#*  +***####***+  *#*
+     *###******+: ++++ :+******###*
++*###**++++++++++++++++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 4
+
+
+                 ======
+            ===  ==--==  ===
+       -==- ==-          -== -==-
+   ==- ===                    === -==
+  -==-                            -==-
+   === -=                      =- ===
+       -==- --            -- -==-
+         -  ===- ##%%## -===  -
+             %%%%%%%%%%%%%%
+         #%%%%%%%@@@@@@%%%%%%%#
+     #%%###%%%%%%%%%%%%%%%%%%###%%#
+  *##################################*
+     +*##########################*+
+         +**################**+
+         *#*  +***####***+  *#*
+     *###*****++  +**+  ++*****###*
++*###**++++++++++++++++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 5
+
+
+                 ======
+            -==  ======  ==-
+        ==  ===          ===  ==
+   -=- ===                    === -=-
+  ===-                            -===
+  -===  -                      -  ===-
+    -  -==-                  -==-  -
+         -  ===-  #%%#  -===  -
+             ==%%%%%%%%%%==
+         #%%%%%%%@@@@@@%%%%%%%#
+     ##%%##%%%%%%%%%%%%%%%%%%##%%##
+  *##################################*
+     *############################*
+         +**################**+
+         *#  +***######***+  #*
+     *###*****++  +**+  ++*****###*
++*###**++++++++++++++++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 6
+
+
+                 -====-
+            -==  ======  ==-
+        -=  ===          ===  =-
+    -- ===                    === --
+  ===-                            -===
+  -===                            ===-
+    -- -==-                  -==- --
+        -=- ===-  #%%#  -=== -=-
+             ==%%%%%%%%%%==
+         ##%%%%%%%@@@@%%%%%%%##
+     ##%%##%%%%%%%%@@%%%%%%%%##%%##
+  *###############%%%%###############*
+    +*############################*+
+         +*##################*+
+         **  +***######***+  **
+     *###*****+: ++**++ :+*****###*
++*###**++++++++++++++++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 7
+
+
+                 -====-
+             -=  ======  =-
+        -=  ===          ===  =-
+    -  ===                    ===  -
+  ===- -                        - -===
+  -==-                            -==-
+   -=- -==-                  -==- -=-
+        -=- ===   #%%#   === -=-
+             ==%%%%%%%%%%==
+          #%%%%%%%@@@@%%%%%%%#
+     ##%%##%%%%%%%%@@%%%%%%%%##%%##
+  *##############%%%%%%##############*
+    +*############################*+
+        +**##################**+
+         **  +***######***+  **
+     *###****++  +****+  ++****###*
++*###**++++++++++++::++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 8
+
+
+                 -====-
+             -=  ======  =-
+         -  ===          ===  -
+    -  ===- -              - -===  -
+  -==- --                      -- -==-
+  -==-                            -==-
+   -=- -==-                  -==- -=-
+        ==- ===   ####   === -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%@@@@%%%%%%%#
+     *#%%##%%%%%%%%@@%%%%%%%%##%%#*
+  *%############%%%%%%%%############%*
+    +*############################*+
+        +**##################**+
+         **  +***######***+  **
+     *###****++  +****+  ++****###*
++*###**++++++++++++::++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 9
+
+
+                  -==-
+             -=  ======  =-
+         -  ===  -    -  ===  -
+       ===- -              - -===
+  -==- --                      -- -==-
+  -==-                            -==-
+   -=- -==                    ==- -=-
+        ==- ===    ##    === -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%@@@@%%%%%%%#
+      #%%##%%%%%%%@@@@%%%%%%%##%%#
+  *%############%%%%%%%%############%*
+    +*############################*+
+        +**##################**+
+         **  +**########**+  **
+     *###****++  +****+  ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 10
+
+
+                  -==-
+             -=  ======  =-
+         -  ===  -    -  ===  -
+       ===- --            -- -===
+  -==- --                      -- -==-
+  -==-                            -==-
+   -=- -==                    ==- -=-
+        ==- ===    ##    === -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%@@@@%%%%%%%#
+      #%%%#%%%%%%%@@@@%%%%%%%#%%%#
+  *%%###########%%%%%%%%###########%%*
+    **############################**
+        +*####################*+
+         ** +***########***+ **
+     *###****++  +****+  ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 11
+
+
+                  -==-
+              -  ======  -
+         -  ===  -    -  ===  -
+       ===- --            -- -===
+  -==- --                      -- -==-
+  -==-                            -==-
+   ==- -==                    ==- -==
+        ==- -==    ##    ==- -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%@@@@%%%%%%%#
+      #%%%#%%%%%%%@@@@%%%%%%%#%%%#
+  *%%###########%%%%%%%%###########%%*
+    **############################**
+        +*####################*+
+         ** +***########***+ **
+     *###****++  +****+  ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 12
+
+
+                  -==-
+              -  ======  -
+         -  ===  -    -  ===  -
+       ===- --            -- -===
+  -==- -=                      =- -==-
+  -==-                            -==-
+   === -==                    ==- ===
+        ==- -=-    ##    -=- -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%@@@@%%%%%%%#
+      #%%%#%%%%%%%@@@@%%%%%%%#%%%#
+  *%%###########%%%%%%%%###########%%*
+    *##############################*
+        +*####################*+
+         ** +***########***+ **
+     *###****++  +****+  ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 13
+
+
+                  -==-
+              -  ======  -
+         -  ===  -    -  ===  -
+       ===- --            -- -===
+  -==- -=-                    -=- -==-
+  -==-                            -==-
+   === -==                    ==- ===
+        ==- -=-    ##    -=- -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%@@@@%%%%%%%#
+      #%%%#%%%%%%%@@@@%%%%%%%#%%%#
+  *%%##########%%%%%%%%%%##########%%*
+    *##############################*
+        +*####################*+
+         ** +***########***+ **
+     *###****++  +****+  ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 14
+
+
+                  -==-
+              -  ======  -
+            ===  -    -  ===
+       ===- --            -- -===
+  -==- -=-                    -=- -==-
+  -==-                            -==-
+   === -==                    ==- ===
+        ==- -=-    ##    -=- -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%@@@@%%%%%%%#
+      #%%%#%%%%%%%@@@@%%%%%%%#%%%#
+  *%%##########%%%%%%%%%%##########%%*
+    *##############################*
+        +*####################*+
+         ** +***########***+ **
+     *###****++  +****+  ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 15
+
+
+                  -==-
+              -  ======  -
+            ===  -    -  ===
+       ===- --            -- -===
+  -==- -=-                    -=- -==-
+  -==-                            -==-
+   === -==                    ==- ===
+        ==- -=-    ##    -=- -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%@@@@%%%%%%%#
+      ##%%%%%%%%%%@@@@%%%%%%%%%%##
+  *%%##########%%%%%%%%%%##########%%*
+    *##############################*
+        +*####################*+
+         *  +***########***+  *
+     *###****++  +****+  ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 16
+
+
+                  -==-
+              -  ======  -
+            ===  -    -  ===
+       ===- --            -- -===
+  -==- ==-                    -== -==-
+  -==-                            -==-
+   === -==                    ==- ===
+        ==- -=-    ##    -=- -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%@@@@%%%%%%%#
+      ##%%%%%%%%%%@@@@%%%%%%%%%%##
+  *%%##########%%%%%%%%%%##########%%*
+   +*##############################*+
+        +*####################*+
+         *  +***########***+  *
+     *###****++ :+****+: ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 17
+
+
+                  -==-
+              -  ======  -
+            ===  --  --  ===
+       ===- --            -- -===
+  -==- ==-                    -== -==-
+  -==-                            -==-
+   === -==                    ==- ===
+        ==- -=-    ##    -=- -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%@@@@%%%%%%%#
+      ##%%%%%%%%%%@@@@%%%%%%%%%%##
+  *#%##########%%%%%%%%%%##########%#*
+   +*##############################*+
+        +*####################*+
+         *  +***########***+  *
+     *###****++ :+****+: ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 18
+
+
+                  -==-
+              -  ======  -
+            ===  --  --  ===
+       ===- --            -- -===
+  -==- ==-                    -== -==-
+  -==-                            -==-
+   === -==                    ==- ===
+        ==- -=-    ##    -=- -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%@@@@%%%%%%%#
+      #%%%%%%%%%%%@@@@%%%%%%%%%%%#
+  *#%##########%%%%%%%%%%##########%#*
+   +*##############################*+
+        +*####################*+
+         *  +***########***+  *
+     *###****++ :+****+: ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 19
+
+
+                  -==-
+              -  ======  -
+            ===  --  --  ===
+       ===- --            -- -===
+  -==- ==-                    -== -==-
+  -==-                            -==-
+   === -==                    ==- ===
+        ==- -=-    ##    -=- -==
+            -==%%%%%%%%%%==-
+          #%%%%%%%%@@%%%%%%%%#
+      #%%%%%%%%%%%@@@@%%%%%%%%%%%#
+  *#%##########%%%%%%%%%%##########%#*
+   +*##############################*+
+        +*####################*+
+         *  +***########***+  *
+     *###****++ :+****+: ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+~frame 20
+
+
+                  -==-
+              -  ======  -
+            ===  --  --  ===
+       ===- --            -- -===
+  -==- ==-                    -== -==-
+  -==-                            -==-
+   === -==                    ==- ===
+        ==- -=-    ##    -=- -==
+            -==%%%%%%%%%%==-
+          ##%%%%%%%@@%%%%%%%##
+      ##%%%%%%%%%%@@@@%%%%%%%%%%##
+  *#%##########%%%%%%%%%%##########%#*
+   +*##############################*+
+        +*####################*+
+         *  +***########***+  *
+     *###****++ :+****+: ++****###*
++*###**++++++++++++  ++++++++++++**###*+
+:+:++++++++++++++++++++++++++++++++++:+:
+    :::::++++++++++++++++++++++:::::
+        .:::::++++++++++++:::::.
+             .:::::++:::::.
+                 ......
+MARK
+}
+
+# The menu's palettes: each glyph of the mark, then its SGR parameters.
+# The ink ramp is crane-www's (rule #34373c, rule-strong #4f535a, absent
+# #747a82, ink-2 #a8aab0, #c4c2ba, str #d8d2c2, ink #e8e6e0), the two
+# lightest bold; the dashed plate in str. The light ramp is the same steps
+# from #f7f8f9 toward #1a1b1e. The 256-colour ones are the nearest of the
+# xterm palette.
+mark_true='.38;2;52;55;60|:38;2;79;83;90|+38;2;116;122;130|*38;2;168;170;176|#38;2;196;194;186|%1;38;2;216;210;194|@1;38;2;232;230;224|-38;2;216;210;194|=38;2;216;210;194'
+mark_256='.38;5;237|:38;5;240|+38;5;243|*38;5;248|#38;5;250|%1;38;5;252|@1;38;5;254|-38;5;252|=38;5;252'
+mark_true_light='.38;2;212;213;215|:38;2;182;183;184|+38;2;140;141;143|*38;2;88;89;91|#38;2;66;67;69|%1;38;2;50;51;54|@1;38;2;26;27;30|-38;2;50;51;54|=38;2;50;51;54'
+mark_256_light='.38;5;188|:38;5;249|+38;5;245|*38;5;240|#38;5;238|%1;38;5;236|@1;38;5;234|-38;5;236|=38;5;236'
+mark_plain='.2|:2|%1|@1'
+
+# Draw the mark at the top left: its settle, a frame each 1/30 s, or (with
+# $1 = 1) only its last frame - the mark at rest. Each row is padded to the
+# mark's 40 columns, never past them: the menu is beside it.
+play_mark() {
+	mark_frames | awk -v still="$1" -v palette="$mark_palette" -v esc="$esc" '
+		function paint(text, out, i, g, cur, want) {
+			out = ""
+			cur = ""
+			for (i = 1; i <= length(text); i++) {
+				g = substr(text, i, 1)
+				want = (g == " ") ? "" : sgr[g]
+				if (want != cur) {
+					out = out esc "[0" (want == "" ? "" : ";" want) "m"
+					cur = want
+				}
+				out = out g
+			}
+			if (cur != "") out = out esc "[0m"
+			return out sprintf("%" (40 - length(text)) "s", "")
+		}
+		BEGIN {
+			n = split(palette, items, "|")
+			for (i = 1; i <= n; i++) if (items[i] != "") sgr[substr(items[i], 1, 1)] = substr(items[i], 2)
+		}
+		/^~order / { steps = split(substr($0, 8), order, " "); next }
+		/^~frame / { f = $2; r = 0; next }
+		{ line[f, r++] = $0 }
+		END {
+			for (s = (still ? steps : 1); s <= steps; s++) {
+				for (r = 0; r < 24; r++) printf "%s[%d;1H%s", esc, r + 1, paint(line[order[s], r])
+				fflush()
+				if (s < steps) system("sleep 0.033")
+			}
+		}'
+}
+
 esc=$(printf '\033')
 bold="$esc[1m"
 dim="$esc[2m"
@@ -751,34 +1337,48 @@ cli_size=""
 lib_size=""
 symbols_size=""
 cursor=1
-notice=""
+notice1=""
+notice2=""
 
-# One row of the menu: its number, its box, its name, what it is, its size,
-# and whether it can be checked (anything but empty).
-menu_row() {
-	if [ "$1" = "$cursor" ]; then mark='>'; else mark=' '; fi
-	text=$(printf '%s %s %-14s %-24s %7s' "$mark" "$2" "$3" "$4" "$5")
-	if [ "$1" = "$cursor" ]; then
-		printf '\033[%d;%dH%s%s%s\033[K' "$row" "$col" "$select_on" "$text" "$plain"
-	elif [ -z "$6" ]; then
-		printf '\033[%d;%dH%s%s%s\033[K' "$row" "$col" "$dim" "$text" "$plain"
-	else
-		printf '\033[%d;%dH%s\033[K' "$row" "$col" "$text"
-	fi
-	row=$((row + 1))
+# Move to row $1 of the menu's column and clear the line from there on (the
+# mark, left of it, stays).
+menu_at() {
+	printf '\033[%d;%dH\033[K' "$1" "$menu_col"
 }
 
 box() {
 	if [ "$1" = 1 ]; then say '[x]'; else say '[ ]'; fi
 }
 
-part_row() { # number, wanted, its checksum, name, what, size
-	if [ -n "$3" ]; then
-		size=""
-		if [ -n "$6" ]; then size=$(human_size "$6"); fi
-		menu_row "$1" "$(box "$2")" "$4" "$5" "$size" yes
+# One of the menu's rows and the dim line under it: its number, its box,
+# its name, its size, the line under it, and whether it can be checked
+# (anything but empty).
+item() {
+	if [ "$1" = "$cursor" ]; then mark='>'; else mark=' '; fi
+	text=$(printf '%s %s %-15s %8s' "$mark" "$2" "$3" "$4")
+	menu_at "$r"
+	if [ "$1" = "$cursor" ]; then
+		printf '%s%s%s' "$sgr_select" "$text" "$plain"
+	elif [ -z "$6" ]; then
+		printf '%s%s%s' "$dim" "$text" "$plain"
 	else
-		menu_row "$1" '[ ]' "$4" "not published" "" ""
+		printf '%s' "$text"
+	fi
+	r=$((r + 1))
+	menu_at "$r"
+	printf '      %s%s%s' "$dim" "$5" "$plain"
+	r=$((r + 1))
+}
+
+# A part's row: its number, whether it is checked, its checksum (none: not
+# published), its name, the line under it, its size in bytes.
+part_item() {
+	if [ -z "$3" ]; then
+		item "$1" '[ ]' "$4" "" "not published" ""
+	elif [ -n "$6" ]; then
+		item "$1" "$(box "$2")" "$4" "$(human_size "$6")" "$5" yes
+	else
+		item "$1" "$(box "$2")" "$4" "" "$5" yes
 	fi
 }
 
@@ -792,46 +1392,60 @@ crash_text() {
 	fi
 }
 
-draw_menu() {
+# The menu: the wordmark, the nightly, the four rows, a notice, the keys.
+draw_choices() {
 	{
-		printf '\033[H\033[2J'
-		row=1
-		col=1
-		logo | while IFS= read -r line; do
-			case $line in
-			*"C R A N E") printf '%s%sC R A N E%s\n' "${line%C R A N E}" "$bold" "$plain" ;;
-			*) printf '%s\n' "$line" ;;
-			esac
-		done
-		row=$((row + $(logo | wc -l)))
-		printf '\033[%d;%dH%s%s%s for %s' "$row" "$col" "$dim" "$tag" "$plain" "$target"
-		row=$((row + 2))
-		part_row 1 "$want_cli" "$cli_sum" Program crane-nightly "$cli_size"
-		part_row 2 "$want_lib" "$lib_sum" Library "libcrane.a, crane.h" "$lib_size"
-		part_row 3 "$want_symbols" "$symbols_sum" "Debug symbols" "for crash backtraces" "$symbols_size"
+		r=$menu_top
+		menu_at "$r"
+		printf '%sC R A N E%s' "$sgr_wordmark" "$plain"
+		r=$((r + 1))
+		menu_at "$r"
+		printf '%sThe browser, minus the pixels.%s' "$sgr_tagline" "$plain"
+		r=$((r + 2))
+		menu_at "$r"
+		printf '%s%s%s for %s' "$bold" "$tag" "$plain" "$target"
+		r=$((r + 2))
+		part_item 1 "$want_cli" "$cli_sum" Program "crane-nightly" "$cli_size"
+		part_item 2 "$want_lib" "$lib_sum" Library "libcrane.a, crane.h, pkg-config" "$lib_size"
+		part_item 3 "$want_symbols" "$symbols_sum" "Debug symbols" "a crash names its source lines" "$symbols_size"
 		if [ "$crash_choice" = on ]; then crash_box='[x]'; else crash_box='[ ]'; fi
-		menu_row 4 "$crash_box" "Crash reports" "$(crash_text)" "" yes
-		printf '\033[%d;%dH%s\033[K' "$row" "$col" "$notice"
-		row=$((row + 1))
-		printf '\033[%d;%dH%sarrows or j/k move, space checks, enter installs, q quits%s\033[K' "$row" "$col" "$dim" "$plain"
+		item 4 "$crash_box" "Crash reports" "" "$(crash_text)" yes
+		r=$((r + 1))
+		menu_at "$r"
+		printf '%s' "$notice1"
+		r=$((r + 1))
+		menu_at "$r"
+		printf '%s' "$notice2"
+		r=$((r + 2))
+		menu_at "$r"
+		printf '%sarrows or j/k move, space checks%s' "$dim" "$plain"
+		r=$((r + 1))
+		menu_at "$r"
+		printf '%senter installs, q quits%s' "$dim" "$plain"
 	} >/dev/tty
 }
 
-# One key from the terminal, as $key: up, down, space, enter, quit or
-# other. An arrow is three bytes, ESC [ A (or ESC O A); ESC alone, q and
-# the end of input quit.
+# One byte from the terminal, as two hex digits; nothing after half a
+# second without one.
 read_byte() {
 	dd bs=1 count=1 2>/dev/null </dev/tty | od -An -tx1 | tr -d ' \n'
 }
+
+# One key, as $key: up, down, space, enter, quit, interrupt, none (no key
+# for half a second) or other. An arrow is three bytes, ESC [ A (or
+# ESC O A); ESC alone, q and Ctrl-D quit; Ctrl-C interrupts.
 read_key() {
 	byte=$(read_byte)
 	case $byte in
+	'')
+		key=none
+		# The terminal gone (no hangup signal reached us): stop.
+		(: </dev/tty) 2>/dev/null || key=quit
+		;;
 	1b)
-		stty min 0 time 1 </dev/tty
 		next=$(read_byte)
 		last=""
 		case $next in 5b | 4f) last=$(read_byte) ;; esac
-		stty min 1 time 0 </dev/tty
 		case $next$last in
 		'') key=quit ;;
 		5b41 | 4f41) key=up ;;
@@ -843,7 +1457,8 @@ read_key() {
 	6a) key=down ;;
 	20) key=space ;;
 	0a | 0d) key=enter ;;
-	71 | 51 | 03 | '') key=quit ;;
+	71 | 51 | 04) key=quit ;;
+	03) key=interrupt ;;
 	*) key=other ;;
 	esac
 }
@@ -855,14 +1470,16 @@ toggle() {
 		if [ -n "$lib_sum" ]; then
 			want_lib=$((1 - want_lib))
 		else
-			notice="The library is not published for $tag ($target)."
+			notice1="The library is"
+			notice2="not published for $tag."
 		fi
 		;;
 	3)
 		if [ -n "$symbols_sum" ]; then
 			want_symbols=$((1 - want_symbols))
 		else
-			notice="The debug symbols are not published for $tag ($target)."
+			notice1="The debug symbols are"
+			notice2="not published for $tag."
 		fi
 		;;
 	4)
@@ -893,21 +1510,62 @@ choose_in_menu() {
 	[ "$lib_size" != 0 ] || lib_size=""
 	[ "$symbols_size" != 0 ] || symbols_size=""
 
-	select_on="$esc[7m"
-	if [ -z "${NO_COLOR:-}" ]; then
-		colours=$(number "$(tput colors 2>/dev/null || true)")
-		case $TERM:${COLORTERM:-} in
-		*256color*:* | *:truecolor | *:24bit) colours=256 ;;
-		esac
-		if [ "$colours" -ge 256 ]; then select_on="$esc[38;5;111m"; fi
+	# The colours this terminal shows.
+	colours=$(number "$(tput colors 2>/dev/null || true)")
+	case $TERM in *256color*) colours=256 ;; esac
+	case ${COLORTERM:-} in truecolor | 24bit) colours=16777216 ;; esac
+	light=0
+	case ${COLORFGBG:-} in *';7' | *';15') light=1 ;; esac
+	sgr_wordmark=$bold
+	sgr_tagline=$dim
+	sgr_select="$esc[7m"
+	mark_palette=$mark_plain
+	if [ -n "${NO_COLOR:-}" ]; then
+		mark_palette=""
+	elif [ "$colours" -ge 16777216 ] && [ $light = 0 ]; then
+		mark_palette=$mark_true
+		sgr_wordmark="$esc[1;38;2;232;230;224m"
+		sgr_tagline="$esc[38;2;168;170;176m"
+		sgr_select="$esc[38;2;143;184;240m"
+	elif [ "$colours" -ge 16777216 ]; then
+		mark_palette=$mark_true_light
+		sgr_wordmark="$esc[1;38;2;26;27;30m"
+		sgr_tagline="$esc[38;2;88;89;91m"
+	elif [ "$colours" -ge 256 ] && [ $light = 0 ]; then
+		mark_palette=$mark_256
+		sgr_wordmark="$esc[1;38;5;254m"
+		sgr_tagline="$esc[38;5;248m"
+		sgr_select="$esc[38;5;111m"
+	elif [ "$colours" -ge 256 ]; then
+		mark_palette=$mark_256_light
+		sgr_wordmark="$esc[1;38;5;234m"
+		sgr_tagline="$esc[38;5;240m"
+	fi
+
+	# The layout: the mark beside the menu from 80x24, the menu alone below.
+	terminal_size
+	if [ "$cols" -ge 80 ] && [ "$rows" -ge 24 ]; then
+		with_mark=1
+		menu_col=43
+		menu_top=3
+	else
+		with_mark=0
+		menu_col=3
+		menu_top=1
 	fi
 
 	tty_saved=$(stty -g </dev/tty)
-	stty -icanon -echo min 1 time 0 </dev/tty
-	printf '\033[?1049h\033[?25l' >/dev/tty
+	stty -icanon -echo -isig min 0 time 5 </dev/tty
+	printf '\033[?1049h\033[?25l\033[H\033[2J' >/dev/tty
+	draw_choices
+	if [ $with_mark = 1 ]; then
+		if [ -z "${CRANE_NO_ANIMATION:-}" ] && sleep 0.03 2>/dev/null; then
+			play_mark 0 >/dev/tty
+		else
+			play_mark 1 >/dev/tty
+		fi
+	fi
 	while :; do
-		draw_menu
-		notice=""
 		read_key
 		case $key in
 		up) if [ $cursor -gt 1 ]; then cursor=$((cursor - 1)); fi ;;
@@ -915,14 +1573,24 @@ choose_in_menu() {
 		space) toggle ;;
 		enter)
 			if [ $want_cli$want_lib$want_symbols != 000 ]; then break; fi
-			notice="Check the program, the library or the debug symbols first."
+			notice1="Check the program, the library"
+			notice2="or the debug symbols first."
 			;;
 		quit)
 			restore_terminal
 			err "cancelled: nothing installed"
 			exit 1
 			;;
+		interrupt)
+			restore_terminal
+			err "interrupted: nothing installed"
+			exit 130
+			;;
+		*) continue ;;
 		esac
+		draw_choices
+		notice1=""
+		notice2=""
 	done
 	restore_terminal
 }

@@ -1389,6 +1389,55 @@ test "install: in the menu a component the nightly lacks says so and cannot be c
     try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
 }
 
+test "install: from 80x24 the mark settles beside the menu, once (CRANE_NO_ANIMATION: at rest); below 80x24 the menu has no mark" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const quit: []const Step = &.{.{ .wait = menu_ready, .keys = "q" }};
+    // Each of the settle's 30 frames is drawn from the top-left corner.
+    const settled = try f.runTerminal(linux_x86, &.{}, &.{}, .{ .steps = quit });
+    try testing.expectEqual(@as(u8, 1), settled.code);
+    try testing.expectEqual(@as(usize, 30), std.mem.count(u8, settled.screen, "\x1b[1;1H"));
+    try expectContains(settled.screen, "-==-");
+    for ([_][]const u8{ "C R A N E", "The browser, minus the pixels.", "nightly-2026-12-03" }) |word| try expectContains(settled.screen, word);
+    const still = try f.runTerminal(linux_x86, &.{}, &.{.{ "CRANE_NO_ANIMATION", "1" }}, .{ .steps = quit });
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, still.screen, "\x1b[1;1H"));
+    try expectContains(still.screen, "-==-");
+    for ([_]Terminal{ .{ .rows = 24, .cols = 79, .steps = quit }, .{ .rows = 23, .cols = 80, .steps = quit }, .{ .rows = 20, .cols = 60, .steps = quit } }) |t| {
+        const small = try f.runTerminal(linux_x86, &.{}, &.{}, t);
+        try testing.expectEqual(@as(u8, 1), small.code);
+        try testing.expect(std.mem.indexOf(u8, small.screen, "\x1b[1;1H") == null);
+        try testing.expect(std.mem.indexOf(u8, small.screen, "-==-") == null);
+        for ([_][]const u8{ "C R A N E", "> [x] Program", "  [ ] Crash reports" }) |word| try expectContains(small.screen, word);
+        try expectSameTerminal(small);
+    }
+}
+
+test "install: the menu's colours - 24-bit with COLORTERM=truecolor, the 256-colour ramp, the light ramp on a light background, none with NO_COLOR" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const cases = [_]struct { env: []const [2][]const u8, mark: ?[]const u8, selected: []const u8 }{
+        .{ .env = &.{.{ "COLORTERM", "truecolor" }}, .mark = "38;2;232;230;224m@", .selected = "\x1b[38;2;143;184;240m> [x] Program" },
+        .{ .env = &.{}, .mark = "38;5;254m@", .selected = "\x1b[38;5;111m> [x] Program" },
+        .{ .env = &.{ .{ "COLORTERM", "truecolor" }, .{ "COLORFGBG", "0;15" } }, .mark = "38;2;26;27;30m@", .selected = "\x1b[7m> [x] Program" },
+        .{ .env = &.{.{ "NO_COLOR", "1" }}, .mark = null, .selected = "\x1b[7m> [x] Program" },
+    };
+    for (cases) |case| {
+        var env: std.ArrayList([2][]const u8) = .empty;
+        try env.appendSlice(f.a, case.env);
+        try env.append(f.a, .{ "CRANE_NO_ANIMATION", "1" });
+        const r = try f.runTerminal(linux_x86, &.{}, env.items, .{ .steps = &.{.{ .wait = menu_ready, .keys = "q" }} });
+        try testing.expectEqual(@as(u8, 1), r.code);
+        try expectContains(r.screen, case.selected);
+        if (case.mark) |sgr| try expectContains(r.screen, sgr) else try testing.expect(std.mem.indexOf(u8, r.screen, "38;") == null);
+    }
+}
+
 test "install: shellcheck finds nothing (when shellcheck is installed)" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

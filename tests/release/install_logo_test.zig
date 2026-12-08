@@ -1,225 +1,320 @@
-//! The Crane mark the installer draws (`install`, its `logo` function) is
-//! crane-www's assets/mark.svg, rasterized here from the SVG's own paths so
-//! the art keeps the mark's proportions (GitHub #215):
+//! The Crane mark the installer's menu draws (`install`, its `mark_frames`
+//! data, [ruling inst1-2]) is crane-www's mark, rasterized here into tonal
+//! ASCII, and its settle is the site's: this file computes every frame and
+//! holds the installer's data to them byte for byte.
 //!
-//!   <path d="M16 18.5 L29 24.5 L16 30.5 L3 24.5 Z" fill="currentColor" stroke="currentColor" stroke-width="1.5"/>
-//!   <path d="M16 11 L29 17 L16 23 L3 17 Z" fill="currentColor" stroke="var(--paper, #f7f8f9)" stroke-width="1.5"/>
-//!   <path d="M16 2 L29 8 L16 14 L3 8 Z" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2.2"/>
+//! The source (zig-whatwg/crane-www at 2809a26):
+//! - assets/mark.svg and index.html's hero mark: three plates in 2:1
+//!   dimetric projection in a 32-unit viewBox, each a diamond 26 wide and 12
+//!   tall - the bottom one at y 24.5 filled and stroked (1.5), the middle at
+//!   y 17 filled with a paper-coloured stroke that carves the gap between
+//!   them, the top at y 8 an empty outline dashed 2.2 on, 1.6 off (the
+//!   hero's dash; mark.svg's is 3 2.2);
+//! - assets/site.css, the one authored motion: `settle-top` lifts the top
+//!   plate 9px and `settle-mid` the middle 4px on the 72px hero (4 and 1.78
+//!   units), both easing back over 0.9 s after a 0.1 s delay with `--ease`,
+//!   cubic-bezier(0.16, 1, 0.3, 1).
 //!
-//! Three plates in 2:1 dimetric projection in a 32-unit viewBox: the bottom
-//! one filled and stroked in ink, the middle one filled in ink with a
-//! paper-coloured stroke (the gap that separates it from the bottom one), the
-//! top one an empty dashed outline. A terminal cell is taken as twice as tall
-//! as it is wide; 12 rows span the mark's ink (y 1.2 to 31.25), so 22 columns
-//! span its width (x 2.25 to 29.75, centred on its axis, x = 16).
+//! The rasterization (approved by the user, 2026-12-08 10:50 AM ET): 40
+//! columns across x 1.9 to 30.1, rows twice a column's height, 24 rows up
+//! from y 31.4 - an 80x24 terminal holds the mark and the menu beside it,
+//! the settle included ([ruling inst1-3]). Each cell is sampled
+//! 8 x 16 times in the SVG's painter's order. A plate's tone is lit from
+//! straight behind: brighter toward its back corner, a chamfer along its
+//! back edges lit and along its front edges shaded, and a lit spot on the
+//! middle plate's back corner. A cell takes the ramp `.:+*#%@` (darkest to
+//! lightest) by its mean tone, dimmed where the mark covers little of it;
+//! the dashed plate is a line, not a surface: `=` or `-` by coverage, drawn
+//! over the ground only (ink on ink, as the SVG paints it over the middle
+//! plate). Each frame is computed for its left half and mirrored, so it is
+//! symmetric about the mark's axis as the mark is. The settle is 30 frames
+//! at 30 per second: three at the lifted start (the delay), then 27 along
+//! the easing curve. On the terminal the top plate drops two rows, the most
+//! 24 rows leave room for, and the middle plate 4/9 of that, the site's
+//! settle-mid to settle-top; the mark at rest is the approved art.
 //!
-//! - The lower plates: each cell is sampled 8 x 16 times; '#' when both its
-//!   upper and lower half are at least half ink, '.' for the lower half
-//!   alone, "'" for the upper half alone.
-//! - The top plate: the cells its centreline crosses for at least 0.3 units,
-//!   in the order the path reaches them, two on and two off (at this size the
-//!   SVG's 3-on, 2.2-off dashes are about two cells each), the right half
-//!   mirrored onto the left so the outline is as symmetric as the mark; each
-//!   cell's character by where the line crosses it ('-' its middle third,
-//!   '.' lower, "'" upper). A cell the lower plates already ink stays theirs
-//!   (the SVG draws the outline's lower tip over the middle plate, ink on
-//!   ink).
-//! - The wordmark, "C R A N E", beside the mark on its sixth row.
+//! No code from elsewhere: the Xbox CLI's terminal art was the user's
+//! measure of quality only.
 
 const std = @import("std");
 const testing = std.testing;
 const fixtures = @import("release_fixtures");
 
-const Point = struct { x: f64, y: f64 };
+pub const cols = 40;
+pub const rows = 24;
 
-const bottom_plate = [4]Point{ .{ .x = 16, .y = 18.5 }, .{ .x = 29, .y = 24.5 }, .{ .x = 16, .y = 30.5 }, .{ .x = 3, .y = 24.5 } };
-const middle_plate = [4]Point{ .{ .x = 16, .y = 11 }, .{ .x = 29, .y = 17 }, .{ .x = 16, .y = 23 }, .{ .x = 3, .y = 17 } };
-const top_plate = [4]Point{ .{ .x = 16, .y = 2 }, .{ .x = 29, .y = 8 }, .{ .x = 16, .y = 14 }, .{ .x = 3, .y = 8 } };
-/// Half of each plate's stroke-width.
-const bottom_half_stroke = 0.75;
-const middle_half_stroke = 0.75;
+/// A plate: its centre and half-extents in the SVG's units.
+const Plate = struct { cx: f64, cy: f64, hw: f64, hh: f64 };
 
-const rows = 12;
-const cols = 22;
-const top: f64 = 1.2;
-const bottom: f64 = 31.25;
-const left: f64 = 2.25;
-const row_height: f64 = (bottom - top) / @as(f64, rows);
-const col_width: f64 = row_height / 2;
+const bottom: Plate = .{ .cx = 16, .cy = 24.5, .hw = 13, .hh = 6 };
+const middle: Plate = .{ .cx = 16, .cy = 17, .hw = 13, .hh = 6 };
+const top: Plate = .{ .cx = 16, .cy = 8, .hw = 13, .hh = 6 };
 
-const wordmark = "C R A N E";
-const wordmark_row = 5;
-const wordmark_col = 25;
+const stroke: f64 = 1.5;
+/// The middle plate's paper-coloured ring, a little wider than the SVG's
+/// 1.5 so the gap reads at this size.
+const gap: f64 = 2.4;
+const dash_on: f64 = 2.2;
+const dash_off: f64 = 1.6;
+const top_stroke: f64 = 1.9;
+const top_tone: f64 = 0.80;
 
-/// Whether `p` is inside the convex polygon `poly` (or on its edge).
-fn inside(p: Point, poly: [4]Point) bool {
-    var sign: ?bool = null;
-    for (0..4) |i| {
-        const a = poly[i];
-        const b = poly[(i + 1) % 4];
-        const cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-        if (cross == 0) continue;
-        if (sign) |s| {
-            if ((cross > 0) != s) return false;
-        } else sign = cross > 0;
+const x0: f64 = 1.9;
+const x1: f64 = 30.1;
+const scale: f64 = @as(f64, cols) / (x1 - x0);
+const row_h: f64 = 2.0 / scale;
+const y_bot: f64 = 31.4;
+const y_top: f64 = y_bot - @as(f64, rows) * row_h;
+const sub_x = 8;
+const sub_y = 16;
+
+const ramp = ".:+*#%@";
+
+/// The settle's lifts, in the SVG's units: two rows for the top plate, and
+/// 4/9 of that for the middle one (settle-mid's 4px to settle-top's 9px).
+const top_lift: f64 = 2 * row_h;
+const mid_lift: f64 = top_lift * 4 / 9;
+pub const hold_frames = 3;
+pub const settle_frames = 27;
+pub const frame_count = hold_frames + settle_frames;
+
+/// How far (x, y) is outside the plate's edge, in units (negative inside).
+fn edgeDist(p: Plate, x: f64, y: f64) f64 {
+    const d = @abs(x - p.cx) / p.hw + @abs(y - p.cy) / p.hh - 1.0;
+    return d / std.math.hypot(1 / p.hw, 1 / p.hh);
+}
+
+/// Where (x, y) is along the plate's outline, measured from its top corner
+/// down either side - so the dashes mirror about the axis.
+fn mirroredPos(p: Plate, x: f64, y: f64) f64 {
+    const side = std.math.hypot(p.hw, p.hh);
+    const k = @min(1.0, @abs(x - p.cx) / p.hw);
+    return if (y < p.cy) k * side else side + (1 - k) * side;
+}
+
+const Which = enum { bottom, middle };
+
+fn plateTone(which: Which, p: Plate, x: f64, y: f64) f64 {
+    const base: f64 = switch (which) {
+        .bottom => 0.40,
+        .middle => 0.66,
+    };
+    // -1 at the back corner, +1 at the front one.
+    const v = (y - p.cy) / p.hh;
+    var tone = base - 0.12 * v;
+    const inward = -edgeDist(p, x, y) + stroke / 2;
+    if (inward < 1.0) tone += if (v < 0) 0.26 else -0.16;
+    if (which == .middle) {
+        const d = std.math.hypot((x - p.cx) / 7.5, (y - p.cy + 2.2) / 2.8);
+        tone += 0.22 * @max(0.0, 1 - d);
     }
-    return true;
+    return std.math.clamp(tone, 0.0, 1.0);
 }
 
-fn segmentDistance(p: Point, a: Point, b: Point) f64 {
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const t = std.math.clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy), 0, 1);
-    return std.math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+const Owner = enum { none, bottom, middle, top };
+const Sample = struct { tone: f64 = 0, owner: Owner = .none };
+
+/// The SVG's painter's order: the bottom plate, the middle one (its paper
+/// ring carves the gap), the dashed outline only where nothing is inked.
+fn sample(mid: Plate, tp: Plate, x: f64, y: f64) Sample {
+    var s: Sample = .{};
+    if (edgeDist(bottom, x, y) <= stroke / 2) s = .{ .tone = plateTone(.bottom, bottom, x, y), .owner = .bottom };
+    const e = edgeDist(mid, x, y);
+    if (e <= gap / 2) {
+        s = if (e > 0) .{} else .{ .tone = plateTone(.middle, mid, x, y), .owner = .middle };
+    }
+    const et = edgeDist(tp, x, y);
+    if (@abs(et) <= top_stroke / 2 and @mod(mirroredPos(tp, x, y), dash_on + dash_off) < dash_on) {
+        if (s.owner == .none) s = .{ .tone = top_tone, .owner = .top };
+    }
+    return s;
 }
 
-fn edgeDistance(p: Point, poly: [4]Point) f64 {
-    var d = std.math.inf(f64);
-    for (0..4) |i| d = @min(d, segmentDistance(p, poly[i], poly[(i + 1) % 4]));
-    return d;
-}
+pub const Frame = [rows][cols]u8;
 
-/// Ink of the lower two plates at `p`: the bottom plate (fill and stroke)
-/// and the middle plate's fill, less the middle plate's paper stroke.
-fn lowerInk(p: Point) bool {
-    const covered = inside(p, bottom_plate) or edgeDistance(p, bottom_plate) <= bottom_half_stroke or inside(p, middle_plate);
-    return covered and edgeDistance(p, middle_plate) > middle_half_stroke;
-}
-
-const Crossing = struct {
-    /// Where along the half-outline the line first reaches the cell.
-    first: f64 = 0,
-    samples: u32 = 0,
-    /// The sum of each sample's height within its cell, 0 (top) to 1.
-    height_sum: f64 = 0,
-};
-
-fn markGrid() [rows][cols]u8 {
-    var grid: [rows][cols]u8 = @splat(@splat(' '));
-    for (0..rows) |r| for (0..cols) |c| {
-        var upper: u32 = 0;
-        var lower: u32 = 0;
-        for (0..16) |j| for (0..8) |i| {
-            const p: Point = .{
-                .x = left + (@as(f64, @floatFromInt(c)) + (@as(f64, @floatFromInt(i)) + 0.5) / 8) * col_width,
-                .y = top + (@as(f64, @floatFromInt(r)) + (@as(f64, @floatFromInt(j)) + 0.5) / 16) * row_height,
-            };
-            if (!lowerInk(p)) continue;
-            if (j < 8) upper += 1 else lower += 1;
+/// The mark with its top plate moved `top_dy` units and its middle plate
+/// `mid_dy` (negative: up).
+pub fn frame(top_dy: f64, mid_dy: f64) Frame {
+    const mid: Plate = .{ .cx = middle.cx, .cy = middle.cy + mid_dy, .hw = middle.hw, .hh = middle.hh };
+    const tp: Plate = .{ .cx = top.cx, .cy = top.cy + top_dy, .hw = top.hw, .hh = top.hh };
+    var grid: Frame = @splat(@splat(' '));
+    for (0..rows) |r| for (0..cols / 2) |c| {
+        var hits: u32 = 0;
+        var tones: f64 = 0;
+        var tops: u32 = 0;
+        for (0..sub_y) |sy| for (0..sub_x) |sx| {
+            const x = x0 + (@as(f64, @floatFromInt(c)) + (@as(f64, @floatFromInt(sx)) + 0.5) / sub_x) / scale;
+            const y = y_top + (@as(f64, @floatFromInt(r)) + (@as(f64, @floatFromInt(sy)) + 0.5) / sub_y) * row_h;
+            const s = sample(mid, tp, x, y);
+            if (s.owner == .top) tops += 1;
+            if (s.owner != .none) {
+                hits += 1;
+                tones += s.tone;
+            }
         };
-        grid[r][c] = if (upper >= 32 and lower >= 32) '#' else if (lower >= 32) '.' else if (upper >= 32) '\'' else ' ';
+        const cov = @as(f64, @floatFromInt(hits)) / (sub_x * sub_y);
+        if (cov < 0.22) continue;
+        const glyph: u8 = glyph: {
+            if (tops * 2 > hits) break :glyph if (cov >= 0.45) '=' else '-';
+            const tone = tones / @as(f64, @floatFromInt(hits));
+            // An edge cell is dimmer in proportion to how little of it the
+            // mark covers.
+            const t2 = tone * (0.45 + 0.55 * @min(1.0, cov / 0.7));
+            const level: usize = @intFromFloat(@floor(t2 * ramp.len));
+            break :glyph ramp[@min(ramp.len - 1, level)];
+        };
+        grid[r][c] = glyph;
+        grid[r][cols - 1 - c] = glyph;
     };
-
-    // The top plate's right half, from its top corner clockwise to its
-    // bottom one, sampled every 0.01 units of its centreline.
-    var crossings: [rows][cols]Crossing = @splat(@splat(.{}));
-    const half_outline = [_][2]Point{ .{ top_plate[0], top_plate[1] }, .{ top_plate[1], top_plate[2] } };
-    var along: f64 = 0;
-    for (half_outline) |edge| {
-        const a = edge[0];
-        const b = edge[1];
-        const length = std.math.hypot(b.x - a.x, b.y - a.y);
-        const steps: u32 = @intFromFloat(@round(length / 0.01));
-        for (0..steps) |k| {
-            const t = (@as(f64, @floatFromInt(k)) + 0.5) / @as(f64, @floatFromInt(steps));
-            const x = a.x + t * (b.x - a.x);
-            const y = a.y + t * (b.y - a.y);
-            const fc = @floor((x - left) / col_width);
-            const fr = @floor((y - top) / row_height);
-            if (fc < 0 or fr < 0 or fc >= cols or fr >= rows) continue;
-            const cell = &crossings[@intFromFloat(fr)][@intFromFloat(fc)];
-            if (cell.samples == 0) cell.first = along + t * length;
-            cell.samples += 1;
-            cell.height_sum += (y - top) / row_height - fr;
-        }
-        along += length;
-    }
-    const Hit = struct { first: f64, r: usize, c: usize };
-    var hits: [rows * cols]Hit = undefined;
-    var n: usize = 0;
-    for (0..rows) |r| for (0..cols) |c| {
-        // At least 0.3 units of the line in the cell (30 samples).
-        if (crossings[r][c].samples < 30) continue;
-        hits[n] = .{ .first = crossings[r][c].first, .r = r, .c = c };
-        n += 1;
-    };
-    std.mem.sort(Hit, hits[0..n], {}, struct {
-        fn lessThan(_: void, x: Hit, y: Hit) bool {
-            return x.first < y.first;
-        }
-    }.lessThan);
-    for (hits[0..n], 0..) |hit, index| {
-        // Two on, two off, starting one cell before an "off" pair.
-        if ((index + 3) % 4 >= 2) continue;
-        if (grid[hit.r][hit.c] != ' ') continue;
-        const cell = crossings[hit.r][hit.c];
-        const height = cell.height_sum / @as(f64, @floatFromInt(cell.samples));
-        const ch: u8 = if (height < 0.34) '\'' else if (height > 0.66) '.' else '-';
-        grid[hit.r][hit.c] = ch;
-        grid[hit.r][cols - 1 - hit.c] = ch;
-    }
     return grid;
 }
 
-/// The art: the mark's rows, trailing spaces dropped, the wordmark beside
-/// the sixth.
-fn art(a: std.mem.Allocator) ![]const u8 {
-    const grid = markGrid();
+/// cubic-bezier(0.16, 1, 0.3, 1), the site's --ease, solved for x = t.
+fn ease(t: f64) f64 {
+    const ax: f64 = 0.16;
+    const ay: f64 = 1.0;
+    const bx: f64 = 0.3;
+    const by: f64 = 1.0;
+    var lo: f64 = 0;
+    var hi: f64 = 1;
+    for (0..40) |_| {
+        const s = (lo + hi) / 2;
+        const x = 3 * ((1 - s) * (1 - s)) * s * ax + 3 * (1 - s) * (s * s) * bx + s * s * s;
+        if (x < t) lo = s else hi = s;
+    }
+    const s = (lo + hi) / 2;
+    return 3 * ((1 - s) * (1 - s)) * s * ay + 3 * (1 - s) * (s * s) * by + s * s * s;
+}
+
+/// The settle, frame by frame.
+pub fn settle() [frame_count]Frame {
+    var out: [frame_count]Frame = undefined;
+    for (0..hold_frames) |i| out[i] = frame(-top_lift, -mid_lift);
+    for (1..settle_frames + 1) |i| {
+        const p = 1 - ease(@as(f64, @floatFromInt(i)) / settle_frames);
+        out[hold_frames + i - 1] = frame(-top_lift * p, -mid_lift * p);
+    }
+    return out;
+}
+
+/// A frame as the installer keeps it: each row without its trailing spaces.
+fn frameText(a: std.mem.Allocator, f: *const Frame) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
-    for (grid, 0..) |row, r| {
-        const line = std.mem.trimEnd(u8, &row, " ");
-        try out.appendSlice(a, line);
-        if (r == wordmark_row) {
-            try out.appendNTimes(a, ' ', wordmark_col - line.len);
-            try out.appendSlice(a, wordmark);
-        }
+    for (f) |*row| {
+        try out.appendSlice(a, std.mem.trimEnd(u8, row, " "));
         try out.append(a, '\n');
     }
     return out.items;
 }
 
-/// The lines `install`'s logo function prints: its here-document.
-fn scriptLogo(a: std.mem.Allocator) ![]const u8 {
+/// The installer's data for `frames`: "~order" and the index of each
+/// frame's text, then each distinct text once after its "~frame <n>".
+fn markData(a: std.mem.Allocator, frames: []const Frame) ![]const u8 {
+    var texts: std.ArrayList([]const u8) = .empty;
+    var order: std.ArrayList(u8) = .empty;
+    try order.appendSlice(a, "~order");
+    for (frames) |*f| {
+        const text = try frameText(a, f);
+        const index = for (texts.items, 0..) |t, i| {
+            if (std.mem.eql(u8, t, text)) break i;
+        } else index: {
+            try texts.append(a, text);
+            break :index texts.items.len - 1;
+        };
+        try order.print(a, " {d}", .{index});
+    }
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(a, order.items);
+    try out.append(a, '\n');
+    for (texts.items, 0..) |t, i| {
+        try out.print(a, "~frame {d}\n", .{i});
+        try out.appendSlice(a, t);
+    }
+    return out.items;
+}
+
+/// The installer's `mark_frames` here-document.
+fn scriptData(a: std.mem.Allocator) ![]const u8 {
     const script = try std.Io.Dir.cwd().readFileAlloc(testing.io, fixtures.install_script, a, .limited(1 << 20));
-    const open = "\tcat <<'LOGO'\n";
-    const start = (std.mem.indexOf(u8, script, open) orelse return error.NoLogo) + open.len;
-    const end = std.mem.indexOfPos(u8, script, start, "\nLOGO\n") orelse return error.NoLogo;
+    const open = "\tcat <<'MARK'\n";
+    const start = (std.mem.indexOf(u8, script, open) orelse return error.NoMarkData) + open.len;
+    const end = std.mem.indexOfPos(u8, script, start, "\nMARK\n") orelse return error.NoMarkData;
     return script[start .. end + 1];
 }
 
-test "install: the logo is mark.svg's three plates rasterized for the terminal, the wordmark beside it" {
+test "install: the mark's frames are crane-www's mark rasterized, settling as the site's hero does, byte for byte" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const want = try art(a);
-    const got = try scriptLogo(a);
+    const frames = settle();
+    const want = try markData(a, &frames);
+    const got = try scriptData(a);
     if (!std.mem.eql(u8, want, got)) {
-        std.debug.print("install's logo:\n{s}\nmark.svg rasterized:\n{s}\n", .{ got, want });
-        return error.LogoIsNotTheMark;
+        var w = std.mem.splitScalar(u8, want, '\n');
+        var g = std.mem.splitScalar(u8, got, '\n');
+        var line: usize = 1;
+        while (true) : (line += 1) {
+            const wl = w.next();
+            const gl = g.next();
+            if (wl == null and gl == null) break;
+            if (wl != null and gl != null and std.mem.eql(u8, wl.?, gl.?)) continue;
+            std.debug.print("first difference at data line {d}:\n  install:    '{s}'\n  rasterized: '{s}'\n", .{ line, gl orelse "(end)", wl orelse "(end)" });
+            break;
+        }
+        std.debug.print("the rasterized data:\n{s}", .{want});
+        return error.MarkIsNotTheRasterization;
     }
 }
 
-test "install: the logo is 7-bit ASCII and fits in 40 columns by 12 rows" {
+test "install: every frame of the mark is symmetric about its axis, 7-bit ASCII from its ramp, 40 columns by 24 rows" {
+    const frames = settle();
+    for (&frames, 0..) |*f, i| {
+        for (f, 0..) |*row, r| {
+            for (0..cols) |c| {
+                if (row[c] != row[cols - 1 - c]) {
+                    std.debug.print("frame {d} row {d} is not symmetric: '{s}'\n", .{ i, r, row });
+                    return error.NotSymmetric;
+                }
+                try testing.expect(row[c] == ' ' or row[c] == '-' or row[c] == '=' or std.mem.indexOfScalar(u8, ramp, row[c]) != null);
+            }
+        }
+    }
+    // The installer's own copy, as it reads it back.
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const logo = try scriptLogo(arena.allocator());
-    var lines: usize = 0;
-    var it = std.mem.splitScalar(u8, std.mem.trimEnd(u8, logo, "\n"), '\n');
+    var it = std.mem.splitScalar(u8, std.mem.trimEnd(u8, try scriptData(arena.allocator()), "\n"), '\n');
+    var frame_rows: usize = 0;
     while (it.next()) |line| {
-        lines += 1;
-        try testing.expect(line.len <= 40);
-        for (line) |byte| try testing.expect(byte >= ' ' and byte <= '~');
+        if (std.mem.startsWith(u8, line, "~")) {
+            try testing.expect(frame_rows == 0 or frame_rows == rows);
+            frame_rows = 0;
+            continue;
+        }
+        frame_rows += 1;
+        try testing.expect(line.len <= cols);
+        for (line, 0..) |byte, c| {
+            try testing.expect(byte >= ' ' and byte <= '~');
+            // Mirrored within the line padded to 40 columns.
+            const other = cols - 1 - c;
+            try testing.expectEqual(byte, if (other < line.len) line[other] else ' ');
+        }
     }
-    try testing.expectEqual(@as(usize, 12), lines);
+    try testing.expectEqual(@as(usize, rows), frame_rows);
 }
 
-test "install: the rasterization's own checks - the lower plates filled, the top one an outline" {
-    const grid = markGrid();
-    // The bottom plate's widest row spans the mark: ink from the first
-    // column to the last.
-    try testing.expect(grid[9][0] != ' ' and grid[9][cols - 1] != ' ');
-    // The top plate is empty: no '#' above the middle plate's top corner.
-    for (grid[0..4]) |row| try testing.expect(std.mem.indexOfScalar(u8, &row, '#') == null);
-    // Symmetric about the mark's axis.
-    for (grid) |row| for (0..cols) |c| try testing.expectEqual(row[c], row[cols - 1 - c]);
+test "install: the settle starts lifted, holds for the site's 0.1 s delay and ends on the mark at rest" {
+    const frames = settle();
+    const rest = frame(0, 0);
+    try testing.expect(std.mem.eql(u8, std.mem.asBytes(&frames[frame_count - 1]), std.mem.asBytes(&rest)));
+    for (1..hold_frames) |i| try testing.expect(std.mem.eql(u8, std.mem.asBytes(&frames[i]), std.mem.asBytes(&frames[0])));
+    try testing.expect(!std.mem.eql(u8, std.mem.asBytes(&frames[0]), std.mem.asBytes(&rest)));
+    // At rest the room above for the lift is empty: the two top rows; the
+    // lifted apex is on the first.
+    for (rest[0..2]) |*row| try testing.expect(std.mem.indexOfNone(u8, row, " ") == null);
+    try testing.expect(std.mem.indexOfNone(u8, &frames[0][0], " ") != null);
+    // The site's curve: at its ends 0 and 1, and past halfway by a quarter
+    // of the time (cubic-bezier(0.16, 1, 0.3, 1) starts fast).
+    try testing.expect(ease(0) < 1e-9);
+    try testing.expect(ease(1) > 1 - 1e-9);
+    try testing.expect(ease(0.25) > 0.5);
 }
