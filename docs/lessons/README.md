@@ -1760,6 +1760,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [Chrome's CDP shows only its same-site frames' requests unless it auto-attaches to the others](debugging-chrome-cdp-shows-only-same-site-frames-requests-unless-auto-attached.md) - A CDP request count from Chrome's page session is its same-site frames' count. Auto-attach to the cross-site frames before you compare it with Crane's.
 
+- [A shell menu reads Ctrl-C as a key - as a signal it can land between the fork and the read](debugging-a-shell-menu-reads-ctrl-c-as-a-key-not-a-signal.md) - **In a shell TUI, a key that means "stop" is a byte to read, not a signal to trap: a trap runs only between commands, and the signal can arrive before the command that would have been interrupted exists.**
+
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**
 - [A queued pool job copies the worktree when it is placed, not when it is queued](workflow-a-queued-pool-job-copies-the-worktree-when-placed-not-when-queued.md) - **A queued job reads the worktree at placement, which can be long after you queue it. Gate from a pinned worktree, or keep the lane worktree untouched until the job ends.**
