@@ -131,6 +131,14 @@ test "NOTES.md says how to install the nightly beside a release: the one-line in
             return error.MissingInstallText;
         }
     }
+    // Source lines come from the -symbols asset unpacked beside the program
+    // (queue 268): the CLI asset holds no dSYM, so no binary reads one from
+    // beside itself (main, 12-08).
+    if (std.mem.indexOf(u8, text, "unpack the `-symbols` asset beside it for source lines") == null) {
+        std.debug.print("NOTES.md lacks the symbols asset's line:\n{s}\n", .{text});
+        return error.MissingInstallText;
+    }
+    try testing.expect(std.mem.indexOf(u8, text, "crane-nightly.dSYM`) from beside itself") == null);
     // Never the release's name for the nightly's binary, never "disable Gatekeeper".
     try testing.expect(std.mem.indexOf(u8, text, "bin/crane\"") == null);
     try testing.expect(std.mem.indexOf(u8, text, "bin/crane ") == null);
