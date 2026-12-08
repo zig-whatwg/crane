@@ -796,9 +796,39 @@ pub fn isDefaultFor(target: std.Target) bool               // the engine of a bu
 pub const Resolved = struct { ... };                      // what this build links
 pub fn resolve(b: *std.Build, target: std.Build.ResolvedTarget, options: Options) Resolution(Resolved)
 pub fn link(b: *std.Build, module: *std.Build.Module, resolved: *const Resolved, request: LinkRequest) void
+pub fn cxxLibrary(b: *std.Build, resolved: *const Resolved) ?CxxLibrary   // the C++ standard library the product holds
 pub fn addStartupData(b: *std.Build, options: Options, request: StartupRequest) ?*std.Build.Step   // what a program reads beside itself
 pub const facts: Facts = .{ ... };                        // what the neutral build asks about the adapter
 ```
+
+`cxxLibrary` answers which C++ standard library a product that links the
+engine holds - `CxxLibrary { flags, include_dirs, link_objects,
+system_libraries }` - so that any OTHER C++ the product compiles is compiled
+against it and links it, and the binary holds one C++ library and one C++
+runtime (two clash at link time over operator new and delete, the `__cxa_*`
+functions and the exception type info, as a thread-sanitized build's two did
+over `__cxa_guard_*` on Linux). Its first user is the platform kit's network
+TLS library, BoringSSL (kit/curl, queue 276), which is C++ throughout; the
+root build.zig hands the answer, unnamed, to the kit's build
+(`kit_build.LibrariesRequest.cxx`). Per engine:
+
+- **V8:** Chromium's libc++ (`std::__Cr`), which the V8 archive is built
+  against and brings: libcxx/flags.txt's `-D` defines and `-nostdinc++`, its
+  three include directories, and `libc++_chromium.a` (static) or Chromium's
+  shared libc++ (dynamic) - exactly what v8_wrapper.cpp compiles and links
+  with, and what Chromium compiles BoringSSL against in Chrome
+  (build/config/c++/BUILD.gn, `use_custom_libcxx`). Zig's own libc++ is never
+  linked.
+- **JavaScriptCore (iOS, and macOS should a build choose it):** the SDK's
+  libc++ - JavaScriptCore is the system's and links the SDK's `libc++.tbd`, so
+  other C++ compiles against the SDK's own headers (`usr/include/c++/v1` under
+  the sysroot) and links the system library `c++`. The adapter's answer is a
+  TODO until iOS builds resume (the user, 2026-11-10: iOS waits for the
+  JavaScriptCore adapter); it resolves to unavailable today and is never asked.
+- **QuickJS:** none of its own (QuickJS is C).
+
+An engine that cannot be built is not asked (`Engine.cxxLibrary` answers
+null): whatever links it fails with the adapter's reason anyway.
 
 `link` puts the engine into one artifact's own root module: the adapter's
 sources with their flags and include paths, then the engine's archives, their

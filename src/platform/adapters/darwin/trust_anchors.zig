@@ -29,7 +29,8 @@
 //! process lock): `security_framework_lock` does that here (ruling tls1-4).
 //!
 //! The decision 6 of the platform protocol (2026-10-09) named SecTrust in
-//! mbedTLS's verify callback; macOS takes these anchors instead, as Chrome
+//! the TLS library's verify callback; macOS takes these anchors instead (for
+//! Chrome's own verifier, kit/curl trust.zig, since queue 276), as Chrome
 //! and Firefox do (ruling tls1-5): SecTrustEvaluate can block on AIA and
 //! OCSP fetches inside curl's network thread. Decision 6 stays open for
 //! iOS, which has no trust settings API.
