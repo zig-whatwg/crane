@@ -4324,9 +4324,10 @@ pub fn V8Interface(comptime Interface: type) type {
         ///
         /// Returns true when the call has been handled here (forwarded, or a
         /// TypeError thrown), false when the first overload - the caller's own
-        /// - is the one to run. An overload the impl does not provide yet runs
-        /// the first overload instead, which is exactly what every call did
-        /// before overloads were bound, so an unmigrated impl changes nothing.
+        /// - is the one to run. An overload the impl does not provide is not
+        /// implemented (GH #216): a call the algorithm resolves to it throws
+        /// the TypeError a call no overload matches throws, never a different
+        /// overload's steps.
         fn forwardToOverload(
             comptime set: []const webidl.overload_resolution.Overload,
             info: *const v8.FunctionCallbackInfo,
@@ -4356,11 +4357,19 @@ pub fn V8Interface(comptime Interface: type) type {
                 return true;
             };
 
-            if (chosen == 0 or !set[chosen].implemented) return false;
+            if (chosen == 0) return false;
+            if (!set[chosen].implemented) {
+                args.release();
+                conv.throwTypeError(isolate, "Failed to execute '" ++ comptime set[0].function["call_".len..] ++ "' on '" ++ interface_name ++ "': no overload matches these arguments");
+                return true;
+            }
             inline for (set, 0..) |overload, k| {
-                if (k != 0 and k == chosen) {
-                    MethodCallback(overload.function).callback(info);
-                    return true;
+                // An absent overload's delegate is never bound.
+                if (comptime k != 0 and overload.implemented) {
+                    if (k == chosen) {
+                        MethodCallback(overload.function).callback(info);
+                        return true;
+                    }
                 }
             }
             return false;
