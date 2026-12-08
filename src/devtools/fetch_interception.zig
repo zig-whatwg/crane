@@ -76,8 +76,49 @@ pub const Paused = struct {
     /// The holder's patterns asked for its response stage
     /// (getResponseBody's first refusal).
     response_stage_requested: bool,
-    /// An event loop fetch's decision is on its way to the fetch's thread.
-    deciding: bool = false,
+    /// An event loop fetch's decision, made and answered ok, on its way to
+    /// the fetch's thread (a DecisionTask carries the job there): OWNED by
+    /// the hold. Whoever takes the hold off the table on that thread applies
+    /// it - the task, or a release there that overtook the task (a side's
+    /// uninstall, Fetch.disable) - so a decision the client was answered ok
+    /// for is the fetch's, as Chrome's FetchHandler applies continue,
+    /// fulfill and fail at once (content/browser/devtools/protocol/
+    /// fetch_handler.cc, devtools_url_loader_interceptor.cc InterceptionJob;
+    /// BSD-3, reproduced, not copied).
+    decided: ?*Decided = null,
+
+    pub fn deciding(self: Paused) bool {
+        return self.decided != null;
+    }
+
+    /// The hold leaves the table undecided (its fetch ended, its fetches'
+    /// agent ended): its carried decision goes with it.
+    fn discard(self: Paused) void {
+        if (self.decided) |d| d.free();
+    }
+};
+
+/// A decision a hold carries (Paused.decided): a copy of the command's, in
+/// an arena of its own.
+pub const Decided = struct {
+    allocator: Allocator,
+    arena: std.heap.ArenaAllocator,
+    decision: observer.Decision,
+
+    pub fn make(allocator: Allocator, decision: observer.Decision) Allocator.Error!*Decided {
+        const self = try allocator.create(Decided);
+        errdefer allocator.destroy(self);
+        self.* = .{ .allocator = allocator, .arena = std.heap.ArenaAllocator.init(allocator), .decision = undefined };
+        errdefer self.arena.deinit();
+        self.decision = try observer.copyDecision(self.arena.allocator(), decision);
+        return self;
+    }
+
+    pub fn free(self: *Decided) void {
+        const allocator = self.allocator;
+        self.arena.deinit();
+        allocator.destroy(self);
+    }
 };
 
 /// The held requests of a Browser's pages (BrowserSide.interceptions) or of
@@ -133,7 +174,11 @@ pub const Table = struct {
         return self.paused.contains(job);
     }
 
+    /// The holds still here go undecided, with their carried decisions (a
+    /// task that would apply one was dropped).
     pub fn deinit(self: *Table, allocator: Allocator) void {
+        var it = self.paused.valueIterator();
+        while (it.next()) |paused| paused.discard();
         self.paused.deinit(allocator);
         self.response_overrides.deinit(allocator);
         self.* = .{};
@@ -164,7 +209,7 @@ pub const Table = struct {
         var it = self.paused.iterator();
         while (it.next()) |e| {
             if (e.value_ptr.interception.request_id != request_id) continue;
-            _ = self.takeLocked(e.key_ptr.*);
+            self.takeLocked(e.key_ptr.*).?.discard();
             return;
         }
     }
@@ -172,11 +217,20 @@ pub const Table = struct {
     /// Every hold `holder` has (any holder: null) that `which` admits,
     /// taken off the table and let go as if never held - Chrome's
     /// interceptor Detach: a paused request is continued unchanged, a
-    /// paused auth challenge gets the default. `which`: .any (on the
-    /// fetches' own thread), .blocking (any thread: the holds whose fetch's
-    /// thread waits - a detach, a stop or a disable while it is blocked).
-    /// Each is decided with the lock let go: an event loop fetch resumes
-    /// here, and may be held again.
+    /// paused auth challenge gets the default - or, when its decision is on
+    /// its way (`Paused.decided`), decided with that: the client was
+    /// answered ok for it (Chrome applied it at once), and its task, which
+    /// this overtook, finds nothing. `which`: .any (on the fetches' own
+    /// thread), .blocking (any thread: the holds whose fetch's thread waits
+    /// - a detach, a stop or a disable while it is blocked; never one with a
+    /// decision on its way). Each is decided with the lock let go: an event
+    /// loop fetch resumes here, and may be held again.
+    ///
+    /// A side's uninstall releases every hold this way, on the Browser's
+    /// thread, while each held fetch still exists: from then on the
+    /// Browser's fetch observer is gone, so a fetch that ends later is never
+    /// heard (Observer.interception_dropped), and a hold left here would
+    /// name a freed fetch to a task that runs after it (GH #199).
     pub fn release(self: *Table, holder: ?*const anyopaque, which: enum { any, blocking }) void {
         self.decideEach(holder, which == .blocking, .{ .@"continue" = .{} });
     }
@@ -198,13 +252,15 @@ pub const Table = struct {
             while (it.next()) |e| {
                 if (holder) |h| if (e.value_ptr.holder != h) continue;
                 if (blocking_only and !e.value_ptr.interception.any_thread) continue;
-                if (e.value_ptr.deciding) continue;
                 found = self.takeLocked(e.key_ptr.*);
                 break;
             }
             self.unlock();
             const paused = found orelse return;
-            paused.interception.decide(decision);
+            if (paused.decided) |decided| {
+                defer decided.free();
+                paused.interception.decide(decided.decision);
+            } else paused.interception.decide(decision);
         }
     }
 
@@ -216,28 +272,35 @@ pub const Table = struct {
     pub fn letGo(self: *Table, allocator: Allocator, loop: Loop, holder: *const anyopaque) void {
         self.release(holder, .blocking);
         while (true) {
-            const task = DecisionTask.make(self, allocator, loop, .{ .@"continue" = .{} }) catch return;
+            const decided = Decided.make(allocator, .{ .@"continue" = .{} }) catch return;
+            const task = DecisionTask.make(self, allocator, loop) catch return decided.free();
             self.lock();
             var found = false;
             var it = self.paused.iterator();
             while (it.next()) |e| {
-                if (e.value_ptr.holder != holder or e.value_ptr.deciding or e.value_ptr.interception.any_thread) continue;
-                e.value_ptr.deciding = true;
+                if (e.value_ptr.holder != holder or e.value_ptr.deciding() or e.value_ptr.interception.any_thread) continue;
+                e.value_ptr.decided = decided;
                 task.job = e.key_ptr.*;
                 found = true;
                 break;
             }
             self.unlock();
-            if (!found) return task.free();
+            if (!found) {
+                decided.free();
+                return task.free();
+            }
             loop.post(loop.context, &task.task);
         }
     }
 
     /// The fetches' thread, at their end (a worker's relay ending): every
-    /// hold goes, undecided - their fetches end with their agent.
+    /// hold goes, undecided - their fetches end with their agent - and so
+    /// does any decision on its way.
     pub fn clear(self: *Table) void {
         self.lock();
         defer self.unlock();
+        var it = self.paused.valueIterator();
+        while (it.next()) |paused| paused.discard();
         self.paused.clearRetainingCapacity();
         self.paused_guard.reset();
         self.response_overrides.clearRetainingCapacity();
@@ -252,52 +315,46 @@ pub const Table = struct {
     /// is).
     pub fn decide(self: *Table, allocator: Allocator, loop: Loop, holder: *const anyopaque, id_text: []const u8, decision: observer.Decision, intercept_response: ?bool) Outcome {
         const id = parseId(id_text) orelse return fail(.invalid_params, invalid_id);
-        // Made first: a hold marked deciding always has its task.
-        const task = DecisionTask.make(self, allocator, loop, decision) catch return fail(.internal_error, "Out of memory");
-        self.lock();
-        const entry = self.paused.getPtr(id.job) orelse {
-            self.unlock();
-            task.free();
-            return fail(.invalid_params, invalid_id);
+        // Made first: a hold marked deciding always has its decision and
+        // its task.
+        const decided = Decided.make(allocator, decision) catch return fail(.internal_error, "Out of memory");
+        const task = DecisionTask.make(self, allocator, loop) catch {
+            decided.free();
+            return fail(.internal_error, "Out of memory");
         };
-        if (entry.holder != holder or entry.hop != id.hop or entry.deciding) {
-            self.unlock();
-            task.free();
-            return fail(.invalid_params, invalid_id);
-        }
-        // InterceptionJob::InnerContinueRequest's stage checks.
-        const at_auth = entry.interception.stage == .auth;
-        if (at_auth and decision != .auth) {
-            self.unlock();
-            task.free();
-            return fail(.invalid_params, "authChallengeResponse required.");
-        }
-        if (!at_auth and decision == .auth) {
-            self.unlock();
-            task.free();
-            return fail(.invalid_params, "authChallengeResponse not expected.");
-        }
-        // continueRequest's interceptResponse, for this request's response.
-        if (intercept_response) |intercept| {
-            self.response_overrides_guard.beforeInsert(&self.response_overrides);
-            self.response_overrides.put(allocator, entry.interception.request_id, .{ .holder = holder, .intercept = intercept }) catch {
+        self.lock();
+        const refused: ?Outcome = refusal: {
+            const entry = self.paused.getPtr(id.job) orelse break :refusal fail(.invalid_params, invalid_id);
+            if (entry.holder != holder or entry.hop != id.hop or entry.deciding()) break :refusal fail(.invalid_params, invalid_id);
+            // InterceptionJob::InnerContinueRequest's stage checks.
+            const at_auth = entry.interception.stage == .auth;
+            if (at_auth and decision != .auth) break :refusal fail(.invalid_params, "authChallengeResponse required.");
+            if (!at_auth and decision == .auth) break :refusal fail(.invalid_params, "authChallengeResponse not expected.");
+            // continueRequest's interceptResponse, for this request's response.
+            if (intercept_response) |intercept| {
+                self.response_overrides_guard.beforeInsert(&self.response_overrides);
+                self.response_overrides.put(allocator, entry.interception.request_id, .{ .holder = holder, .intercept = intercept }) catch break :refusal fail(.internal_error, "Out of memory");
+            }
+            if (entry.interception.any_thread) {
+                // The fetch's thread waits for this: decided here, its data
+                // copied before decide returns.
+                const paused = self.takeLocked(id.job).?;
                 self.unlock();
                 task.free();
-                return fail(.internal_error, "Out of memory");
-            };
-        }
-        if (entry.interception.any_thread) {
-            // The fetch's thread waits for this: decided here, its data
-            // copied before decide returns.
-            const paused = self.takeLocked(id.job).?;
-            self.unlock();
-            task.free();
-            paused.interception.decide(decision);
-            return .ok;
-        }
-        entry.deciding = true;
-        task.job = id.job;
+                decided.free();
+                paused.interception.decide(decision);
+                return .ok;
+            }
+            entry.decided = decided;
+            task.job = id.job;
+            break :refusal null;
+        };
         self.unlock();
+        if (refused) |outcome| {
+            task.free();
+            decided.free();
+            return outcome;
+        }
         loop.post(loop.context, &task.task);
         return .ok;
     }
@@ -322,7 +379,7 @@ pub const Table = struct {
             self.unlock();
             return reply.fail(.server_error, "Can only get response body on HeadersReceived pattern matched requests.");
         }
-        if (entry.interception.stage != .response or entry.deciding) {
+        if (entry.interception.stage != .response or entry.deciding()) {
             self.unlock();
             return reply.fail(.server_error, "Can only get response body on requests captured after headers received.");
         }
@@ -379,9 +436,13 @@ pub const Loop = struct {
     /// Post `task` to that thread: it runs there (Task.run), or - the loop
     /// gone - it is dropped (Task.drop), here or there.
     post: *const fn (context: *anyopaque, task: *Task) void,
-    /// Keep what the table lives in while a task carries it (a worker's
-    /// relay); null: it outlives its loop's tasks (a BrowserSide, whose
-    /// uninstall drains them first).
+    /// Keep what the table lives in while a task carries it - a worker's
+    /// relay, a Browser's side - until the task has run or been dropped. A
+    /// side's uninstall does not drain its tasks: it is a session message,
+    /// which a pause of the Browser's thread (the CPU throttle's debt, the
+    /// debugger) runs ahead of the tasks posted before it, and the server
+    /// then lets go of the side (GH #199; BrowserSide's own reference
+    /// count). Null: nothing to keep.
     retain: ?*const fn (context: *anyopaque) void = null,
     release: ?*const fn (context: *anyopaque) void = null,
 
@@ -394,9 +455,22 @@ pub const Loop = struct {
     }
 };
 
-/// A Browser's page fetches: its thread, through its host.
+/// A Browser's page fetches: its thread, through its host. A task holds
+/// the side (whose table it reads) as every task posted to the Browser's
+/// thread that names the side does (browser_side.zig; Blink's
+/// InspectorTaskRunner: WrapRefCounted(this) on each task it posts).
 fn pageLoop(side: *BrowserSide) Loop {
-    return .{ .context = side, .post = postToBrowser };
+    return .{ .context = side, .post = postToBrowser, .retain = retainSide, .release = releaseSide };
+}
+
+fn retainSide(context: *anyopaque) void {
+    const side: *BrowserSide = @ptrCast(@alignCast(context));
+    _ = side.retain();
+}
+
+fn releaseSide(context: *anyopaque) void {
+    const side: *BrowserSide = @ptrCast(@alignCast(context));
+    side.release();
 }
 
 fn postToBrowser(context: *anyopaque, task: *Task) void {
@@ -1100,39 +1174,42 @@ fn workerHolding(side: *BrowserSide, tab: u64, job: u64) ?*worker_relay.WorkerRe
     return null;
 }
 
-/// An event loop fetch's decision, carried to the fetch's thread.
+/// An event loop fetch's decision carried to the fetch's thread: the job
+/// whose hold carries it (Paused.decided).
 const DecisionTask = struct {
     task: Task = .{ .run_fn = run, .drop_fn = drop },
     table: *Table,
     allocator: Allocator,
     loop: Loop,
-    /// Set as the hold is marked deciding.
+    /// Set as the hold gets its decision.
     job: u64 = 0,
-    arena: std.heap.ArenaAllocator,
-    decision: observer.Decision,
 
     /// The task, `loop`'s owner kept until it is freed.
-    fn make(table: *Table, allocator: Allocator, loop: Loop, decision: observer.Decision) Allocator.Error!*DecisionTask {
+    fn make(table: *Table, allocator: Allocator, loop: Loop) Allocator.Error!*DecisionTask {
         const self = try allocator.create(DecisionTask);
-        errdefer allocator.destroy(self);
-        self.* = .{ .table = table, .allocator = allocator, .loop = loop, .arena = std.heap.ArenaAllocator.init(allocator), .decision = undefined };
-        errdefer self.arena.deinit();
-        self.decision = try observer.copyDecision(self.arena.allocator(), decision);
+        self.* = .{ .table = table, .allocator = allocator, .loop = loop };
         loop.keep();
         return self;
     }
 
-    /// The fetch's thread: the hold decided, if it is still there.
+    /// The fetch's thread: the hold decided with the decision it carries,
+    /// if it is still there - gone meanwhile (its fetch dropped, or a
+    /// release on this thread decided it first: a side's uninstall,
+    /// Fetch.disable), there is nothing to decide.
     fn run(task: *Task) void {
         const self: *DecisionTask = @fieldParentPtr("task", task);
         defer self.free();
         self.table.lock();
-        // Gone meanwhile (its fetch dropped): nothing to decide.
-        const paused: ?Paused = if (self.table.paused.get(self.job)) |p| (if (p.deciding) self.table.takeLocked(self.job) else null) else null;
+        const paused: ?Paused = if (self.table.paused.get(self.job)) |p| (if (p.deciding()) self.table.takeLocked(self.job) else null) else null;
         self.table.unlock();
-        if (paused) |p| p.interception.decide(self.decision);
+        const p = paused orelse return;
+        const decided = p.decided.?;
+        defer decided.free();
+        p.interception.decide(decided.decision);
     }
 
+    /// Its loop is gone: the hold keeps its decision, which goes with the
+    /// table (or the hold) as the fetches end.
     fn drop(task: *Task) void {
         const self: *DecisionTask = @fieldParentPtr("task", task);
         self.free();
@@ -1140,7 +1217,6 @@ const DecisionTask = struct {
 
     fn free(self: *DecisionTask) void {
         const loop = self.loop;
-        self.arena.deinit();
         self.allocator.destroy(self);
         loop.letGo();
     }
@@ -1184,7 +1260,7 @@ const BodyTask = struct {
     fn run(task: *Task) void {
         const self: *BodyTask = @fieldParentPtr("task", task);
         self.table.lock();
-        const interception: ?observer.Interception = if (self.table.paused.get(self.job)) |p| (if (!p.deciding and p.interception.stage == .response) p.interception else null) else null;
+        const interception: ?observer.Interception = if (self.table.paused.get(self.job)) |p| (if (!p.deciding() and p.interception.stage == .response) p.interception else null) else null;
         self.table.unlock();
         const held = interception orelse {
             self.reply.fail(.invalid_params, invalid_id);
@@ -1352,4 +1428,150 @@ test "the Fetch commands the devtools thread answers" {
     try std.testing.expect(isDevtoolsThreadCommand("Fetch.getResponseBody"));
     try std.testing.expect(!isDevtoolsThreadCommand("Fetch.enable"));
     try std.testing.expect(!isDevtoolsThreadCommand("Fetch.disable"));
+}
+
+/// What the Table tests below post their tasks to, run by hand: the
+/// Browser's thread or a worker's, with its owner's references counted.
+const TestLoop = struct {
+    tasks: [4]*Task = undefined,
+    count: usize = 0,
+    kept: i32 = 0,
+
+    fn loop(self: *TestLoop) Loop {
+        return .{ .context = self, .post = post, .retain = keep, .release = letGo };
+    }
+
+    fn post(context: *anyopaque, task: *Task) void {
+        const self: *TestLoop = @ptrCast(@alignCast(context));
+        self.tasks[self.count] = task;
+        self.count += 1;
+    }
+
+    fn keep(context: *anyopaque) void {
+        const self: *TestLoop = @ptrCast(@alignCast(context));
+        self.kept += 1;
+    }
+
+    fn letGo(context: *anyopaque) void {
+        const self: *TestLoop = @ptrCast(@alignCast(context));
+        self.kept -= 1;
+    }
+};
+
+/// A held event loop fetch for the Table tests: how it was decided, and
+/// whether anything reached it after it was (as a freed fetch would be).
+const TestFetch = struct {
+    decided: ?std.meta.Tag(observer.Decision) = null,
+    body: [16]u8 = undefined,
+    body_len: usize = 0,
+    reached_after_end: bool = false,
+    ended: bool = false,
+
+    fn interception(self: *TestFetch, stage: observer.Stage) observer.Interception {
+        return .{ .context = self, .resume_fn = resumed, .request_id = @intFromPtr(self), .stage = stage, .read_body_fn = readBody };
+    }
+
+    fn resumed(context: *anyopaque, decision: *const observer.Decision) void {
+        const self: *TestFetch = @ptrCast(@alignCast(context));
+        if (self.ended or self.decided != null) {
+            self.reached_after_end = true;
+            return;
+        }
+        self.decided = decision.*;
+        switch (decision.*) {
+            .fulfill => |f| {
+                const body = f.body orelse "";
+                self.body_len = @min(body.len, self.body.len);
+                @memcpy(self.body[0..self.body_len], body[0..self.body_len]);
+            },
+            else => {},
+        }
+    }
+
+    fn readBody(context: *anyopaque, reader: observer.BodyReader) void {
+        const self: *TestFetch = @ptrCast(@alignCast(context));
+        if (self.ended) self.reached_after_end = true;
+        reader.done(reader.context, "body");
+    }
+};
+
+test "a release on the fetches' thread (a side's uninstall) leaves the table empty: a hold whose decision is on its way gets it, the others continue, and the tasks it overtook find nothing and reach no fetch" {
+    const allocator = std.testing.allocator;
+    var table: Table = .{};
+    defer table.deinit(allocator);
+    var loop_state: TestLoop = .{};
+    const loop = loop_state.loop();
+    var holder: u8 = 0;
+    var fulfilled: TestFetch = .{};
+    var read: TestFetch = .{};
+    try std.testing.expect(table.put(allocator, 1, .{ .interception = fulfilled.interception(.request), .holder = &holder, .hop = 0, .response_stage_requested = false }));
+    try std.testing.expect(table.put(allocator, 2, .{ .interception = read.interception(.response), .holder = &holder, .hop = 0, .response_stage_requested = true }));
+
+    // Fetch.fulfillRequest on job 1: its decision is copied into the hold
+    // (the command's own bytes go with its message), its task posted.
+    {
+        var body = "held".*;
+        const headers = [_]fetch.network.backend.NetworkResponse.Header{.{ .name = "Content-Type", .value = "text/plain" }};
+        try std.testing.expect(table.decide(allocator, loop, &holder, "interception-job-1.0", .{ .fulfill = .{ .status = 200, .headers = &headers, .body = &body } }, null) == .ok);
+        body = "gone".*;
+    }
+    try std.testing.expect(table.paused.get(1).?.deciding());
+    // Fetch.getResponseBody on job 2: its task posted.
+    const out = try outbound.Outbound.create(allocator);
+    defer out.release();
+    const link = try outbound.SessionLink.create(allocator, out, "");
+    defer link.release();
+    table.getResponseBody(allocator, loop, &holder, "interception-job-2.0", .{ .link = link.retain(), .id = 1 });
+    try std.testing.expectEqual(@as(usize, 2), loop_state.count);
+    try std.testing.expectEqual(@as(i32, 2), loop_state.kept);
+
+    // The uninstall, ahead of both tasks (BrowserSide.uninstall's release).
+    table.release(null, .any);
+    try std.testing.expectEqual(@as(usize, 0), table.paused.count());
+    try std.testing.expectEqual(std.meta.Tag(observer.Decision).fulfill, fulfilled.decided.?);
+    try std.testing.expectEqualStrings("held", fulfilled.body[0..fulfilled.body_len]);
+    try std.testing.expectEqual(std.meta.Tag(observer.Decision).@"continue", read.decided.?);
+
+    // The fetches end (the tab closes; nobody is told: the observer went
+    // with the uninstall), then the overtaken tasks run.
+    fulfilled.ended = true;
+    read.ended = true;
+    for (loop_state.tasks[0..loop_state.count]) |task| task.run();
+    try std.testing.expect(!fulfilled.reached_after_end);
+    try std.testing.expect(!read.reached_after_end);
+    try std.testing.expectEqual(@as(i32, 0), loop_state.kept);
+}
+
+test "a decision's task whose loop is gone (dropped) leaves its decision with the hold: the table's clear and deinit free it, and so does the fetch's drop" {
+    const allocator = std.testing.allocator;
+    var loop_state: TestLoop = .{};
+    const loop = loop_state.loop();
+    var holder: u8 = 0;
+    var fetches: [3]TestFetch = .{ .{}, .{}, .{} };
+    const failed: observer.Decision = .{ .fail = .aborted };
+    const continued: observer.Decision = .{ .@"continue" = .{ .url = "https://a.test/other", .headers = &.{.{ .name = "X-Added", .value = "1" }} } };
+
+    // clear: a worker's relay ending.
+    var table: Table = .{};
+    try std.testing.expect(table.put(allocator, 1, .{ .interception = fetches[0].interception(.request), .holder = &holder, .hop = 0, .response_stage_requested = false }));
+    try std.testing.expect(table.decide(allocator, loop, &holder, "interception-job-1.0", continued, null) == .ok);
+    loop_state.tasks[0].drop();
+    table.clear();
+    try std.testing.expectEqual(@as(usize, 0), table.paused.count());
+
+    // The fetch's drop (Observer.interception_dropped).
+    try std.testing.expect(table.put(allocator, 2, .{ .interception = fetches[1].interception(.request), .holder = &holder, .hop = 0, .response_stage_requested = false }));
+    try std.testing.expect(table.decide(allocator, loop, &holder, "interception-job-2.0", failed, null) == .ok);
+    table.dropRequest(fetches[1].interception(.request).request_id);
+    try std.testing.expectEqual(@as(usize, 0), table.paused.count());
+    loop_state.tasks[1].run();
+
+    // deinit: a side freed with a hold still deciding.
+    try std.testing.expect(table.put(allocator, 3, .{ .interception = fetches[2].interception(.request), .holder = &holder, .hop = 0, .response_stage_requested = false }));
+    try std.testing.expect(table.decide(allocator, loop, &holder, "interception-job-3.0", continued, null) == .ok);
+    loop_state.tasks[2].drop();
+    table.deinit(allocator);
+
+    for (fetches) |f| try std.testing.expect(f.decided == null);
+    try std.testing.expectEqual(@as(i32, 0), loop_state.kept);
 }
