@@ -33,9 +33,11 @@ jobs:
     steps:
       # FIRST, before the checkout's disk and network I/O: the job holds a
       # pool build slot, the same host state a crane-remote.sh job claims
-      # (tools/release/pool_slot.zig: ~/crane-slots, FIFO tickets in
-      # ~/crane-slotq, none while ~/crane-pool-closed says a timed window -
-      # a WPT A/B, a cost pair - holds the host), so a window's drain waits
+      # (tools/release/pool_slot.zig: ~/crane-slots, none while
+      # ~/crane-pool-closed says a timed window - a WPT A/B, a cost pair -
+      # holds the host). A CI job's is the reserved ~/crane-slots/ci, outside
+      # the lanes' ~/crane-max-jobs and with no FIFO ticket (queue 282,
+      # GitHub #13). A window's drain waits
       # for the job like any build and the job waits out a window (main's
       # ruling, 2026-11-28: "a full zig build test on the runner host during a lane's
       # A/B or timing window would perturb it"). The runner's job hook takes
