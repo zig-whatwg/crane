@@ -160,3 +160,11 @@ test "a nightly's version is its tag's date: the binary's name says the channel 
     try testing.expectEqualStrings("v0.1.0", targets.versionOf(.release, "v0.1.0"));
     try testing.expectEqualStrings("nightly", Channel.nightly.binaryName()["crane-".len..]);
 }
+
+test "the Linux host's llvm-objcopy: its major version, read from --version, must be the recorded one ([ruling infra1-13])" {
+    try testing.expectEqual(@as(u32, 21), targets.llvm_objcopy_major);
+    try testing.expectEqual(@as(?u32, 21), targets.llvmMajor("llvm-objcopy, compatible with GNU objcopy\nUbuntu LLVM version 21.1.8\n  Optimized build.\n"));
+    try testing.expectEqual(@as(?u32, 18), targets.llvmMajor("Homebrew LLVM version 18.1.0\n"));
+    try testing.expectEqual(@as(?u32, null), targets.llvmMajor("llvm-objcopy, compatible with GNU objcopy\n"));
+    try testing.expectEqual(@as(?u32, null), targets.llvmMajor("LLVM version x.1"));
+}

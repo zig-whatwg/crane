@@ -348,17 +348,30 @@ test "the kernel's high-water mark of this process's footprint: a spike between 
     if (!resetPeak(me)) return error.SkipZigTest;
     const before = usageOf(me) orelse return error.TestUnexpectedResult;
     try testing.expect(before.peak_interval > 0 and before.peak_lifetime >= before.peak_interval);
-    // A 64 MiB spike, written (so it is in the footprint) and given back:
-    // no reading is taken while it is there.
+    // A 64 MiB spike, written (so it is in the footprint) and given back.
     const size = 64 << 20;
     // The page allocator maps it whole and unmaps it on free.
     const mem = try std.heap.page_allocator.alloc(u8, size);
     @memset(mem, 0xa5);
     std.mem.doNotOptimizeAway(mem[size - 1]);
+    // The footprint the spike stands at, read while it is held: the level
+    // the mark must keep. Not `before` - in a process the test shares, the
+    // rest of the footprint can move between that reading and the spike. A
+    // ThreadSanitizer build gave back 22-41 MiB that earlier tests of its
+    // batch had left counted, during this very allocation: 54-73 MiB before
+    // it, the spike on a 32 MiB base, so a mark measured from `before` came
+    // up short (queue 286, lane flakes11). A reading never moves the
+    // kernel's mark, so reading here proves the same thing.
+    const held = usageOf(me) orelse return error.TestUnexpectedResult;
     std.heap.page_allocator.free(mem);
     const after = usageOf(me) orelse return error.TestUnexpectedResult;
-    try testing.expect(after.peak_interval >= before.footprint + size - (4 << 20));
-    try testing.expect(after.footprint < after.peak_interval - (32 << 20));
+    // The spike was in the footprint, and it is gone from it.
+    try testing.expect(held.footprint >= after.footprint + (32 << 20));
+    // The mark keeps the level the footprint stood at with the spike in it,
+    // now that the footprint is back down. A `peak_interval` that read the
+    // footprint now instead of the kernel's mark fails here: it is 32 MiB
+    // or more under `held`.
+    try testing.expect(after.peak_interval >= held.footprint);
     try testing.expect(after.peak_lifetime >= after.peak_interval);
     // Started again: the spike is behind it.
     try testing.expect(resetPeak(me));
