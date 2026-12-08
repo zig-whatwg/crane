@@ -5,8 +5,9 @@
 //! Chrome: V8's Runtime agent resolves a command with no executionContextId
 //! and no uniqueContextId through ensureContext, which asks the client's
 //! ensureDefaultContextInGroup (v8 src/inspector/v8-runtime-agent-impl.cc;
-//! evaluate, callFunctionOn without objectId, compileScript, runScript), and
-//! Blink answers the group's local root frame's main world
+//! evaluate, compileScript, runScript - callFunctionOn names an object or a
+//! context, or V8 refuses it), and Blink answers the group's local root
+//! frame's main world
 //! (third_party/blink/renderer/core/inspector/main_thread_debugger.cc
 //! MainThreadDebugger::ensureDefaultContextInGroup and ContextGroupId: the
 //! frame's LocalFrameRoot) - never a child frame's, whatever order the
@@ -105,16 +106,15 @@ fn navigateAndLoad(client: *cdp.Client, tab: *const Tab, url: []const u8) !void 
     loaded.deinit();
 }
 
-/// The three Runtime commands that take the session's default context when
-/// they name none (V8's ensureContext).
-const Way = enum { evaluate, call_function_on, compile_and_run };
+/// The Runtime commands that take the session's default context when they
+/// name none (V8's ensureContext).
+const Way = enum { evaluate, compile_and_run };
 
 /// What `probe` answers in `tab` sent `way` with no context id, OWNED.
 fn answerOf(client: *cdp.Client, allocator: std.mem.Allocator, tab: *const Tab, way: Way) ![]u8 {
     var buffer: [512]u8 = undefined;
     const answer = switch (way) {
         .evaluate => try send(client, "Runtime.evaluate", try std.fmt.bufPrint(&buffer, "{{\"expression\":\"{s}\",\"returnByValue\":true}}", .{probe}), tab.session),
-        .call_function_on => try send(client, "Runtime.callFunctionOn", try std.fmt.bufPrint(&buffer, "{{\"functionDeclaration\":\"function() {{ return {s}; }}\",\"returnByValue\":true}}", .{probe}), tab.session),
         .compile_and_run => blk: {
             const compiled = try send(client, "Runtime.compileScript", try std.fmt.bufPrint(&buffer, "{{\"expression\":\"{s}\",\"sourceURL\":\"cdp3-probe.js\",\"persistScript\":true}}", .{probe}), tab.session);
             defer compiled.deinit();
@@ -132,7 +132,7 @@ fn answerOf(client: *cdp.Client, allocator: std.mem.Allocator, tab: *const Tab, 
 
 /// Every way answers "top" in `tab`.
 fn expectTop(client: *cdp.Client, allocator: std.mem.Allocator, tab: *const Tab) !void {
-    for ([_]Way{ .evaluate, .call_function_on, .compile_and_run }) |way| {
+    for ([_]Way{ .evaluate, .compile_and_run }) |way| {
         const answer = try answerOf(client, allocator, tab, way);
         defer allocator.free(answer);
         if (!std.mem.eql(u8, answer, "top")) std.debug.print("{t} with no context id ran in a frame: {s}\n", .{ way, answer });
@@ -197,7 +197,7 @@ const TwoTabs = struct {
     }
 };
 
-test "another tab's navigation clears its contexts: in a tab with loaded frames, evaluate, callFunctionOn and compileScript+runScript with no context id run in its top frame" {
+test "another tab's navigation clears its contexts: in a tab with loaded frames, evaluate and compileScript+runScript with no context id run in its top frame" {
     var gpa: replay.LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
     const allocator = gpa.allocator();
@@ -329,4 +329,20 @@ test "a frame's main world is still announced with auxData.isDefault true, and a
     defer evaluated.deinit();
     try testing.expect(!cdp.at(evaluated.value, "result.result.value").?.bool);
     try expectTop(client, allocator, &tabs.b);
+}
+
+test "callFunctionOn with no objectId and no context id is V8's own refusal, as in Chrome: it takes no default context" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    var tabs = try TwoTabs.start(allocator, true);
+    defer tabs.stop(allocator);
+    const client = tabs.fx.client;
+
+    // v8-runtime-agent-impl.cc V8RuntimeAgentImpl::callFunctionOn: none of
+    // objectId, executionContextId, uniqueContextId - InvalidParams.
+    const refused = try client.call("Runtime.callFunctionOn", "{\"functionDeclaration\":\"function() { return 1; }\",\"returnByValue\":true}", tabs.b.session);
+    defer refused.deinit();
+    try testing.expectEqual(@as(i64, -32602), cdp.at(refused.value, "error.code").?.integer);
+    try testing.expectEqualStrings("Either objectId or executionContextId or uniqueContextId must be specified", cdp.stringAt(refused.value, "error.message").?);
 }
