@@ -24,6 +24,23 @@ pub const Layout = struct {
 
 pub const Debug = enum { dsym, debuglink };
 
+/// How much of a file `fileHomePath` reads at a time. TODO(infra2 C, red stub).
+pub const scan_chunk: usize = 1 << 20;
+
+/// The first build-host home path in `bytes`. TODO(infra2 C, red stub).
+pub fn homePath(bytes: []const u8) ?[]const u8 {
+    _ = bytes;
+    return null;
+}
+
+/// The first build-host home path in the file at `path`. TODO(infra2 C, red stub).
+pub fn fileHomePath(gpa: Allocator, io: Io, path: []const u8) !?[]u8 {
+    _ = gpa;
+    _ = io;
+    _ = path;
+    return null;
+}
+
 /// The three assets a target's nightly ships (queue 268, [ruling infra1-6]).
 pub const Asset = enum {
     /// The CLI release's program: `crane-<tag>-<target>.tar.gz`.

@@ -248,3 +248,46 @@ test "a dry run keeps its assets apart from the nightly's: builds/dryrun/ and sy
         for ([_][]const u8{ night.cli, night.lib, night.symbols }) |n| try testing.expect(!std.mem.eql(u8, d, n) and !std.mem.startsWith(u8, d, n));
     }
 }
+
+// [ruling infra2-7] (C's first item): the nightly publishes no file that names
+// a build host's home directory. The release flow builds under a neutral root
+// (/opt/crane: targets.Root), so the 12-08 nightly's programs and debug files
+// held none; a build from a home directory (an E2E build, 2026-12-08) put
+// "/Users/<name>/..." into every symbolicated frame. The scan is the guard.
+
+test "a build host's home path is found in a program's bytes: /home/<name>/... and /Users/<name>/..." {
+    try testing.expectEqualStrings("/home/builder/crane/src/tools/crane.zig", package.homePath("\x7fELF\x00\x01/home/builder/crane/src/tools/crane.zig\x00more").?);
+    try testing.expectEqualStrings("/Users/someone/crane-work/x/tools/crane.zig", package.homePath("abc\x00/Users/someone/crane-work/x/tools/crane.zig\x00").?);
+    // The neutral root, and a bare prefix with no name after it, are not.
+    try testing.expect(package.homePath("/opt/crane/src/tools/crane.zig\x00/opt/crane/zig-lib/std/start.zig\x00") == null);
+    try testing.expect(package.homePath("x/home/\x00y/Users/\x00") == null);
+}
+
+test "a file is scanned in chunks, and a path across a chunk boundary is still found" {
+    const io = testing.io;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const gpa = testing.allocator;
+    const clean = try gpa.alloc(u8, package.scan_chunk * 2 + 17);
+    defer gpa.free(clean);
+    @memset(clean, 'x');
+    try tmp.dir.writeFile(io, .{ .sub_path = "clean", .data = clean });
+    // The path starts 4 bytes before the first chunk's end.
+    const dirty = try gpa.dupe(u8, clean);
+    defer gpa.free(dirty);
+    const path = "/home/builder/.cache/zig/p/x.c";
+    @memcpy(dirty[package.scan_chunk - 4 ..][0..path.len], path);
+    dirty[package.scan_chunk - 4 + path.len] = 0;
+    try tmp.dir.writeFile(io, .{ .sub_path = "dirty", .data = dirty });
+
+    const base = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(base);
+    const clean_path = try std.fs.path.join(gpa, &.{ base, "clean" });
+    defer gpa.free(clean_path);
+    const dirty_path = try std.fs.path.join(gpa, &.{ base, "dirty" });
+    defer gpa.free(dirty_path);
+    try testing.expect(try package.fileHomePath(gpa, io, clean_path) == null);
+    const found = (try package.fileHomePath(gpa, io, dirty_path)) orelse return error.NotFound;
+    defer gpa.free(found);
+    try testing.expectEqualStrings(path, found);
+}
