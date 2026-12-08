@@ -821,6 +821,24 @@ fn captureFrames(buffer: *[max_frames]usize, options: std.debug.StackUnwindOptio
     return buffer[0..n];
 }
 
+/// A crash's frames, captured once and only when first asked for: after
+/// the crash log entry's header line is on disk. Unwinding can fault (a
+/// corrupt frame pointer: tests/cli/fatal_bound_test.zig), and a fault in
+/// the fatal path ends the process at once, so the header goes first
+/// (queue 254), then the frames, then everything they feed.
+const FrameCapture = struct {
+    options: std.debug.StackUnwindOptions,
+    buffer: [max_frames]usize = undefined,
+    frames: ?[]const usize = null,
+
+    fn get(self: *FrameCapture) []const usize {
+        if (self.frames) |f| return f;
+        const f = captureFrames(&self.buffer, self.options);
+        self.frames = f;
+        return f;
+    }
+};
+
 // ============================================================================
 // The crash log (GitHub #113)
 // ============================================================================
@@ -1204,7 +1222,7 @@ fn lockLog(fd: std.c.fd_t) void {
 /// here on the stack; the trace is symbolized as the stderr banner's is.
 /// Called before the stderr banner: a crash whose stderr is a closed pipe
 /// still leaves its entry.
-fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype, frames: []const usize, key: *EntryKey) LogStatus {
+fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype, capture: *FrameCapture, key: *EntryKey) LogStatus {
     const len = crash_log.path_len.load(.acquire);
     if (len == 0) return .off;
     const path = crash_log.path[0..len :0];
@@ -1244,7 +1262,8 @@ fn appendCrashLog(info: BuildInfo, kind: CrashKind, trace: anytype, frames: []co
     // and the frames as offsets inside them - what the crash reporter sends
     // - before the symbolized trace, which stays for a person.
     writeContextLine(&log_writer.interface, currentContext()) catch {};
-    writeModuleSections(&log_writer.interface, loadedImages(), native_arch, frames) catch {};
+    // The frames only now, with the header on disk: unwinding can fault.
+    writeModuleSections(&log_writer.interface, loadedImages(), native_arch, capture.get()) catch {};
     trace.write(.{ .writer = &log_writer.interface, .mode = .no_color }) catch {};
     log_writer.interface.flush() catch {};
     writeAllFd(fd, if (log_writer.last == '\n') "\n" else "\n\n");
@@ -1366,8 +1385,7 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
                 if (effective_info.command == null) {
                     effective_info.command = recordedCommandLine();
                 }
-                var frames_buffer: [max_frames]usize = undefined;
-                const frames = captureFrames(&frames_buffer, .{ .first_address = first_address, .allow_unsafe_unwind = true });
+                var capture: FrameCapture = .{ .options = .{ .first_address = first_address, .allow_unsafe_unwind = true } };
                 var id_buffer: [2 * max_build_id_len]u8 = undefined;
                 effective_info.build_id = craneBuildId(loadedImages(), &id_buffer);
                 // The log first: stderr may be a pipe nobody reads.
@@ -1375,7 +1393,7 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
                 effective_info.crash_log = appendCrashLog(effective_info, .{ .panic = msg }, PanicTrace{
                     .first_address = first_address,
                     .error_return_trace = @errorReturnTrace(),
-                }, frames, &key);
+                }, &capture, &key);
                 // Then, if the user opted in, the reporter (GitHub #129).
                 if (effective_info.crash_log == .written) reportCrash(key.slice());
                 // Then the bounded tail.
@@ -1394,7 +1412,7 @@ pub fn PanicHandler(comptime info: BuildInfo) type {
                         .first_address = first_address,
                         .allow_unsafe_unwind = true,
                     }, stderr) catch break :trace;
-                    writeModuleFrames(stderr.writer, loadedImages(), effective_info.name, frames) catch break :trace;
+                    writeModuleFrames(stderr.writer, loadedImages(), effective_info.name, capture.get()) catch break :trace;
                     writeFooter(stderr.writer) catch break :trace;
                 }
             } else if (prev == 1) {
@@ -1576,13 +1594,12 @@ fn handleCrashSignal(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuCont
             effective_info.command = recordedCommandLine();
         }
         const kind: CrashKind = .{ .signal = .{ .name = name, .addr = addr } };
-        var frames_buffer: [max_frames]usize = undefined;
-        const frames = captureFrames(&frames_buffer, .{ .context = opt_ctx, .allow_unsafe_unwind = true });
+        var capture: FrameCapture = .{ .options = .{ .context = opt_ctx, .allow_unsafe_unwind = true } };
         var id_buffer: [2 * max_build_id_len]u8 = undefined;
         effective_info.build_id = craneBuildId(loadedImages(), &id_buffer);
         // The log first: stderr may be a pipe nobody reads.
         var key: EntryKey = .{};
-        effective_info.crash_log = appendCrashLog(effective_info, kind, SignalTrace{ .context = opt_ctx }, frames, &key);
+        effective_info.crash_log = appendCrashLog(effective_info, kind, SignalTrace{ .context = opt_ctx }, &capture, &key);
         // Then, if the user opted in, the reporter (GitHub #129).
         if (effective_info.crash_log == .written) reportCrash(key.slice());
         // Then the bounded tail.
@@ -1596,7 +1613,7 @@ fn handleCrashSignal(addr: ?usize, name: []const u8, opt_ctx: ?std.debug.CpuCont
                 .context = opt_ctx,
                 .allow_unsafe_unwind = true,
             }, stderr) catch break :trace;
-            writeModuleFrames(stderr.writer, loadedImages(), effective_info.name, frames) catch break :trace;
+            writeModuleFrames(stderr.writer, loadedImages(), effective_info.name, capture.get()) catch break :trace;
             writeFooter(stderr.writer) catch break :trace;
         }
     } else if (prev == 1) {
