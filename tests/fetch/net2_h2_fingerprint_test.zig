@@ -364,6 +364,26 @@ test "each request's HEADERS carries Chrome's priority: weight by urgency, exclu
     };
 }
 
+test "a header block the server sends before its SETTINGS ACK may already use the table size Crane advertised" {
+    if (!http2 or !kit.trust.enabled) return error.SkipZigTest;
+    // Crane advertises Chrome's SETTINGS_HEADER_TABLE_SIZE, 65536. A server
+    // that applies it to its encoder and sends a header block - with a
+    // dynamic table size update to 65536 - before its SETTINGS ACK reaches
+    // us (wptserve's HTTP/2 server does, on a fresh connection's interim
+    // responses: resource-timing/interim-response-times.h2.html) is read as
+    // Chrome reads it: Chrome sets its HPACK decoder's limit to the size it
+    // advertises when the session starts (net/spdy/spdy_session.cc
+    // SpdySession::InitializeInternal, UpdateHeaderDecoderTableSize). nghttp2
+    // 1.70 raised the limit only at the ACK: COMPRESSION_ERROR, a failed fetch.
+    var harness: Harness = undefined;
+    try harness.init(.{ .table_update_before_ack = true, .body = "body{}" });
+    defer harness.deinit();
+    const request = try stylesheet();
+    defer request.deinit();
+    const outcome = try harness.send(request, "/r/early.css");
+    try testing.expectEqual(@as(usize, 6), outcome.body_len);
+}
+
 test "a page's own priority field is the one that goes out" {
     if (!http2 or !kit.trust.enabled) return error.SkipZigTest;
     var harness: Harness = undefined;

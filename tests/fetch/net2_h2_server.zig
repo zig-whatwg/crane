@@ -166,6 +166,7 @@ pub const Server = struct {
     record_log_owner: [max_records]u32 = undefined,
     /// Each response's body (content-length set to match).
     body: []const u8 = "",
+    table_update_before_ack: bool = false,
     thread: ?platform.Thread = null,
 
     pub const Options = struct {
@@ -173,13 +174,20 @@ pub const Server = struct {
         first_handshake_delay_ms: u32 = 0,
         /// Each response's body; empty by default.
         body: []const u8 = "",
+        /// Take the client's SETTINGS_HEADER_TABLE_SIZE for the HPACK
+        /// encoder (up to 64 KiB, so a larger one makes the first header
+        /// block carry a dynamic table size update), and send each
+        /// connection's first response HEADERS before the SETTINGS ACK -
+        /// as wptserve's HTTP/2 server can (queue 248-H2's A/B:
+        /// resource-timing/interim-response-times.h2.html).
+        table_update_before_ack: bool = false,
     };
 
     pub fn start(allocator: std.mem.Allocator, options: Options) !*Server {
         _ = mbedtls.psa_crypto_init();
         const self = try allocator.create(Server);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .first_handshake_delay_ms = options.first_handshake_delay_ms, .body = options.body };
+        self.* = .{ .allocator = allocator, .first_handshake_delay_ms = options.first_handshake_delay_ms, .body = options.body, .table_update_before_ack = options.table_update_before_ack };
         mbedtls.mbedtls_ssl_config_init(&self.conf);
         mbedtls.mbedtls_x509_crt_init(&self.cert);
         mbedtls.mbedtls_pk_init(&self.key);
@@ -383,6 +391,11 @@ const Connection = struct {
     raw_len: usize = 0,
     preface_seen: bool = false,
     raw_overflow: bool = false,
+    /// `table_update_before_ack`: the SETTINGS ACK held until a response
+    /// HEADERS frame has gone out, and whether one has.
+    held_ack: [9]u8 = undefined,
+    held_ack_len: usize = 0,
+    sent_headers: bool = false,
 
     fn run(context: ?*anyopaque) callconv(.c) void {
         const self: *Connection = @ptrCast(@alignCast(context.?));
@@ -415,7 +428,16 @@ const Connection = struct {
         if (ng.nghttp2_session_callbacks_new(&callbacks) != 0) return;
         ng.nghttp2_session_callbacks_set_on_frame_recv_callback(callbacks.?, onFrameRecv);
         ng.nghttp2_session_callbacks_set_on_header_callback(callbacks.?, onHeader);
-        const made = ng.nghttp2_session_server_new(&self.session, callbacks.?, self);
+        var option: ?*ng.Option = null;
+        if (ng.nghttp2_option_new(&option) != 0) {
+            ng.nghttp2_session_callbacks_del(callbacks.?);
+            return;
+        }
+        // nghttp2's encoder takes the client's table size up to this (4 KiB
+        // by default, which emits no update for a larger one).
+        if (self.server.table_update_before_ack) ng.nghttp2_option_set_max_deflate_dynamic_table_size(option.?, 65536);
+        const made = ng.nghttp2_session_server_new2(&self.session, callbacks.?, self, option);
+        ng.nghttp2_option_del(option.?);
         ng.nghttp2_session_callbacks_del(callbacks.?);
         if (made != 0) return;
         defer ng.nghttp2_session_del(self.session.?);
@@ -445,9 +467,37 @@ const Connection = struct {
                 const n = ng.nghttp2_session_mem_send2(session, &data);
                 if (n < 0) return;
                 if (n == 0) break;
-                if (!self.writeAll(data[0..@intCast(n)])) return;
+                if (!self.writeFrames(data[0..@intCast(n)])) return;
             }
         }
+    }
+
+    /// Write what the session gives, holding the SETTINGS ACK behind the
+    /// first response HEADERS when `table_update_before_ack` (nghttp2's
+    /// output comes a frame, or a frame's whole header, at a time).
+    fn writeFrames(self: *Connection, bytes: []const u8) bool {
+        if (!self.server.table_update_before_ack or self.sent_headers) return self.writeAll(bytes);
+        var at: usize = 0;
+        while (bytes.len - at >= 9) {
+            const length = (@as(usize, bytes[at]) << 16) | (@as(usize, bytes[at + 1]) << 8) | bytes[at + 2];
+            const end = @min(bytes.len, at + 9 + length);
+            const kind = bytes[at + 3];
+            const flags = bytes[at + 4];
+            if (kind == frame_settings and flags & 0x1 != 0 and length == 0 and self.held_ack_len == 0) {
+                @memcpy(self.held_ack[0..9], bytes[at..][0..9]);
+                self.held_ack_len = 9;
+            } else {
+                if (!self.writeAll(bytes[at..end])) return false;
+                if (kind == frame_headers) {
+                    self.sent_headers = true;
+                    if (self.held_ack_len != 0 and !self.writeAll(self.held_ack[0..self.held_ack_len])) return false;
+                    self.held_ack_len = 0;
+                    return self.writeAll(bytes[end..]);
+                }
+            }
+            at = end;
+        }
+        return self.writeAll(bytes[at..]);
     }
 
     fn serveH1(self: *Connection) void {

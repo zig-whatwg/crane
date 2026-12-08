@@ -120,6 +120,8 @@ pub extern fn nghttp2_option_del(option: *Option) void;
 /// The zig-whatwg/nghttp2 fork's (branch crane/1.70.0): a client's request
 /// HEADERS carries its pri_spec.
 pub extern fn nghttp2_option_set_send_rfc7540_priorities(option: *Option, val: c_int) void;
+pub extern fn nghttp2_session_server_new2(session_ptr: *?*Session, callbacks: *const Callbacks, user_data: ?*anyopaque, option: ?*const Option) c_int;
+pub extern fn nghttp2_option_set_max_deflate_dynamic_table_size(option: *Option, val: usize) void;
 pub extern fn nghttp2_session_client_new2(session_ptr: *?*Session, callbacks: *const Callbacks, user_data: ?*anyopaque, option: ?*const Option) c_int;
 pub extern fn nghttp2_session_set_local_window_size(session: *Session, flags: u8, stream_id: i32, window_size: i32) c_int;
 pub extern fn nghttp2_submit_response2(session: *Session, stream_id: i32, nva: [*]const Nv, nvlen: usize, data_prd: ?*const DataProvider) c_int;
