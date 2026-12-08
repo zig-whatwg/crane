@@ -911,8 +911,26 @@ pub fn browserResponseBody(fetch_list: *BrowserFetch, doors: []const *WorkerDoor
 
 /// Whether `pattern` takes `url` (without its fragment) of `resource_type`.
 pub fn patternTakes(pattern: fetch_domain.Pattern, url: []const u8, resource_type: N.ResourceType) bool {
-    if (pattern.resource_type) |t| if (t != resource_type) return false;
+    if (pattern.resource_type) |t| if (interceptedAs(t) != interceptedAs(resource_type)) return false;
     return wildcardMatch(pattern.url_pattern, url);
+}
+
+/// The type Chrome's interceptor knows a request by: blink's loader does not
+/// tell a fetch(), an XMLHttpRequest and an EventSource apart - all kXhr,
+/// paused as "XHR" - and a pattern's "XHR", "Fetch" or "EventSource" stands
+/// for kXhr (content/browser/devtools/protocol/network_handler.cc, the
+/// pattern's resource type to its blink types, "Map several fetch-like CDP
+/// resource types to the underlying kXhr", crbug.com/40256663; Chromium
+/// 461c62b66d, BSD-3, reproduced, not copied). Chrome for Testing 157
+/// (tmp/probes/cdp3/probe12.mjs -> result-probe12-chrome-1.txt): a pattern of
+/// any of the three takes a fetch(), an XHR and an EventSource, each paused
+/// "XHR"; their Network types stay Fetch, XHR and EventSource ([ruling
+/// cdp3-8]).
+pub fn interceptedAs(t: N.ResourceType) N.ResourceType {
+    return switch (t) {
+        .Fetch, .EventSource => .XHR,
+        else => t,
+    };
 }
 
 /// Chrome matches the URL without its fragment
@@ -981,13 +999,12 @@ fn jobOf(side: *BrowserSide, door: *WorkerDoor, request: *const InternalRequest,
 
 /// The resourceType a page's held request pauses with, its patterns match
 /// and its authRequired names: Chrome's interceptor reports the request's
-/// blink::mojom::ResourceType, and a fetch() is kXhr - "XHR" where its
-/// Network events say "Fetch" (probe9 step 9 and probe10 F5: a page's
-/// fetch() pauses "XHR" on its page session and on the browser session;
-/// worker_fetch_observer's interceptionTypeOf, the same rule).
+/// blink::mojom::ResourceType, and a fetch() or an EventSource is kXhr -
+/// "XHR" where its Network events say "Fetch" or "EventSource" (probe9 step
+/// 9, probe10 F5, probe12; `interceptedAs`; worker_fetch_observer's
+/// interceptionTypeOf, the same rule).
 fn interceptionTypeOf(request: *const InternalRequest) N.ResourceType {
-    const t = fetch_observer.resourceTypeOf(request);
-    return if (t == .Fetch) .XHR else t;
+    return interceptedAs(fetch_observer.resourceTypeOf(request));
 }
 
 /// The door whose page or browser sessions may hold `side`'s requests now:

@@ -350,3 +350,50 @@ test "a browser connection that enabled Fetch closes with a page request held: t
     other_open = false;
     try expectStatus(&fx, "afterClose");
 }
+
+/// The queued Network.requestWillBeSent on `session` whose URL holds
+/// `needle`: its type. OWNED by `allocator`.
+fn networkTypeOf(fx: *Fixture, session: []const u8, needle: []const u8, allocator: std.mem.Allocator) ![]u8 {
+    while (true) {
+        const sent = try fx.awaitEvent("Network.requestWillBeSent", session, null);
+        defer sent.deinit();
+        if (std.mem.indexOf(u8, cdp.stringAt(sent.value, "params.request.url") orelse "", needle) == null) continue;
+        return allocator.dupe(u8, cdp.stringAt(sent.value, "params.type").?);
+    }
+}
+
+test "a Fetch pattern's resourceType Fetch takes a fetch(), an XHR and an EventSource alike, each paused as XHR, while their Network types stay Fetch, XHR and EventSource (Chrome's kXhr; probe12)" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+    try fx.ok("Network.enable", "{}", fx.page_session);
+    try fx.ok("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*kxhr*\",\"resourceType\":\"Fetch\"}]}", fx.page_session);
+    fx.allocator.free(try fx.evaluate("fetch('/data.json?kxhrf').catch(() => 0); const x = new XMLHttpRequest(); x.open('GET', '/data.json?kxhrx'); x.send(); window.es = new EventSource('/data.json?kxhre'); 0"));
+    for ([_][]const u8{ "kxhrf", "kxhrx", "kxhre" }, [_][]const u8{ "Fetch", "XHR", "EventSource" }) |needle, network_type| {
+        const paused = try pausedFor(&fx, fx.page_session, needle);
+        defer paused.deinit();
+        try testing.expectEqualStrings("XHR", cdp.stringAt(paused.value, "params.resourceType").?);
+        try continueOn(&fx, fx.page_session, &paused);
+        const sent_type = try networkTypeOf(&fx, fx.page_session, needle, fx.allocator);
+        defer fx.allocator.free(sent_type);
+        try testing.expectEqualStrings(network_type, sent_type);
+    }
+    fx.allocator.free(try fx.evaluate("es.close(); 0"));
+}
+
+test "a dedicated worker's fetch() is taken by its page session's EventSource-typed pattern and pauses as XHR (the worker path's kXhr mapping)" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var fx = try Fixture.open(gpa.allocator(), .{});
+    defer fx.close();
+    fx.allocator.free(try fx.evaluate("window.log = []; window.w = new Worker('/dw.js'); w.onmessage = (e) => log.push(e.data); 0"));
+    try fx.expectLog(1, "started");
+    try fx.ok("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*kxhrw*\",\"resourceType\":\"EventSource\"}]}", fx.page_session);
+    fx.allocator.free(try fx.evaluate("w.postMessage('fetch|/data.json?kxhrw'); 0"));
+    const paused = try pausedFor(&fx, fx.page_session, "kxhrw");
+    defer paused.deinit();
+    try testing.expectEqualStrings("XHR", cdp.stringAt(paused.value, "params.resourceType").?);
+    try continueOn(&fx, fx.page_session, &paused);
+    try fx.expectLog(2, "started,status 200");
+}

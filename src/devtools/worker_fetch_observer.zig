@@ -761,8 +761,9 @@ fn interceptionTypeOf(request: *const InternalRequest) N.ResourceType {
         .worker, .sharedworker, .serviceworker => return .Other,
         else => {},
     }
-    const t = events.resourceTypeOf(request);
-    return if (t == .Fetch) .XHR else t;
+    // A fetch() or an EventSource is blink's kXhr: "XHR" (fetch_interception.
+    // interceptedAs; probe12).
+    return fetch_interception.interceptedAs(events.resourceTypeOf(request));
 }
 
 /// The type a worker's request reports in its Network events: a page's
