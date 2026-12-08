@@ -1740,6 +1740,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [Debugging: A merged panic call names no check - give each check a callee of its own](debugging-a-merged-panic-call-names-no-check-give-each-check-a-callee-of-its-own.md) - Two failure paths stay apart only if their calls differ: give each check a callee of its own (generic over @src()), and read the message, not the first frame, when Zig's symbolizer has inlined the check away.
 
+- [Read the page thread's CPU before designing for concurrent loads, and never count about:blank's "complete" as a load](debugging-read-the-page-threads-cpu-before-designing-for-concurrent-loads-and-never-count-about-blank-complete.md) - A concurrency slowdown is one busy thread until a per-thread sample says otherwise - and a readiness poll that accepts about:blank measures nothing.
+
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**
 - [A queued pool job copies the worktree when it is placed, not when it is queued](workflow-a-queued-pool-job-copies-the-worktree-when-placed-not-when-queued.md) - **A queued job reads the worktree at placement, which can be long after you queue it. Gate from a pinned worktree, or keep the lane worktree untouched until the job ends.**
