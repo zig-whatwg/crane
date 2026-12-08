@@ -345,6 +345,18 @@ pub fn main(init: std.process.Init) !u8 {
     if (std.mem.eql(u8, command, "slot-exec")) return slotExec(&c, args[2..]);
     if (std.mem.eql(u8, command, "ci-hook")) return ciHook(&c, if (args.len > 2) args[2] else "");
     if (std.mem.eql(u8, command, "scan")) return scanCommand(&c, args[2..]);
+    // Its own arguments: three positional ones, which the shared loop below
+    // refuses ([ruling infra2-9]).
+    if (std.mem.eql(u8, command, "panic-sites")) {
+        const parsed = panic_sites.parseArgs(args[2..]) catch |err| {
+            log.line("crane_release panic-sites: {s}", .{if (err == error.Offset) "the module offset is hex (0x optional)" else "usage: crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>"});
+            return 2;
+        };
+        return panicSites(&c, parsed.tag, parsed.target, parsed.offset, parsed.dry_run) catch |err| {
+            log.line("panic-sites: FAILED: {t}", .{err});
+            return 1;
+        };
+    }
     if (std.mem.eql(u8, command, "nightly-hold")) return nightlyHold(&c);
     if (std.mem.eql(u8, command, "nightly-end")) return nightlyEnd(&c);
     var target_list: ?[]const u8 = null;
@@ -412,18 +424,6 @@ pub fn main(init: std.process.Init) !u8 {
         }
         return symbolsUpload(&c, args[2]) catch |err| {
             log.line("symbols-upload: FAILED: {t}", .{err});
-            return 1;
-        };
-    }
-    if (std.mem.eql(u8, command, "panic-sites")) {
-        const dry = args.len > 2 and std.mem.eql(u8, args[2], "--dry-run");
-        const rest = args[if (dry) 3 else 2..];
-        if (rest.len < 3) {
-            log.line("usage: crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>", .{});
-            return 2;
-        }
-        return panicSites(&c, rest[0], rest[1], rest[2], dry) catch |err| {
-            log.line("panic-sites: FAILED: {t}", .{err});
             return 1;
         };
     }
@@ -764,14 +764,9 @@ fn symbolsUpload(c: *Context, tag: []const u8) !u8 {
 /// llvm-objdump its block and every branch into it, llvm-symbolizer each
 /// branch's inline chain. Zig cannot keep such calls apart:
 /// codeberg.org/ziglang/zig/issues/37915.
-fn panicSites(c: *Context, tag: []const u8, target_name: []const u8, offset_text: []const u8, dry_run: bool) !u8 {
+fn panicSites(c: *Context, tag: []const u8, target_name: []const u8, offset: u64, dry_run: bool) !u8 {
     const t = targets.byName(target_name) orelse {
         c.log.line("panic-sites: no target {s} (linux-x86_64, linux-arm64, macos-arm64, macos-x86_64)", .{target_name});
-        return 2;
-    };
-    const hex = if (std.mem.startsWith(u8, offset_text, "0x")) offset_text[2..] else offset_text;
-    const offset = std.fmt.parseUnsigned(u64, hex, 16) catch {
-        c.log.line("panic-sites: {s} is no hex offset", .{offset_text});
         return 2;
     };
     const scratch = try std.fmt.allocPrint(c.arena, "{s}/tmp/panic-sites-{s}-{s}", .{ c.paths.assets, tag, t.name });
