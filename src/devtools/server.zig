@@ -105,6 +105,16 @@ pub const Options = struct {
     default_host: *host_bridge.BrowserHost,
     /// What Target.createBrowserContext's Browsers are made with.
     context_config: host_bridge.BrowserConfig = .{},
+    /// The default context's Profile, the one `default_host` was made with
+    /// (BORROWED): the other renderers of the default context share it. Null
+    /// keeps the default context on its one Browser.
+    default_profile: ?*host_bridge.Profile = null,
+    /// --renderer-process-limit (Chrome's switch, content_switches.cc
+    /// kRendererProcessLimit): how many renderers - Browsers on threads of
+    /// their own sharing their context's Profile - a context's tabs may run
+    /// on. Null: 1 (lane conc1 B2: 1 until every state a context's tabs
+    /// share is the Profile's, tmp/plans/conc1-design.md section 9).
+    renderer_limit: ?u32 = null,
     /// Browser.close, or the pipe's end: the embedder ends (the console
     /// exits, WebDriver ends its session). Called on the devtools thread.
     on_close: ?Callback = null,

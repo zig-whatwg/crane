@@ -1,0 +1,432 @@
+//! The renderer pool of a DevTools browser context (GH #208, lane conc1 B2,
+//! tmp/plans/conc1-design.md 4.1 and section 9; ruling conc1-11).
+//!
+//! A context's tabs run on up to `renderer_limit` renderers - Browsers on
+//! threads of their own that share the context's Profile - as Chrome's run in
+//! up to --renderer-process-limit renderer processes of one BrowserContext
+//! (content/browser/renderer_host/render_process_host_impl.cc
+//! GetMaxRendererProcessCount, content_switches.cc kRendererProcessLimit). A
+//! host-made tab goes to an idle renderer of its context first, else to a new
+//! one while the context has fewer than the limit, else to the renderer with
+//! the fewest tabs (Firefox's MinTabSelect, dom/ipc/ContentParent.cpp); a
+//! popup with an opener stays in its opener's renderer (same browsing context
+//! group, HTML 7.3.1). The limit is 1 by default until every state a
+//! context's tabs share has moved to the Profile (design section 9).
+//!
+//! What a test can see without a clock: two tabs run at once exactly when a
+//! script that spins in one sees a cookie the other sets while it spins (the
+//! cookie jar is the Profile's, lane conc1 B1b). The spin first sets a
+//! cookie of its own, and the other tab sets its cookie only once it has seen
+//! that one, so the order the two commands arrive in decides nothing (they
+//! come on two connections): on one renderer whichever runs second waits
+//! behind the first, which ends on its cap. And how many renderers hold the
+//! default context's Profile: its reference count, less the test's own
+//! reference.
+
+const std = @import("std");
+const testing = std.testing;
+const browser = @import("browser");
+const devtools = @import("devtools");
+const cdp = @import("cdp_client.zig");
+const replay = @import("cdpr_replay.zig");
+const platform = @import("platform");
+
+const Parsed = std.json.Parsed(std.json.Value);
+
+/// How long a spin waits for the other tab's cookie when the two tabs must
+/// run at once: far beyond what a command takes on an idle renderer.
+const together_cap_ms = 10_000;
+/// How long a spin waits when the two tabs share a renderer: the other
+/// tab's command cannot run before the spin ends, whatever the cap.
+const apart_cap_ms = 1_500;
+
+/// `method`'s answer, OWNED; a CDP error fails the test, printed.
+fn send(client: *cdp.Client, method: []const u8, params: []const u8, session: []const u8) !Parsed {
+    const answer = try client.call(method, params, session);
+    errdefer answer.deinit();
+    if (cdp.at(answer.value, "error")) |err| {
+        std.debug.print("{s} failed: {f}\n", .{ method, std.json.fmt(err, .{}) });
+        return error.CommandFailed;
+    }
+    return answer;
+}
+
+/// A page target and a flat session on it of each of the test's two
+/// connections: `session` for commands, `spin_session` for the spinning
+/// script, whose answer comes on its own connection (all OWNED).
+const Tab = struct {
+    target: []u8,
+    session: []u8,
+    spin_session: []u8,
+
+    fn deinit(self: *Tab, allocator: std.mem.Allocator) void {
+        allocator.free(self.target);
+        allocator.free(self.session);
+        allocator.free(self.spin_session);
+    }
+};
+
+fn sessionOn(client: *cdp.Client, allocator: std.mem.Allocator, target: []const u8) ![]u8 {
+    var buffer: [160]u8 = undefined;
+    const attached = try send(client, "Target.attachToTarget", try std.fmt.bufPrint(&buffer, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{target}), "");
+    defer attached.deinit();
+    return allocator.dupe(u8, cdp.stringAt(attached.value, "result.sessionId") orelse return error.NotAttached);
+}
+
+/// The default context's first tab and the pool's two connections.
+const Pool = struct {
+    allocator: std.mem.Allocator,
+    /// The default context's Profile, null for a default Browser with none.
+    profile: ?*browser.Profile,
+    host: *browser.BrowserHost,
+    server: *devtools.Server,
+    client: *cdp.Client,
+    spinner: *cdp.Client,
+    site: *replay.Site,
+
+    /// A default Browser (with a Profile of its own when `shared`) and a
+    /// server whose contexts may use `limit` renderers.
+    fn start(allocator: std.mem.Allocator, limit: u32, shared: bool) !*Pool {
+        const self = try allocator.create(Pool);
+        errdefer allocator.destroy(self);
+        const profile: ?*browser.Profile = if (shared) try browser.Profile.create(allocator, .{}) else null;
+        errdefer if (profile) |p| p.release();
+        // Its own first page is the context's first tab.
+        const host = try browser.BrowserHost.start(allocator, .{ .profile = profile });
+        errdefer host.stop();
+        const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host, .default_profile = profile, .renderer_limit = limit });
+        errdefer server.stop();
+        var path_buffer: [96]u8 = undefined;
+        const path = try std.fmt.bufPrint(&path_buffer, "/devtools/browser/{s}", .{server.browser_id.slice()});
+        const client = try cdp.Client.openWebSocket(allocator, server.port, path, null);
+        errdefer client.close();
+        if (client.upgrade_status != 101) return error.UpgradeRefused;
+        const spinner = try cdp.Client.openWebSocket(allocator, server.port, path, null);
+        errdefer spinner.close();
+        if (spinner.upgrade_status != 101) return error.UpgradeRefused;
+        const site = try replay.Site.start(allocator);
+        self.* = .{ .allocator = allocator, .profile = profile, .host = host, .server = server, .client = client, .spinner = spinner, .site = site };
+        return self;
+    }
+
+    fn stop(self: *Pool) void {
+        self.spinner.close();
+        self.client.close();
+        self.server.stop();
+        self.host.stop();
+        if (self.profile) |p| p.release();
+        self.site.stop();
+        self.allocator.destroy(self);
+    }
+
+    /// How many renderers hold the default context's Profile.
+    fn renderers(self: *const Pool) u32 {
+        return self.profile.?.refs.load(.acquire) - 1;
+    }
+
+    fn tabOf(self: *Pool, target: []const u8) !Tab {
+        const owned_target = try self.allocator.dupe(u8, target);
+        errdefer self.allocator.free(owned_target);
+        const session = try sessionOn(self.client, self.allocator, target);
+        errdefer self.allocator.free(session);
+        const spin_session = try sessionOn(self.spinner, self.allocator, target);
+        errdefer self.allocator.free(spin_session);
+        (try send(self.client, "Page.enable", "{}", session)).deinit();
+        return .{ .target = owned_target, .session = session, .spin_session = spin_session };
+    }
+
+    /// The default context's first tab (the embedder's), on the site's page.
+    fn firstTab(self: *Pool, page: []const u8) !Tab {
+        const listed = try send(self.client, "Target.getTargets", "{}", "");
+        defer listed.deinit();
+        for (cdp.at(listed.value, "result.targetInfos").?.array.items) |info| {
+            if (!std.mem.eql(u8, cdp.stringAt(info, "type").?, "page")) continue;
+            var tab = try self.tabOf(cdp.stringAt(info, "targetId").?);
+            errdefer tab.deinit(self.allocator);
+            try self.load(&tab, page);
+            return tab;
+        }
+        return error.NoTarget;
+    }
+
+    /// A new tab of `context` (null: the default one), on the site's page.
+    fn newTab(self: *Pool, context: ?[]const u8, page: []const u8) !Tab {
+        var buffer: [160]u8 = undefined;
+        const params = if (context) |id| try std.fmt.bufPrint(&buffer, "{{\"url\":\"about:blank\",\"browserContextId\":\"{s}\"}}", .{id}) else "{\"url\":\"about:blank\"}";
+        const made = try send(self.client, "Target.createTarget", params, "");
+        defer made.deinit();
+        var tab = try self.tabOf(cdp.stringAt(made.value, "result.targetId").?);
+        errdefer tab.deinit(self.allocator);
+        try self.load(&tab, page);
+        return tab;
+    }
+
+    /// Page.navigate `tab` to the site's `page`, then its load event.
+    fn load(self: *Pool, tab: *const Tab, page: []const u8) !void {
+        var url_buffer: [256]u8 = undefined;
+        const url = try self.site.url(&url_buffer, page);
+        var buffer: [512]u8 = undefined;
+        _ = self.client.dropQueued("Page.loadEventFired");
+        const navigated = try send(self.client, "Page.navigate", try std.fmt.bufPrint(&buffer, "{{\"url\":\"{s}\"}}", .{url}), tab.session);
+        defer navigated.deinit();
+        if (cdp.stringAt(navigated.value, "result.errorText")) |text| {
+            std.debug.print("Page.navigate {s}: {s}\n", .{ url, text });
+            return error.NavigationFailed;
+        }
+        const loaded = try self.client.waitEventOn("Page.loadEventFired", tab.session);
+        loaded.deinit();
+    }
+
+    /// `expression`'s value in `tab` (a string), OWNED.
+    fn evaluate(self: *Pool, tab: *const Tab, expression: []const u8) ![]u8 {
+        var buffer: [1024]u8 = undefined;
+        const answer = try send(self.client, "Runtime.evaluate", try std.fmt.bufPrint(&buffer, "{{\"expression\":\"{s}\",\"returnByValue\":true,\"userGesture\":true}}", .{expression}), tab.session);
+        defer answer.deinit();
+        return self.allocator.dupe(u8, cdp.stringAt(answer.value, "result.result.value") orelse "");
+    }
+
+    /// Whether `x` and `y` run at once: `x` sets the cookie `s_<key>`, then
+    /// spins until its document sees the cookie `<key>` or `cap_ms` pass;
+    /// `y` spins until it sees `s_<key>`, then sets `<key>` (or gives up
+    /// after `cap_ms`). True when `x` saw `<key>`, false when its spin ended
+    /// first.
+    fn together(self: *Pool, x: *const Tab, y: *const Tab, key: []const u8, cap_ms: u32) !bool {
+        const id = self.spinner.next_id;
+        self.spinner.next_id += 1;
+        var spin_buffer: [1024]u8 = undefined;
+        const spin = try std.fmt.bufPrint(&spin_buffer, "{{\"id\":{d},\"method\":\"Runtime.evaluate\",\"params\":{{\"expression\":\"(() => {{ document.cookie = 's_{s}=1; path=/'; const end = Date.now() + {d}; while (Date.now() < end) if (document.cookie.indexOf('k_{s}=1') >= 0) return 'go'; return 'timeout'; }})()\",\"returnByValue\":true}},\"sessionId\":\"{s}\"}}", .{ id, key, cap_ms, key, x.spin_session });
+        try self.spinner.sendText(spin);
+        var set_buffer: [512]u8 = undefined;
+        const set = try self.evaluate(y, try std.fmt.bufPrint(&set_buffer, "(() => {{ const end = Date.now() + {d}; while (Date.now() < end) if (document.cookie.indexOf('s_{s}=1') >= 0) {{ document.cookie = 'k_{s}=1; path=/'; return 'set'; }} return 'unset'; }})()", .{ cap_ms, key, key }));
+        self.allocator.free(set);
+        while (true) {
+            const text = (try self.spinner.receive()) orelse return error.ConnectionClosed;
+            defer self.allocator.free(text);
+            const parsed = try std.json.parseFromSlice(std.json.Value, self.allocator, text, .{});
+            defer parsed.deinit();
+            const answer_id = parsed.value.object.get("id") orelse continue;
+            if (answer_id != .integer or answer_id.integer != id) continue;
+            const value = cdp.stringAt(parsed.value, "result.result.value") orelse return error.NoAnswer;
+            if (std.mem.eql(u8, value, "go")) return true;
+            if (std.mem.eql(u8, value, "timeout")) return false;
+            return error.NoAnswer;
+        }
+    }
+
+    /// Until `tab`'s document is the site's `path` and loaded (a popup's
+    /// load may come before its session enabled Page).
+    fn waitLoaded(self: *Pool, tab: *const Tab, path: []const u8) !void {
+        var tries: u32 = 0;
+        while (tries < 500) : (tries += 1) {
+            const state = try self.evaluate(tab, "document.readyState + ' ' + location.pathname");
+            defer self.allocator.free(state);
+            if (std.mem.startsWith(u8, state, "complete ") and std.mem.eql(u8, state["complete ".len..], path)) return;
+            platform.sleepThread(20 * std.time.ns_per_ms);
+        }
+        return error.NotLoaded;
+    }
+
+    fn closeTab(self: *Pool, tab: *const Tab) !void {
+        var buffer: [160]u8 = undefined;
+        _ = self.client.dropQueued("Target.targetDestroyed");
+        (try send(self.client, "Target.setDiscoverTargets", "{\"discover\":true}", "")).deinit();
+        (try send(self.client, "Target.closeTarget", try std.fmt.bufPrint(&buffer, "{{\"targetId\":\"{s}\"}}", .{tab.target}), "")).deinit();
+        while (true) {
+            const destroyed = try self.client.waitEvent("Target.targetDestroyed");
+            defer destroyed.deinit();
+            if (std.mem.eql(u8, cdp.stringAt(destroyed.value, "params.targetId") orelse "", tab.target)) return;
+        }
+    }
+};
+
+test "two tabs of the default context run at once: a script spinning in one sees a cookie the other sets" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+
+    try testing.expect(try pool.together(&a, &b, "ab", together_cap_ms));
+    try testing.expect(try pool.together(&b, &a, "ba", together_cap_ms));
+}
+
+test "placement with a limit of 1: every tab of the context shares the first renderer" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 1, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+
+    try testing.expectEqual(@as(u32, 1), pool.renderers());
+    try testing.expect(!try pool.together(&a, &b, "one", apart_cap_ms));
+}
+
+test "placement with a limit of 2: a new renderer under the cap, then the one with the fewest tabs" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+
+    // At the cap, each renderer one tab: the first of them.
+    var c = try pool.newTab(null, "/frame.html");
+    defer c.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+    try testing.expect(!try pool.together(&a, &c, "ac", apart_cap_ms));
+    try testing.expect(try pool.together(&b, &c, "bc", together_cap_ms));
+
+    // Now the second has fewer.
+    var d = try pool.newTab(null, "/frame.html");
+    defer d.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+    try testing.expect(!try pool.together(&b, &d, "bd", apart_cap_ms));
+    try testing.expect(try pool.together(&a, &d, "ad", together_cap_ms));
+}
+
+test "placement: an idle renderer of the context takes a new tab before a new renderer starts" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 3, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    try pool.closeTab(&b);
+    b.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+
+    var c = try pool.newTab(null, "/frame.html");
+    defer c.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+    try testing.expect(try pool.together(&a, &c, "ac", together_cap_ms));
+}
+
+test "placement: a popup with an opener stays in its opener's renderer" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+
+    (try send(pool.client, "Target.setDiscoverTargets", "{\"discover\":true}", "")).deinit();
+    _ = pool.client.dropQueued("Target.targetCreated");
+    var open_buffer: [256]u8 = undefined;
+    var url_buffer: [256]u8 = undefined;
+    const opened = try pool.evaluate(&b, try std.fmt.bufPrint(&open_buffer, "window.open('{s}', 'popup') ? 'opened' : 'blocked'", .{try pool.site.url(&url_buffer, "/frame.html")}));
+    defer allocator.free(opened);
+    try testing.expectEqualStrings("opened", opened);
+    const popup_target = while (true) {
+        const created = try pool.client.waitEvent("Target.targetCreated");
+        defer created.deinit();
+        if (!std.mem.eql(u8, cdp.stringAt(created.value, "params.targetInfo.type") orelse "", "page")) continue;
+        if (!std.mem.eql(u8, cdp.stringAt(created.value, "params.targetInfo.openerId") orelse "", b.target)) continue;
+        break try allocator.dupe(u8, cdp.stringAt(created.value, "params.targetInfo.targetId").?);
+    };
+    defer allocator.free(popup_target);
+    var popup = try pool.tabOf(popup_target);
+    defer popup.deinit(allocator);
+    try pool.waitLoaded(&popup, "/frame.html");
+
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+    try testing.expect(!try pool.together(&b, &popup, "bp", apart_cap_ms));
+    try testing.expect(try pool.together(&a, &popup, "ap", together_cap_ms));
+}
+
+test "routing over two renderers: each tab answers for itself, the targets list holds both, and a closed tab goes alone, leaving the cookie it set in the shared jar" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html?a");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html?b");
+    defer b.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+    try testing.expect(!std.mem.eql(u8, a.target, b.target));
+
+    const href_a = try pool.evaluate(&a, "location.search");
+    defer allocator.free(href_a);
+    try testing.expectEqualStrings("?a", href_a);
+    const href_b = try pool.evaluate(&b, "location.search");
+    defer allocator.free(href_b);
+    try testing.expectEqualStrings("?b", href_b);
+
+    const listed = try send(pool.client, "Target.getTargets", "{}", "");
+    defer listed.deinit();
+    var seen: u32 = 0;
+    for (cdp.at(listed.value, "result.targetInfos").?.array.items) |info| {
+        const id = cdp.stringAt(info, "targetId").?;
+        if (std.mem.eql(u8, id, a.target) or std.mem.eql(u8, id, b.target)) seen += 1;
+    }
+    try testing.expectEqual(@as(u32, 2), seen);
+
+    const set = try pool.evaluate(&b, "document.cookie = 'routed=yes; path=/'");
+    allocator.free(set);
+
+    try pool.closeTab(&b);
+    const after = try pool.evaluate(&a, "document.cookie");
+    defer allocator.free(after);
+    try testing.expect(std.mem.indexOf(u8, after, "routed=yes") != null);
+}
+
+test "a context Target.createBrowserContext made uses up to the limit too, its tabs sharing its own cookie jar, and its dispose ends every renderer" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    const made = try send(pool.client, "Target.createBrowserContext", "{}", "");
+    defer made.deinit();
+    const context = cdp.stringAt(made.value, "result.browserContextId").?;
+    var x = try pool.newTab(context, "/frame.html");
+    defer x.deinit(allocator);
+    var y = try pool.newTab(context, "/frame.html");
+    defer y.deinit(allocator);
+
+    try testing.expect(try pool.together(&x, &y, "xy", together_cap_ms));
+    // The context's jar is its own: the default context's tabs see nothing.
+    const seen = try pool.evaluate(&a, "document.cookie");
+    defer allocator.free(seen);
+    try testing.expect(std.mem.indexOf(u8, seen, "k_xy=1") == null);
+
+    var buffer: [160]u8 = undefined;
+    (try send(pool.client, "Target.disposeBrowserContext", try std.fmt.bufPrint(&buffer, "{{\"browserContextId\":\"{s}\"}}", .{context}), "")).deinit();
+    const contexts = try send(pool.client, "Target.getBrowserContexts", "{}", "");
+    defer contexts.deinit();
+    try testing.expectEqual(@as(usize, 0), cdp.at(contexts.value, "result.browserContextIds").?.array.items.len);
+}
+
+test "a default Browser with no Profile of its own keeps the context on one renderer, whatever the limit" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, false);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+
+    try testing.expect(!try pool.together(&a, &b, "solo", apart_cap_ms));
+}

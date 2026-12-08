@@ -25,6 +25,7 @@ const browser = @import("browser");
 
 pub const Browser = browser.Browser;
 pub const BrowserConfig = browser.BrowserConfig;
+pub const Profile = browser.Profile;
 
 /// Whether the host API is on this branch yet.
 pub const have_host_api = @hasDecl(browser, "BrowserHost");
