@@ -10,7 +10,6 @@ const parser = @import("parser.zig");
 const ir_mod = @import("ir.zig");
 const argument_unions = @import("argument_unions.zig");
 const generator = @import("generator.zig");
-const format = @import("format.zig");
 const types = @import("types.zig");
 const config_mod = @import("config.zig");
 const host = @import("host");
@@ -127,6 +126,65 @@ fn freeSourceFiles(allocator: std.mem.Allocator, files: []const SourceFile) void
     for (files) |file| allocator.free(file.name);
 }
 
+/// A copy of `name` on `names`, which owns it from then on (`freeNames`):
+/// the copy is freed here if it cannot be added, so a run that fails at any
+/// point leaks no name (queue 296 follow-up: a run that errored part of the
+/// way left every copy made so far).
+fn appendName(allocator: std.mem.Allocator, names: *std.ArrayList([]const u8), name: []const u8) !void {
+    const copy = try allocator.dupe(u8, name);
+    errdefer allocator.free(copy);
+    try names.append(allocator, copy);
+}
+
+/// Free `names`' copies and the list: on every way out of the run.
+fn freeNames(allocator: std.mem.Allocator, names: *std.ArrayList([]const u8)) void {
+    for (names.items) |name| allocator.free(name);
+    names.deinit(allocator);
+}
+
+/// Delete the `.zig` files directly in `dir_path` that are neither root.zig
+/// nor `<name>.zig` for a name in `lists` - the files this run generated
+/// there. Only `.zig` files, only in the directory itself. How many it
+/// deleted; nothing when the run writes no such directory.
+fn removeStale(allocator: std.mem.Allocator, dir_path: ?[]const u8, lists: []const []const []const u8) !usize {
+    const path = dir_path orelse return 0;
+    const io = host.io();
+    var generated: std.StringHashMapUnmanaged(void) = .empty;
+    defer {
+        var keys = generated.keyIterator();
+        while (keys.next()) |key| allocator.free(key.*);
+        generated.deinit(allocator);
+    }
+    for (lists) |names| {
+        for (names) |name| {
+            const file_name = try std.fmt.allocPrint(allocator, "{s}.zig", .{name});
+            const entry = generated.getOrPut(allocator, file_name) catch |err| {
+                allocator.free(file_name);
+                return err;
+            };
+            if (entry.found_existing) allocator.free(file_name);
+        }
+    }
+    var dir = host.cwd().openDir(io, path, .{ .iterate = true }) catch |err| switch (err) {
+        error.FileNotFound => return 0,
+        else => return err,
+    };
+    defer dir.close(io);
+    var stale: std.ArrayList([]u8) = .empty;
+    defer {
+        for (stale.items) |name| allocator.free(name);
+        stale.deinit(allocator);
+    }
+    var it = dir.iterate();
+    while (try it.next(io)) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".zig")) continue;
+        if (std.mem.eql(u8, entry.name, "root.zig") or generated.contains(entry.name)) continue;
+        try stale.append(allocator, try allocator.dupe(u8, entry.name));
+    }
+    for (stale.items) |name| try dir.deleteFile(io, name);
+    return stale.items.len;
+}
+
 /// Process a directory of IDL files through the complete pipeline.
 pub fn processDirectory(
     allocator: std.mem.Allocator,
@@ -136,6 +194,15 @@ pub fn processDirectory(
     return processSources(allocator, &.{input_dir}, cfg);
 }
 
+/// What a run does with the `.zig` files of its output directories that it
+/// did not generate (queue 296, [ruling flakes11-12]).
+pub const Stale = enum {
+    /// Leave them: the safe default, and every run over some of the sources.
+    keep,
+    /// Delete them: a run over every source makes the whole tree.
+    remove,
+};
+
 /// Process every IDL file in `sources` (e.g. specs/idl and specs/supplementary)
 /// as ONE model: a name in any source resolves against the definitions of all
 /// of them, and every root.zig lists every source's entries.
@@ -143,6 +210,33 @@ pub fn processSources(
     allocator: std.mem.Allocator,
     source_dirs: []const []const u8,
     cfg: *CodegenConfig,
+) !void {
+    return processSourcesWith(allocator, source_dirs, cfg, if (isEverySource(source_dirs)) .remove else .keep);
+}
+
+/// Whether `source_dirs` are exactly the default sources (cli.default_sources),
+/// in any order: a run over them makes the whole generated tree, so what it
+/// did not generate is stale. Anything else - a subset, another directory, a
+/// path spelled differently - removes nothing (the safe answer).
+pub fn isEverySource(source_dirs: []const []const u8) bool {
+    const defaults = @import("cli.zig").default_sources;
+    if (source_dirs.len != defaults.len) return false;
+    for (defaults) |default| {
+        var found = false;
+        for (source_dirs) |dir| {
+            if (std.mem.eql(u8, dir, default)) found = true;
+        }
+        if (!found) return false;
+    }
+    return true;
+}
+
+/// `processSources`, with what to do with the files it did not generate.
+pub fn processSourcesWith(
+    allocator: std.mem.Allocator,
+    source_dirs: []const []const u8,
+    cfg: *CodegenConfig,
+    stale: Stale,
 ) !void {
     std.debug.print("Stage 1: Parsing all IDL files from {d} source(s)\n", .{source_dirs.len});
     for (source_dirs) |source_dir| std.debug.print("    from {s}\n", .{source_dir});
@@ -152,15 +246,26 @@ pub fn processSources(
         freeSourceFiles(allocator, source_files);
         allocator.free(source_files);
     }
-    return processFiles(allocator, source_files, cfg);
+    return processFilesWith(allocator, source_files, cfg, stale);
 }
 
 /// Process these IDL files as ONE model. The model does not depend on the
-/// order they are given in (see ir.zig, "Merging").
+/// order they are given in (see ir.zig, "Merging"). Files it did not
+/// generate stay.
 pub fn processFiles(
     allocator: std.mem.Allocator,
     source_files: []const SourceFile,
     cfg: *CodegenConfig,
+) !void {
+    return processFilesWith(allocator, source_files, cfg, .keep);
+}
+
+/// `processFiles`, with what to do with the files it did not generate.
+pub fn processFilesWith(
+    allocator: std.mem.Allocator,
+    source_files: []const SourceFile,
+    cfg: *CodegenConfig,
+    stale: Stale,
 ) !void {
     // Stage 1: Parse all files into IR
     var ir = try ir_mod.IR.init(allocator);
@@ -288,7 +393,7 @@ pub fn processFiles(
 
     // Collect interface names for root.zig generation
     var interface_names = std.ArrayList([]const u8).empty;
-    defer interface_names.deinit(allocator);
+    defer freeNames(allocator, &interface_names);
 
     var iface_iter = ir.interfaces.iterator();
     var generated_count: usize = 0;
@@ -307,8 +412,7 @@ pub fn processFiles(
         }
 
         // Collect interface name for root.zig
-        const name_copy = try allocator.dupe(u8, types_iface.name);
-        try interface_names.append(allocator, name_copy);
+        try appendName(allocator, &interface_names, types_iface.name);
 
         // Get primary source file (the one with the non-partial definition)
         const sources = ir.source_map.get(entry.key_ptr.*).?;
@@ -329,7 +433,7 @@ pub fn processFiles(
 
     // Stage 3.5: Generate typedefs
     var typedef_names = std.ArrayList([]const u8).empty;
-    defer typedef_names.deinit(allocator);
+    defer freeNames(allocator, &typedef_names);
 
     if (try cfg.getTypedefsPath()) |typedefs_path| {
         var typedef_iter = ir.typedefs.iterator();
@@ -338,15 +442,14 @@ pub fn processFiles(
         while (typedef_iter.next()) |entry| {
             const typedef = entry.value_ptr.*;
 
-            const name_copy = try allocator.dupe(u8, typedef.name);
-            try typedef_names.append(allocator, name_copy);
+            try appendName(allocator, &typedef_names, typedef.name);
 
             // The buffer source typedefs re-export the hand-written unions in
             // webidl/types/buffer_sources.zig instead of being generated from
             // their IDL; their files are still written here, so that a
             // from-scratch regeneration produces every file root.zig imports.
             if (generator.isSpecialTypedef(typedef.name)) {
-                try generator.generateSpecialTypedef(typedef.name, typedefs_path);
+                try generator.generateSpecialTypedef(allocator, typedef.name, typedefs_path);
                 continue;
             }
 
@@ -359,8 +462,8 @@ pub fn processFiles(
         // whether or not an IDL file declares them (generator.string_typedef_names).
         for (generator.string_typedef_names) |name| {
             if (ir.typedefs.contains(name)) continue;
-            try typedef_names.append(allocator, try allocator.dupe(u8, name));
-            try generator.generateStringTypedef(name, typedefs_path);
+            try appendName(allocator, &typedef_names, name);
+            try generator.generateStringTypedef(allocator, name, typedefs_path);
         }
 
         if (typedef_count > 0) {
@@ -370,7 +473,7 @@ pub fn processFiles(
 
     // Stage 3.6: Generate dictionaries
     var dictionary_names = std.ArrayList([]const u8).empty;
-    defer dictionary_names.deinit(allocator);
+    defer freeNames(allocator, &dictionary_names);
 
     if (try cfg.getDictionariesPath()) |dictionaries_path| {
         var dict_iter = ir.dictionaries.iterator();
@@ -380,8 +483,7 @@ pub fn processFiles(
             const dict = entry.value_ptr.*;
             try generator.generateDictionary(allocator, dict, dictionaries_path, &ir);
 
-            const name_copy = try allocator.dupe(u8, dict.name);
-            try dictionary_names.append(allocator, name_copy);
+            try appendName(allocator, &dictionary_names, dict.name);
 
             dict_count += 1;
         }
@@ -393,7 +495,7 @@ pub fn processFiles(
 
     // Stage 3.7: Generate enums
     var enum_names = std.ArrayList([]const u8).empty;
-    defer enum_names.deinit(allocator);
+    defer freeNames(allocator, &enum_names);
 
     if (try cfg.getEnumsPath()) |enums_path| {
         var enum_iter = ir.enums.iterator();
@@ -403,8 +505,7 @@ pub fn processFiles(
             const enum_type = entry.value_ptr.*;
             try generator.generateEnum(allocator, enum_type, enums_path);
 
-            const name_copy = try allocator.dupe(u8, enum_type.name);
-            try enum_names.append(allocator, name_copy);
+            try appendName(allocator, &enum_names, enum_type.name);
 
             enum_count += 1;
         }
@@ -416,7 +517,7 @@ pub fn processFiles(
 
     // Stage 3.8: Generate callbacks
     var callback_names = std.ArrayList([]const u8).empty;
-    defer callback_names.deinit(allocator);
+    defer freeNames(allocator, &callback_names);
 
     if (try cfg.getCallbacksPath()) |callbacks_path| {
         var callback_iter = ir.callbacks.iterator();
@@ -426,8 +527,7 @@ pub fn processFiles(
             const callback = entry.value_ptr.*;
             try generator.generateCallback(allocator, callback, callbacks_path, &ir);
 
-            const name_copy = try allocator.dupe(u8, callback.name);
-            try callback_names.append(allocator, name_copy);
+            try appendName(allocator, &callback_names, callback.name);
 
             callback_count += 1;
         }
@@ -439,11 +539,11 @@ pub fn processFiles(
 
     // Stage 3.9: Generate namespaces
     var namespace_names = std.ArrayList([]const u8).empty;
-    defer namespace_names.deinit(allocator);
+    defer freeNames(allocator, &namespace_names);
 
     // Stage 3.10: Generate mixins
     var mixin_names = std.ArrayList([]const u8).empty;
-    defer mixin_names.deinit(allocator);
+    defer freeNames(allocator, &mixin_names);
 
     if (try cfg.getNamespacesPath()) |namespaces_path| {
         var namespace_iter = ir.namespaces.iterator();
@@ -462,8 +562,7 @@ pub fn processFiles(
                 try generator.generateNamespaceImpl(allocator, namespace, impls_path_for_ns, &ir);
             }
 
-            const name_copy = try allocator.dupe(u8, namespace.name);
-            try namespace_names.append(allocator, name_copy);
+            try appendName(allocator, &namespace_names, namespace.name);
 
             namespace_count += 1;
         }
@@ -489,8 +588,7 @@ pub fn processFiles(
                 if (ir.interfaces.get(type_name)) |mixin| {
                     try generator.generateMixin(allocator, mixins_path, mixin, &ir);
 
-                    const name_copy = try allocator.dupe(u8, type_name);
-                    try mixin_names.append(allocator, name_copy);
+                    try appendName(allocator, &mixin_names, type_name);
 
                     mixin_count += 1;
                 }
@@ -552,38 +650,24 @@ pub fn processFiles(
         std.debug.print("  ✓ Generated {s}/root.zig\n", .{mixins_path});
     }
 
-    // Clean up all names
-    for (interface_names.items) |name| {
-        allocator.free(name);
-    }
-    for (typedef_names.items) |name| {
-        allocator.free(name);
-    }
-    for (dictionary_names.items) |name| {
-        allocator.free(name);
-    }
-    for (enum_names.items) |name| {
-        allocator.free(name);
-    }
-    for (callback_names.items) |name| {
-        allocator.free(name);
-    }
-    for (namespace_names.items) |name| {
-        allocator.free(name);
-    }
-    for (mixin_names.items) |name| {
-        allocator.free(name);
+    // A run over every source made the whole tree: each output directory
+    // loses the `.zig` files it did not generate (a definition gone from the
+    // sources), as a regeneration from scratch would not have them.
+    if (stale == .remove) {
+        var removed: usize = 0;
+        removed += try removeStale(allocator, try cfg.getInterfacesPath(), &.{interface_names.items});
+        removed += try removeStale(allocator, try cfg.getImplsPath(), &.{ interface_names.items, namespace_names.items });
+        removed += try removeStale(allocator, try cfg.getTypedefsPath(), &.{typedef_names.items});
+        removed += try removeStale(allocator, try cfg.getDictionariesPath(), &.{dictionary_names.items});
+        removed += try removeStale(allocator, try cfg.getEnumsPath(), &.{enum_names.items});
+        removed += try removeStale(allocator, try cfg.getCallbacksPath(), &.{callback_names.items});
+        removed += try removeStale(allocator, try cfg.getNamespacesPath(), &.{namespace_names.items});
+        removed += try removeStale(allocator, try cfg.getMixinsPath(), &.{mixin_names.items});
+        if (removed > 0) std.debug.print("  ✓ Removed {d} files no longer generated\n", .{removed});
     }
 
     // Note: V8 bindings are generated at comptime (no files generated)
     // See src/v8/interface.zig - V8Interface() function for comptime binding generation
-
-    // Stage 5: format everything written, so it is byte for byte what is
-    // committed (the writers' raw output is not zig fmt-clean).
-    std.debug.print("\nStage 5: Formatting generated files\n", .{});
-    inline for (output_dir_getters) |getter| {
-        if (try @field(CodegenConfig, getter)(cfg)) |path| try format.formatDir(allocator, host.io(), path);
-    }
 
     std.debug.print("\n✨ Pipeline complete!\n", .{});
 }

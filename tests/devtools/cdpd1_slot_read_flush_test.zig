@@ -95,7 +95,8 @@ test "Slottable.assignedSlot flushes pending distributedNodesUpdated for open sh
     _ = try h.call("DOM.requestChildNodes", "{\"nodeId\":10}");
 
     // Mutate BOTH hosts, then read assignedSlot on a child of #a only.
-    // Only #a's slot (11) flushes synchronously; #b's slot (12) waits for settle.
+    // Only #a's slot (11) flushes synchronously; #b's slot (12) waits for
+    // the next rendering update.
     const from = h.seen.items.len;
     try h.run(
         \\const a = document.getElementById('a');
@@ -107,16 +108,19 @@ test "Slottable.assignedSlot flushes pending distributedNodesUpdated for open sh
         \\if (ia.assignedSlot !== a.shadowRoot.querySelector('slot')) throw new Error('expected slot');
         \\ia.setAttribute('data-mark', 'a');
     );
+    // The rendering update runs on the Browser's own schedule after the
+    // script's task, so whether #b's flush has arrived when the test first
+    // looks is a race (queue 287: it had, once in a loaded gate and in 1 of
+    // 30 runs at background QoS). The order is not: no rendering update
+    // runs inside the script, so #a's flush comes before the attribute the
+    // script set after the read, and #b's - had the read flushed it too -
+    // would come before it as well. Settle, then check the order, once.
+    try h.settle();
     try expectEvents(&h, from,
         \\childNodeInserted 5 6 I#13/0
         \\childNodeInserted 8 0 U#14/0
         \\distributedNodesUpdated 11 [SPAN,I]
         \\attributeModified 13 data-mark=a
-        \\
-    );
-    const before_settle = h.seen.items.len;
-    try h.settle();
-    try expectEvents(&h, before_settle,
         \\distributedNodesUpdated 12 [U]
         \\
     );
@@ -160,15 +164,15 @@ test "Slottable.assignedSlot does not flush a closed shadow root's pending distr
         \\if (el.assignedSlot !== null) throw new Error('closed shadow root must return null');
         \\el.setAttribute('data-closed', '1');
     );
-    // Closed shadow root must NOT flush on el.assignedSlot; it flushes at settle.
+    // Closed shadow root must NOT flush on el.assignedSlot; it flushes at the
+    // next rendering update. That update runs on the Browser's own schedule,
+    // so check the order after it, not the absence before it (queue 287): a
+    // flush at the read would come before the attribute the script set after
+    // it.
+    try h.settle();
     try expectEvents(&h, from,
         \\childNodeInserted 5 6 I#11/0
         \\attributeModified 11 data-closed=1
-        \\
-    );
-    const before_settle = h.seen.items.len;
-    try h.settle();
-    try expectEvents(&h, before_settle,
         \\distributedNodesUpdated 10 [SPAN,I]
         \\
     );

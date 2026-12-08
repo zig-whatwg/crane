@@ -70,3 +70,86 @@ pub fn cacheOverCap(size: u64, cap: u64) bool {
 pub fn nightlyTag(buffer: []u8, year: i64, month: u32, day: u32) std.fmt.BufPrintError![]const u8 {
     return std.fmt.bufPrint(buffer, "nightly-{d:0>4}-{d:0>2}-{d:0>2}", .{ @as(u64, @intCast(year)), month, day });
 }
+
+/// The nightly's two release series (queue 268, [ruling infra1-6] Q4): the
+/// CLI's `nightly-YYYY-MM-DD` and the C ABI library's own
+/// `libcrane-nightly-YYYY-MM-DD`, each kept `keep_nightlies` deep.
+pub const Series = enum { cli, lib };
+
+/// The prefix before a series' YYYY-MM-DD.
+pub fn seriesPrefix(series: Series) []const u8 {
+    return switch (series) {
+        .cli => "nightly-",
+        .lib => "libcrane-nightly-",
+    };
+}
+
+/// `series`'s tag for the night whose CLI tag is `nightly_tag`.
+pub fn seriesTag(buffer: []u8, series: Series, nightly_tag: []const u8) std.fmt.BufPrintError![]const u8 {
+    return switch (series) {
+        .cli => std.fmt.bufPrint(buffer, "{s}", .{nightly_tag}),
+        .lib => std.fmt.bufPrint(buffer, "libcrane-{s}", .{nightly_tag}),
+    };
+}
+
+/// Whether `tag` belongs to `series`: its prefix and a YYYY-MM-DD.
+pub fn isSeriesTag(series: Series, tag: []const u8) bool {
+    const prefix = seriesPrefix(series);
+    if (!std.mem.startsWith(u8, tag, prefix)) return false;
+    return isDate(tag[prefix.len..]);
+}
+
+fn isDate(date: []const u8) bool {
+    if (date.len != 10 or date[4] != '-' or date[7] != '-') return false;
+    for (date, 0..) |c, i| {
+        if (i == 4 or i == 7) continue;
+        if (!std.ascii.isDigit(c)) return false;
+    }
+    return true;
+}
+
+/// `series`'s tags beyond the newest `keep`, newest first.
+pub fn seriesToPrune(allocator: Allocator, tags: []const []const u8, series: Series, keep: usize) Allocator.Error![]const []const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    defer list.deinit(allocator);
+    for (tags) |tag| if (isSeriesTag(series, tag)) try list.append(allocator, tag);
+    std.mem.sort([]const u8, list.items, {}, newerFirst);
+    if (list.items.len <= keep) return allocator.alloc([]const u8, 0);
+    return allocator.dupe([]const u8, list.items[keep..]);
+}
+
+/// How long server1 keeps a nightly's debug information
+/// (~/crane-release-assets/symbols/<tag>/): the user's 90 days, as Sentry
+/// keeps an unused debug file.
+pub const symbols_keep_days: i64 = 90;
+
+/// The days since 1970-01-01 of a civil date (Howard Hinnant's
+/// days_from_civil, chrono-compatible low-level date algorithms).
+pub fn daysFromCivil(year: i64, month: u32, day: u32) i64 {
+    const y: i64 = if (month <= 2) year - 1 else year;
+    const era: i64 = @divFloor(y, 400);
+    const yoe: i64 = y - era * 400;
+    const m: i64 = month;
+    const mp: i64 = if (m > 2) m - 3 else m + 9;
+    const doy: i64 = @divFloor(153 * mp + 2, 5) + @as(i64, day) - 1;
+    const doe: i64 = yoe * 365 + @divFloor(yoe, 4) - @divFloor(yoe, 100) + doy;
+    return era * 146097 + doe - 719468;
+}
+
+/// The symbol archive's nightlies (`nightly-YYYY-MM-DD` directory names)
+/// older than `keep_days` before `today` (days since the epoch), newest
+/// first; any other name is never pruned.
+pub fn symbolsToPrune(allocator: Allocator, names: []const []const u8, today: i64, keep_days: i64) Allocator.Error![]const []const u8 {
+    var list: std.ArrayList([]const u8) = .empty;
+    defer list.deinit(allocator);
+    for (names) |name| {
+        if (!isSeriesTag(.cli, name)) continue;
+        const date = name["nightly-".len..];
+        const y = std.fmt.parseInt(i64, date[0..4], 10) catch continue;
+        const m = std.fmt.parseInt(u32, date[5..7], 10) catch continue;
+        const d = std.fmt.parseInt(u32, date[8..10], 10) catch continue;
+        if (today - daysFromCivil(y, m, d) > keep_days) try list.append(allocator, name);
+    }
+    std.mem.sort([]const u8, list.items, {}, newerFirst);
+    return allocator.dupe([]const u8, list.items);
+}

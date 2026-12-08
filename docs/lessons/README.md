@@ -669,6 +669,10 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A task posted to another thread holds every object it names](architecture-a-task-posted-to-another-thread-holds-every-object-it-names.md) - "The teardown waits for the other thread" protects only what is queued ahead of it; a pause that runs messages out of turn, or a batch that posts after the teardown, breaks that order. Hold what you name, and read what you need before a call that can free its owner.
 
+- [A capped wait costs every idle thread, and hides the wake-ups the loop would lose without it](architecture-a-capped-wait-costs-every-idle-thread-and-hides-the-wakeups-it-would-lose.md) - Measure what an idle instance costs; before removing a poll cap, find what it covered: a bare notify needs a wait on the word read before the look, and a goal polled between turns needs turns its driver can count on.
+
+- [A Zig static library records its link inputs but does not absorb them](architecture-a-zig-static-library-records-its-link-inputs-but-does-not-absorb-them.md) - test a shipped library as its users get it: unpacked alone, linked by a plain C program, run
+
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
 - ["If the user agent believes" - read where the shipping browser decides it before changing Crane's answer](spec-compliance-the-user-agent-believes-is-the-browsers-mechanism-read-where-chrome-decides-it.md) - **"The user agent believes" is the browser's mechanism, not a reading to tighten: cite where Chrome decides it, and fix the input Crane gets wrong.**
@@ -1035,6 +1039,8 @@ A lane brief now carries the lessons chosen for its batch.
 - [A rejected promise is not a cancelled request](spec-compliance-a-rejected-promise-is-not-a-cancelled-request.md) - Probe the server side, not just the promise: the page's view and the network's view of one fetch can differ, and each is its own mechanism to match by golden rule 2.
 - [An optional step every browser takes is not optional](spec-compliance-an-optional-step-every-browser-takes-is-not-optional.md) - Before ruling "Crane already matches", run the cross-browser test: an optional spec step that all three browsers take is the spec for Crane, and only a test against the browsers shows a step Crane never took.
 - [A shared worker's failed start tells every SharedWorker connected to it](spec-compliance-a-shared-workers-failed-start-tells-every-client.md) - When a spec algorithm fires at one object but the browsers keep a list of clients, read each engine's fan-out code first: all three tell every client of a failed start, two of three tell none of a termination.
+
+- [A WebDriver remote end accepts only the permission names its own browser keeps a state for](spec-compliance-a-webdriver-remote-end-accepts-only-its-own-permission-names.md) - A remote end's permission names are its browser's own permissions: check each driver's source before you cite it, and derive Crane's list from the permissions Crane itself keeps.
 
 ### Codegen
 - [Unforgeable accessors must be installed on derived instances](codegen-unforgeable-accessors-must-be-installed-on-derived-instances.md) - An inherited WebIDL member still needs explicit instance installation when the engine template does not inherit that property representation.
@@ -1524,6 +1530,10 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A reply sent from a window that closes itself races that window's destruction](testing-a-reply-sent-from-a-closing-window-races-its-own-destruction.md) - Never await an answer a window sends after close(): HTML queues its destruction for the next task and aborts its fetches, so the answer leaves only if the network wins a race of microseconds - fire the close, and let the runner close leftovers.
 
+- [Testing: A process-wide reading in a shared test process is measured from the event, not from before it](testing-a-process-wide-reading-in-a-shared-test-process-is-measured-from-the-event-not-before-it.md) - in a test process shared with other tests and a runtime, a process-wide figure's base moves: measure the event from a reading taken at it.
+- [Testing: A file rewritten in place under write load waits on writeback - write it once](testing-a-file-rewritten-in-place-under-write-load-waits-on-writeback-write-it-once.md) - build a generated file's final bytes in memory and write once; skip a file whose bytes are already there.
+- [Testing: An event another thread sends on its own schedule is checked by its order, not by its absence](testing-an-event-another-thread-sends-on-its-own-schedule-is-checked-by-order-not-absence.md) - settle past the step that sends it and assert where it falls in the order.
+
 ### Debugging
 - [A crash record goes to disk before stderr, because stderr may belong to someone who keeps nothing](debugging-a-crash-record-goes-to-disk-before-stderr.md) - Write the crash record that must survive first, to a file chosen at startup, and test it with stderr closed and with a dead pipe. stderr is a courtesy to whoever is watching, not the record.
 - [Partition-scoped bucket sentinels collide across partitions](debugging-partition-scoped-bucket-sentinels-collide-across-partitions.md) - **Guard every partition-scoped sentinel index with `p.id == .<partition>` (or use a globally out-of-range sentinel), and remember Linux `MADV_DONTNEED` exposes accidental metadata decommits immediately where macOS `MADV_FREE_REUSABLE` masks them.**
@@ -1731,6 +1741,8 @@ A lane brief now carries the lessons chosen for its batch.
 - [A fault inside a fault handler spins forever on macOS while its signal is blocked](debugging-a-fault-inside-a-fault-handler-spins-forever-on-macos-while-its-signal-is-blocked.md) - a fatal path unblocks its signals and arms a deadline first, or one more fault in it spins at 100% CPU for hours
 
 - [Debugging: A merged panic call names no check - give each check a callee of its own](debugging-a-merged-panic-call-names-no-check-give-each-check-a-callee-of-its-own.md) - Two failure paths stay apart only if their calls differ: give each check a callee of its own (generic over @src()), and read the message, not the first frame, when Zig's symbolizer has inlined the check away.
+
+- [Read the page thread's CPU before designing for concurrent loads, and never count about:blank's "complete" as a load](debugging-read-the-page-threads-cpu-before-designing-for-concurrent-loads-and-never-count-about-blank-complete.md) - A concurrency slowdown is one busy thread until a per-thread sample says otherwise - and a readiness poll that accepts about:blank measures nothing.
 
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**
@@ -2073,3 +2085,6 @@ A lane brief now carries the lessons chosen for its batch.
 - [A Zig package tarball with a top directory can hash two ways](workflow-a-zig-package-tarball-with-a-top-directory-can-hash-two-ways.md) - A content hash is only as stable as the unpacking: pin an archive that needs no top-directory stripping, and fetch it into every cache from the pinned URL alone.
 - [A console smoke is bounded by a timeout and SIGINT](workflow-a-console-smoke-is-bounded-by-a-timeout-and-sigint.md) - Every long-running binary in a pool job gets a wall-clock bound in the command itself: a job that never ends holds a slot and every window waiting to drain it.
 - [wpt_ab's "blocking" is the raw count; the 0.1 gate subtracts the exemptions](workflow-wpt-ab-blocking-is-the-raw-count-the-gate-subtracts-exemptions.md) - **"Blocking" in an A/B log is raw. The gate's number is the one with exemptions applied. Before sizing 0.1 work from a count, recompute it with `gate_status` and say which of the two numbers you are quoting.**
+- [A fixed-seed test gate on a warm cache runs only the suites whose binaries changed](workflow-a-fixed-seed-test-gate-on-a-warm-cache-runs-only-the-suites-whose-binaries-changed.md) - a gate makes every test run: a fresh seed, and a per-suite floor against what should have run
+- [A release change is proven by a dry run of its own commit](workflow-a-release-change-is-proven-by-a-dry-run-of-its-own-commit.md) - before a release change merges, run the release on it (`--dry-run --commit`): the hosts' strip, sign and link tools only fail there
+- [A known flake clears a gate only as its only failure, still owned, and not the branch's](workflow-a-known-flake-clears-a-gate-only-as-its-only-failure-still-owned-and-not-the-branchs.md) - a ruling that clears a failure is bound to exactly that failure: it proves the failure is the run's only one, still has an owner, and could not be the branch's; anything merge_gate cannot read refuses.
