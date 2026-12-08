@@ -1546,6 +1546,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A wait for an event matches its own marker, and a stopped keeper is waited for](testing-a-wait-for-an-event-matches-its-own-marker-and-a-stopped-keeper-is-waited-for.md) - A wait on an append-only log matches a marker only the awaited event carries; a stopped process counts as stopped once its pid is gone.
 
+- [Give each owner its own leak-checking allocator to expose wrong-allocator frees](testing-give-each-owner-its-own-leak-checking-allocator-to-expose-wrong-allocator-frees.md) - One heap on both sides of an ownership boundary hides every wrong free across it: a test needs two allocators, and the shorter-lived one ended first.
+
 ### Debugging
 - [A crash record goes to disk before stderr, because stderr may belong to someone who keeps nothing](debugging-a-crash-record-goes-to-disk-before-stderr.md) - Write the crash record that must survive first, to a file chosen at startup, and test it with stderr closed and with a dead pipe. stderr is a courtesy to whoever is watching, not the record.
 - [Partition-scoped bucket sentinels collide across partitions](debugging-partition-scoped-bucket-sentinels-collide-across-partitions.md) - **Guard every partition-scoped sentinel index with `p.id == .<partition>` (or use a globally out-of-range sentinel), and remember Linux `MADV_DONTNEED` exposes accidental metadata decommits immediately where macOS `MADV_FREE_REUSABLE` masks them.**
