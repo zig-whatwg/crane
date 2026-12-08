@@ -379,9 +379,13 @@ pub const Loop = struct {
     /// Post `task` to that thread: it runs there (Task.run), or - the loop
     /// gone - it is dropped (Task.drop), here or there.
     post: *const fn (context: *anyopaque, task: *Task) void,
-    /// Keep what the table lives in while a task carries it (a worker's
-    /// relay); null: it outlives its loop's tasks (a BrowserSide, whose
-    /// uninstall drains them first).
+    /// Keep what the table lives in while a task carries it - a worker's
+    /// relay, a Browser's side - until the task has run or been dropped. A
+    /// side's uninstall does not drain its tasks: it is a session message,
+    /// which a pause of the Browser's thread (the CPU throttle's debt, the
+    /// debugger) runs ahead of the tasks posted before it, and the server
+    /// then lets go of the side (GH #199; BrowserSide's own reference
+    /// count). Null: nothing to keep.
     retain: ?*const fn (context: *anyopaque) void = null,
     release: ?*const fn (context: *anyopaque) void = null,
 
@@ -394,9 +398,22 @@ pub const Loop = struct {
     }
 };
 
-/// A Browser's page fetches: its thread, through its host.
+/// A Browser's page fetches: its thread, through its host. A task holds
+/// the side (whose table it reads) as every task posted to the Browser's
+/// thread that names the side does (browser_side.zig; Blink's
+/// InspectorTaskRunner: WrapRefCounted(this) on each task it posts).
 fn pageLoop(side: *BrowserSide) Loop {
-    return .{ .context = side, .post = postToBrowser };
+    return .{ .context = side, .post = postToBrowser, .retain = retainSide, .release = releaseSide };
+}
+
+fn retainSide(context: *anyopaque) void {
+    const side: *BrowserSide = @ptrCast(@alignCast(context));
+    _ = side.retain();
+}
+
+fn releaseSide(context: *anyopaque) void {
+    const side: *BrowserSide = @ptrCast(@alignCast(context));
+    side.release();
 }
 
 fn postToBrowser(context: *anyopaque, task: *Task) void {
