@@ -881,15 +881,6 @@ firefox.result  = wpt.fyi run 4888858429489152: 0/0 (ERROR, Firefox 160, 24ddf40
 safari.result   = wpt.fyi run 5440535234609152: 0/0 (ERROR, Safari 27.2, 24ddf405a0)
 revisit         = when https://github.com/web-platform-tests/wpt/issues/65067 is resolved
 
-# needs-renderer (the user, 2026-11-14 6:00 PM ET, "2 yes"; lane sel1 batch 1): subtests 1-3 click the middle
-# of a list box with test_driver and expect its second option; which option sits under that point is the
-# renderer's hit test. Subtest 4 (typeahead) passes, so the file does not block today; the entry records why
-# the other three fail (production run, sel1 FULL A/B #2, server1, 2026-11-14).
-[html/semantics/forms/the-select-element/select-user-selection-dirtiness.html]
-kind      = needs-renderer
-why       = the test clicks the centre of a list box (test_driver.click on the select) and expects the option laid out under that point to be picked; with no renderer the select has no layout box and no option lies under the click, so nothing is picked
-assertion = assert_equals: clicking the middle of the list box picks its second option expected "two" but got ""
-
 # test-bug (lane nav4 batch 1, 2026-11-14; filed / commented on the user's "file them", 8:12 PM ET).
 
 [html/browsers/browsing-the-web/navigating-across-documents/012.html]
@@ -1921,35 +1912,12 @@ firefox.result  = wpt.fyi run 4877168468033536: 1/2 (ERROR, Firefox 160, 2358bd4
 safari.result   = wpt.fyi run 6479119966273536: 1/2 (ERROR, Safari 27.2, 2358bd4835)
 revisit         = when https://github.com/web-platform-tests/wpt/issues/65463 is resolved
 
-[referrer-policy/generic/inheritance/popup-inheritance-form-submission.html]
-kind            = test-bug
-why             = the test asserts the test page's own document.referrer instead of the popup's, so its one subtest fails at the same assertion in Chrome, Firefox, Safari and Crane
-upstream        = https://github.com/web-platform-tests/wpt/issues/65464
-chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
-firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
-safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
-revisit         = when https://github.com/web-platform-tests/wpt/issues/65464 is resolved
-
 # needs-renderer (lane blk4, 2026-11-19; main's OK 9:02 AM ET): generation 231's messages.
 
 [css/css-grid/parsing/grid-content-sized-columns-resolution.html]
 kind      = needs-renderer
 why       = all 42 subtests read getComputedStyle(grid).gridTemplateColumns, whose resolved value for a grid container is its used track sizes (CSS Grid 7.2.6) - min-content/max-content/auto tracks sized from Ahem items by the track sizing algorithm, which needs layout; with no box Crane answers the computed track list
 assertion = assert_equals: expected "15px 75px" but got "minmax(min-content, 15px) auto" (the other 41 subtests likewise: the computed track list where the used sizes are expected)
-
-# follows-majority (lane blk4, 2026-11-19; main's ruling 9:02 AM ET): an API only an unratified draft defines, which
-# only Chrome ships. Crane fails both subtests as Firefox and Safari do, at the same step (navigator.userAgentData is
-# undefined; only the engines' wording of the TypeError differs). Generation 231's messages.
-
-[workers/WorkerNavigator_userAgentData.https.html]
-kind            = follows-majority
-why             = Crane exposes no navigator.userAgentData in workers (or windows), so the worker's brands read fails and getHighEntropyValues is read from undefined, as in Firefox and Safari (the same TypeError in each engine's wording); only Chrome ships User-Agent Client Hints
-chrome.result   = wpt.fyi run 4786307730243584: 2/2 (Chrome 157, 2358bd4835)
-firefox.result  = wpt.fyi run 4877168468033536: 0/2 (Firefox 160, 2358bd4835)
-safari.result   = wpt.fyi run 6479119966273536: 0/2 (Safari 27.2, 2358bd4835)
-matches         = firefox, safari
-ruling          = the integrator, 2026-11-19 9:02 AM ET (lane blk4): UA Client Hints is a WICG draft (not on a standards track); only Chrome ships it; Crane = Firefox = Safari by failing assertion
-revisit         = when User-Agent Client Hints reaches a standards track, or Chrome, Firefox or Safari changes its result on a newer aligned wpt.fyi run, or Crane's result moves
 
 # needs-renderer (lane blk4, 2026-11-19): after lane blk4's :focus-within fix for an open select picker
 # (f8a3769504a), every subtest's focus part passes and each fails only at its hover step. Lane blk4's tip on
@@ -2135,6 +2103,10 @@ revisit         = when Chrome, Firefox or Safari changes its result on a newer a
 # follows-majority (lane flk2, 2026-11-20; the integrator's OK 12:00 PM ET): the test races a rendering opportunity
 # against a postMessage chain. Crane fails it as Chrome and Safari do, and passes only when the chain is delayed past
 # the next 60 Hz grid moment (tools/wpt_build_differences.txt, its timing-bound line, has the measurements).
+# Note ([ruling triage1-1], 2026-12-07 2:59 PM ET): the statuses equal Chrome's and Safari's subtest by subtest (the
+# kind's test), but the failing step equals Safari's alone - Crane and Safari 27.2 fail at iframe "B", Chrome 157 at
+# iframe "C" on the aligned runs at 2358bd4835 (Chrome 158 at a3830cd8f7 fails at "B"). The entry stands as
+# recorded; revisit it if the file becomes intermittent-blocking (it is on the A/B's "intermittent: clean" list).
 
 [fullscreen/api/element-request-fullscreen-cross-origin.sub.html]
 kind            = follows-majority
@@ -2644,132 +2616,148 @@ media     = /media/test.mp4 (video/mp4)
 assertion = TIMEOUT: Box-less VTTCue attached to VTTRegion - Test timed out
 
 # media-elements/, the-audio-element/, the-video-element/ (lane media1, 2026-11-25;
-# integrator rulings 2026-11-25 4:46 PM ET; wpt.fyi aligned stable runs 94e2796a2a).
+# integrator rulings 2026-11-25 4:46 PM ET; wpt.fyi aligned stable runs 94e2796a2a). The 14 follows-majority
+# entries below were re-checked at Crane's own WPT revision 2358bd4835 (lane triage1) and re-cited there on the
+# integrator's [ruling triage1-1] (2026-12-07 2:59 PM ET); each carries that ruling.
 
 [html/semantics/embedded-content/media-elements/autoplay-supported-by-permissions-policy.html]
 kind            = follows-majority
 why             = Crane leaves document.permissionsPolicy undefined, as Chrome, Firefox and Safari all do (all three fail with the same TypeError reading 'features')
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari ships document.permissionsPolicy on a newer aligned wpt.fyi run, or Crane's result moves
 
 [html/semantics/embedded-content/media-elements/track/track-element/cors/022.html]
 kind            = follows-majority
 why             = Fetch HTTP-redirect fetch taints request origin to opaque ("null") on cross-origin to same-origin redirect, so cors-tester.py's ACAO for the page origin fails the CORS check with error in Crane, Chrome, Firefox and Safari identically
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari changes its result on a newer aligned wpt.fyi run, or the test is fixed upstream
 
 [html/semantics/embedded-content/media-elements/track/track-element/cors/025.html]
 kind            = follows-majority
 why             = Fetch HTTP-redirect fetch taints request origin to opaque ("null") on cross-origin to same-origin redirect, so cors-tester.py's ACAO for the page origin fails the CORS check with error in Crane, Chrome, Firefox and Safari identically
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari changes its result on a newer aligned wpt.fyi run, or the test is fixed upstream
 
 [html/semantics/embedded-content/media-elements/track/track-element/cors/038.html]
 kind            = follows-majority
 why             = Fetch HTTP-redirect fetch taints request origin to opaque ("null") on cross-origin to same-origin redirect, so cors-tester.py's ACAO for the page origin fails the CORS check with error in Crane, Chrome, Firefox and Safari identically
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari changes its result on a newer aligned wpt.fyi run, or the test is fixed upstream
 
 [html/semantics/embedded-content/media-elements/track/track-element/cors/041.html]
 kind            = follows-majority
 why             = Fetch HTTP-redirect fetch taints request origin to opaque ("null") on cross-origin to same-origin redirect, so cors-tester.py's ACAO for the page origin fails the CORS check with error in Crane, Chrome, Firefox and Safari identically
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari changes its result on a newer aligned wpt.fyi run, or the test is fixed upstream
 
 [html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-insert-source-networkState.html]
 kind            = follows-majority
 why             = Crane runs resource selection's stable section in a task after the parser task (required by media-src-7_1_2.sub.html, 3/3 pass), not between inline script tags, so networkState in the second script is still NETWORK_NO_SOURCE (3) as in Chrome, Firefox and Safari
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari changes resource selection from a task to a microtask on a newer aligned wpt.fyi run, or Crane's result moves
 
 [html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-load.html]
 kind            = follows-majority
 why             = Crane runs resource selection's stable section in a task rather than between inline script tags, so networkState in the second script is still NETWORK_NO_SOURCE (3) as in Chrome, Firefox and Safari
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari changes resource selection from a task to a microtask on a newer aligned wpt.fyi run, or Crane's result moves
 
 [html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-pause.html]
 kind            = follows-majority
 why             = Crane runs resource selection's stable section in a task rather than between inline script tags, so networkState in the second script is still NETWORK_NO_SOURCE (3) as in Chrome, Firefox and Safari
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari changes resource selection from a task to a microtask on a newer aligned wpt.fyi run, or Crane's result moves
 
 [html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-play.html]
 kind            = follows-majority
 why             = Crane runs resource selection's stable section in a task rather than between inline script tags, so networkState in the second script is still NETWORK_NO_SOURCE (3) as in Chrome, Firefox and Safari
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari changes resource selection from a task to a microtask on a newer aligned wpt.fyi run, or Crane's result moves
 
 [html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-remove-src.html]
 kind            = follows-majority
 why             = Crane runs resource selection's stable section in a task rather than between inline script tags, so removeAttribute('src') runs before selection chooses a mode and the child <source> fires error as in Chrome, Firefox and Safari
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari changes resource selection from a task to a microtask on a newer aligned wpt.fyi run, or Crane's result moves
 
 [html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-remove-source.html]
 kind            = follows-majority
 why             = Crane runs resource selection's stable section in a task rather than between inline script tags, so networkState in the second script is still NETWORK_NO_SOURCE (3) as in Chrome, Firefox and Safari
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari changes resource selection from a task to a microtask on a newer aligned wpt.fyi run, or Crane's result moves
 
 [html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-remove-src.html]
 kind            = follows-majority
 why             = Crane runs resource selection's stable section in a task rather than between inline script tags, so networkState in the second script is still NETWORK_NO_SOURCE (3) as in Chrome, Firefox and Safari
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 0/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, firefox, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome, Firefox or Safari changes resource selection from a task to a microtask on a newer aligned wpt.fyi run, or Crane's result moves
 
 [html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-candidate-insert-before.html]
 kind            = follows-majority
-why             = Crane runs resource selection's stable section in a task rather than between inline script tags, so inserting #b before #a in the second script selects #b as in Chrome and Safari (both fail expected "#a" got "#b"); only Firefox runs selection between the scripts
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 1/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+why             = Crane runs resource selection's stable section in a task rather than between inline script tags, so inserting #b before #a in the second script selects #b as in Chrome and Safari (both fail expected "#a" got "#b"); only Firefox 161 (94e2796a2a) passed, running selection between the scripts; Firefox 160 at 2358bd4835 fails with the same message
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 0/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome or Safari changes its result on a newer aligned wpt.fyi run, or Crane's result moves
 
 [html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-invoke-in-sync-event.html]
 kind            = follows-majority
 why             = Crane runs resource selection's stable section in a task rather than between inline script tags, so networkState in the second script is still NETWORK_NO_SOURCE (3) as in Chrome and Safari (both fail expected 0 got 3); only Firefox runs selection between the scripts
-chrome.result   = wpt.fyi run 4817838192459776: 0/1 (Chrome 158, 94e2796a2a)
-firefox.result  = wpt.fyi run 6526273757904896: 1/1 (Firefox 161, 94e2796a2a)
-safari.result   = wpt.fyi run 6489750496870400: 0/1 (Safari 27.2, 94e2796a2a)
+chrome.result   = wpt.fyi run 4786307730243584: 0/1 (Chrome 157, 2358bd4835)
+firefox.result  = wpt.fyi run 4877168468033536: 1/1 (Firefox 160, 2358bd4835)
+safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = chrome, safari
+ruling          = the integrator's ruling [ruling triage1-1], 2026-12-07 2:59 PM ET, lane triage1: the entry holds at Crane's WPT revision 2358bd4835 - Crane's result equals the matched browsers' subtest by subtest on the aligned stable runs (re-cited from 94e2796a2a, lane gate1)
 revisit         = when Chrome or Safari changes its result on a newer aligned wpt.fyi run, or Crane's result moves
 
 [html/semantics/embedded-content/media-elements/loading-the-media-resource/resource-selection-source-media-env-change.html]
