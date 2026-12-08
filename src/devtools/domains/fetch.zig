@@ -104,6 +104,9 @@ pub fn enable(session: *PageSession, params: F.enable.Params) !F.enable.Result {
     };
     fetch_interception.enablePage(side, session, patterns, params.handleAuthRequests orelse false);
     session.fetch_enabled.store(true, .release);
+    // FetchHandler::Enable updates the page's loader factories: the browser
+    // sessions enabled by now reach its requests (F3c2d; probe10 F4).
+    fetch_interception.remakeFactories(side, session.tab);
     return .{};
 }
 
@@ -121,11 +124,16 @@ pub fn sessionEnded(session: *PageSession) void {
 
 /// The session's patterns go - no request is held for it from here on - and
 /// then what it holds is let go: its dedicated workers' holds
-/// (fetch_interception.disablePage) and its pages' (`release`).
+/// (fetch_interception.disablePage) and its pages' (`release`). Had it
+/// Fetch enabled, its page's factories are made again, as FetchHandler::
+/// Disable updates them (a disable, or the session's end: probe10 F4,
+/// probe11 D5; one that never enabled Fetch remakes nothing, D4).
 fn endFetch(session: *PageSession) void {
+    const was_enabled = session.fetch_enabled.load(.acquire);
     if (session.side) |side| {
         fetch_interception.disablePage(side, session);
         fetch_interception.release(side, session, .any);
+        if (was_enabled) fetch_interception.remakeFactories(side, session.tab);
     }
     session.fetch_enabled.store(false, .release);
 }
@@ -153,7 +161,8 @@ const Holder = union(enum) {
             .browser => |b| {
                 const server = serverOf(b);
                 const doors = server.contextDoors(b.arena.?) catch return fetch_interception.fail(.internal_error, "Out of memory");
-                return fetch_interception.decideBrowser(server.browser_fetch, doors, b, id, decision, intercept_response);
+                const sides = server.contextSides(b.arena.?) catch return fetch_interception.fail(.internal_error, "Out of memory");
+                return fetch_interception.decideBrowser(server.browser_fetch, doors, sides, b, id, decision, intercept_response);
             },
         };
     }
@@ -165,7 +174,8 @@ const Holder = union(enum) {
             .browser => |b| {
                 const server = serverOf(b);
                 const doors = server.contextDoors(b.arena.?) catch return reply.fail(.internal_error, "Out of memory");
-                fetch_interception.browserResponseBody(server.browser_fetch, doors, b, id, reply);
+                const sides = server.contextSides(b.arena.?) catch return reply.fail(.internal_error, "Out of memory");
+                fetch_interception.browserResponseBody(server.browser_fetch, doors, sides, b, id, reply);
             },
         }
     }
@@ -367,8 +377,12 @@ pub const WorkerHandlers = struct {
 /// thread reads as it holds a request; Chrome's browser session takes the
 /// requests of the workers made while it is enabled, after their own
 /// targets' sessions (devtools_instrumentation.cc
-/// WillCreateURLLoaderFactoryParams::Run; probes tmp/probes/cdp2/probe9*.mjs).
-/// Pages on the browser session are queue 288 (F3c2d).
+/// WillCreateURLLoaderFactoryParams::Run; probes tmp/probes/cdp2/probe9*.mjs),
+/// and the requests of the pages whose factories are made while it is
+/// enabled - a navigation as it starts, a document at its commit, a page's
+/// frames and dedicated workers again when a session on the page enables or
+/// disables Fetch (lane cdp3 F3c2d; tmp/probes/cdp3/probe10.mjs, probe11.mjs;
+/// fetch_interception.zig holdPage, remakeFactories).
 pub const BrowserHandlers = struct {
     pub const Fetch = struct {
         /// A tab session shares the browser target's handler set
@@ -395,7 +409,8 @@ pub const BrowserHandlers = struct {
             try browserOnly(session, F.disable.method);
             const server = serverOf(session);
             const doors = try server.contextDoors(session.arena.?);
-            fetch_interception.disableBrowser(server.browser_fetch, doors, session);
+            const sides = try server.contextSides(session.arena.?);
+            fetch_interception.disableBrowser(server.browser_fetch, doors, sides, session);
             return .{};
         }
 

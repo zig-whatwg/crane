@@ -44,13 +44,6 @@ const Registry = runtime.InstanceRegistry(.html_form_element, InternalState);
 
 /// Internal state for HTMLFormElement implementation
 pub const InternalState = struct {
-    /// The form's slab generation when this state was made: a walk of the
-    /// registry - keyed by address - reads the form through its entry only
-    /// while the slot is still that form's (`cancelPlannedNavigationsOf`).
-    /// Lane hard1: the heap zeroes a freed slot's Instance words, so a read
-    /// through a slot freed without the form's deinit is a crash, where it
-    /// used to read the slab's free-list link.
-    owner_generation: u64 = 0,
     /// What the tree names now: each name's candidates (`NamedElements`).
     named: NamedElements = .{},
     /// HTML's past names map (`PastNames`).
@@ -59,14 +52,11 @@ pub const InternalState = struct {
     elements_generation: u64 = 0,
     elements_traced: bool = false,
     /// HTML § 4.10.22.3 "planned navigation": the token of the form's last
-    /// planned navigation while its task is still queued, or 0 for null.
+    /// planned navigation, or 0 for null, and the navigable it is aimed at
+    /// (its html_core BrowsingContext's id) - which keeps the plan
+    /// (dom.form_submission): its task may outlive the form.
     planned_navigation: u64 = 0,
-    /// Every planned navigation of the form whose task is still queued (see
-    /// planNavigationWith: a submit() call does not cancel the ones before
-    /// it, as it does in the spec text). Allocated with
-    /// `pending_allocator`.
-    pending_navigations: std.ArrayListUnmanaged(PendingNavigation) = .empty,
-    pending_allocator: ?std.mem.Allocator = null,
+    planned_navigable: u64 = 0,
     /// § 4.10.22.3 "constructing entry list", initially false.
     constructing_entry_list: bool = false,
     /// § 4.10.22.3 "firing submission events", initially false.
@@ -77,8 +67,6 @@ pub const InternalState = struct {
     pub fn deinit(self: *InternalState) void {
         self.named.deinit();
         self.past_names.deinit();
-        if (self.pending_allocator) |allocator| self.pending_navigations.deinit(allocator);
-        self.pending_navigations = .empty;
     }
 };
 
@@ -184,14 +172,6 @@ const PastEntry = struct {
     form_attribute: bool,
 };
 
-/// A planned navigation of a form whose task has not run yet.
-const PendingNavigation = struct {
-    token: u64,
-    /// The id of the navigable (html_core BrowsingContext) the target named
-    /// at submission, or 0 when it named a new one or none was found.
-    navigable: u64,
-};
-
 /// The hooks this type owns (src/dom), installed once, at process start,
 /// by crane.Process through the generated interface (docs/instances.md).
 pub fn installHooks() void {
@@ -243,7 +223,7 @@ pub fn initOwn(instance: *runtime.Instance, allocator: std.mem.Allocator, compti
     // arena. With `set` it was dropped from the map and held to process
     // exit - 904 bytes per discarded element, measured.
     const internal = try Registry.createIn(instance, runtime.arenaOf(instance));
-    internal.* = .{ .owner_generation = runtime.SlabAllocator.generationOf(instance) };
+    internal.* = .{};
 }
 
 /// HTMLFormElement's own teardown: the generated chain runs HTMLElement's after it.
@@ -882,74 +862,7 @@ const submission_algorithms: @import("dom").form_submission.Implementation = .{
     .reset = &resetForm,
     .construct_entry_list = &constructEntryListInto,
     .past_names_owner_change = &ownerChanged,
-    .cancel_planned_navigations = &cancelPlannedNavigationsOf,
-    .cancel_planned_navigations_to = &cancelPlannedNavigationsTo,
-    .has_planned_navigation_to = &hasPlannedNavigationTo,
 };
-
-/// dom.form_submission: HTML "stop loading" the navigable whose active
-/// document is `document` cancels the planned navigation of each of its
-/// forms whose task has not run - every one still queued, as Blink's
-/// LocalFrame::CancelFormSubmission (from FrameLoader::StopAllLoaders) and
-/// WebKit's NavigationScheduler cancel (from FrameLoader::stopAllLoaders)
-/// drop the frame's pending submission. The queued tasks find their tokens
-/// gone and do nothing (runPlannedNavigation).
-fn cancelPlannedNavigationsOf(document: *runtime.Instance) void {
-    var registered = Registry.iterator(runtime.BrowserScope.ofInstance(document)) orelse return;
-    while (registered.next()) |entry| {
-        const form: *runtime.Instance = @ptrCast(@alignCast(entry.instance));
-        // Only a form whose slot is still its own is read through.
-        if (runtime.SlabAllocator.generationOf(form) != entry.internal.owner_generation) continue;
-        const owner = interfaces.Node.get_ownerDocument(form) catch continue;
-        if (owner != document) continue;
-        entry.internal.pending_navigations.clearRetainingCapacity();
-        entry.internal.planned_navigation = 0;
-    }
-}
-
-/// dom.form_submission: a navigation started in the navigable `navigable`
-/// cancels every planned navigation aimed at it whose task has not run, of
-/// any form of `scope`'s Browser (Implementation.cancel_planned_navigations_to
-/// states the browsers this follows). The queued tasks find their tokens gone
-/// and do nothing (runPlannedNavigation).
-fn cancelPlannedNavigationsTo(scope: *runtime.Instance, navigable: u64) void {
-    if (navigable == 0) return;
-    var registered = Registry.iterator(runtime.BrowserScope.ofInstance(scope)) orelse return;
-    while (registered.next()) |entry| {
-        const internal = entry.internal;
-        var i: usize = 0;
-        while (i < internal.pending_navigations.items.len) {
-            const pending = internal.pending_navigations.items[i];
-            if (pending.navigable != navigable) {
-                i += 1;
-                continue;
-            }
-            _ = internal.pending_navigations.orderedRemove(i);
-            if (internal.planned_navigation == pending.token) internal.planned_navigation = 0;
-        }
-    }
-}
-
-/// dom.form_submission: whether a planned navigation aimed at the navigable
-/// `navigable`, of any form of `scope`'s Browser, still waits for its task
-/// (Implementation.has_planned_navigation_to). A plan whose target was not
-/// resolved at submission - targetNavigableId leaves a popup's name, "_blank"
-/// and a name nothing has at 0: the window open steps find or make that
-/// navigable when the task runs - may be aimed at any of them, so it counts
-/// for every navigable: the load it holds back stays HTML's queued task.
-/// (replace-before-load/form-submit-popup.html: the opener's submission
-/// targets the popup by name while the popup parses; WebKit waits on the
-/// popup frame's NavigationScheduler, Gecko's onload is posted.)
-fn hasPlannedNavigationTo(scope: *runtime.Instance, navigable: u64) bool {
-    if (navigable == 0) return false;
-    var registered = Registry.iterator(runtime.BrowserScope.ofInstance(scope)) orelse return false;
-    while (registered.next()) |entry| {
-        for (entry.internal.pending_navigations.items) |pending| {
-            if (pending.navigable == navigable or pending.navigable == 0) return true;
-        }
-    }
-    return false;
-}
 
 fn submitFromHook(form: *runtime.Instance, submitter: *runtime.Instance, user_involvement: @import("dom").form_submission.UserInvolvement) anyerror!void {
     try submit(form, submitter, .{ .user_involvement = user_involvement });
@@ -1163,7 +1076,7 @@ fn constructEntryList(allocator: std.mem.Allocator, form: *runtime.Instance, sub
     if (!form.ctx.hasEngine()) return entries;
 
     // 6. Let form data be a new FormData object associated with entry list.
-    const form_data = try entryListFormData(form, entries.items);
+    const form_data = try entryListFormData(form.ctx, entries.items);
     const form_data_generation = runtime.SlabAllocator.generationOf(form_data);
     defer form_data.releaseIfUnwrapped(form_data_generation);
 
@@ -1527,7 +1440,7 @@ fn submit(form: *runtime.Instance, submitter: *runtime.Instance, options: Submit
         // cancel the form's last planned navigation here, once the submit
         // event lets the submission go on, and only for a submission that
         // fires it (a submit button, implicit submission, requestSubmit()).
-        // A submit() call cancels nothing (planNavigationWith). Blink:
+        // A submit() call cancels nothing (planNavigation). Blink:
         // HTMLFormElement::PrepareForSubmission runs cancel_last_submission_
         // before ScheduleFormSubmission, which submitFromJavaScript calls
         // directly; WebKit: HTMLFormElement::submitIfPossible cancels
@@ -1603,16 +1516,15 @@ fn submit(form: *runtime.Instance, submitter: *runtime.Instance, options: Submit
 
     // 18-20: formTarget - a submit button's formtarget attribute - then the
     // target, "getting an element's target" given the submitter's form owner
-    // (form) and formTarget. The navigable for it is chosen when the planned
-    // navigation runs (dom.navigables), which opens a new one for "_blank"
-    // or a name nothing has.
+    // (form) and formTarget.
     const form_target = try submitterAttribute(allocator, submitter, form, "formtarget");
     defer if (form_target) |t| allocator.free(t);
     const target = try elementTarget(allocator, form, form_target, document);
-    errdefer allocator.free(target);
+    defer allocator.free(target);
 
-    // 21 and "plan to navigate": capture the form's link types now. Later
-    // rel/target mutations cannot change an already planned navigation.
+    // 21 and "plan to navigate" steps 1-2: noopener and the referrer policy
+    // from the form's link types, captured now. Later rel/target mutations
+    // cannot change an already planned navigation.
     const rel = try attributeValue(allocator, form, "rel");
     defer if (rel) |value| allocator.free(value);
     const policy = forms.targetPolicy(rel orelse "", target);
@@ -1621,14 +1533,57 @@ fn submit(form: *runtime.Instance, submitter: *runtime.Instance, options: Submit
     const scheme = parsed_action.scheme();
     const is_get = eql(method, "get");
     const mutate = is_get and (eql(scheme, "http") or eql(scheme, "https") or eql(scheme, "data") or eql(scheme, "file"));
-    if (!is_get and (eql(scheme, "http") or eql(scheme, "https"))) {
+    const entity_body = !is_get and (eql(scheme, "http") or eql(scheme, "https"));
+    // "Mail with headers" / "Mail as body": no mail client to hand to, so
+    // nothing is planned - and nothing chosen (stated: steps 22-23 would
+    // choose, and make, the navigable a mailto: URL then never reaches).
+    if (eql(scheme, "mailto")) return;
+    if (mutate) {
+        // "Mutate action URL": pairs, serialized with encoding, become the query.
+        const query = try serializeEntries(allocator, entries.items, encoding);
+        defer allocator.free(query);
+        try parsed_action.setQuery(query);
+    }
+    // Otherwise "get action URL", or "submit as entity body": the parsed
+    // action as it is. The URL is serialized before the navigable is chosen
+    // (a host is told the URL a new window opens); nothing between runs
+    // script, so the order is not observable.
+    const url = try url_serializer.serialize(allocator, &parsed_action, false);
+    errdefer allocator.free(url);
+
+    // 22-23: "Let targetNavigable be the first return value of applying the
+    // rules for choosing a navigable given target, form's node navigable,
+    // and noopener. If targetNavigable is null, then return." Chosen now, at
+    // submission - step 8 makes a new popup now - as Blink does
+    // (core/loader/form_submission.cc FormSubmission::Create ->
+    // FrameTree::FindOrCreateFrameForNavigation; chromium 05265ff1edd) and
+    // Gecko (nsDocShell::OnFormSubmit: "Determine BC to target synchronously,
+    // for consistency with other browsers"). A form moved to another document
+    // before its task runs still navigates the navigable it chose here
+    // (form-submission-0/reparent-form-during-planned-navigation-task).
+    const chosen = dom.navigables.chooseNavigable(document, target, policy.noopener, url) orelse {
+        allocator.free(url);
+        return;
+    };
+    // 24-25: historyHandling is "replace" when the form document is the
+    // target's active document and has not completely loaded - decided now,
+    // not when the task runs, by which time an onload handler's submission
+    // has seen the load finish (Blink's FormSubmission::Create: "Apply
+    // replacement now, before any async steps").
+    const target_document = interfaces.Window.get_document(chosen.window) catch null;
+    const replace = target_document == document and !dom.document_lifecycle.isCompletelyLoaded(document);
+
+    if (entity_body) {
         // "Submit as entity body": a POST resource of the entry list encoded
         // by enctype, planned to the parsed action as it is. The entry list
         // goes with it, as a FormData, for the navigate event (navigate's
-        // formDataEntryList).
-        // The target goes with the errdefer above on every error return:
-        // freed here as well, a failed step freed it twice.
-        const form_data = try entryListFormData(form, entries.items);
+        // formDataEntryList) - made in the TARGET's realm, the realm the
+        // planned navigation runs in and is dropped with, never the form's,
+        // which may end first. Script never sees it: the navigate event,
+        // fired for a target same origin-domain with the form document only,
+        // hands its listeners a copy made in the navigation's realm
+        // (Navigation formDataIn).
+        const form_data = try entryListFormData(chosen.window.ctx, entries.items);
         const form_data_generation = runtime.SlabAllocator.generationOf(form_data);
         // A multipart body with file-backed Files is not read here: the
         // navigation's fetch reads it when it sends it, and a file that
@@ -1640,31 +1595,14 @@ fn submit(form: *runtime.Instance, submitter: *runtime.Instance, options: Submit
         // 2:33 PM UTC, Chrome 157). Firefox's empty body and WebKit's
         // truncated upload are not followed. Before, a file that could not be
         // read made the submission do nothing.
-        var post = entityBody(allocator, enctype, form_data, entries.items, encoding) catch |err| {
+        const post = entityBody(allocator, enctype, form_data, entries.items, encoding) catch |err| {
             form_data.releaseIfUnwrapped(form_data_generation);
             return err;
         };
-        errdefer post.deinit(allocator);
-        errdefer form_data.releaseIfUnwrapped(form_data_generation);
-        const url = try url_serializer.serialize(allocator, &parsed_action, false);
-        planNavigationWith(form, submitter, url, target, post, form_data, policy, options.user_involvement);
+        planNavigation(form, submitter, document, chosen, url, post, form_data, policy, replace, options.user_involvement);
         return;
     }
-    if (eql(scheme, "mailto")) {
-        // "Mail with headers" / "Mail as body": no mail client to hand to.
-        allocator.free(target);
-        return;
-    }
-    if (mutate) {
-        // "Mutate action URL": pairs, serialized with encoding, become the query.
-        const query = try serializeEntries(allocator, entries.items, encoding);
-        defer allocator.free(query);
-        try parsed_action.setQuery(query);
-    }
-    // Otherwise "get action URL": parsed action as it is.
-
-    const url = try url_serializer.serialize(allocator, &parsed_action, false);
-    planNavigation(form, submitter, url, target, policy, options.user_involvement);
+    planNavigation(form, submitter, document, chosen, url, null, null, policy, replace, options.user_involvement);
 }
 
 /// HTML "get an element's target" given the form and a target override
@@ -1743,10 +1681,10 @@ fn multipartBody(allocator: std.mem.Allocator, form_data: *runtime.Instance, enc
     return .{ .body = body, .content_type = content_type, .lazy = if (lazy) |data| data.retain() else null };
 }
 
-/// A FormData over the entry list - a new one in the form's realm, with the
-/// entries appended. Nothing holds it yet.
-fn entryListFormData(form: *runtime.Instance, entries: []const Entry) !*runtime.Instance {
-    const form_data = try interfaces.FormData.call_constructor(form.ctx, webidl.Opt(*runtime.Instance).notPassed(), webidl.Opt(?*runtime.Instance).notPassed());
+/// A FormData over the entry list - a new one in `realm`, with the entries
+/// appended. Nothing holds it yet.
+fn entryListFormData(realm: runtime.Context, entries: []const Entry) !*runtime.Instance {
+    const form_data = try interfaces.FormData.call_constructor(realm, webidl.Opt(*runtime.Instance).notPassed(), webidl.Opt(?*runtime.Instance).notPassed());
     errdefer form_data.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(form_data));
     for (entries) |entry| try appendEntryToData(form_data, entry);
     return form_data;
@@ -1779,12 +1717,20 @@ fn textPlainBody(allocator: std.mem.Allocator, entries: []const Entry, encoding:
 }
 
 /// A planned navigation (§ 4.10.22.3 "plan to navigate"): the queued task's
-/// data. The task KEEPS the form, the submitter and the form document until
-/// it runs or is dropped (dom.node_holds.TaskHold: WebKit's planned form
-/// submission keeps its form and submitter by Ref, Blink's FormSubmission
-/// traces form_ and submit_button_); its planned-navigation token says
-/// whether it still navigates. Each hold reads null only after a teardown
-/// freed its node (the realm's end) - a net, never the behaviour.
+/// data, queued on the window of the navigable submit step 22 chose (see
+/// planNavigation), where it may run after the form, its document and its
+/// realm are gone. So it keeps nothing of the form's realm that it must
+/// read then:
+/// - the form and the submitter by TaskHold (dom.node_holds: WebKit's planned
+///   form submission keeps its form and submitter by Ref, Blink's
+///   FormSubmission traces submitter_), read only through `get`, which is
+///   null once the realm's end freed them;
+/// - the form document's state as `source`, a native snapshot taken at
+///   submission, for a form document no longer fully active when the task
+///   runs (dom.navigables.SourceSnapshot);
+/// - the entry list's FormData in the TARGET's realm - the realm the task
+///   runs in and is dropped with;
+/// - the target by its browsing context's id, looked up when the task runs.
 const PlannedNavigation = struct {
     form: TaskHold = .{},
     /// The submit algorithm's submitter - the form itself for submit():
@@ -1793,58 +1739,74 @@ const PlannedNavigation = struct {
     submitter: TaskHold = .{},
     token: u64,
     url: []const u8,
-    target: []const u8,
-    noopener: bool,
+    /// targetNavigable (submit step 22): its html_core BrowsingContext's id,
+    /// and the active window it had then - the window the task is queued on.
+    navigable: u64,
+    window: *runtime.Instance,
+    window_generation: u64,
     noreferrer: bool,
     user_involvement: @import("dom").navigation_api.UserInvolvement,
-    /// Submit step 22's condition, taken when the form was submitted: the
-    /// form document had not completely loaded.
-    source_not_completely_loaded: bool,
-    /// The form document at submission: "the rules for choosing a navigable"
-    /// (submit step 22) start from its node navigable. The form may be in
-    /// another document by the time the task runs - the navigation still
-    /// goes to the navigable chosen at submission.
-    form_document: TaskHold = .{},
+    /// Submit steps 24-25's historyHandling, decided at submission.
+    history_behavior: @import("dom").navigables.HistoryBehavior,
+    /// The form document as it was at submission (null when it could not
+    /// be taken): what "navigate" reads of it, for a task that runs when the
+    /// form's node document is no longer fully active. OWNED.
+    source: ?*@import("dom").navigables.SourceSnapshot = null,
     /// The POST resource of a submission "as entity body"; null for GET.
     post: ?PostResource = null,
-    /// With it, the entry list as a FormData, kept alive until the planned
-    /// navigation runs.
+    /// With it, the entry list as a FormData of the target's realm, kept
+    /// alive until the planned navigation runs.
     form_data: ?*runtime.Instance = null,
+    form_data_generation: u64 = 0,
     form_data_pin: same_object.Pin = .{},
     allocator: std.mem.Allocator,
 
     /// The task's one end, run or dropped: every hold is released here,
-    /// exactly once.
+    /// exactly once. Touches no realm that has ended: each hold and the pin
+    /// end their keep only while their object is live, and the snapshot is
+    /// native.
     fn destroy(self: *PlannedNavigation) void {
         self.form.release();
         self.submitter.release();
-        self.form_document.release();
         self.allocator.free(self.url);
-        self.allocator.free(self.target);
+        if (self.source) |source| @import("dom").navigables.freeSourceSnapshot(source);
         if (self.post) |*post| post.deinit(self.allocator);
         self.form_data_pin.release();
         self.allocator.destroy(self);
     }
+
+    /// The entry list's FormData, while it lives.
+    fn formData(self: *const PlannedNavigation) ?*runtime.Instance {
+        const form_data = self.form_data orelse return null;
+        if (runtime.SlabAllocator.generationOf(form_data) != self.form_data_generation) return null;
+        return form_data;
+    }
 };
 
 /// Source of planned-navigation tokens: never reused, never zero. A token
-/// is compared only with its form's own pending navigations.
-// process-wide: a token counter whose only property is uniqueness in the process (a token is compared only with its form's pending navigations); written with an atomic fetch-add from every Browser's window thread, it carries no state of any instance.
+/// is compared only with the plan kept on the navigable it is aimed at.
+// process-wide: a token counter whose only property is uniqueness in the process (a token is compared only with the plan its navigable keeps); written with an atomic fetch-add from every Browser's window thread, it carries no state of any instance.
 var next_navigation_token: std.atomic.Value(u64) = .init(1);
 
-/// "Plan to navigate" to `url`. Takes ownership of `url` and `target`.
-fn planNavigation(form: *runtime.Instance, submitter: *runtime.Instance, url: []const u8, target: []const u8, policy: forms.TargetPolicy, user_involvement: @import("dom").form_submission.UserInvolvement) void {
-    planNavigationWith(form, submitter, url, target, null, null, policy, user_involvement);
-}
-
-/// "Plan to navigate" to `url`, given a POST resource and the entry list's
-/// FormData, or neither. Takes ownership of `url`, `target` and `post`; a
-/// `form_data` nothing else holds goes with the task.
-fn planNavigationWith(form: *runtime.Instance, submitter: *runtime.Instance, url: []const u8, target: []const u8, post: ?PostResource, form_data: ?*runtime.Instance, policy: forms.TargetPolicy, user_involvement: @import("dom").form_submission.UserInvolvement) void {
+/// "Plan to navigate" `chosen` - targetNavigable, chosen at submission - to
+/// `url`, given a POST resource and the entry list's FormData, or neither.
+/// Takes ownership of `url` and `post`; a `form_data` nothing else holds
+/// goes with the task. `document` is the form document (submit step 3).
+fn planNavigation(
+    form: *runtime.Instance,
+    submitter: *runtime.Instance,
+    document: *runtime.Instance,
+    chosen: @import("dom").navigables.Chosen,
+    url: []const u8,
+    post: ?PostResource,
+    form_data: ?*runtime.Instance,
+    policy: forms.TargetPolicy,
+    replace: bool,
+    user_involvement: @import("dom").form_submission.UserInvolvement,
+) void {
     const allocator = form.ctx.allocator;
     const task = allocator.create(PlannedNavigation) catch {
         allocator.free(url);
-        allocator.free(target);
         if (post) |resource| {
             var owned = resource;
             owned.deinit(allocator);
@@ -1852,70 +1814,78 @@ fn planNavigationWith(form: *runtime.Instance, submitter: *runtime.Instance, url
         if (form_data) |fd| fd.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(fd));
         return;
     };
-    // Submit step 22: "If form document equals targetNavigable's active
-    // document, and form document has not yet completely loaded, then set
-    // historyHandling to "replace"" - the load state now, at submission.
-    const document = interfaces.Node.get_ownerDocument(form) catch null;
-    const not_loaded = if (document) |d| !@import("dom").document_lifecycle.isCompletelyLoaded(d) else false;
     task.* = .{
         .token = next_navigation_token.fetchAdd(1, .monotonic),
         .url = url,
-        .target = target,
-        .noopener = policy.noopener,
+        .navigable = chosen.navigable,
+        .window = chosen.window,
+        .window_generation = runtime.SlabAllocator.generationOf(chosen.window),
         .noreferrer = policy.noreferrer,
         .user_involvement = switch (user_involvement) {
             .none => .none,
             .activation => .activation,
             .browser_ui => .browser_ui,
         },
-        .source_not_completely_loaded = not_loaded,
+        .history_behavior = if (replace) .replace else .auto,
         .post = post,
         .form_data = form_data,
+        .form_data_generation = if (form_data) |fd| runtime.SlabAllocator.generationOf(fd) else 0,
         .allocator = allocator,
     };
     task.form.take(form);
     task.submitter.take(submitter);
-    if (document) |d| task.form_document.take(d);
     // A FormData the task could not keep is not navigated with (lane
     // traceerr1): the submission goes, as on the other failures here.
     if (form_data) |fd| task.form_data_pin.hold(fd) catch {
         fd.releaseIfUnwrapped(runtime.SlabAllocator.generationOf(fd));
         return task.destroy();
     };
+    // The form document as "navigate" would read it now, for a task that
+    // runs once it is no longer fully active: Chromium keeps the
+    // initiator's navigation state alive past its frame
+    // (FormSubmission::Create's IssueKeepAliveHandle; content/browser/
+    // renderer_host/navigation_state_keep_alive.h: "a navigation can outlive
+    // its initiating frame").
+    task.source = dom.navigables.snapshotSource(document, chosen, url);
 
     const internal = Registry.get(form) orelse return task.destroy();
-    if (form.ctx.getOptionalEventLoop() == null) return task.destroy();
+    if (chosen.window.ctx.getOptionalEventLoop() == null) return task.destroy();
     // Steps 3 and 5, as the browsers do them (golden rule 2). The spec text
     // removes the form's planned navigation from its task queue whatever it
     // targets, so three submit() calls aimed at three frames navigate only
     // the last; Chrome 154, Firefox 157 and Safari 27 navigate all three
     // (form-submission-0/form-double-submit-multiple-targets.html, 1/1 in
-    // each, wpt.fyi run cc74d2669f). In Blink a scheduled form submission
-    // replaces only the earlier one aimed at the same frame -
-    // Frame::ScheduleFormSubmission keeps one form_submit_navigation_task_
-    // per frame - and the form cancels its last one only from
-    // PrepareForSubmission (cancelLastPlannedNavigation, above). WebKit
-    // matches: FrameLoader::submitForm schedules on the target frame's
-    // NavigationScheduler, and only submitIfPossible cancels the form's
-    // planned submission. So: an earlier plan aimed at the same navigable -
-    // of this form or of any other, as the target frame keeps one pending
-    // submission in Blink and in WebKit - is replaced; plans aimed at other
-    // navigables stay queued. (A navigation that starts in the navigable
-    // cancels them too: cancelPlannedNavigationsTo.)
-    const navigable = targetNavigableId(document, target);
-    cancelPlannedNavigationsTo(form, navigable);
+    // each, wpt.fyi run cc74d2669f). Blink keeps one scheduled form
+    // submission per TARGET frame - Frame::ScheduleFormSubmission's
+    // form_submit_navigation_task_ - and the form cancels its last one only
+    // from PrepareForSubmission (cancelLastPlannedNavigation, above); Gecko
+    // one mPlannedFormNavigation per target docshell (nsDocShell::
+    // OnFormSubmit); WebKit's FrameLoader::submitForm schedules on the target
+    // frame's NavigationScheduler. So the plan is kept on the target
+    // navigable (dom.form_submission): an earlier plan aimed at it - of this
+    // form or of any other - is replaced; plans aimed at other navigables
+    // stay. (A navigation that starts in the navigable cancels it too.)
+    if (!dom.form_submission.planNavigationTo(chosen.window.ctx, chosen.navigable, task.token)) return task.destroy();
     // And a javascript: URL queued in that navigable does not run after it
     // (dom.navigables.cancelQueuedJavascriptNavigation states the evidence).
-    @import("dom").navigables.cancelQueuedJavascriptNavigation(form, navigable);
-    if (internal.pending_allocator == null) internal.pending_allocator = allocator;
-    internal.pending_navigations.append(internal.pending_allocator.?, .{ .token = task.token, .navigable = navigable }) catch return task.destroy();
+    dom.navigables.cancelQueuedJavascriptNavigation(form, chosen.navigable);
     internal.planned_navigation = task.token;
-    // Step 4: "queue an element task on the DOM manipulation task source
-    // given the form element" that navigates - named by the form's node
-    // document's global (dom.element_tasks, [ruling queuetask1-3]): a form
-    // of a removed frame plans nothing, and one of a cached page waits for
-    // its restore.
-    @import("dom").element_tasks.queueElementTask(form, .dom_manipulation, &runPlannedNavigation, task, &dropPlannedNavigation) catch dropPlannedNavigation(task);
+    internal.planned_navigable = chosen.navigable;
+    // Step 4, a stated deviation ([ruling gate1-2], golden rule 2: Chrome and
+    // Firefox; whatwg/html has no newer text): not "queue an element task
+    // ... given the form element", which a removed frame's document never
+    // runs, but a global task on the DOM manipulation task source given
+    // targetNavigable's active window. Blink posts FormSubmission::Navigate
+    // to the target frame's scheduler (core/html/forms/html_form_element.cc
+    // HTMLFormElement::ScheduleFormSubmission -> core/frame/frame.cc
+    // Frame::ScheduleFormSubmission); Gecko's runnable is the target
+    // docshell's planned navigation and runs after the form's frame is
+    // removed. referrer-policy/generic/inheritance/popup-inheritance-
+    // form-submission.html: Chrome 158 and Firefox 161 pass, Safari fails
+    // (WebKit makes the popup when its timer fires, from the form's frame).
+    // A submission aimed at the form's own navigable is queued on the form
+    // document's window, as before.
+    runtime.global_tasks.queueGlobalTask(chosen.window, .dom_manipulation, &runPlannedNavigation, task, &dropPlannedNavigation) catch dropPlannedNavigation(task);
 }
 
 /// A closing queue still releases everything the task owns, its holds
@@ -1925,108 +1895,78 @@ fn dropPlannedNavigation(data: ?*anyopaque) void {
     task.destroy();
 }
 
-/// Removes the planned navigation `token` from the form's queued ones;
-/// whether it was there (its task may run).
-fn takePendingNavigation(internal: *InternalState, token: u64) bool {
-    for (internal.pending_navigations.items, 0..) |pending, i| {
-        if (pending.token != token) continue;
-        _ = internal.pending_navigations.orderedRemove(i);
-        return true;
-    }
-    return false;
-}
-
 /// Blink's cancel_last_submission_, WebKit's m_plannedFormSubmission->cancel():
 /// the form's last planned navigation, if its task has not run, does not.
 fn cancelLastPlannedNavigation(form: *runtime.Instance) void {
     const internal = Registry.get(form) orelse return;
     if (internal.planned_navigation == 0) return;
-    _ = takePendingNavigation(internal, internal.planned_navigation);
+    @import("dom").form_submission.cancelPlannedNavigation(form.ctx, internal.planned_navigable, internal.planned_navigation);
     internal.planned_navigation = 0;
-}
-
-/// The id of the navigable `target` names from `document`'s node navigable
-/// at submission - its html_core BrowsingContext's - or 0 for "_blank", a
-/// name no frame has (a new or existing popup: the window open steps choose
-/// it when the plan runs) or a document with no navigable. Only identifies
-/// the navigable; the plan's task still chooses it (navigateSteps).
-fn targetNavigableId(document: ?*runtime.Instance, target: []const u8) u64 {
-    const doc = document orelse return 0;
-    if (std.ascii.eqlIgnoreCase(target, "_blank")) return 0;
-    const window = (interfaces.Document.get_defaultView(doc) catch null) orelse return 0;
-    const own = @import("dom").browser_state.browsingContextOf(window) orelse return 0;
-    if (target.len == 0 or std.ascii.eqlIgnoreCase(target, "_self")) return own.id;
-    if (std.ascii.eqlIgnoreCase(target, "_parent")) return (own.parent orelse own).id;
-    if (std.ascii.eqlIgnoreCase(target, "_top")) {
-        var top = own;
-        var depth: usize = 0;
-        while (top.parent) |parent| : (depth += 1) {
-            if (depth >= 64) break;
-            top = parent;
-        }
-        return top.id;
-    }
-    const named = @import("dom").navigables.findByName(doc, target) orelse return 0;
-    const browsing_context = @import("dom").browser_state.browsingContextOf(named) orelse return 0;
-    return browsing_context.id;
+    internal.planned_navigable = 0;
 }
 
 fn runPlannedNavigation(data: ?*anyopaque) void {
     const task: *PlannedNavigation = @ptrCast(@alignCast(data orelse return));
     defer task.destroy();
 
-    // The task keeps the form; it reads null only after its realm's end.
-    const form = task.form.get() orelse return;
-    const internal = Registry.get(form) orelse return;
-    // A later plan aimed at the same navigable, or a submission that fired
-    // the submit event, cancelled this one (planNavigationWith).
-    if (!takePendingNavigation(internal, task.token)) return;
-    // Step 4.1: Set the form's planned navigation to null - if this task is
-    // still the form's last one.
-    if (internal.planned_navigation == task.token) internal.planned_navigation = 0;
+    // The target's window runs the task: its event loop runs it only while
+    // that window's document is fully active.
+    if (runtime.SlabAllocator.generationOf(task.window) != task.window_generation) return;
+    // A later plan aimed at the same navigable, a navigation that started
+    // there, or a submission of the form that fired the submit event,
+    // cancelled this one. Step 4.1: "Set the form's planned navigation to
+    // null" - the navigable's plan, and the form's own if the form is still
+    // there and this is still its last.
+    if (!@import("dom").form_submission.takePlannedNavigation(task.window.ctx, task.navigable, task.token)) return;
+    if (task.form.get()) |form| if (Registry.get(form)) |internal| {
+        if (internal.planned_navigation == task.token) {
+            internal.planned_navigation = 0;
+            internal.planned_navigable = 0;
+        }
+    };
 
     // A task is entered from the event loop, not from script: it runs as a
-    // task of the form's realm, which enters it. A realm with no engine
-    // behind it any more (its page has gone) runs nothing, and the task has
-    // no one to report to: it is dropped, as a task of a document that is
-    // not fully active is.
-    engine.runTaskInRealm(form.ctx, navigateSteps, task) catch {};
+    // task of the target window's realm, which enters it.
+    engine.runTaskInRealm(task.window.ctx, navigateSteps, task) catch {};
 }
 
-/// Step 4.2 of the planned navigation's task, inside the form's realm.
+/// Step 4.2 of the planned navigation's task, inside the target window's
+/// realm: "Navigate targetNavigable to url using the form element's node
+/// document, with historyHandling set to historyHandling, userInvolvement
+/// set to userInvolvement, sourceElement set to submitter, referrerPolicy
+/// set to referrerPolicy, documentResource set to postResource, and
+/// formDataEntryList set to entry list."
 fn navigateSteps(data: ?*anyopaque) void {
     const task: *PlannedNavigation = @ptrCast(@alignCast(data orelse return));
-
-    // Step 4.2: "Navigate targetNavigable to url using the form element's
-    // node document, with historyHandling set to historyHandling" - which
-    // submit step 22 made "replace" when the form document is the target's
-    // active document and has not completely loaded. The rules for choosing
-    // a navigable and the navigation are the navigables' (dom.navigables).
-    //
-    // Submit step 22 chooses targetNavigable at submission, from the form
-    // document's node navigable; Crane chooses when the task runs, but from
-    // that same document, so a form moved to another document before its
-    // task still navigates the navigable it was submitted in
-    // (form-submission-0/reparent-form-during-planned-navigation-task; Chrome
-    // and Safari pass it). The navigation uses the form's node document now.
-    const form = task.form.get() orelse return;
-    const document = (interfaces.Node.get_ownerDocument(form) catch null) orelse return;
-    const form_document = task.form_document.get();
     const navigables = @import("dom").navigables;
-    navigables.navigateByTarget(document, .{
-        .target = task.target,
-        .noopener = task.noopener,
-        .noreferrer = task.noreferrer,
-        .current_document = if (form_document != document) form_document else null,
+    // The form element's node document, while it is fully active. Otherwise
+    // - its frame removed or navigated away, the form gone with its realm, or
+    // moved into a document with no browsing context - stated, as Chrome
+    // does: the form document as it was at submission (task.source). Then
+    // no sourceElement either: Crane frees a destroyed document's nodes when
+    // the collector takes its realm, so whether the submitter is still there
+    // would depend on when that happened (Blink's Oilpan keeps it). It
+    // reaches only the navigate event of a target same origin-domain with
+    // the form document.
+    const node_document: ?*runtime.Instance = blk: {
+        const form = task.form.get() orelse break :blk null;
+        const document = (interfaces.Node.get_ownerDocument(form) catch null) orelse break :blk null;
+        if (!@import("dom").document_activity.fullyActive(document, runtime.SlabAllocator.generationOf(document))) break :blk null;
+        break :blk document;
+    };
+    const source: navigables.Source = if (node_document) |document|
+        .{ .document = document }
+    else
+        .{ .snapshot = task.source orelse return };
+    navigables.navigateNavigable(task.window.ctx, task.navigable, source, .{
+        .target = "",
         .url = task.url,
-        .source_not_completely_loaded = task.source_not_completely_loaded,
-        // "Plan to navigate" step 4.2: "with ... sourceElement set to
-        // submitter" - the submit button that was clicked or passed to
-        // requestSubmit(), or the form itself, kept by the task.
-        .source_element = task.submitter.get(),
+        .noreferrer = task.noreferrer,
+        .history_behavior = task.history_behavior,
+        .source_element = if (node_document != null) task.submitter.get() else null,
         .user_involvement = task.user_involvement,
         .post_resource = if (task.post) |post| .{ .body = post.body, .content_type = post.content_type, .lazy = post.lazy } else null,
-        .form_data = task.form_data,
+        .form_data = task.formData(),
         // "Navigate" with cspNavigationType "form-submission".
         .csp_navigation_type = .form_submission,
     });
