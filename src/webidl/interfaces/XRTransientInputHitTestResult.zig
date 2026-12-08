@@ -29,11 +29,12 @@ pub const XRTransientInputHitTestResult = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRTransientInputHitTestResult", implemented, .{
             .{ "inputSource", "get_inputSource", null },
             .{ "results", "get_results", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -47,8 +48,9 @@ pub const XRTransientInputHitTestResult = struct {
             "results",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -57,13 +59,13 @@ pub const XRTransientInputHitTestResult = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRTransientInputHitTestResult", implemented, .{
             .{ "inputSource", "get_inputSource", null },
             .{ "results", "get_results", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRTransientInputHitTestResult", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -78,8 +80,8 @@ pub const XRTransientInputHitTestResult = struct {
     );
 
     const delegates = .{
-        .get_inputSource = &get_inputSource,
-        .get_results = &get_results,
+        .get_inputSource = if (implemented.get_inputSource) &get_inputSource else null,
+        .get_results = if (implemented.get_results) &get_results else null,
 
         .deinit = &deinit,
     };
@@ -172,6 +174,7 @@ pub const XRTransientInputHitTestResult = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_inputSource(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_inputSource) @compileError("XRTransientInputHitTestResultImpl declares no get_inputSource: XRTransientInputHitTestResult.inputSource is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_inputSource) |cached| {
@@ -184,6 +187,16 @@ pub const XRTransientInputHitTestResult = struct {
     }
 
     pub fn get_results(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_results) @compileError("XRTransientInputHitTestResultImpl declares no get_results: XRTransientInputHitTestResult.results is not implemented");
         return try XRTransientInputHitTestResultImpl.get_results(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_inputSource = @hasDecl(XRTransientInputHitTestResultImpl, "get_inputSource"),
+        .get_results = @hasDecl(XRTransientInputHitTestResultImpl, "get_results"),
+    };
 };

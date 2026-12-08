@@ -33,14 +33,16 @@ pub const ContactsManager = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ContactsManager", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getProperties", "call_getProperties", 0 },
             .{ "select", "call_select", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,10 +54,10 @@ pub const ContactsManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("ContactsManager", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ContactsManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -69,8 +71,8 @@ pub const ContactsManager = struct {
     );
 
     const delegates = .{
-        .call_getProperties = &call_getProperties,
-        .call_select = &call_select,
+        .call_getProperties = if (implemented.call_getProperties) &call_getProperties else null,
+        .call_select = if (implemented.call_select) &call_select else null,
 
         .deinit = &deinit,
     };
@@ -161,10 +163,13 @@ pub const ContactsManager = struct {
     }
 
     pub fn call_select(instance: *runtime.Instance, properties: runtime.JSValue, options: webidl.Opt(ContactsSelectOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_select) @compileError("ContactsManagerImpl declares no call_select: ContactsManager.select is not implemented");
+
         return try ContactsManagerImpl.call_select(instance, properties, options);
     }
 
     pub fn call_getProperties(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getProperties) @compileError("ContactsManagerImpl declares no call_getProperties: ContactsManager.getProperties is not implemented");
         return try ContactsManagerImpl.call_getProperties(instance);
     }
 
@@ -173,5 +178,14 @@ pub const ContactsManager = struct {
     pub const promise_returning = .{
         "call_select",
         "call_getProperties",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_select = @hasDecl(ContactsManagerImpl, "call_select"),
+        .call_getProperties = @hasDecl(ContactsManagerImpl, "call_getProperties"),
     };
 };

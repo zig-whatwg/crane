@@ -115,8 +115,9 @@ pub const Document = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Document", implemented, .{
             .{ "implementation", "get_implementation", null },
             .{ "URL", "get_URL", null },
             .{ "documentURI", "get_documentURI", null },
@@ -296,7 +297,7 @@ pub const Document = struct {
             .{ "ontouchmove", "get_ontouchmove", "set_ontouchmove" },
             .{ "ontouchcancel", "get_ontouchcancel", "set_ontouchcancel" },
             .{ "onbeforexrselect", "get_onbeforexrselect", "set_onbeforexrselect" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -340,8 +341,9 @@ pub const Document = struct {
             "fullscreenElement",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getElementsByTagName", "call_getElementsByTagName", 1 },
             .{ "getElementsByTagNameNS", "call_getElementsByTagNameNS", 2 },
             .{ "getElementsByClassName", "call_getElementsByClassName", 1 },
@@ -406,13 +408,13 @@ pub const Document = struct {
             .{ "createNSResolver", "call_createNSResolver", 1 },
             .{ "evaluate", "call_evaluate", 2 },
             .{ "ariaNotify", "call_ariaNotify", 1 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "parseHTMLUnsafe", "call_static_parseHTMLUnsafe", 1 },
             .{ "parseHTML", "call_static_parseHTML", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -508,7 +510,7 @@ pub const Document = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Document", implemented, .{
             .{ "implementation", "get_implementation", null },
             .{ "URL", "get_URL", null },
             .{ "documentURI", "get_documentURI", null },
@@ -688,12 +690,12 @@ pub const Document = struct {
             .{ "ontouchmove", "get_ontouchmove", "set_ontouchmove" },
             .{ "ontouchcancel", "get_ontouchcancel", "set_ontouchcancel" },
             .{ "onbeforexrselect", "get_onbeforexrselect", "set_onbeforexrselect" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Document", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
         pub const unforgeable_members = .{"location"};
 
         /// WebIDL 2.5.6 special operations, own or inherited (the derived-most):
@@ -753,382 +755,382 @@ pub const Document = struct {
     );
 
     const delegates = .{
-        .get_URL = &get_URL,
-        .get_activeElement = &get_activeElement,
-        .get_activeViewTransition = &get_activeViewTransition,
-        .get_adoptedStyleSheets = &get_adoptedStyleSheets,
-        .get_alinkColor = &get_alinkColor,
-        .get_all = &get_all,
-        .get_anchors = &get_anchors,
-        .get_applets = &get_applets,
-        .get_bgColor = &get_bgColor,
-        .get_body = &get_body,
-        .get_characterSet = &get_characterSet,
-        .get_charset = &get_charset,
-        .get_childElementCount = &get_childElementCount,
-        .get_children = &get_children,
-        .get_compatMode = &get_compatMode,
-        .get_contentType = &get_contentType,
-        .get_cookie = &get_cookie,
-        .get_currentScript = &get_currentScript,
-        .get_customElementRegistry = &get_customElementRegistry,
-        .get_defaultView = &get_defaultView,
-        .get_designMode = &get_designMode,
-        .get_dir = &get_dir,
-        .get_doctype = &get_doctype,
-        .get_documentElement = &get_documentElement,
-        .get_documentURI = &get_documentURI,
-        .get_domain = &get_domain,
-        .get_embeds = &get_embeds,
-        .get_fgColor = &get_fgColor,
-        .get_firstElementChild = &get_firstElementChild,
-        .get_fonts = &get_fonts,
-        .get_forms = &get_forms,
-        .get_fragmentDirective = &get_fragmentDirective,
-        .get_fullscreen = &get_fullscreen,
-        .get_fullscreenElement = &get_fullscreenElement,
-        .get_fullscreenEnabled = &get_fullscreenEnabled,
-        .get_head = &get_head,
-        .get_hidden = &get_hidden,
-        .get_images = &get_images,
-        .get_implementation = &get_implementation,
-        .get_inputEncoding = &get_inputEncoding,
-        .get_lastElementChild = &get_lastElementChild,
-        .get_lastModified = &get_lastModified,
-        .get_linkColor = &get_linkColor,
-        .get_links = &get_links,
-        .get_location = &get_location,
-        .get_modelContext = &get_modelContext,
-        .get_namedFlows = &get_namedFlows,
-        .get_onabort = &get_onabort,
-        .get_onanimationcancel = &get_onanimationcancel,
-        .get_onanimationend = &get_onanimationend,
-        .get_onanimationiteration = &get_onanimationiteration,
-        .get_onanimationstart = &get_onanimationstart,
-        .get_onauxclick = &get_onauxclick,
-        .get_onbeforeinput = &get_onbeforeinput,
-        .get_onbeforematch = &get_onbeforematch,
-        .get_onbeforetoggle = &get_onbeforetoggle,
-        .get_onbeforexrselect = &get_onbeforexrselect,
-        .get_onblur = &get_onblur,
-        .get_oncancel = &get_oncancel,
-        .get_oncanplay = &get_oncanplay,
-        .get_oncanplaythrough = &get_oncanplaythrough,
-        .get_onchange = &get_onchange,
-        .get_onclick = &get_onclick,
-        .get_onclose = &get_onclose,
-        .get_oncommand = &get_oncommand,
-        .get_oncontextlost = &get_oncontextlost,
-        .get_oncontextmenu = &get_oncontextmenu,
-        .get_oncontextrestored = &get_oncontextrestored,
-        .get_oncopy = &get_oncopy,
-        .get_oncuechange = &get_oncuechange,
-        .get_oncut = &get_oncut,
-        .get_ondblclick = &get_ondblclick,
-        .get_ondrag = &get_ondrag,
-        .get_ondragend = &get_ondragend,
-        .get_ondragenter = &get_ondragenter,
-        .get_ondragleave = &get_ondragleave,
-        .get_ondragover = &get_ondragover,
-        .get_ondragstart = &get_ondragstart,
-        .get_ondrop = &get_ondrop,
-        .get_ondurationchange = &get_ondurationchange,
-        .get_onemptied = &get_onemptied,
-        .get_onended = &get_onended,
-        .get_onerror = &get_onerror,
-        .get_onfencedtreeclick = &get_onfencedtreeclick,
-        .get_onfocus = &get_onfocus,
-        .get_onformdata = &get_onformdata,
-        .get_onfreeze = &get_onfreeze,
-        .get_onfullscreenchange = &get_onfullscreenchange,
-        .get_onfullscreenerror = &get_onfullscreenerror,
-        .get_ongotpointercapture = &get_ongotpointercapture,
-        .get_oninput = &get_oninput,
-        .get_oninstallresult = &get_oninstallresult,
-        .get_oninvalid = &get_oninvalid,
-        .get_onkeydown = &get_onkeydown,
-        .get_onkeypress = &get_onkeypress,
-        .get_onkeyup = &get_onkeyup,
-        .get_onload = &get_onload,
-        .get_onloadeddata = &get_onloadeddata,
-        .get_onloadedmetadata = &get_onloadedmetadata,
-        .get_onloadstart = &get_onloadstart,
-        .get_onlostpointercapture = &get_onlostpointercapture,
-        .get_onmousedown = &get_onmousedown,
-        .get_onmouseenter = &get_onmouseenter,
-        .get_onmouseleave = &get_onmouseleave,
-        .get_onmousemove = &get_onmousemove,
-        .get_onmouseout = &get_onmouseout,
-        .get_onmouseover = &get_onmouseover,
-        .get_onmouseup = &get_onmouseup,
-        .get_onpaste = &get_onpaste,
-        .get_onpause = &get_onpause,
-        .get_onplay = &get_onplay,
-        .get_onplaying = &get_onplaying,
-        .get_onpointercancel = &get_onpointercancel,
-        .get_onpointerdown = &get_onpointerdown,
-        .get_onpointerenter = &get_onpointerenter,
-        .get_onpointerleave = &get_onpointerleave,
-        .get_onpointerlockchange = &get_onpointerlockchange,
-        .get_onpointerlockerror = &get_onpointerlockerror,
-        .get_onpointermove = &get_onpointermove,
-        .get_onpointerout = &get_onpointerout,
-        .get_onpointerover = &get_onpointerover,
-        .get_onpointerrawupdate = &get_onpointerrawupdate,
-        .get_onpointerup = &get_onpointerup,
-        .get_onprerenderingchange = &get_onprerenderingchange,
-        .get_onprogress = &get_onprogress,
-        .get_onratechange = &get_onratechange,
-        .get_onreadystatechange = &get_onreadystatechange,
-        .get_onreset = &get_onreset,
-        .get_onresize = &get_onresize,
-        .get_onresume = &get_onresume,
-        .get_onscroll = &get_onscroll,
-        .get_onscrollend = &get_onscrollend,
-        .get_onsecuritypolicyviolation = &get_onsecuritypolicyviolation,
-        .get_onseeked = &get_onseeked,
-        .get_onseeking = &get_onseeking,
-        .get_onselect = &get_onselect,
-        .get_onselectionchange = &get_onselectionchange,
-        .get_onselectstart = &get_onselectstart,
-        .get_onslotchange = &get_onslotchange,
-        .get_onsnapchanged = &get_onsnapchanged,
-        .get_onsnapchanging = &get_onsnapchanging,
-        .get_onstalled = &get_onstalled,
-        .get_onsubmit = &get_onsubmit,
-        .get_onsuspend = &get_onsuspend,
-        .get_ontimeupdate = &get_ontimeupdate,
-        .get_ontoggle = &get_ontoggle,
-        .get_ontouchcancel = &get_ontouchcancel,
-        .get_ontouchend = &get_ontouchend,
-        .get_ontouchmove = &get_ontouchmove,
-        .get_ontouchstart = &get_ontouchstart,
-        .get_ontransitioncancel = &get_ontransitioncancel,
-        .get_ontransitionend = &get_ontransitionend,
-        .get_ontransitionrun = &get_ontransitionrun,
-        .get_ontransitionstart = &get_ontransitionstart,
-        .get_onvisibilitychange = &get_onvisibilitychange,
-        .get_onvolumechange = &get_onvolumechange,
-        .get_onwaiting = &get_onwaiting,
-        .get_onwebkitanimationend = &get_onwebkitanimationend,
-        .get_onwebkitanimationiteration = &get_onwebkitanimationiteration,
-        .get_onwebkitanimationstart = &get_onwebkitanimationstart,
-        .get_onwebkittransitionend = &get_onwebkittransitionend,
-        .get_onwheel = &get_onwheel,
-        .get_permissionsPolicy = &get_permissionsPolicy,
-        .get_pictureInPictureElement = &get_pictureInPictureElement,
-        .get_pictureInPictureEnabled = &get_pictureInPictureEnabled,
-        .get_plugins = &get_plugins,
-        .get_pointerLockElement = &get_pointerLockElement,
-        .get_prerendering = &get_prerendering,
-        .get_readyState = &get_readyState,
-        .get_referrer = &get_referrer,
-        .get_rootElement = &get_rootElement,
-        .get_scripts = &get_scripts,
-        .get_scrollingElement = &get_scrollingElement,
-        .get_styleSheets = &get_styleSheets,
-        .get_timeline = &get_timeline,
-        .get_title = &get_title,
-        .get_visibilityState = &get_visibilityState,
-        .get_vlinkColor = &get_vlinkColor,
-        .get_wasDiscarded = &get_wasDiscarded,
+        .get_URL = if (implemented.get_URL) &get_URL else null,
+        .get_activeElement = if (implemented.get_activeElement) &get_activeElement else null,
+        .get_activeViewTransition = if (implemented.get_activeViewTransition) &get_activeViewTransition else null,
+        .get_adoptedStyleSheets = if (implemented.get_adoptedStyleSheets) &get_adoptedStyleSheets else null,
+        .get_alinkColor = if (implemented.get_alinkColor) &get_alinkColor else null,
+        .get_all = if (implemented.get_all) &get_all else null,
+        .get_anchors = if (implemented.get_anchors) &get_anchors else null,
+        .get_applets = if (implemented.get_applets) &get_applets else null,
+        .get_bgColor = if (implemented.get_bgColor) &get_bgColor else null,
+        .get_body = if (implemented.get_body) &get_body else null,
+        .get_characterSet = if (implemented.get_characterSet) &get_characterSet else null,
+        .get_charset = if (implemented.get_charset) &get_charset else null,
+        .get_childElementCount = if (implemented.get_childElementCount) &get_childElementCount else null,
+        .get_children = if (implemented.get_children) &get_children else null,
+        .get_compatMode = if (implemented.get_compatMode) &get_compatMode else null,
+        .get_contentType = if (implemented.get_contentType) &get_contentType else null,
+        .get_cookie = if (implemented.get_cookie) &get_cookie else null,
+        .get_currentScript = if (implemented.get_currentScript) &get_currentScript else null,
+        .get_customElementRegistry = if (implemented.get_customElementRegistry) &get_customElementRegistry else null,
+        .get_defaultView = if (implemented.get_defaultView) &get_defaultView else null,
+        .get_designMode = if (implemented.get_designMode) &get_designMode else null,
+        .get_dir = if (implemented.get_dir) &get_dir else null,
+        .get_doctype = if (implemented.get_doctype) &get_doctype else null,
+        .get_documentElement = if (implemented.get_documentElement) &get_documentElement else null,
+        .get_documentURI = if (implemented.get_documentURI) &get_documentURI else null,
+        .get_domain = if (implemented.get_domain) &get_domain else null,
+        .get_embeds = if (implemented.get_embeds) &get_embeds else null,
+        .get_fgColor = if (implemented.get_fgColor) &get_fgColor else null,
+        .get_firstElementChild = if (implemented.get_firstElementChild) &get_firstElementChild else null,
+        .get_fonts = if (implemented.get_fonts) &get_fonts else null,
+        .get_forms = if (implemented.get_forms) &get_forms else null,
+        .get_fragmentDirective = if (implemented.get_fragmentDirective) &get_fragmentDirective else null,
+        .get_fullscreen = if (implemented.get_fullscreen) &get_fullscreen else null,
+        .get_fullscreenElement = if (implemented.get_fullscreenElement) &get_fullscreenElement else null,
+        .get_fullscreenEnabled = if (implemented.get_fullscreenEnabled) &get_fullscreenEnabled else null,
+        .get_head = if (implemented.get_head) &get_head else null,
+        .get_hidden = if (implemented.get_hidden) &get_hidden else null,
+        .get_images = if (implemented.get_images) &get_images else null,
+        .get_implementation = if (implemented.get_implementation) &get_implementation else null,
+        .get_inputEncoding = if (implemented.get_inputEncoding) &get_inputEncoding else null,
+        .get_lastElementChild = if (implemented.get_lastElementChild) &get_lastElementChild else null,
+        .get_lastModified = if (implemented.get_lastModified) &get_lastModified else null,
+        .get_linkColor = if (implemented.get_linkColor) &get_linkColor else null,
+        .get_links = if (implemented.get_links) &get_links else null,
+        .get_location = if (implemented.get_location) &get_location else null,
+        .get_modelContext = if (implemented.get_modelContext) &get_modelContext else null,
+        .get_namedFlows = if (implemented.get_namedFlows) &get_namedFlows else null,
+        .get_onabort = if (implemented.get_onabort) &get_onabort else null,
+        .get_onanimationcancel = if (implemented.get_onanimationcancel) &get_onanimationcancel else null,
+        .get_onanimationend = if (implemented.get_onanimationend) &get_onanimationend else null,
+        .get_onanimationiteration = if (implemented.get_onanimationiteration) &get_onanimationiteration else null,
+        .get_onanimationstart = if (implemented.get_onanimationstart) &get_onanimationstart else null,
+        .get_onauxclick = if (implemented.get_onauxclick) &get_onauxclick else null,
+        .get_onbeforeinput = if (implemented.get_onbeforeinput) &get_onbeforeinput else null,
+        .get_onbeforematch = if (implemented.get_onbeforematch) &get_onbeforematch else null,
+        .get_onbeforetoggle = if (implemented.get_onbeforetoggle) &get_onbeforetoggle else null,
+        .get_onbeforexrselect = if (implemented.get_onbeforexrselect) &get_onbeforexrselect else null,
+        .get_onblur = if (implemented.get_onblur) &get_onblur else null,
+        .get_oncancel = if (implemented.get_oncancel) &get_oncancel else null,
+        .get_oncanplay = if (implemented.get_oncanplay) &get_oncanplay else null,
+        .get_oncanplaythrough = if (implemented.get_oncanplaythrough) &get_oncanplaythrough else null,
+        .get_onchange = if (implemented.get_onchange) &get_onchange else null,
+        .get_onclick = if (implemented.get_onclick) &get_onclick else null,
+        .get_onclose = if (implemented.get_onclose) &get_onclose else null,
+        .get_oncommand = if (implemented.get_oncommand) &get_oncommand else null,
+        .get_oncontextlost = if (implemented.get_oncontextlost) &get_oncontextlost else null,
+        .get_oncontextmenu = if (implemented.get_oncontextmenu) &get_oncontextmenu else null,
+        .get_oncontextrestored = if (implemented.get_oncontextrestored) &get_oncontextrestored else null,
+        .get_oncopy = if (implemented.get_oncopy) &get_oncopy else null,
+        .get_oncuechange = if (implemented.get_oncuechange) &get_oncuechange else null,
+        .get_oncut = if (implemented.get_oncut) &get_oncut else null,
+        .get_ondblclick = if (implemented.get_ondblclick) &get_ondblclick else null,
+        .get_ondrag = if (implemented.get_ondrag) &get_ondrag else null,
+        .get_ondragend = if (implemented.get_ondragend) &get_ondragend else null,
+        .get_ondragenter = if (implemented.get_ondragenter) &get_ondragenter else null,
+        .get_ondragleave = if (implemented.get_ondragleave) &get_ondragleave else null,
+        .get_ondragover = if (implemented.get_ondragover) &get_ondragover else null,
+        .get_ondragstart = if (implemented.get_ondragstart) &get_ondragstart else null,
+        .get_ondrop = if (implemented.get_ondrop) &get_ondrop else null,
+        .get_ondurationchange = if (implemented.get_ondurationchange) &get_ondurationchange else null,
+        .get_onemptied = if (implemented.get_onemptied) &get_onemptied else null,
+        .get_onended = if (implemented.get_onended) &get_onended else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onfencedtreeclick = if (implemented.get_onfencedtreeclick) &get_onfencedtreeclick else null,
+        .get_onfocus = if (implemented.get_onfocus) &get_onfocus else null,
+        .get_onformdata = if (implemented.get_onformdata) &get_onformdata else null,
+        .get_onfreeze = if (implemented.get_onfreeze) &get_onfreeze else null,
+        .get_onfullscreenchange = if (implemented.get_onfullscreenchange) &get_onfullscreenchange else null,
+        .get_onfullscreenerror = if (implemented.get_onfullscreenerror) &get_onfullscreenerror else null,
+        .get_ongotpointercapture = if (implemented.get_ongotpointercapture) &get_ongotpointercapture else null,
+        .get_oninput = if (implemented.get_oninput) &get_oninput else null,
+        .get_oninstallresult = if (implemented.get_oninstallresult) &get_oninstallresult else null,
+        .get_oninvalid = if (implemented.get_oninvalid) &get_oninvalid else null,
+        .get_onkeydown = if (implemented.get_onkeydown) &get_onkeydown else null,
+        .get_onkeypress = if (implemented.get_onkeypress) &get_onkeypress else null,
+        .get_onkeyup = if (implemented.get_onkeyup) &get_onkeyup else null,
+        .get_onload = if (implemented.get_onload) &get_onload else null,
+        .get_onloadeddata = if (implemented.get_onloadeddata) &get_onloadeddata else null,
+        .get_onloadedmetadata = if (implemented.get_onloadedmetadata) &get_onloadedmetadata else null,
+        .get_onloadstart = if (implemented.get_onloadstart) &get_onloadstart else null,
+        .get_onlostpointercapture = if (implemented.get_onlostpointercapture) &get_onlostpointercapture else null,
+        .get_onmousedown = if (implemented.get_onmousedown) &get_onmousedown else null,
+        .get_onmouseenter = if (implemented.get_onmouseenter) &get_onmouseenter else null,
+        .get_onmouseleave = if (implemented.get_onmouseleave) &get_onmouseleave else null,
+        .get_onmousemove = if (implemented.get_onmousemove) &get_onmousemove else null,
+        .get_onmouseout = if (implemented.get_onmouseout) &get_onmouseout else null,
+        .get_onmouseover = if (implemented.get_onmouseover) &get_onmouseover else null,
+        .get_onmouseup = if (implemented.get_onmouseup) &get_onmouseup else null,
+        .get_onpaste = if (implemented.get_onpaste) &get_onpaste else null,
+        .get_onpause = if (implemented.get_onpause) &get_onpause else null,
+        .get_onplay = if (implemented.get_onplay) &get_onplay else null,
+        .get_onplaying = if (implemented.get_onplaying) &get_onplaying else null,
+        .get_onpointercancel = if (implemented.get_onpointercancel) &get_onpointercancel else null,
+        .get_onpointerdown = if (implemented.get_onpointerdown) &get_onpointerdown else null,
+        .get_onpointerenter = if (implemented.get_onpointerenter) &get_onpointerenter else null,
+        .get_onpointerleave = if (implemented.get_onpointerleave) &get_onpointerleave else null,
+        .get_onpointerlockchange = if (implemented.get_onpointerlockchange) &get_onpointerlockchange else null,
+        .get_onpointerlockerror = if (implemented.get_onpointerlockerror) &get_onpointerlockerror else null,
+        .get_onpointermove = if (implemented.get_onpointermove) &get_onpointermove else null,
+        .get_onpointerout = if (implemented.get_onpointerout) &get_onpointerout else null,
+        .get_onpointerover = if (implemented.get_onpointerover) &get_onpointerover else null,
+        .get_onpointerrawupdate = if (implemented.get_onpointerrawupdate) &get_onpointerrawupdate else null,
+        .get_onpointerup = if (implemented.get_onpointerup) &get_onpointerup else null,
+        .get_onprerenderingchange = if (implemented.get_onprerenderingchange) &get_onprerenderingchange else null,
+        .get_onprogress = if (implemented.get_onprogress) &get_onprogress else null,
+        .get_onratechange = if (implemented.get_onratechange) &get_onratechange else null,
+        .get_onreadystatechange = if (implemented.get_onreadystatechange) &get_onreadystatechange else null,
+        .get_onreset = if (implemented.get_onreset) &get_onreset else null,
+        .get_onresize = if (implemented.get_onresize) &get_onresize else null,
+        .get_onresume = if (implemented.get_onresume) &get_onresume else null,
+        .get_onscroll = if (implemented.get_onscroll) &get_onscroll else null,
+        .get_onscrollend = if (implemented.get_onscrollend) &get_onscrollend else null,
+        .get_onsecuritypolicyviolation = if (implemented.get_onsecuritypolicyviolation) &get_onsecuritypolicyviolation else null,
+        .get_onseeked = if (implemented.get_onseeked) &get_onseeked else null,
+        .get_onseeking = if (implemented.get_onseeking) &get_onseeking else null,
+        .get_onselect = if (implemented.get_onselect) &get_onselect else null,
+        .get_onselectionchange = if (implemented.get_onselectionchange) &get_onselectionchange else null,
+        .get_onselectstart = if (implemented.get_onselectstart) &get_onselectstart else null,
+        .get_onslotchange = if (implemented.get_onslotchange) &get_onslotchange else null,
+        .get_onsnapchanged = if (implemented.get_onsnapchanged) &get_onsnapchanged else null,
+        .get_onsnapchanging = if (implemented.get_onsnapchanging) &get_onsnapchanging else null,
+        .get_onstalled = if (implemented.get_onstalled) &get_onstalled else null,
+        .get_onsubmit = if (implemented.get_onsubmit) &get_onsubmit else null,
+        .get_onsuspend = if (implemented.get_onsuspend) &get_onsuspend else null,
+        .get_ontimeupdate = if (implemented.get_ontimeupdate) &get_ontimeupdate else null,
+        .get_ontoggle = if (implemented.get_ontoggle) &get_ontoggle else null,
+        .get_ontouchcancel = if (implemented.get_ontouchcancel) &get_ontouchcancel else null,
+        .get_ontouchend = if (implemented.get_ontouchend) &get_ontouchend else null,
+        .get_ontouchmove = if (implemented.get_ontouchmove) &get_ontouchmove else null,
+        .get_ontouchstart = if (implemented.get_ontouchstart) &get_ontouchstart else null,
+        .get_ontransitioncancel = if (implemented.get_ontransitioncancel) &get_ontransitioncancel else null,
+        .get_ontransitionend = if (implemented.get_ontransitionend) &get_ontransitionend else null,
+        .get_ontransitionrun = if (implemented.get_ontransitionrun) &get_ontransitionrun else null,
+        .get_ontransitionstart = if (implemented.get_ontransitionstart) &get_ontransitionstart else null,
+        .get_onvisibilitychange = if (implemented.get_onvisibilitychange) &get_onvisibilitychange else null,
+        .get_onvolumechange = if (implemented.get_onvolumechange) &get_onvolumechange else null,
+        .get_onwaiting = if (implemented.get_onwaiting) &get_onwaiting else null,
+        .get_onwebkitanimationend = if (implemented.get_onwebkitanimationend) &get_onwebkitanimationend else null,
+        .get_onwebkitanimationiteration = if (implemented.get_onwebkitanimationiteration) &get_onwebkitanimationiteration else null,
+        .get_onwebkitanimationstart = if (implemented.get_onwebkitanimationstart) &get_onwebkitanimationstart else null,
+        .get_onwebkittransitionend = if (implemented.get_onwebkittransitionend) &get_onwebkittransitionend else null,
+        .get_onwheel = if (implemented.get_onwheel) &get_onwheel else null,
+        .get_permissionsPolicy = if (implemented.get_permissionsPolicy) &get_permissionsPolicy else null,
+        .get_pictureInPictureElement = if (implemented.get_pictureInPictureElement) &get_pictureInPictureElement else null,
+        .get_pictureInPictureEnabled = if (implemented.get_pictureInPictureEnabled) &get_pictureInPictureEnabled else null,
+        .get_plugins = if (implemented.get_plugins) &get_plugins else null,
+        .get_pointerLockElement = if (implemented.get_pointerLockElement) &get_pointerLockElement else null,
+        .get_prerendering = if (implemented.get_prerendering) &get_prerendering else null,
+        .get_readyState = if (implemented.get_readyState) &get_readyState else null,
+        .get_referrer = if (implemented.get_referrer) &get_referrer else null,
+        .get_rootElement = if (implemented.get_rootElement) &get_rootElement else null,
+        .get_scripts = if (implemented.get_scripts) &get_scripts else null,
+        .get_scrollingElement = if (implemented.get_scrollingElement) &get_scrollingElement else null,
+        .get_styleSheets = if (implemented.get_styleSheets) &get_styleSheets else null,
+        .get_timeline = if (implemented.get_timeline) &get_timeline else null,
+        .get_title = if (implemented.get_title) &get_title else null,
+        .get_visibilityState = if (implemented.get_visibilityState) &get_visibilityState else null,
+        .get_vlinkColor = if (implemented.get_vlinkColor) &get_vlinkColor else null,
+        .get_wasDiscarded = if (implemented.get_wasDiscarded) &get_wasDiscarded else null,
 
-        .set_adoptedStyleSheets = &set_adoptedStyleSheets,
-        .set_alinkColor = &set_alinkColor,
-        .set_bgColor = &set_bgColor,
-        .set_body = &set_body,
-        .set_cookie = &set_cookie,
-        .set_designMode = &set_designMode,
-        .set_dir = &set_dir,
-        .set_domain = &set_domain,
-        .set_fgColor = &set_fgColor,
-        .set_fullscreen = &set_fullscreen,
-        .set_fullscreenElement = &set_fullscreenElement,
-        .set_fullscreenEnabled = &set_fullscreenEnabled,
-        .set_linkColor = &set_linkColor,
-        .set_location = &set_location,
-        .set_onabort = &set_onabort,
-        .set_onanimationcancel = &set_onanimationcancel,
-        .set_onanimationend = &set_onanimationend,
-        .set_onanimationiteration = &set_onanimationiteration,
-        .set_onanimationstart = &set_onanimationstart,
-        .set_onauxclick = &set_onauxclick,
-        .set_onbeforeinput = &set_onbeforeinput,
-        .set_onbeforematch = &set_onbeforematch,
-        .set_onbeforetoggle = &set_onbeforetoggle,
-        .set_onbeforexrselect = &set_onbeforexrselect,
-        .set_onblur = &set_onblur,
-        .set_oncancel = &set_oncancel,
-        .set_oncanplay = &set_oncanplay,
-        .set_oncanplaythrough = &set_oncanplaythrough,
-        .set_onchange = &set_onchange,
-        .set_onclick = &set_onclick,
-        .set_onclose = &set_onclose,
-        .set_oncommand = &set_oncommand,
-        .set_oncontextlost = &set_oncontextlost,
-        .set_oncontextmenu = &set_oncontextmenu,
-        .set_oncontextrestored = &set_oncontextrestored,
-        .set_oncopy = &set_oncopy,
-        .set_oncuechange = &set_oncuechange,
-        .set_oncut = &set_oncut,
-        .set_ondblclick = &set_ondblclick,
-        .set_ondrag = &set_ondrag,
-        .set_ondragend = &set_ondragend,
-        .set_ondragenter = &set_ondragenter,
-        .set_ondragleave = &set_ondragleave,
-        .set_ondragover = &set_ondragover,
-        .set_ondragstart = &set_ondragstart,
-        .set_ondrop = &set_ondrop,
-        .set_ondurationchange = &set_ondurationchange,
-        .set_onemptied = &set_onemptied,
-        .set_onended = &set_onended,
-        .set_onerror = &set_onerror,
-        .set_onfencedtreeclick = &set_onfencedtreeclick,
-        .set_onfocus = &set_onfocus,
-        .set_onformdata = &set_onformdata,
-        .set_onfreeze = &set_onfreeze,
-        .set_onfullscreenchange = &set_onfullscreenchange,
-        .set_onfullscreenerror = &set_onfullscreenerror,
-        .set_ongotpointercapture = &set_ongotpointercapture,
-        .set_oninput = &set_oninput,
-        .set_oninstallresult = &set_oninstallresult,
-        .set_oninvalid = &set_oninvalid,
-        .set_onkeydown = &set_onkeydown,
-        .set_onkeypress = &set_onkeypress,
-        .set_onkeyup = &set_onkeyup,
-        .set_onload = &set_onload,
-        .set_onloadeddata = &set_onloadeddata,
-        .set_onloadedmetadata = &set_onloadedmetadata,
-        .set_onloadstart = &set_onloadstart,
-        .set_onlostpointercapture = &set_onlostpointercapture,
-        .set_onmousedown = &set_onmousedown,
-        .set_onmouseenter = &set_onmouseenter,
-        .set_onmouseleave = &set_onmouseleave,
-        .set_onmousemove = &set_onmousemove,
-        .set_onmouseout = &set_onmouseout,
-        .set_onmouseover = &set_onmouseover,
-        .set_onmouseup = &set_onmouseup,
-        .set_onpaste = &set_onpaste,
-        .set_onpause = &set_onpause,
-        .set_onplay = &set_onplay,
-        .set_onplaying = &set_onplaying,
-        .set_onpointercancel = &set_onpointercancel,
-        .set_onpointerdown = &set_onpointerdown,
-        .set_onpointerenter = &set_onpointerenter,
-        .set_onpointerleave = &set_onpointerleave,
-        .set_onpointerlockchange = &set_onpointerlockchange,
-        .set_onpointerlockerror = &set_onpointerlockerror,
-        .set_onpointermove = &set_onpointermove,
-        .set_onpointerout = &set_onpointerout,
-        .set_onpointerover = &set_onpointerover,
-        .set_onpointerrawupdate = &set_onpointerrawupdate,
-        .set_onpointerup = &set_onpointerup,
-        .set_onprerenderingchange = &set_onprerenderingchange,
-        .set_onprogress = &set_onprogress,
-        .set_onratechange = &set_onratechange,
-        .set_onreadystatechange = &set_onreadystatechange,
-        .set_onreset = &set_onreset,
-        .set_onresize = &set_onresize,
-        .set_onresume = &set_onresume,
-        .set_onscroll = &set_onscroll,
-        .set_onscrollend = &set_onscrollend,
-        .set_onsecuritypolicyviolation = &set_onsecuritypolicyviolation,
-        .set_onseeked = &set_onseeked,
-        .set_onseeking = &set_onseeking,
-        .set_onselect = &set_onselect,
-        .set_onselectionchange = &set_onselectionchange,
-        .set_onselectstart = &set_onselectstart,
-        .set_onslotchange = &set_onslotchange,
-        .set_onsnapchanged = &set_onsnapchanged,
-        .set_onsnapchanging = &set_onsnapchanging,
-        .set_onstalled = &set_onstalled,
-        .set_onsubmit = &set_onsubmit,
-        .set_onsuspend = &set_onsuspend,
-        .set_ontimeupdate = &set_ontimeupdate,
-        .set_ontoggle = &set_ontoggle,
-        .set_ontouchcancel = &set_ontouchcancel,
-        .set_ontouchend = &set_ontouchend,
-        .set_ontouchmove = &set_ontouchmove,
-        .set_ontouchstart = &set_ontouchstart,
-        .set_ontransitioncancel = &set_ontransitioncancel,
-        .set_ontransitionend = &set_ontransitionend,
-        .set_ontransitionrun = &set_ontransitionrun,
-        .set_ontransitionstart = &set_ontransitionstart,
-        .set_onvisibilitychange = &set_onvisibilitychange,
-        .set_onvolumechange = &set_onvolumechange,
-        .set_onwaiting = &set_onwaiting,
-        .set_onwebkitanimationend = &set_onwebkitanimationend,
-        .set_onwebkitanimationiteration = &set_onwebkitanimationiteration,
-        .set_onwebkitanimationstart = &set_onwebkitanimationstart,
-        .set_onwebkittransitionend = &set_onwebkittransitionend,
-        .set_onwheel = &set_onwheel,
-        .set_title = &set_title,
-        .set_vlinkColor = &set_vlinkColor,
+        .set_adoptedStyleSheets = if (implemented.set_adoptedStyleSheets) &set_adoptedStyleSheets else null,
+        .set_alinkColor = if (implemented.set_alinkColor) &set_alinkColor else null,
+        .set_bgColor = if (implemented.set_bgColor) &set_bgColor else null,
+        .set_body = if (implemented.set_body) &set_body else null,
+        .set_cookie = if (implemented.set_cookie) &set_cookie else null,
+        .set_designMode = if (implemented.set_designMode) &set_designMode else null,
+        .set_dir = if (implemented.set_dir) &set_dir else null,
+        .set_domain = if (implemented.set_domain) &set_domain else null,
+        .set_fgColor = if (implemented.set_fgColor) &set_fgColor else null,
+        .set_fullscreen = if (implemented.set_fullscreen) &set_fullscreen else null,
+        .set_fullscreenElement = if (implemented.set_fullscreenElement) &set_fullscreenElement else null,
+        .set_fullscreenEnabled = if (implemented.set_fullscreenEnabled) &set_fullscreenEnabled else null,
+        .set_linkColor = if (implemented.set_linkColor) &set_linkColor else null,
+        .set_location = if (implemented.set_location) &set_location else null,
+        .set_onabort = if (implemented.set_onabort) &set_onabort else null,
+        .set_onanimationcancel = if (implemented.set_onanimationcancel) &set_onanimationcancel else null,
+        .set_onanimationend = if (implemented.set_onanimationend) &set_onanimationend else null,
+        .set_onanimationiteration = if (implemented.set_onanimationiteration) &set_onanimationiteration else null,
+        .set_onanimationstart = if (implemented.set_onanimationstart) &set_onanimationstart else null,
+        .set_onauxclick = if (implemented.set_onauxclick) &set_onauxclick else null,
+        .set_onbeforeinput = if (implemented.set_onbeforeinput) &set_onbeforeinput else null,
+        .set_onbeforematch = if (implemented.set_onbeforematch) &set_onbeforematch else null,
+        .set_onbeforetoggle = if (implemented.set_onbeforetoggle) &set_onbeforetoggle else null,
+        .set_onbeforexrselect = if (implemented.set_onbeforexrselect) &set_onbeforexrselect else null,
+        .set_onblur = if (implemented.set_onblur) &set_onblur else null,
+        .set_oncancel = if (implemented.set_oncancel) &set_oncancel else null,
+        .set_oncanplay = if (implemented.set_oncanplay) &set_oncanplay else null,
+        .set_oncanplaythrough = if (implemented.set_oncanplaythrough) &set_oncanplaythrough else null,
+        .set_onchange = if (implemented.set_onchange) &set_onchange else null,
+        .set_onclick = if (implemented.set_onclick) &set_onclick else null,
+        .set_onclose = if (implemented.set_onclose) &set_onclose else null,
+        .set_oncommand = if (implemented.set_oncommand) &set_oncommand else null,
+        .set_oncontextlost = if (implemented.set_oncontextlost) &set_oncontextlost else null,
+        .set_oncontextmenu = if (implemented.set_oncontextmenu) &set_oncontextmenu else null,
+        .set_oncontextrestored = if (implemented.set_oncontextrestored) &set_oncontextrestored else null,
+        .set_oncopy = if (implemented.set_oncopy) &set_oncopy else null,
+        .set_oncuechange = if (implemented.set_oncuechange) &set_oncuechange else null,
+        .set_oncut = if (implemented.set_oncut) &set_oncut else null,
+        .set_ondblclick = if (implemented.set_ondblclick) &set_ondblclick else null,
+        .set_ondrag = if (implemented.set_ondrag) &set_ondrag else null,
+        .set_ondragend = if (implemented.set_ondragend) &set_ondragend else null,
+        .set_ondragenter = if (implemented.set_ondragenter) &set_ondragenter else null,
+        .set_ondragleave = if (implemented.set_ondragleave) &set_ondragleave else null,
+        .set_ondragover = if (implemented.set_ondragover) &set_ondragover else null,
+        .set_ondragstart = if (implemented.set_ondragstart) &set_ondragstart else null,
+        .set_ondrop = if (implemented.set_ondrop) &set_ondrop else null,
+        .set_ondurationchange = if (implemented.set_ondurationchange) &set_ondurationchange else null,
+        .set_onemptied = if (implemented.set_onemptied) &set_onemptied else null,
+        .set_onended = if (implemented.set_onended) &set_onended else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onfencedtreeclick = if (implemented.set_onfencedtreeclick) &set_onfencedtreeclick else null,
+        .set_onfocus = if (implemented.set_onfocus) &set_onfocus else null,
+        .set_onformdata = if (implemented.set_onformdata) &set_onformdata else null,
+        .set_onfreeze = if (implemented.set_onfreeze) &set_onfreeze else null,
+        .set_onfullscreenchange = if (implemented.set_onfullscreenchange) &set_onfullscreenchange else null,
+        .set_onfullscreenerror = if (implemented.set_onfullscreenerror) &set_onfullscreenerror else null,
+        .set_ongotpointercapture = if (implemented.set_ongotpointercapture) &set_ongotpointercapture else null,
+        .set_oninput = if (implemented.set_oninput) &set_oninput else null,
+        .set_oninstallresult = if (implemented.set_oninstallresult) &set_oninstallresult else null,
+        .set_oninvalid = if (implemented.set_oninvalid) &set_oninvalid else null,
+        .set_onkeydown = if (implemented.set_onkeydown) &set_onkeydown else null,
+        .set_onkeypress = if (implemented.set_onkeypress) &set_onkeypress else null,
+        .set_onkeyup = if (implemented.set_onkeyup) &set_onkeyup else null,
+        .set_onload = if (implemented.set_onload) &set_onload else null,
+        .set_onloadeddata = if (implemented.set_onloadeddata) &set_onloadeddata else null,
+        .set_onloadedmetadata = if (implemented.set_onloadedmetadata) &set_onloadedmetadata else null,
+        .set_onloadstart = if (implemented.set_onloadstart) &set_onloadstart else null,
+        .set_onlostpointercapture = if (implemented.set_onlostpointercapture) &set_onlostpointercapture else null,
+        .set_onmousedown = if (implemented.set_onmousedown) &set_onmousedown else null,
+        .set_onmouseenter = if (implemented.set_onmouseenter) &set_onmouseenter else null,
+        .set_onmouseleave = if (implemented.set_onmouseleave) &set_onmouseleave else null,
+        .set_onmousemove = if (implemented.set_onmousemove) &set_onmousemove else null,
+        .set_onmouseout = if (implemented.set_onmouseout) &set_onmouseout else null,
+        .set_onmouseover = if (implemented.set_onmouseover) &set_onmouseover else null,
+        .set_onmouseup = if (implemented.set_onmouseup) &set_onmouseup else null,
+        .set_onpaste = if (implemented.set_onpaste) &set_onpaste else null,
+        .set_onpause = if (implemented.set_onpause) &set_onpause else null,
+        .set_onplay = if (implemented.set_onplay) &set_onplay else null,
+        .set_onplaying = if (implemented.set_onplaying) &set_onplaying else null,
+        .set_onpointercancel = if (implemented.set_onpointercancel) &set_onpointercancel else null,
+        .set_onpointerdown = if (implemented.set_onpointerdown) &set_onpointerdown else null,
+        .set_onpointerenter = if (implemented.set_onpointerenter) &set_onpointerenter else null,
+        .set_onpointerleave = if (implemented.set_onpointerleave) &set_onpointerleave else null,
+        .set_onpointerlockchange = if (implemented.set_onpointerlockchange) &set_onpointerlockchange else null,
+        .set_onpointerlockerror = if (implemented.set_onpointerlockerror) &set_onpointerlockerror else null,
+        .set_onpointermove = if (implemented.set_onpointermove) &set_onpointermove else null,
+        .set_onpointerout = if (implemented.set_onpointerout) &set_onpointerout else null,
+        .set_onpointerover = if (implemented.set_onpointerover) &set_onpointerover else null,
+        .set_onpointerrawupdate = if (implemented.set_onpointerrawupdate) &set_onpointerrawupdate else null,
+        .set_onpointerup = if (implemented.set_onpointerup) &set_onpointerup else null,
+        .set_onprerenderingchange = if (implemented.set_onprerenderingchange) &set_onprerenderingchange else null,
+        .set_onprogress = if (implemented.set_onprogress) &set_onprogress else null,
+        .set_onratechange = if (implemented.set_onratechange) &set_onratechange else null,
+        .set_onreadystatechange = if (implemented.set_onreadystatechange) &set_onreadystatechange else null,
+        .set_onreset = if (implemented.set_onreset) &set_onreset else null,
+        .set_onresize = if (implemented.set_onresize) &set_onresize else null,
+        .set_onresume = if (implemented.set_onresume) &set_onresume else null,
+        .set_onscroll = if (implemented.set_onscroll) &set_onscroll else null,
+        .set_onscrollend = if (implemented.set_onscrollend) &set_onscrollend else null,
+        .set_onsecuritypolicyviolation = if (implemented.set_onsecuritypolicyviolation) &set_onsecuritypolicyviolation else null,
+        .set_onseeked = if (implemented.set_onseeked) &set_onseeked else null,
+        .set_onseeking = if (implemented.set_onseeking) &set_onseeking else null,
+        .set_onselect = if (implemented.set_onselect) &set_onselect else null,
+        .set_onselectionchange = if (implemented.set_onselectionchange) &set_onselectionchange else null,
+        .set_onselectstart = if (implemented.set_onselectstart) &set_onselectstart else null,
+        .set_onslotchange = if (implemented.set_onslotchange) &set_onslotchange else null,
+        .set_onsnapchanged = if (implemented.set_onsnapchanged) &set_onsnapchanged else null,
+        .set_onsnapchanging = if (implemented.set_onsnapchanging) &set_onsnapchanging else null,
+        .set_onstalled = if (implemented.set_onstalled) &set_onstalled else null,
+        .set_onsubmit = if (implemented.set_onsubmit) &set_onsubmit else null,
+        .set_onsuspend = if (implemented.set_onsuspend) &set_onsuspend else null,
+        .set_ontimeupdate = if (implemented.set_ontimeupdate) &set_ontimeupdate else null,
+        .set_ontoggle = if (implemented.set_ontoggle) &set_ontoggle else null,
+        .set_ontouchcancel = if (implemented.set_ontouchcancel) &set_ontouchcancel else null,
+        .set_ontouchend = if (implemented.set_ontouchend) &set_ontouchend else null,
+        .set_ontouchmove = if (implemented.set_ontouchmove) &set_ontouchmove else null,
+        .set_ontouchstart = if (implemented.set_ontouchstart) &set_ontouchstart else null,
+        .set_ontransitioncancel = if (implemented.set_ontransitioncancel) &set_ontransitioncancel else null,
+        .set_ontransitionend = if (implemented.set_ontransitionend) &set_ontransitionend else null,
+        .set_ontransitionrun = if (implemented.set_ontransitionrun) &set_ontransitionrun else null,
+        .set_ontransitionstart = if (implemented.set_ontransitionstart) &set_ontransitionstart else null,
+        .set_onvisibilitychange = if (implemented.set_onvisibilitychange) &set_onvisibilitychange else null,
+        .set_onvolumechange = if (implemented.set_onvolumechange) &set_onvolumechange else null,
+        .set_onwaiting = if (implemented.set_onwaiting) &set_onwaiting else null,
+        .set_onwebkitanimationend = if (implemented.set_onwebkitanimationend) &set_onwebkitanimationend else null,
+        .set_onwebkitanimationiteration = if (implemented.set_onwebkitanimationiteration) &set_onwebkitanimationiteration else null,
+        .set_onwebkitanimationstart = if (implemented.set_onwebkitanimationstart) &set_onwebkitanimationstart else null,
+        .set_onwebkittransitionend = if (implemented.set_onwebkittransitionend) &set_onwebkittransitionend else null,
+        .set_onwheel = if (implemented.set_onwheel) &set_onwheel else null,
+        .set_title = if (implemented.set_title) &set_title else null,
+        .set_vlinkColor = if (implemented.set_vlinkColor) &set_vlinkColor else null,
 
-        .call_adoptNode = &call_adoptNode,
-        .call_append = &call_append,
-        .call_ariaNotify = &call_ariaNotify,
-        .call_captureEvents = &call_captureEvents,
-        .call_caretPositionFromPoint = &call_caretPositionFromPoint,
-        .call_clear = &call_clear,
-        .call_close = &call_close,
-        .call_convertPointFromNode = &call_convertPointFromNode,
-        .call_convertQuadFromNode = &call_convertQuadFromNode,
-        .call_convertRectFromNode = &call_convertRectFromNode,
-        .call_createAttribute = &call_createAttribute,
-        .call_createAttributeNS = &call_createAttributeNS,
-        .call_createCDATASection = &call_createCDATASection,
-        .call_createComment = &call_createComment,
-        .call_createDocumentFragment = &call_createDocumentFragment,
-        .call_createElement = &call_createElement,
-        .call_createElementNS = &call_createElementNS,
-        .call_createEvent = &call_createEvent,
-        .call_createExpression = &call_createExpression,
-        .call_createNSResolver = &call_createNSResolver,
-        .call_createNodeIterator = &call_createNodeIterator,
-        .call_createProcessingInstruction = &call_createProcessingInstruction,
-        .call_createRange = &call_createRange,
-        .call_createTextNode = &call_createTextNode,
-        .call_createTreeWalker = &call_createTreeWalker,
-        .call_elementFromPoint = &call_elementFromPoint,
-        .call_elementsFromPoint = &call_elementsFromPoint,
-        .call_evaluate = &call_evaluate,
-        .call_execCommand = &call_execCommand,
-        .call_exitFullscreen = &call_exitFullscreen,
-        .call_exitPictureInPicture = &call_exitPictureInPicture,
-        .call_exitPointerLock = &call_exitPointerLock,
-        .call_getAnimations = &call_getAnimations,
-        .call_getBoxQuads = &call_getBoxQuads,
-        .call_getElementById = &call_getElementById,
-        .call_getElementsByClassName = &call_getElementsByClassName,
-        .call_getElementsByName = &call_getElementsByName,
-        .call_getElementsByTagName = &call_getElementsByTagName,
-        .call_getElementsByTagNameNS = &call_getElementsByTagNameNS,
-        .call_getSelection = &call_getSelection,
-        .call_hasFocus = &call_hasFocus,
-        .call_hasPrivateToken = &call_hasPrivateToken,
-        .call_hasRedemptionRecord = &call_hasRedemptionRecord,
-        .call_hasStorageAccess = &call_hasStorageAccess,
-        .call_hasUnpartitionedCookieAccess = &call_hasUnpartitionedCookieAccess,
-        .call_importNode = &call_importNode,
-        .call_measureElement = &call_measureElement,
-        .call_measureText = &call_measureText,
-        .call_moveBefore = &call_moveBefore,
-        .call_open = &call_open,
-        .call_prepend = &call_prepend,
-        .call_queryCommandEnabled = &call_queryCommandEnabled,
-        .call_queryCommandIndeterm = &call_queryCommandIndeterm,
-        .call_queryCommandState = &call_queryCommandState,
-        .call_queryCommandSupported = &call_queryCommandSupported,
-        .call_queryCommandValue = &call_queryCommandValue,
-        .call_querySelector = &call_querySelector,
-        .call_querySelectorAll = &call_querySelectorAll,
-        .call_releaseEvents = &call_releaseEvents,
-        .call_replaceChildren = &call_replaceChildren,
-        .call_requestStorageAccess = &call_requestStorageAccess,
-        .call_startViewTransition = &call_startViewTransition,
-        .call_write = &call_write,
-        .call_writeln = &call_writeln,
+        .call_adoptNode = if (implemented.call_adoptNode) &call_adoptNode else null,
+        .call_append = if (implemented.call_append) &call_append else null,
+        .call_ariaNotify = if (implemented.call_ariaNotify) &call_ariaNotify else null,
+        .call_captureEvents = if (implemented.call_captureEvents) &call_captureEvents else null,
+        .call_caretPositionFromPoint = if (implemented.call_caretPositionFromPoint) &call_caretPositionFromPoint else null,
+        .call_clear = if (implemented.call_clear) &call_clear else null,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_convertPointFromNode = if (implemented.call_convertPointFromNode) &call_convertPointFromNode else null,
+        .call_convertQuadFromNode = if (implemented.call_convertQuadFromNode) &call_convertQuadFromNode else null,
+        .call_convertRectFromNode = if (implemented.call_convertRectFromNode) &call_convertRectFromNode else null,
+        .call_createAttribute = if (implemented.call_createAttribute) &call_createAttribute else null,
+        .call_createAttributeNS = if (implemented.call_createAttributeNS) &call_createAttributeNS else null,
+        .call_createCDATASection = if (implemented.call_createCDATASection) &call_createCDATASection else null,
+        .call_createComment = if (implemented.call_createComment) &call_createComment else null,
+        .call_createDocumentFragment = if (implemented.call_createDocumentFragment) &call_createDocumentFragment else null,
+        .call_createElement = if (implemented.call_createElement) &call_createElement else null,
+        .call_createElementNS = if (implemented.call_createElementNS) &call_createElementNS else null,
+        .call_createEvent = if (implemented.call_createEvent) &call_createEvent else null,
+        .call_createExpression = if (implemented.call_createExpression) &call_createExpression else null,
+        .call_createNSResolver = if (implemented.call_createNSResolver) &call_createNSResolver else null,
+        .call_createNodeIterator = if (implemented.call_createNodeIterator) &call_createNodeIterator else null,
+        .call_createProcessingInstruction = if (implemented.call_createProcessingInstruction) &call_createProcessingInstruction else null,
+        .call_createRange = if (implemented.call_createRange) &call_createRange else null,
+        .call_createTextNode = if (implemented.call_createTextNode) &call_createTextNode else null,
+        .call_createTreeWalker = if (implemented.call_createTreeWalker) &call_createTreeWalker else null,
+        .call_elementFromPoint = if (implemented.call_elementFromPoint) &call_elementFromPoint else null,
+        .call_elementsFromPoint = if (implemented.call_elementsFromPoint) &call_elementsFromPoint else null,
+        .call_evaluate = if (implemented.call_evaluate) &call_evaluate else null,
+        .call_execCommand = if (implemented.call_execCommand) &call_execCommand else null,
+        .call_exitFullscreen = if (implemented.call_exitFullscreen) &call_exitFullscreen else null,
+        .call_exitPictureInPicture = if (implemented.call_exitPictureInPicture) &call_exitPictureInPicture else null,
+        .call_exitPointerLock = if (implemented.call_exitPointerLock) &call_exitPointerLock else null,
+        .call_getAnimations = if (implemented.call_getAnimations) &call_getAnimations else null,
+        .call_getBoxQuads = if (implemented.call_getBoxQuads) &call_getBoxQuads else null,
+        .call_getElementById = if (implemented.call_getElementById) &call_getElementById else null,
+        .call_getElementsByClassName = if (implemented.call_getElementsByClassName) &call_getElementsByClassName else null,
+        .call_getElementsByName = if (implemented.call_getElementsByName) &call_getElementsByName else null,
+        .call_getElementsByTagName = if (implemented.call_getElementsByTagName) &call_getElementsByTagName else null,
+        .call_getElementsByTagNameNS = if (implemented.call_getElementsByTagNameNS) &call_getElementsByTagNameNS else null,
+        .call_getSelection = if (implemented.call_getSelection) &call_getSelection else null,
+        .call_hasFocus = if (implemented.call_hasFocus) &call_hasFocus else null,
+        .call_hasPrivateToken = if (implemented.call_hasPrivateToken) &call_hasPrivateToken else null,
+        .call_hasRedemptionRecord = if (implemented.call_hasRedemptionRecord) &call_hasRedemptionRecord else null,
+        .call_hasStorageAccess = if (implemented.call_hasStorageAccess) &call_hasStorageAccess else null,
+        .call_hasUnpartitionedCookieAccess = if (implemented.call_hasUnpartitionedCookieAccess) &call_hasUnpartitionedCookieAccess else null,
+        .call_importNode = if (implemented.call_importNode) &call_importNode else null,
+        .call_measureElement = if (implemented.call_measureElement) &call_measureElement else null,
+        .call_measureText = if (implemented.call_measureText) &call_measureText else null,
+        .call_moveBefore = if (implemented.call_moveBefore) &call_moveBefore else null,
+        .call_open = if (implemented.call_open) &call_open else null,
+        .call_prepend = if (implemented.call_prepend) &call_prepend else null,
+        .call_queryCommandEnabled = if (implemented.call_queryCommandEnabled) &call_queryCommandEnabled else null,
+        .call_queryCommandIndeterm = if (implemented.call_queryCommandIndeterm) &call_queryCommandIndeterm else null,
+        .call_queryCommandState = if (implemented.call_queryCommandState) &call_queryCommandState else null,
+        .call_queryCommandSupported = if (implemented.call_queryCommandSupported) &call_queryCommandSupported else null,
+        .call_queryCommandValue = if (implemented.call_queryCommandValue) &call_queryCommandValue else null,
+        .call_querySelector = if (implemented.call_querySelector) &call_querySelector else null,
+        .call_querySelectorAll = if (implemented.call_querySelectorAll) &call_querySelectorAll else null,
+        .call_releaseEvents = if (implemented.call_releaseEvents) &call_releaseEvents else null,
+        .call_replaceChildren = if (implemented.call_replaceChildren) &call_replaceChildren else null,
+        .call_requestStorageAccess = if (implemented.call_requestStorageAccess) &call_requestStorageAccess else null,
+        .call_startViewTransition = if (implemented.call_startViewTransition) &call_startViewTransition else null,
+        .call_write = if (implemented.call_write) &call_write else null,
+        .call_writeln = if (implemented.call_writeln) &call_writeln else null,
 
         .deinit = &deinit,
     };
@@ -1227,6 +1229,7 @@ pub const Document = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DocumentImpl declares no call_constructor: Document's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DocumentImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -1245,6 +1248,7 @@ pub const Document = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_implementation(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_implementation) @compileError("DocumentImpl declares no get_implementation: Document.implementation is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_implementation) |cached| {
@@ -1257,59 +1261,73 @@ pub const Document = struct {
     }
 
     pub fn get_URL(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_URL) @compileError("DocumentImpl declares no get_URL: Document.URL is not implemented");
         return try DocumentImpl.get_URL(instance);
     }
 
     pub fn get_documentURI(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_documentURI) @compileError("DocumentImpl declares no get_documentURI: Document.documentURI is not implemented");
         return try DocumentImpl.get_documentURI(instance);
     }
 
     pub fn get_compatMode(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_compatMode) @compileError("DocumentImpl declares no get_compatMode: Document.compatMode is not implemented");
         return try DocumentImpl.get_compatMode(instance);
     }
 
     pub fn get_characterSet(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_characterSet) @compileError("DocumentImpl declares no get_characterSet: Document.characterSet is not implemented");
         return try DocumentImpl.get_characterSet(instance);
     }
 
     pub fn get_charset(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_charset) @compileError("DocumentImpl declares no get_charset: Document.charset is not implemented");
         return try DocumentImpl.get_charset(instance);
     }
 
     pub fn get_inputEncoding(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_inputEncoding) @compileError("DocumentImpl declares no get_inputEncoding: Document.inputEncoding is not implemented");
         return try DocumentImpl.get_inputEncoding(instance);
     }
 
     pub fn get_contentType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_contentType) @compileError("DocumentImpl declares no get_contentType: Document.contentType is not implemented");
         return try DocumentImpl.get_contentType(instance);
     }
 
     pub fn get_doctype(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_doctype) @compileError("DocumentImpl declares no get_doctype: Document.doctype is not implemented");
         return try DocumentImpl.get_doctype(instance);
     }
 
     pub fn get_documentElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_documentElement) @compileError("DocumentImpl declares no get_documentElement: Document.documentElement is not implemented");
         return try DocumentImpl.get_documentElement(instance);
     }
 
     pub fn get_rootElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_rootElement) @compileError("DocumentImpl declares no get_rootElement: Document.rootElement is not implemented");
         return try DocumentImpl.get_rootElement(instance);
     }
 
     pub fn get_namedFlows(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_namedFlows) @compileError("DocumentImpl declares no get_namedFlows: Document.namedFlows is not implemented");
         return try DocumentImpl.get_namedFlows(instance);
     }
 
     pub fn get_activeViewTransition(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_activeViewTransition) @compileError("DocumentImpl declares no get_activeViewTransition: Document.activeViewTransition is not implemented");
         return try DocumentImpl.get_activeViewTransition(instance);
     }
 
     pub fn get_scrollingElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_scrollingElement) @compileError("DocumentImpl declares no get_scrollingElement: Document.scrollingElement is not implemented");
         return try DocumentImpl.get_scrollingElement(instance);
     }
 
     /// Extended attributes: [LegacyLenientSetter]
     pub fn get_fullscreenEnabled(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_fullscreenEnabled) @compileError("DocumentImpl declares no get_fullscreenEnabled: Document.fullscreenEnabled is not implemented");
         return try DocumentImpl.get_fullscreenEnabled(instance);
     }
 
@@ -1323,6 +1341,7 @@ pub const Document = struct {
 
     /// Extended attributes: [LegacyLenientSetter], [Unscopable]
     pub fn get_fullscreen(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_fullscreen) @compileError("DocumentImpl declares no get_fullscreen: Document.fullscreen is not implemented");
         return try DocumentImpl.get_fullscreen(instance);
     }
 
@@ -1358,6 +1377,7 @@ pub const Document = struct {
 
     /// Extended attributes: [PutForwards=href], [LegacyUnforgeable]
     pub fn get_location(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_location) @compileError("DocumentImpl declares no get_location: Document.location is not implemented");
         return try DocumentImpl.get_location(instance);
     }
 
@@ -1375,40 +1395,49 @@ pub const Document = struct {
     }
 
     pub fn get_domain(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_domain) @compileError("DocumentImpl declares no get_domain: Document.domain is not implemented");
         return try DocumentImpl.get_domain(instance);
     }
 
     pub fn set_domain(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+        if (comptime !implemented.set_domain) @compileError("DocumentImpl declares no set_domain: Document.domain is not implemented");
         try DocumentImpl.set_domain(instance, value);
     }
 
     pub fn get_referrer(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_referrer) @compileError("DocumentImpl declares no get_referrer: Document.referrer is not implemented");
         return try DocumentImpl.get_referrer(instance);
     }
 
     pub fn get_cookie(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_cookie) @compileError("DocumentImpl declares no get_cookie: Document.cookie is not implemented");
         return try DocumentImpl.get_cookie(instance);
     }
 
     pub fn set_cookie(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+        if (comptime !implemented.set_cookie) @compileError("DocumentImpl declares no set_cookie: Document.cookie is not implemented");
         try DocumentImpl.set_cookie(instance, value);
     }
 
     pub fn get_lastModified(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_lastModified) @compileError("DocumentImpl declares no get_lastModified: Document.lastModified is not implemented");
         return try DocumentImpl.get_lastModified(instance);
     }
 
     pub fn get_readyState(instance: *runtime.Instance) anyerror!DocumentReadyState {
+        if (comptime !implemented.get_readyState) @compileError("DocumentImpl declares no get_readyState: Document.readyState is not implemented");
         return try DocumentImpl.get_readyState(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_title(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_title) @compileError("DocumentImpl declares no get_title: Document.title is not implemented");
         return try DocumentImpl.get_title(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_title(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_title) @compileError("DocumentImpl declares no set_title: Document.title is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1418,11 +1447,13 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_dir(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_dir) @compileError("DocumentImpl declares no get_dir: Document.dir is not implemented");
         return try DocumentImpl.get_dir(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_dir(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_dir) @compileError("DocumentImpl declares no set_dir: Document.dir is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1432,11 +1463,13 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_body(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_body) @compileError("DocumentImpl declares no get_body: Document.body is not implemented");
         return try DocumentImpl.get_body(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_body(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_body) @compileError("DocumentImpl declares no set_body: Document.body is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1445,11 +1478,13 @@ pub const Document = struct {
     }
 
     pub fn get_head(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_head) @compileError("DocumentImpl declares no get_head: Document.head is not implemented");
         return try DocumentImpl.get_head(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_images(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_images) @compileError("DocumentImpl declares no get_images: Document.images is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_images) |cached| {
@@ -1464,6 +1499,7 @@ pub const Document = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_embeds(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_embeds) @compileError("DocumentImpl declares no get_embeds: Document.embeds is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_embeds) |cached| {
@@ -1478,6 +1514,7 @@ pub const Document = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_plugins(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_plugins) @compileError("DocumentImpl declares no get_plugins: Document.plugins is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_plugins) |cached| {
@@ -1491,6 +1528,7 @@ pub const Document = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_links(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_links) @compileError("DocumentImpl declares no get_links: Document.links is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_links) |cached| {
@@ -1505,6 +1543,7 @@ pub const Document = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_forms(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_forms) @compileError("DocumentImpl declares no get_forms: Document.forms is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_forms) |cached| {
@@ -1519,6 +1558,7 @@ pub const Document = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_scripts(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_scripts) @compileError("DocumentImpl declares no get_scripts: Document.scripts is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_scripts) |cached| {
@@ -1532,20 +1572,24 @@ pub const Document = struct {
     }
 
     pub fn get_currentScript(instance: *runtime.Instance) anyerror!?HTMLOrSVGScriptElement {
+        if (comptime !implemented.get_currentScript) @compileError("DocumentImpl declares no get_currentScript: Document.currentScript is not implemented");
         return try DocumentImpl.get_currentScript(instance);
     }
 
     pub fn get_defaultView(instance: *runtime.Instance) anyerror!?WindowProxy {
+        if (comptime !implemented.get_defaultView) @compileError("DocumentImpl declares no get_defaultView: Document.defaultView is not implemented");
         return try DocumentImpl.get_defaultView(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_designMode(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_designMode) @compileError("DocumentImpl declares no get_designMode: Document.designMode is not implemented");
         return try DocumentImpl.get_designMode(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_designMode(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_designMode) @compileError("DocumentImpl declares no set_designMode: Document.designMode is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1554,10 +1598,12 @@ pub const Document = struct {
     }
 
     pub fn get_hidden(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_hidden) @compileError("DocumentImpl declares no get_hidden: Document.hidden is not implemented");
         return try DocumentImpl.get_hidden(instance);
     }
 
     pub fn get_visibilityState(instance: *runtime.Instance) anyerror!DocumentVisibilityState {
+        if (comptime !implemented.get_visibilityState) @compileError("DocumentImpl declares no get_visibilityState: Document.visibilityState is not implemented");
         return try DocumentImpl.get_visibilityState(instance);
     }
 
@@ -1585,11 +1631,13 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn get_fgColor(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_fgColor) @compileError("DocumentImpl declares no get_fgColor: Document.fgColor is not implemented");
         return try DocumentImpl.get_fgColor(instance);
     }
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn set_fgColor(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_fgColor) @compileError("DocumentImpl declares no set_fgColor: Document.fgColor is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1599,11 +1647,13 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn get_linkColor(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_linkColor) @compileError("DocumentImpl declares no get_linkColor: Document.linkColor is not implemented");
         return try DocumentImpl.get_linkColor(instance);
     }
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn set_linkColor(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_linkColor) @compileError("DocumentImpl declares no set_linkColor: Document.linkColor is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1613,11 +1663,13 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn get_vlinkColor(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_vlinkColor) @compileError("DocumentImpl declares no get_vlinkColor: Document.vlinkColor is not implemented");
         return try DocumentImpl.get_vlinkColor(instance);
     }
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn set_vlinkColor(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_vlinkColor) @compileError("DocumentImpl declares no set_vlinkColor: Document.vlinkColor is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1627,11 +1679,13 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn get_alinkColor(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_alinkColor) @compileError("DocumentImpl declares no get_alinkColor: Document.alinkColor is not implemented");
         return try DocumentImpl.get_alinkColor(instance);
     }
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn set_alinkColor(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_alinkColor) @compileError("DocumentImpl declares no set_alinkColor: Document.alinkColor is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1641,11 +1695,13 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn get_bgColor(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_bgColor) @compileError("DocumentImpl declares no get_bgColor: Document.bgColor is not implemented");
         return try DocumentImpl.get_bgColor(instance);
     }
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn set_bgColor(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_bgColor) @compileError("DocumentImpl declares no set_bgColor: Document.bgColor is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1655,6 +1711,7 @@ pub const Document = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_anchors(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_anchors) @compileError("DocumentImpl declares no get_anchors: Document.anchors is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_anchors) |cached| {
@@ -1669,6 +1726,7 @@ pub const Document = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_applets(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_applets) @compileError("DocumentImpl declares no get_applets: Document.applets is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_applets) |cached| {
@@ -1682,6 +1740,7 @@ pub const Document = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_all(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_all) @compileError("DocumentImpl declares no get_all: Document.all is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_all) |cached| {
@@ -1714,11 +1773,13 @@ pub const Document = struct {
     }
 
     pub fn get_wasDiscarded(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_wasDiscarded) @compileError("DocumentImpl declares no get_wasDiscarded: Document.wasDiscarded is not implemented");
         return try DocumentImpl.get_wasDiscarded(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_permissionsPolicy(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_permissionsPolicy) @compileError("DocumentImpl declares no get_permissionsPolicy: Document.permissionsPolicy is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_permissionsPolicy) |cached| {
@@ -1731,6 +1792,7 @@ pub const Document = struct {
     }
 
     pub fn get_pictureInPictureEnabled(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_pictureInPictureEnabled) @compileError("DocumentImpl declares no get_pictureInPictureEnabled: Document.pictureInPictureEnabled is not implemented");
         return try DocumentImpl.get_pictureInPictureEnabled(instance);
     }
 
@@ -1755,6 +1817,7 @@ pub const Document = struct {
     }
 
     pub fn get_prerendering(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_prerendering) @compileError("DocumentImpl declares no get_prerendering: Document.prerendering is not implemented");
         return try DocumentImpl.get_prerendering(instance);
     }
 
@@ -1770,6 +1833,7 @@ pub const Document = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_fragmentDirective(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_fragmentDirective) @compileError("DocumentImpl declares no get_fragmentDirective: Document.fragmentDirective is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_fragmentDirective) |cached| {
@@ -1782,11 +1846,13 @@ pub const Document = struct {
     }
 
     pub fn get_timeline(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_timeline) @compileError("DocumentImpl declares no get_timeline: Document.timeline is not implemented");
         return try DocumentImpl.get_timeline(instance);
     }
 
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_modelContext(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_modelContext) @compileError("DocumentImpl declares no get_modelContext: Document.modelContext is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_modelContext) |cached| {
@@ -2178,6 +2244,7 @@ pub const Document = struct {
     }
 
     pub fn call_clear(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clear) @compileError("DocumentImpl declares no call_clear: Document.clear is not implemented");
         return try DocumentImpl.call_clear(instance);
     }
 
@@ -2185,6 +2252,7 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_open(instance: *runtime.Instance, unused1: webidl.Opt(runtime.DOMString), unused2: webidl.Opt(runtime.DOMString)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_open) @compileError("DocumentImpl declares no call_open: Document.open is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -2200,15 +2268,20 @@ pub const Document = struct {
     }
 
     pub fn call_elementsFromPoint(instance: *runtime.Instance, x: f64, y: f64) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_elementsFromPoint) @compileError("DocumentImpl declares no call_elementsFromPoint: Document.elementsFromPoint is not implemented");
+
         return try DocumentImpl.call_elementsFromPoint(instance, x, y);
     }
 
     pub fn call_static_parseHTMLUnsafe(instance: *runtime.Instance, html: TrustedHTMLOrDOMString, options: webidl.Opt(ParseHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_parseHTMLUnsafe) @compileError("DocumentImpl declares no call_static_parseHTMLUnsafe: Document.parseHTMLUnsafe is not implemented");
+
         return try DocumentImpl.call_static_parseHTMLUnsafe(instance, html, options);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_writeln(instance: *runtime.Instance, text: []const TrustedHTMLOrDOMString) anyerror!void {
+        if (comptime !implemented.call_writeln) @compileError("DocumentImpl declares no call_writeln: Document.writeln is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -2217,16 +2290,20 @@ pub const Document = struct {
     }
 
     pub fn call_exitPointerLock(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_exitPointerLock) @compileError("DocumentImpl declares no call_exitPointerLock: Document.exitPointerLock is not implemented");
         return try DocumentImpl.call_exitPointerLock(instance);
     }
 
     pub fn call_hasFocus(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_hasFocus) @compileError("DocumentImpl declares no call_hasFocus: Document.hasFocus is not implemented");
         return try DocumentImpl.call_hasFocus(instance);
     }
 
     pub const call_append = mixins.ParentNode.call_append;
 
     pub fn call_queryCommandSupported(instance: *runtime.Instance, commandId: runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_queryCommandSupported) @compileError("DocumentImpl declares no call_queryCommandSupported: Document.queryCommandSupported is not implemented");
+
         return try DocumentImpl.call_queryCommandSupported(instance, commandId);
     }
 
@@ -2234,12 +2311,15 @@ pub const Document = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_createTreeWalker(instance: *runtime.Instance, root: *runtime.Instance, whatToShow: webidl.Opt(u32), filter: webidl.Opt(?runtime.BorrowedCallbackInterface)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createTreeWalker) @compileError("DocumentImpl declares no call_createTreeWalker: Document.createTreeWalker is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DocumentImpl.call_createTreeWalker(instance, root, whatToShow, filter);
     }
 
     pub fn call_static_parseHTML(instance: *runtime.Instance, html: runtime.DOMString, options: webidl.Opt(SetHTMLOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_parseHTML) @compileError("DocumentImpl declares no call_static_parseHTML: Document.parseHTML is not implemented");
+
         return try DocumentImpl.call_static_parseHTML(instance, html, options);
     }
 
@@ -2247,6 +2327,7 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions], [NewObject]
     pub fn call_createElementNS(instance: *runtime.Instance, namespace: ?runtime.DOMString, qualifiedName: runtime.DOMString, options: webidl.Opt(DOMStringOrElementCreationOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createElementNS) @compileError("DocumentImpl declares no call_createElementNS: Document.createElementNS is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         // [NewObject] - Caller owns the returned object
@@ -2263,11 +2344,14 @@ pub const Document = struct {
     }
 
     pub fn call_measureElement(instance: *runtime.Instance, element: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_measureElement) @compileError("DocumentImpl declares no call_measureElement: Document.measureElement is not implemented");
+
         return try DocumentImpl.call_measureElement(instance, element);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("DocumentImpl declares no call_close: Document.close is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -2276,6 +2360,8 @@ pub const Document = struct {
     }
 
     pub fn call_getElementsByClassName(instance: *runtime.Instance, classNames: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getElementsByClassName) @compileError("DocumentImpl declares no call_getElementsByClassName: Document.getElementsByClassName is not implemented");
+
         return try DocumentImpl.call_getElementsByClassName(instance, classNames);
     }
 
@@ -2283,6 +2369,7 @@ pub const Document = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_createEvent(instance: *runtime.Instance, interface: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createEvent) @compileError("DocumentImpl declares no call_createEvent: Document.createEvent is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DocumentImpl.call_createEvent(instance, interface);
@@ -2290,12 +2377,14 @@ pub const Document = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_exitPictureInPicture(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_exitPictureInPicture) @compileError("DocumentImpl declares no call_exitPictureInPicture: Document.exitPictureInPicture is not implemented");
         // [NewObject] - Caller owns the returned object
         return try DocumentImpl.call_exitPictureInPicture(instance);
     }
 
     /// Extended attributes: [CEReactions], [NewObject]
     pub fn call_createElement(instance: *runtime.Instance, localName: runtime.DOMString, options: webidl.Opt(DOMStringOrElementCreationOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createElement) @compileError("DocumentImpl declares no call_createElement: Document.createElement is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         // [NewObject] - Caller owns the returned object
@@ -2312,25 +2401,34 @@ pub const Document = struct {
     }
 
     pub fn call_hasRedemptionRecord(instance: *runtime.Instance, issuer: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_hasRedemptionRecord) @compileError("DocumentImpl declares no call_hasRedemptionRecord: Document.hasRedemptionRecord is not implemented");
+
         return try DocumentImpl.call_hasRedemptionRecord(instance, issuer);
     }
 
     pub fn call_startViewTransition(instance: *runtime.Instance, callbackOptions: webidl.Opt(ViewTransitionUpdateCallbackOrStartViewTransitionOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_startViewTransition) @compileError("DocumentImpl declares no call_startViewTransition: Document.startViewTransition is not implemented");
+
         return try DocumentImpl.call_startViewTransition(instance, callbackOptions);
     }
 
     pub const call_querySelector = mixins.ParentNode.call_querySelector;
 
     pub fn call_getElementsByTagName(instance: *runtime.Instance, qualifiedName: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getElementsByTagName) @compileError("DocumentImpl declares no call_getElementsByTagName: Document.getElementsByTagName is not implemented");
+
         return try DocumentImpl.call_getElementsByTagName(instance, qualifiedName);
     }
 
     pub fn call_measureText(instance: *runtime.Instance, text: runtime.DOMString, styleMap: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_measureText) @compileError("DocumentImpl declares no call_measureText: Document.measureText is not implemented");
+
         return try DocumentImpl.call_measureText(instance, text, styleMap);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createAttribute(instance: *runtime.Instance, localName: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createAttribute) @compileError("DocumentImpl declares no call_createAttribute: Document.createAttribute is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DocumentImpl.call_createAttribute(instance, localName);
@@ -2338,6 +2436,7 @@ pub const Document = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_createComment(instance: *runtime.Instance, data: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createComment) @compileError("DocumentImpl declares no call_createComment: Document.createComment is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DocumentImpl.call_createComment(instance, data);
@@ -2345,6 +2444,7 @@ pub const Document = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_createTextNode(instance: *runtime.Instance, data: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createTextNode) @compileError("DocumentImpl declares no call_createTextNode: Document.createTextNode is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DocumentImpl.call_createTextNode(instance, data);
@@ -2353,25 +2453,33 @@ pub const Document = struct {
     pub const call_querySelectorAll = mixins.ParentNode.call_querySelectorAll;
 
     pub fn call_elementFromPoint(instance: *runtime.Instance, x: f64, y: f64) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_elementFromPoint) @compileError("DocumentImpl declares no call_elementFromPoint: Document.elementFromPoint is not implemented");
+
         return try DocumentImpl.call_elementFromPoint(instance, x, y);
     }
 
     pub fn call_queryCommandState(instance: *runtime.Instance, commandId: runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_queryCommandState) @compileError("DocumentImpl declares no call_queryCommandState: Document.queryCommandState is not implemented");
+
         return try DocumentImpl.call_queryCommandState(instance, commandId);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createRange(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createRange) @compileError("DocumentImpl declares no call_createRange: Document.createRange is not implemented");
         // [NewObject] - Caller owns the returned object
         return try DocumentImpl.call_createRange(instance);
     }
 
     pub fn call_queryCommandEnabled(instance: *runtime.Instance, commandId: runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_queryCommandEnabled) @compileError("DocumentImpl declares no call_queryCommandEnabled: Document.queryCommandEnabled is not implemented");
+
         return try DocumentImpl.call_queryCommandEnabled(instance, commandId);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createAttributeNS(instance: *runtime.Instance, namespace: ?runtime.DOMString, qualifiedName: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createAttributeNS) @compileError("DocumentImpl declares no call_createAttributeNS: Document.createAttributeNS is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DocumentImpl.call_createAttributeNS(instance, namespace, qualifiedName);
@@ -2379,6 +2487,7 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_adoptNode(instance: *runtime.Instance, node: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_adoptNode) @compileError("DocumentImpl declares no call_adoptNode: Document.adoptNode is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -2395,6 +2504,7 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_write(instance: *runtime.Instance, text: []const TrustedHTMLOrDOMString) anyerror!void {
+        if (comptime !implemented.call_write) @compileError("DocumentImpl declares no call_write: Document.write is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -2403,15 +2513,19 @@ pub const Document = struct {
     }
 
     pub fn call_hasStorageAccess(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_hasStorageAccess) @compileError("DocumentImpl declares no call_hasStorageAccess: Document.hasStorageAccess is not implemented");
         return try DocumentImpl.call_hasStorageAccess(instance);
     }
 
     pub fn call_caretPositionFromPoint(instance: *runtime.Instance, x: f64, y: f64, options: webidl.Opt(CaretPositionFromPointOptions)) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_caretPositionFromPoint) @compileError("DocumentImpl declares no call_caretPositionFromPoint: Document.caretPositionFromPoint is not implemented");
+
         return try DocumentImpl.call_caretPositionFromPoint(instance, x, y, options);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_execCommand(instance: *runtime.Instance, commandId: runtime.DOMString, showUI: webidl.Opt(bool), value: webidl.Opt(TrustedHTMLOrDOMString)) anyerror!bool {
+        if (comptime !implemented.call_execCommand) @compileError("DocumentImpl declares no call_execCommand: Document.execCommand is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -2421,53 +2535,68 @@ pub const Document = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_createNodeIterator(instance: *runtime.Instance, root: *runtime.Instance, whatToShow: webidl.Opt(u32), filter: webidl.Opt(?runtime.BorrowedCallbackInterface)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createNodeIterator) @compileError("DocumentImpl declares no call_createNodeIterator: Document.createNodeIterator is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DocumentImpl.call_createNodeIterator(instance, root, whatToShow, filter);
     }
 
     pub fn call_captureEvents(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_captureEvents) @compileError("DocumentImpl declares no call_captureEvents: Document.captureEvents is not implemented");
         return try DocumentImpl.call_captureEvents(instance);
     }
 
     pub fn call_releaseEvents(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_releaseEvents) @compileError("DocumentImpl declares no call_releaseEvents: Document.releaseEvents is not implemented");
         return try DocumentImpl.call_releaseEvents(instance);
     }
 
     pub fn call_requestStorageAccess(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestStorageAccess) @compileError("DocumentImpl declares no call_requestStorageAccess: Document.requestStorageAccess is not implemented");
         return try DocumentImpl.call_requestStorageAccess(instance);
     }
 
     pub fn call_exitFullscreen(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_exitFullscreen) @compileError("DocumentImpl declares no call_exitFullscreen: Document.exitFullscreen is not implemented");
         return try DocumentImpl.call_exitFullscreen(instance);
     }
 
     pub fn call_getElementsByTagNameNS(instance: *runtime.Instance, namespace: ?runtime.DOMString, localName: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getElementsByTagNameNS) @compileError("DocumentImpl declares no call_getElementsByTagNameNS: Document.getElementsByTagNameNS is not implemented");
+
         return try DocumentImpl.call_getElementsByTagNameNS(instance, namespace, localName);
     }
 
     pub fn call_getElementsByName(instance: *runtime.Instance, elementName: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getElementsByName) @compileError("DocumentImpl declares no call_getElementsByName: Document.getElementsByName is not implemented");
+
         return try DocumentImpl.call_getElementsByName(instance, elementName);
     }
 
     pub fn call_hasPrivateToken(instance: *runtime.Instance, issuer: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_hasPrivateToken) @compileError("DocumentImpl declares no call_hasPrivateToken: Document.hasPrivateToken is not implemented");
+
         return try DocumentImpl.call_hasPrivateToken(instance, issuer);
     }
 
     pub const call_convertRectFromNode = mixins.GeometryUtils.call_convertRectFromNode;
 
     pub fn call_queryCommandIndeterm(instance: *runtime.Instance, commandId: runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_queryCommandIndeterm) @compileError("DocumentImpl declares no call_queryCommandIndeterm: Document.queryCommandIndeterm is not implemented");
+
         return try DocumentImpl.call_queryCommandIndeterm(instance, commandId);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createCDATASection(instance: *runtime.Instance, data: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createCDATASection) @compileError("DocumentImpl declares no call_createCDATASection: Document.createCDATASection is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DocumentImpl.call_createCDATASection(instance, data);
     }
 
     pub fn call_hasUnpartitionedCookieAccess(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_hasUnpartitionedCookieAccess) @compileError("DocumentImpl declares no call_hasUnpartitionedCookieAccess: Document.hasUnpartitionedCookieAccess is not implemented");
         return try DocumentImpl.call_hasUnpartitionedCookieAccess(instance);
     }
 
@@ -2475,6 +2604,7 @@ pub const Document = struct {
 
     /// Extended attributes: [CEReactions], [NewObject]
     pub fn call_importNode(instance: *runtime.Instance, node: *runtime.Instance, options: webidl.Opt(BooleanOrImportNodeOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_importNode) @compileError("DocumentImpl declares no call_importNode: Document.importNode is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         // [NewObject] - Caller owns the returned object
@@ -2495,10 +2625,13 @@ pub const Document = struct {
     pub const call_ariaNotify = mixins.ARIANotifyMixin.call_ariaNotify;
 
     pub fn call_getSelection(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getSelection) @compileError("DocumentImpl declares no call_getSelection: Document.getSelection is not implemented");
         return try DocumentImpl.call_getSelection(instance);
     }
 
     pub fn call_queryCommandValue(instance: *runtime.Instance, commandId: runtime.DOMString) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_queryCommandValue) @compileError("DocumentImpl declares no call_queryCommandValue: Document.queryCommandValue is not implemented");
+
         return try DocumentImpl.call_queryCommandValue(instance, commandId);
     }
 
@@ -2510,12 +2643,14 @@ pub const Document = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_createDocumentFragment(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createDocumentFragment) @compileError("DocumentImpl declares no call_createDocumentFragment: Document.createDocumentFragment is not implemented");
         // [NewObject] - Caller owns the returned object
         return try DocumentImpl.call_createDocumentFragment(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createProcessingInstruction(instance: *runtime.Instance, target: runtime.DOMString, data: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createProcessingInstruction) @compileError("DocumentImpl declares no call_createProcessingInstruction: Document.createProcessingInstruction is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DocumentImpl.call_createProcessingInstruction(instance, target, data);
@@ -2646,6 +2781,390 @@ pub const Document = struct {
         "call_replaceChildren",
         "call_prepend",
         "call_moveBefore",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_implementation = @hasDecl(DocumentImpl, "get_implementation"),
+        .get_URL = @hasDecl(DocumentImpl, "get_URL"),
+        .get_documentURI = @hasDecl(DocumentImpl, "get_documentURI"),
+        .get_compatMode = @hasDecl(DocumentImpl, "get_compatMode"),
+        .get_characterSet = @hasDecl(DocumentImpl, "get_characterSet"),
+        .get_charset = @hasDecl(DocumentImpl, "get_charset"),
+        .get_inputEncoding = @hasDecl(DocumentImpl, "get_inputEncoding"),
+        .get_contentType = @hasDecl(DocumentImpl, "get_contentType"),
+        .get_doctype = @hasDecl(DocumentImpl, "get_doctype"),
+        .get_documentElement = @hasDecl(DocumentImpl, "get_documentElement"),
+        .get_rootElement = @hasDecl(DocumentImpl, "get_rootElement"),
+        .get_namedFlows = @hasDecl(DocumentImpl, "get_namedFlows"),
+        .get_activeViewTransition = @hasDecl(DocumentImpl, "get_activeViewTransition"),
+        .get_scrollingElement = @hasDecl(DocumentImpl, "get_scrollingElement"),
+        .get_fullscreenEnabled = @hasDecl(DocumentImpl, "get_fullscreenEnabled"),
+        .set_fullscreenEnabled = @hasDecl(DocumentImpl, "set_fullscreenEnabled"),
+        .get_fullscreen = @hasDecl(DocumentImpl, "get_fullscreen"),
+        .set_fullscreen = @hasDecl(DocumentImpl, "set_fullscreen"),
+        .get_onfullscreenchange = true,
+        .set_onfullscreenchange = true,
+        .get_onfullscreenerror = true,
+        .set_onfullscreenerror = true,
+        .get_location = @hasDecl(DocumentImpl, "get_location"),
+        .set_location = @hasDecl(DocumentImpl, "set_location"),
+        .get_domain = @hasDecl(DocumentImpl, "get_domain"),
+        .set_domain = @hasDecl(DocumentImpl, "set_domain"),
+        .get_referrer = @hasDecl(DocumentImpl, "get_referrer"),
+        .get_cookie = @hasDecl(DocumentImpl, "get_cookie"),
+        .set_cookie = @hasDecl(DocumentImpl, "set_cookie"),
+        .get_lastModified = @hasDecl(DocumentImpl, "get_lastModified"),
+        .get_readyState = @hasDecl(DocumentImpl, "get_readyState"),
+        .get_title = @hasDecl(DocumentImpl, "get_title"),
+        .set_title = @hasDecl(DocumentImpl, "set_title"),
+        .get_dir = @hasDecl(DocumentImpl, "get_dir"),
+        .set_dir = @hasDecl(DocumentImpl, "set_dir"),
+        .get_body = @hasDecl(DocumentImpl, "get_body"),
+        .set_body = @hasDecl(DocumentImpl, "set_body"),
+        .get_head = @hasDecl(DocumentImpl, "get_head"),
+        .get_images = @hasDecl(DocumentImpl, "get_images"),
+        .get_embeds = @hasDecl(DocumentImpl, "get_embeds"),
+        .get_plugins = @hasDecl(DocumentImpl, "get_plugins"),
+        .get_links = @hasDecl(DocumentImpl, "get_links"),
+        .get_forms = @hasDecl(DocumentImpl, "get_forms"),
+        .get_scripts = @hasDecl(DocumentImpl, "get_scripts"),
+        .get_currentScript = @hasDecl(DocumentImpl, "get_currentScript"),
+        .get_defaultView = @hasDecl(DocumentImpl, "get_defaultView"),
+        .get_designMode = @hasDecl(DocumentImpl, "get_designMode"),
+        .set_designMode = @hasDecl(DocumentImpl, "set_designMode"),
+        .get_hidden = @hasDecl(DocumentImpl, "get_hidden"),
+        .get_visibilityState = @hasDecl(DocumentImpl, "get_visibilityState"),
+        .get_onreadystatechange = true,
+        .set_onreadystatechange = true,
+        .get_onvisibilitychange = true,
+        .set_onvisibilitychange = true,
+        .get_fgColor = @hasDecl(DocumentImpl, "get_fgColor"),
+        .set_fgColor = @hasDecl(DocumentImpl, "set_fgColor"),
+        .get_linkColor = @hasDecl(DocumentImpl, "get_linkColor"),
+        .set_linkColor = @hasDecl(DocumentImpl, "set_linkColor"),
+        .get_vlinkColor = @hasDecl(DocumentImpl, "get_vlinkColor"),
+        .set_vlinkColor = @hasDecl(DocumentImpl, "set_vlinkColor"),
+        .get_alinkColor = @hasDecl(DocumentImpl, "get_alinkColor"),
+        .set_alinkColor = @hasDecl(DocumentImpl, "set_alinkColor"),
+        .get_bgColor = @hasDecl(DocumentImpl, "get_bgColor"),
+        .set_bgColor = @hasDecl(DocumentImpl, "set_bgColor"),
+        .get_anchors = @hasDecl(DocumentImpl, "get_anchors"),
+        .get_applets = @hasDecl(DocumentImpl, "get_applets"),
+        .get_all = @hasDecl(DocumentImpl, "get_all"),
+        .get_onfreeze = true,
+        .set_onfreeze = true,
+        .get_onresume = true,
+        .set_onresume = true,
+        .get_wasDiscarded = @hasDecl(DocumentImpl, "get_wasDiscarded"),
+        .get_permissionsPolicy = @hasDecl(DocumentImpl, "get_permissionsPolicy"),
+        .get_pictureInPictureEnabled = @hasDecl(DocumentImpl, "get_pictureInPictureEnabled"),
+        .get_onpointerlockchange = true,
+        .set_onpointerlockchange = true,
+        .get_onpointerlockerror = true,
+        .set_onpointerlockerror = true,
+        .get_prerendering = @hasDecl(DocumentImpl, "get_prerendering"),
+        .get_onprerenderingchange = true,
+        .set_onprerenderingchange = true,
+        .get_fragmentDirective = @hasDecl(DocumentImpl, "get_fragmentDirective"),
+        .get_timeline = @hasDecl(DocumentImpl, "get_timeline"),
+        .get_modelContext = @hasDecl(DocumentImpl, "get_modelContext"),
+        .get_fonts = mixins.FontFaceSource.implemented.get_fonts,
+        .get_customElementRegistry = mixins.DocumentOrShadowRoot.implemented.get_customElementRegistry,
+        .get_styleSheets = mixins.DocumentOrShadowRoot.implemented.get_styleSheets,
+        .get_adoptedStyleSheets = mixins.DocumentOrShadowRoot.implemented.get_adoptedStyleSheets,
+        .set_adoptedStyleSheets = mixins.DocumentOrShadowRoot.implemented.set_adoptedStyleSheets,
+        .get_fullscreenElement = mixins.DocumentOrShadowRoot.implemented.get_fullscreenElement,
+        .set_fullscreenElement = mixins.DocumentOrShadowRoot.implemented.set_fullscreenElement,
+        .get_activeElement = mixins.DocumentOrShadowRoot.implemented.get_activeElement,
+        .get_pictureInPictureElement = mixins.DocumentOrShadowRoot.implemented.get_pictureInPictureElement,
+        .get_pointerLockElement = mixins.DocumentOrShadowRoot.implemented.get_pointerLockElement,
+        .get_children = mixins.ParentNode.implemented.get_children,
+        .get_firstElementChild = mixins.ParentNode.implemented.get_firstElementChild,
+        .get_lastElementChild = mixins.ParentNode.implemented.get_lastElementChild,
+        .get_childElementCount = mixins.ParentNode.implemented.get_childElementCount,
+        .get_onabort = mixins.GlobalEventHandlers.implemented.get_onabort,
+        .set_onabort = mixins.GlobalEventHandlers.implemented.set_onabort,
+        .get_onauxclick = mixins.GlobalEventHandlers.implemented.get_onauxclick,
+        .set_onauxclick = mixins.GlobalEventHandlers.implemented.set_onauxclick,
+        .get_onbeforeinput = mixins.GlobalEventHandlers.implemented.get_onbeforeinput,
+        .set_onbeforeinput = mixins.GlobalEventHandlers.implemented.set_onbeforeinput,
+        .get_onbeforematch = mixins.GlobalEventHandlers.implemented.get_onbeforematch,
+        .set_onbeforematch = mixins.GlobalEventHandlers.implemented.set_onbeforematch,
+        .get_onbeforetoggle = mixins.GlobalEventHandlers.implemented.get_onbeforetoggle,
+        .set_onbeforetoggle = mixins.GlobalEventHandlers.implemented.set_onbeforetoggle,
+        .get_onblur = mixins.GlobalEventHandlers.implemented.get_onblur,
+        .set_onblur = mixins.GlobalEventHandlers.implemented.set_onblur,
+        .get_oncancel = mixins.GlobalEventHandlers.implemented.get_oncancel,
+        .set_oncancel = mixins.GlobalEventHandlers.implemented.set_oncancel,
+        .get_oncanplay = mixins.GlobalEventHandlers.implemented.get_oncanplay,
+        .set_oncanplay = mixins.GlobalEventHandlers.implemented.set_oncanplay,
+        .get_oncanplaythrough = mixins.GlobalEventHandlers.implemented.get_oncanplaythrough,
+        .set_oncanplaythrough = mixins.GlobalEventHandlers.implemented.set_oncanplaythrough,
+        .get_onchange = mixins.GlobalEventHandlers.implemented.get_onchange,
+        .set_onchange = mixins.GlobalEventHandlers.implemented.set_onchange,
+        .get_onclick = mixins.GlobalEventHandlers.implemented.get_onclick,
+        .set_onclick = mixins.GlobalEventHandlers.implemented.set_onclick,
+        .get_onclose = mixins.GlobalEventHandlers.implemented.get_onclose,
+        .set_onclose = mixins.GlobalEventHandlers.implemented.set_onclose,
+        .get_oncommand = mixins.GlobalEventHandlers.implemented.get_oncommand,
+        .set_oncommand = mixins.GlobalEventHandlers.implemented.set_oncommand,
+        .get_oncontextlost = mixins.GlobalEventHandlers.implemented.get_oncontextlost,
+        .set_oncontextlost = mixins.GlobalEventHandlers.implemented.set_oncontextlost,
+        .get_oncontextmenu = mixins.GlobalEventHandlers.implemented.get_oncontextmenu,
+        .set_oncontextmenu = mixins.GlobalEventHandlers.implemented.set_oncontextmenu,
+        .get_oncontextrestored = mixins.GlobalEventHandlers.implemented.get_oncontextrestored,
+        .set_oncontextrestored = mixins.GlobalEventHandlers.implemented.set_oncontextrestored,
+        .get_oncopy = mixins.GlobalEventHandlers.implemented.get_oncopy,
+        .set_oncopy = mixins.GlobalEventHandlers.implemented.set_oncopy,
+        .get_oncuechange = mixins.GlobalEventHandlers.implemented.get_oncuechange,
+        .set_oncuechange = mixins.GlobalEventHandlers.implemented.set_oncuechange,
+        .get_oncut = mixins.GlobalEventHandlers.implemented.get_oncut,
+        .set_oncut = mixins.GlobalEventHandlers.implemented.set_oncut,
+        .get_ondblclick = mixins.GlobalEventHandlers.implemented.get_ondblclick,
+        .set_ondblclick = mixins.GlobalEventHandlers.implemented.set_ondblclick,
+        .get_ondrag = mixins.GlobalEventHandlers.implemented.get_ondrag,
+        .set_ondrag = mixins.GlobalEventHandlers.implemented.set_ondrag,
+        .get_ondragend = mixins.GlobalEventHandlers.implemented.get_ondragend,
+        .set_ondragend = mixins.GlobalEventHandlers.implemented.set_ondragend,
+        .get_ondragenter = mixins.GlobalEventHandlers.implemented.get_ondragenter,
+        .set_ondragenter = mixins.GlobalEventHandlers.implemented.set_ondragenter,
+        .get_ondragleave = mixins.GlobalEventHandlers.implemented.get_ondragleave,
+        .set_ondragleave = mixins.GlobalEventHandlers.implemented.set_ondragleave,
+        .get_ondragover = mixins.GlobalEventHandlers.implemented.get_ondragover,
+        .set_ondragover = mixins.GlobalEventHandlers.implemented.set_ondragover,
+        .get_ondragstart = mixins.GlobalEventHandlers.implemented.get_ondragstart,
+        .set_ondragstart = mixins.GlobalEventHandlers.implemented.set_ondragstart,
+        .get_ondrop = mixins.GlobalEventHandlers.implemented.get_ondrop,
+        .set_ondrop = mixins.GlobalEventHandlers.implemented.set_ondrop,
+        .get_ondurationchange = mixins.GlobalEventHandlers.implemented.get_ondurationchange,
+        .set_ondurationchange = mixins.GlobalEventHandlers.implemented.set_ondurationchange,
+        .get_onemptied = mixins.GlobalEventHandlers.implemented.get_onemptied,
+        .set_onemptied = mixins.GlobalEventHandlers.implemented.set_onemptied,
+        .get_onended = mixins.GlobalEventHandlers.implemented.get_onended,
+        .set_onended = mixins.GlobalEventHandlers.implemented.set_onended,
+        .get_onerror = mixins.GlobalEventHandlers.implemented.get_onerror,
+        .set_onerror = mixins.GlobalEventHandlers.implemented.set_onerror,
+        .get_onfocus = mixins.GlobalEventHandlers.implemented.get_onfocus,
+        .set_onfocus = mixins.GlobalEventHandlers.implemented.set_onfocus,
+        .get_onformdata = mixins.GlobalEventHandlers.implemented.get_onformdata,
+        .set_onformdata = mixins.GlobalEventHandlers.implemented.set_onformdata,
+        .get_oninput = mixins.GlobalEventHandlers.implemented.get_oninput,
+        .set_oninput = mixins.GlobalEventHandlers.implemented.set_oninput,
+        .get_oninvalid = mixins.GlobalEventHandlers.implemented.get_oninvalid,
+        .set_oninvalid = mixins.GlobalEventHandlers.implemented.set_oninvalid,
+        .get_onkeydown = mixins.GlobalEventHandlers.implemented.get_onkeydown,
+        .set_onkeydown = mixins.GlobalEventHandlers.implemented.set_onkeydown,
+        .get_onkeypress = mixins.GlobalEventHandlers.implemented.get_onkeypress,
+        .set_onkeypress = mixins.GlobalEventHandlers.implemented.set_onkeypress,
+        .get_onkeyup = mixins.GlobalEventHandlers.implemented.get_onkeyup,
+        .set_onkeyup = mixins.GlobalEventHandlers.implemented.set_onkeyup,
+        .get_onload = mixins.GlobalEventHandlers.implemented.get_onload,
+        .set_onload = mixins.GlobalEventHandlers.implemented.set_onload,
+        .get_onloadeddata = mixins.GlobalEventHandlers.implemented.get_onloadeddata,
+        .set_onloadeddata = mixins.GlobalEventHandlers.implemented.set_onloadeddata,
+        .get_onloadedmetadata = mixins.GlobalEventHandlers.implemented.get_onloadedmetadata,
+        .set_onloadedmetadata = mixins.GlobalEventHandlers.implemented.set_onloadedmetadata,
+        .get_onloadstart = mixins.GlobalEventHandlers.implemented.get_onloadstart,
+        .set_onloadstart = mixins.GlobalEventHandlers.implemented.set_onloadstart,
+        .get_onmousedown = mixins.GlobalEventHandlers.implemented.get_onmousedown,
+        .set_onmousedown = mixins.GlobalEventHandlers.implemented.set_onmousedown,
+        .get_onmouseenter = mixins.GlobalEventHandlers.implemented.get_onmouseenter,
+        .set_onmouseenter = mixins.GlobalEventHandlers.implemented.set_onmouseenter,
+        .get_onmouseleave = mixins.GlobalEventHandlers.implemented.get_onmouseleave,
+        .set_onmouseleave = mixins.GlobalEventHandlers.implemented.set_onmouseleave,
+        .get_onmousemove = mixins.GlobalEventHandlers.implemented.get_onmousemove,
+        .set_onmousemove = mixins.GlobalEventHandlers.implemented.set_onmousemove,
+        .get_onmouseout = mixins.GlobalEventHandlers.implemented.get_onmouseout,
+        .set_onmouseout = mixins.GlobalEventHandlers.implemented.set_onmouseout,
+        .get_onmouseover = mixins.GlobalEventHandlers.implemented.get_onmouseover,
+        .set_onmouseover = mixins.GlobalEventHandlers.implemented.set_onmouseover,
+        .get_onmouseup = mixins.GlobalEventHandlers.implemented.get_onmouseup,
+        .set_onmouseup = mixins.GlobalEventHandlers.implemented.set_onmouseup,
+        .get_onpaste = mixins.GlobalEventHandlers.implemented.get_onpaste,
+        .set_onpaste = mixins.GlobalEventHandlers.implemented.set_onpaste,
+        .get_onpause = mixins.GlobalEventHandlers.implemented.get_onpause,
+        .set_onpause = mixins.GlobalEventHandlers.implemented.set_onpause,
+        .get_onplay = mixins.GlobalEventHandlers.implemented.get_onplay,
+        .set_onplay = mixins.GlobalEventHandlers.implemented.set_onplay,
+        .get_onplaying = mixins.GlobalEventHandlers.implemented.get_onplaying,
+        .set_onplaying = mixins.GlobalEventHandlers.implemented.set_onplaying,
+        .get_onprogress = mixins.GlobalEventHandlers.implemented.get_onprogress,
+        .set_onprogress = mixins.GlobalEventHandlers.implemented.set_onprogress,
+        .get_onratechange = mixins.GlobalEventHandlers.implemented.get_onratechange,
+        .set_onratechange = mixins.GlobalEventHandlers.implemented.set_onratechange,
+        .get_onreset = mixins.GlobalEventHandlers.implemented.get_onreset,
+        .set_onreset = mixins.GlobalEventHandlers.implemented.set_onreset,
+        .get_onresize = mixins.GlobalEventHandlers.implemented.get_onresize,
+        .set_onresize = mixins.GlobalEventHandlers.implemented.set_onresize,
+        .get_onscroll = mixins.GlobalEventHandlers.implemented.get_onscroll,
+        .set_onscroll = mixins.GlobalEventHandlers.implemented.set_onscroll,
+        .get_onscrollend = mixins.GlobalEventHandlers.implemented.get_onscrollend,
+        .set_onscrollend = mixins.GlobalEventHandlers.implemented.set_onscrollend,
+        .get_onsecuritypolicyviolation = mixins.GlobalEventHandlers.implemented.get_onsecuritypolicyviolation,
+        .set_onsecuritypolicyviolation = mixins.GlobalEventHandlers.implemented.set_onsecuritypolicyviolation,
+        .get_onseeked = mixins.GlobalEventHandlers.implemented.get_onseeked,
+        .set_onseeked = mixins.GlobalEventHandlers.implemented.set_onseeked,
+        .get_onseeking = mixins.GlobalEventHandlers.implemented.get_onseeking,
+        .set_onseeking = mixins.GlobalEventHandlers.implemented.set_onseeking,
+        .get_onselect = mixins.GlobalEventHandlers.implemented.get_onselect,
+        .set_onselect = mixins.GlobalEventHandlers.implemented.set_onselect,
+        .get_onslotchange = mixins.GlobalEventHandlers.implemented.get_onslotchange,
+        .set_onslotchange = mixins.GlobalEventHandlers.implemented.set_onslotchange,
+        .get_onstalled = mixins.GlobalEventHandlers.implemented.get_onstalled,
+        .set_onstalled = mixins.GlobalEventHandlers.implemented.set_onstalled,
+        .get_onsubmit = mixins.GlobalEventHandlers.implemented.get_onsubmit,
+        .set_onsubmit = mixins.GlobalEventHandlers.implemented.set_onsubmit,
+        .get_onsuspend = mixins.GlobalEventHandlers.implemented.get_onsuspend,
+        .set_onsuspend = mixins.GlobalEventHandlers.implemented.set_onsuspend,
+        .get_ontimeupdate = mixins.GlobalEventHandlers.implemented.get_ontimeupdate,
+        .set_ontimeupdate = mixins.GlobalEventHandlers.implemented.set_ontimeupdate,
+        .get_ontoggle = mixins.GlobalEventHandlers.implemented.get_ontoggle,
+        .set_ontoggle = mixins.GlobalEventHandlers.implemented.set_ontoggle,
+        .get_onvolumechange = mixins.GlobalEventHandlers.implemented.get_onvolumechange,
+        .set_onvolumechange = mixins.GlobalEventHandlers.implemented.set_onvolumechange,
+        .get_onwaiting = mixins.GlobalEventHandlers.implemented.get_onwaiting,
+        .set_onwaiting = mixins.GlobalEventHandlers.implemented.set_onwaiting,
+        .get_onwebkitanimationend = mixins.GlobalEventHandlers.implemented.get_onwebkitanimationend,
+        .set_onwebkitanimationend = mixins.GlobalEventHandlers.implemented.set_onwebkitanimationend,
+        .get_onwebkitanimationiteration = mixins.GlobalEventHandlers.implemented.get_onwebkitanimationiteration,
+        .set_onwebkitanimationiteration = mixins.GlobalEventHandlers.implemented.set_onwebkitanimationiteration,
+        .get_onwebkitanimationstart = mixins.GlobalEventHandlers.implemented.get_onwebkitanimationstart,
+        .set_onwebkitanimationstart = mixins.GlobalEventHandlers.implemented.set_onwebkitanimationstart,
+        .get_onwebkittransitionend = mixins.GlobalEventHandlers.implemented.get_onwebkittransitionend,
+        .set_onwebkittransitionend = mixins.GlobalEventHandlers.implemented.set_onwebkittransitionend,
+        .get_onwheel = mixins.GlobalEventHandlers.implemented.get_onwheel,
+        .set_onwheel = mixins.GlobalEventHandlers.implemented.set_onwheel,
+        .get_onanimationstart = mixins.GlobalEventHandlers.implemented.get_onanimationstart,
+        .set_onanimationstart = mixins.GlobalEventHandlers.implemented.set_onanimationstart,
+        .get_onanimationiteration = mixins.GlobalEventHandlers.implemented.get_onanimationiteration,
+        .set_onanimationiteration = mixins.GlobalEventHandlers.implemented.set_onanimationiteration,
+        .get_onanimationend = mixins.GlobalEventHandlers.implemented.get_onanimationend,
+        .set_onanimationend = mixins.GlobalEventHandlers.implemented.set_onanimationend,
+        .get_onanimationcancel = mixins.GlobalEventHandlers.implemented.get_onanimationcancel,
+        .set_onanimationcancel = mixins.GlobalEventHandlers.implemented.set_onanimationcancel,
+        .get_onsnapchanged = mixins.GlobalEventHandlers.implemented.get_onsnapchanged,
+        .set_onsnapchanged = mixins.GlobalEventHandlers.implemented.set_onsnapchanged,
+        .get_onsnapchanging = mixins.GlobalEventHandlers.implemented.get_onsnapchanging,
+        .set_onsnapchanging = mixins.GlobalEventHandlers.implemented.set_onsnapchanging,
+        .get_ontransitionrun = mixins.GlobalEventHandlers.implemented.get_ontransitionrun,
+        .set_ontransitionrun = mixins.GlobalEventHandlers.implemented.set_ontransitionrun,
+        .get_ontransitionstart = mixins.GlobalEventHandlers.implemented.get_ontransitionstart,
+        .set_ontransitionstart = mixins.GlobalEventHandlers.implemented.set_ontransitionstart,
+        .get_ontransitionend = mixins.GlobalEventHandlers.implemented.get_ontransitionend,
+        .set_ontransitionend = mixins.GlobalEventHandlers.implemented.set_ontransitionend,
+        .get_ontransitioncancel = mixins.GlobalEventHandlers.implemented.get_ontransitioncancel,
+        .set_ontransitioncancel = mixins.GlobalEventHandlers.implemented.set_ontransitioncancel,
+        .get_onfencedtreeclick = mixins.GlobalEventHandlers.implemented.get_onfencedtreeclick,
+        .set_onfencedtreeclick = mixins.GlobalEventHandlers.implemented.set_onfencedtreeclick,
+        .get_oninstallresult = mixins.GlobalEventHandlers.implemented.get_oninstallresult,
+        .set_oninstallresult = mixins.GlobalEventHandlers.implemented.set_oninstallresult,
+        .get_onpointerover = mixins.GlobalEventHandlers.implemented.get_onpointerover,
+        .set_onpointerover = mixins.GlobalEventHandlers.implemented.set_onpointerover,
+        .get_onpointerenter = mixins.GlobalEventHandlers.implemented.get_onpointerenter,
+        .set_onpointerenter = mixins.GlobalEventHandlers.implemented.set_onpointerenter,
+        .get_onpointerdown = mixins.GlobalEventHandlers.implemented.get_onpointerdown,
+        .set_onpointerdown = mixins.GlobalEventHandlers.implemented.set_onpointerdown,
+        .get_onpointermove = mixins.GlobalEventHandlers.implemented.get_onpointermove,
+        .set_onpointermove = mixins.GlobalEventHandlers.implemented.set_onpointermove,
+        .get_onpointerrawupdate = mixins.GlobalEventHandlers.implemented.get_onpointerrawupdate,
+        .set_onpointerrawupdate = mixins.GlobalEventHandlers.implemented.set_onpointerrawupdate,
+        .get_onpointerup = mixins.GlobalEventHandlers.implemented.get_onpointerup,
+        .set_onpointerup = mixins.GlobalEventHandlers.implemented.set_onpointerup,
+        .get_onpointercancel = mixins.GlobalEventHandlers.implemented.get_onpointercancel,
+        .set_onpointercancel = mixins.GlobalEventHandlers.implemented.set_onpointercancel,
+        .get_onpointerout = mixins.GlobalEventHandlers.implemented.get_onpointerout,
+        .set_onpointerout = mixins.GlobalEventHandlers.implemented.set_onpointerout,
+        .get_onpointerleave = mixins.GlobalEventHandlers.implemented.get_onpointerleave,
+        .set_onpointerleave = mixins.GlobalEventHandlers.implemented.set_onpointerleave,
+        .get_ongotpointercapture = mixins.GlobalEventHandlers.implemented.get_ongotpointercapture,
+        .set_ongotpointercapture = mixins.GlobalEventHandlers.implemented.set_ongotpointercapture,
+        .get_onlostpointercapture = mixins.GlobalEventHandlers.implemented.get_onlostpointercapture,
+        .set_onlostpointercapture = mixins.GlobalEventHandlers.implemented.set_onlostpointercapture,
+        .get_onselectstart = mixins.GlobalEventHandlers.implemented.get_onselectstart,
+        .set_onselectstart = mixins.GlobalEventHandlers.implemented.set_onselectstart,
+        .get_onselectionchange = mixins.GlobalEventHandlers.implemented.get_onselectionchange,
+        .set_onselectionchange = mixins.GlobalEventHandlers.implemented.set_onselectionchange,
+        .get_ontouchstart = mixins.GlobalEventHandlers.implemented.get_ontouchstart,
+        .set_ontouchstart = mixins.GlobalEventHandlers.implemented.set_ontouchstart,
+        .get_ontouchend = mixins.GlobalEventHandlers.implemented.get_ontouchend,
+        .set_ontouchend = mixins.GlobalEventHandlers.implemented.set_ontouchend,
+        .get_ontouchmove = mixins.GlobalEventHandlers.implemented.get_ontouchmove,
+        .set_ontouchmove = mixins.GlobalEventHandlers.implemented.set_ontouchmove,
+        .get_ontouchcancel = mixins.GlobalEventHandlers.implemented.get_ontouchcancel,
+        .set_ontouchcancel = mixins.GlobalEventHandlers.implemented.set_ontouchcancel,
+        .get_onbeforexrselect = mixins.GlobalEventHandlers.implemented.get_onbeforexrselect,
+        .set_onbeforexrselect = mixins.GlobalEventHandlers.implemented.set_onbeforexrselect,
+        .call_clear = @hasDecl(DocumentImpl, "call_clear"),
+        .call_getElementById = mixins.NonElementParentNode.implemented.call_getElementById,
+        .call_open = webidl.exposure.overloadSet("Document", "open", .{ @hasDecl(DocumentImpl, "call_open"), @hasDecl(DocumentImpl, "call_open__1") }),
+        .call_elementsFromPoint = @hasDecl(DocumentImpl, "call_elementsFromPoint"),
+        .call_static_parseHTMLUnsafe = @hasDecl(DocumentImpl, "call_static_parseHTMLUnsafe"),
+        .call_writeln = @hasDecl(DocumentImpl, "call_writeln"),
+        .call_exitPointerLock = @hasDecl(DocumentImpl, "call_exitPointerLock"),
+        .call_hasFocus = @hasDecl(DocumentImpl, "call_hasFocus"),
+        .call_append = mixins.ParentNode.implemented.call_append,
+        .call_queryCommandSupported = @hasDecl(DocumentImpl, "call_queryCommandSupported"),
+        .call_getBoxQuads = mixins.GeometryUtils.implemented.call_getBoxQuads,
+        .call_createTreeWalker = @hasDecl(DocumentImpl, "call_createTreeWalker"),
+        .call_static_parseHTML = @hasDecl(DocumentImpl, "call_static_parseHTML"),
+        .call_createNSResolver = mixins.XPathEvaluatorBase.implemented.call_createNSResolver,
+        .call_createElementNS = @hasDecl(DocumentImpl, "call_createElementNS"),
+        .call_measureElement = @hasDecl(DocumentImpl, "call_measureElement"),
+        .call_close = @hasDecl(DocumentImpl, "call_close"),
+        .call_getElementsByClassName = @hasDecl(DocumentImpl, "call_getElementsByClassName"),
+        .call_convertQuadFromNode = mixins.GeometryUtils.implemented.call_convertQuadFromNode,
+        .call_createEvent = @hasDecl(DocumentImpl, "call_createEvent"),
+        .call_exitPictureInPicture = @hasDecl(DocumentImpl, "call_exitPictureInPicture"),
+        .call_createElement = @hasDecl(DocumentImpl, "call_createElement"),
+        .call_hasRedemptionRecord = @hasDecl(DocumentImpl, "call_hasRedemptionRecord"),
+        .call_startViewTransition = @hasDecl(DocumentImpl, "call_startViewTransition"),
+        .call_querySelector = mixins.ParentNode.implemented.call_querySelector,
+        .call_getElementsByTagName = @hasDecl(DocumentImpl, "call_getElementsByTagName"),
+        .call_measureText = @hasDecl(DocumentImpl, "call_measureText"),
+        .call_createAttribute = @hasDecl(DocumentImpl, "call_createAttribute"),
+        .call_createComment = @hasDecl(DocumentImpl, "call_createComment"),
+        .call_createTextNode = @hasDecl(DocumentImpl, "call_createTextNode"),
+        .call_querySelectorAll = mixins.ParentNode.implemented.call_querySelectorAll,
+        .call_elementFromPoint = @hasDecl(DocumentImpl, "call_elementFromPoint"),
+        .call_queryCommandState = @hasDecl(DocumentImpl, "call_queryCommandState"),
+        .call_createRange = @hasDecl(DocumentImpl, "call_createRange"),
+        .call_queryCommandEnabled = @hasDecl(DocumentImpl, "call_queryCommandEnabled"),
+        .call_createAttributeNS = @hasDecl(DocumentImpl, "call_createAttributeNS"),
+        .call_adoptNode = @hasDecl(DocumentImpl, "call_adoptNode"),
+        .call_write = @hasDecl(DocumentImpl, "call_write"),
+        .call_hasStorageAccess = @hasDecl(DocumentImpl, "call_hasStorageAccess"),
+        .call_caretPositionFromPoint = @hasDecl(DocumentImpl, "call_caretPositionFromPoint"),
+        .call_execCommand = @hasDecl(DocumentImpl, "call_execCommand"),
+        .call_createNodeIterator = @hasDecl(DocumentImpl, "call_createNodeIterator"),
+        .call_captureEvents = @hasDecl(DocumentImpl, "call_captureEvents"),
+        .call_releaseEvents = @hasDecl(DocumentImpl, "call_releaseEvents"),
+        .call_requestStorageAccess = @hasDecl(DocumentImpl, "call_requestStorageAccess"),
+        .call_exitFullscreen = @hasDecl(DocumentImpl, "call_exitFullscreen"),
+        .call_getElementsByTagNameNS = @hasDecl(DocumentImpl, "call_getElementsByTagNameNS"),
+        .call_getElementsByName = @hasDecl(DocumentImpl, "call_getElementsByName"),
+        .call_hasPrivateToken = @hasDecl(DocumentImpl, "call_hasPrivateToken"),
+        .call_convertRectFromNode = mixins.GeometryUtils.implemented.call_convertRectFromNode,
+        .call_queryCommandIndeterm = @hasDecl(DocumentImpl, "call_queryCommandIndeterm"),
+        .call_createCDATASection = @hasDecl(DocumentImpl, "call_createCDATASection"),
+        .call_hasUnpartitionedCookieAccess = @hasDecl(DocumentImpl, "call_hasUnpartitionedCookieAccess"),
+        .call_convertPointFromNode = mixins.GeometryUtils.implemented.call_convertPointFromNode,
+        .call_importNode = @hasDecl(DocumentImpl, "call_importNode"),
+        .call_replaceChildren = mixins.ParentNode.implemented.call_replaceChildren,
+        .call_ariaNotify = mixins.ARIANotifyMixin.implemented.call_ariaNotify,
+        .call_getSelection = @hasDecl(DocumentImpl, "call_getSelection"),
+        .call_queryCommandValue = @hasDecl(DocumentImpl, "call_queryCommandValue"),
+        .call_evaluate = mixins.XPathEvaluatorBase.implemented.call_evaluate,
+        .call_prepend = mixins.ParentNode.implemented.call_prepend,
+        .call_getAnimations = mixins.DocumentOrShadowRoot.implemented.call_getAnimations,
+        .call_createDocumentFragment = @hasDecl(DocumentImpl, "call_createDocumentFragment"),
+        .call_createProcessingInstruction = @hasDecl(DocumentImpl, "call_createProcessingInstruction"),
+        .call_moveBefore = mixins.ParentNode.implemented.call_moveBefore,
+        .call_createExpression = mixins.XPathEvaluatorBase.implemented.call_createExpression,
+        .call_constructor = @hasDecl(DocumentImpl, "call_constructor"),
     };
 
     /// Get supported property names for named property enumeration (Reflect.ownKeys, etc.)

@@ -25,5 +25,14 @@ pub fn installHooks() void {
 
 /// Extended attributes: [SecureContext]
 pub fn get_userAgentData(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_userAgentData) @compileError("NavigatorUAImpl declares no get_userAgentData: NavigatorUA.userAgentData is not implemented");
     return try NavigatorUAImpl.get_userAgentData(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_userAgentData = @hasDecl(NavigatorUAImpl, "get_userAgentData"),
+};

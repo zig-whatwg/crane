@@ -41,23 +41,25 @@ pub const ShadowRealmGlobalScope = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .ShadowRealm = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ShadowRealmGlobalScope", implemented, .{
             .{ "self", "get_self", "set_self" },
             .{ "name", "get_name", null },
             .{ "origin", "get_origin", null },
             .{ "isSecureContext", "get_isSecureContext", null },
             .{ "crossOriginIsolated", "get_crossOriginIsolated", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "btoa", "call_btoa", 1 },
             .{ "atob", "call_atob", 1 },
             .{ "structuredClone", "call_structuredClone", 1 },
             .{ "queueMicrotask", "call_queueMicrotask", 1 },
             .{ "reportError", "call_reportError", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -77,16 +79,16 @@ pub const ShadowRealmGlobalScope = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ShadowRealmGlobalScope", implemented, .{
             .{ "self", "get_self", "set_self" },
             .{ "name", "get_name", null },
             .{ "origin", "get_origin", null },
             .{ "isSecureContext", "get_isSecureContext", null },
             .{ "crossOriginIsolated", "get_crossOriginIsolated", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ShadowRealmGlobalScope", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -100,19 +102,19 @@ pub const ShadowRealmGlobalScope = struct {
     );
 
     const delegates = .{
-        .get_crossOriginIsolated = &get_crossOriginIsolated,
-        .get_isSecureContext = &get_isSecureContext,
-        .get_name = &get_name,
-        .get_origin = &get_origin,
-        .get_self = &get_self,
+        .get_crossOriginIsolated = if (implemented.get_crossOriginIsolated) &get_crossOriginIsolated else null,
+        .get_isSecureContext = if (implemented.get_isSecureContext) &get_isSecureContext else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_origin = if (implemented.get_origin) &get_origin else null,
+        .get_self = if (implemented.get_self) &get_self else null,
 
-        .set_self = &set_self,
+        .set_self = if (implemented.set_self) &set_self else null,
 
-        .call_atob = &call_atob,
-        .call_btoa = &call_btoa,
-        .call_queueMicrotask = &call_queueMicrotask,
-        .call_reportError = &call_reportError,
-        .call_structuredClone = &call_structuredClone,
+        .call_atob = if (implemented.call_atob) &call_atob else null,
+        .call_btoa = if (implemented.call_btoa) &call_btoa else null,
+        .call_queueMicrotask = if (implemented.call_queueMicrotask) &call_queueMicrotask else null,
+        .call_reportError = if (implemented.call_reportError) &call_reportError else null,
+        .call_structuredClone = if (implemented.call_structuredClone) &call_structuredClone else null,
 
         .deinit = &deinit,
     };
@@ -206,6 +208,7 @@ pub const ShadowRealmGlobalScope = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_self(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_self) @compileError("ShadowRealmGlobalScopeImpl declares no get_self: ShadowRealmGlobalScope.self is not implemented");
         return try ShadowRealmGlobalScopeImpl.get_self(instance);
     }
 
@@ -218,43 +221,75 @@ pub const ShadowRealmGlobalScope = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("ShadowRealmGlobalScopeImpl declares no get_name: ShadowRealmGlobalScope.name is not implemented");
         return try ShadowRealmGlobalScopeImpl.get_name(instance);
     }
 
     pub fn get_origin(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_origin) @compileError("ShadowRealmGlobalScopeImpl declares no get_origin: ShadowRealmGlobalScope.origin is not implemented");
         return try ShadowRealmGlobalScopeImpl.get_origin(instance);
     }
 
     pub fn get_isSecureContext(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isSecureContext) @compileError("ShadowRealmGlobalScopeImpl declares no get_isSecureContext: ShadowRealmGlobalScope.isSecureContext is not implemented");
         return try ShadowRealmGlobalScopeImpl.get_isSecureContext(instance);
     }
 
     pub fn get_crossOriginIsolated(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_crossOriginIsolated) @compileError("ShadowRealmGlobalScopeImpl declares no get_crossOriginIsolated: ShadowRealmGlobalScope.crossOriginIsolated is not implemented");
         return try ShadowRealmGlobalScopeImpl.get_crossOriginIsolated(instance);
     }
 
     pub fn call_queueMicrotask(instance: *runtime.Instance, callback: VoidFunction) anyerror!void {
+        if (comptime !implemented.call_queueMicrotask) @compileError("ShadowRealmGlobalScopeImpl declares no call_queueMicrotask: ShadowRealmGlobalScope.queueMicrotask is not implemented");
+
         return try ShadowRealmGlobalScopeImpl.call_queueMicrotask(instance, callback);
     }
 
     pub fn call_structuredClone(instance: *runtime.Instance, value: runtime.JSValue, options: webidl.Opt(StructuredSerializeOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_structuredClone) @compileError("ShadowRealmGlobalScopeImpl declares no call_structuredClone: ShadowRealmGlobalScope.structuredClone is not implemented");
+
         return try ShadowRealmGlobalScopeImpl.call_structuredClone(instance, value, options);
     }
 
     pub fn call_atob(instance: *runtime.Instance, data: runtime.DOMString) anyerror!runtime.ByteString {
+        if (comptime !implemented.call_atob) @compileError("ShadowRealmGlobalScopeImpl declares no call_atob: ShadowRealmGlobalScope.atob is not implemented");
+
         return try ShadowRealmGlobalScopeImpl.call_atob(instance, data);
     }
 
     pub fn call_btoa(instance: *runtime.Instance, data: runtime.DOMString) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_btoa) @compileError("ShadowRealmGlobalScopeImpl declares no call_btoa: ShadowRealmGlobalScope.btoa is not implemented");
+
         return try ShadowRealmGlobalScopeImpl.call_btoa(instance, data);
     }
 
     pub fn call_reportError(instance: *runtime.Instance, e: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_reportError) @compileError("ShadowRealmGlobalScopeImpl declares no call_reportError: ShadowRealmGlobalScope.reportError is not implemented");
+
         return try ShadowRealmGlobalScopeImpl.call_reportError(instance, e);
     }
 
     /// WebIDL ByteString results: each byte becomes the code unit of its value.
     pub const byte_string_returns = .{
         "call_atob",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_self = @hasDecl(ShadowRealmGlobalScopeImpl, "get_self"),
+        .set_self = @hasDecl(ShadowRealmGlobalScopeImpl, "set_self"),
+        .get_name = @hasDecl(ShadowRealmGlobalScopeImpl, "get_name"),
+        .get_origin = @hasDecl(ShadowRealmGlobalScopeImpl, "get_origin"),
+        .get_isSecureContext = @hasDecl(ShadowRealmGlobalScopeImpl, "get_isSecureContext"),
+        .get_crossOriginIsolated = @hasDecl(ShadowRealmGlobalScopeImpl, "get_crossOriginIsolated"),
+        .call_queueMicrotask = @hasDecl(ShadowRealmGlobalScopeImpl, "call_queueMicrotask"),
+        .call_structuredClone = @hasDecl(ShadowRealmGlobalScopeImpl, "call_structuredClone"),
+        .call_atob = @hasDecl(ShadowRealmGlobalScopeImpl, "call_atob"),
+        .call_btoa = @hasDecl(ShadowRealmGlobalScopeImpl, "call_btoa"),
+        .call_reportError = @hasDecl(ShadowRealmGlobalScopeImpl, "call_reportError"),
     };
 };

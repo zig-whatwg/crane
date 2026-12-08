@@ -30,14 +30,16 @@ pub const XRHitTestResult = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRHitTestResult", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getPose", "call_getPose", 1 },
             .{ "createAnchor", "call_createAnchor", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -49,10 +51,10 @@ pub const XRHitTestResult = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("XRHitTestResult", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRHitTestResult", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -66,8 +68,8 @@ pub const XRHitTestResult = struct {
     );
 
     const delegates = .{
-        .call_createAnchor = &call_createAnchor,
-        .call_getPose = &call_getPose,
+        .call_createAnchor = if (implemented.call_createAnchor) &call_createAnchor else null,
+        .call_getPose = if (implemented.call_getPose) &call_getPose else null,
 
         .deinit = &deinit,
     };
@@ -158,10 +160,13 @@ pub const XRHitTestResult = struct {
     }
 
     pub fn call_getPose(instance: *runtime.Instance, baseSpace: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getPose) @compileError("XRHitTestResultImpl declares no call_getPose: XRHitTestResult.getPose is not implemented");
+
         return try XRHitTestResultImpl.call_getPose(instance, baseSpace);
     }
 
     pub fn call_createAnchor(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_createAnchor) @compileError("XRHitTestResultImpl declares no call_createAnchor: XRHitTestResult.createAnchor is not implemented");
         return try XRHitTestResultImpl.call_createAnchor(instance);
     }
 
@@ -177,5 +182,14 @@ pub const XRHitTestResult = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_createAnchor",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_getPose = @hasDecl(XRHitTestResultImpl, "call_getPose"),
+        .call_createAnchor = @hasDecl(XRHitTestResultImpl, "call_createAnchor"),
     };
 };

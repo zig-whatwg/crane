@@ -100,8 +100,9 @@ pub const HTMLBodyElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLBodyElement", implemented, .{
             .{ "onorientationchange", "get_onorientationchange", "set_onorientationchange" },
             .{ "text", "get_text", "set_text" },
             .{ "link", "get_link", "set_link" },
@@ -130,10 +131,11 @@ pub const HTMLBodyElement = struct {
             .{ "ongamepadconnected", "get_ongamepadconnected", "set_ongamepadconnected" },
             .{ "ongamepaddisconnected", "get_ongamepaddisconnected", "set_ongamepaddisconnected" },
             .{ "onportalactivate", "get_onportalactivate", "set_onportalactivate" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -259,7 +261,7 @@ pub const HTMLBodyElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLBodyElement", implemented, .{
             .{ "onorientationchange", "get_onorientationchange", "set_onorientationchange" },
             .{ "text", "get_text", "set_text" },
             .{ "link", "get_link", "set_link" },
@@ -288,12 +290,12 @@ pub const HTMLBodyElement = struct {
             .{ "ongamepadconnected", "get_ongamepadconnected", "set_ongamepadconnected" },
             .{ "ongamepaddisconnected", "get_ongamepaddisconnected", "set_ongamepaddisconnected" },
             .{ "onportalactivate", "get_onportalactivate", "set_onportalactivate" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLBodyElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -310,63 +312,63 @@ pub const HTMLBodyElement = struct {
     );
 
     const delegates = .{
-        .get_aLink = &get_aLink,
-        .get_background = &get_background,
-        .get_bgColor = &get_bgColor,
-        .get_link = &get_link,
-        .get_onafterprint = &get_onafterprint,
-        .get_onbeforeprint = &get_onbeforeprint,
-        .get_onbeforeunload = &get_onbeforeunload,
-        .get_ongamepadconnected = &get_ongamepadconnected,
-        .get_ongamepaddisconnected = &get_ongamepaddisconnected,
-        .get_onhashchange = &get_onhashchange,
-        .get_onlanguagechange = &get_onlanguagechange,
-        .get_onmessage = &get_onmessage,
-        .get_onmessageerror = &get_onmessageerror,
-        .get_onoffline = &get_onoffline,
-        .get_ononline = &get_ononline,
-        .get_onorientationchange = &get_onorientationchange,
-        .get_onpagehide = &get_onpagehide,
-        .get_onpagereveal = &get_onpagereveal,
-        .get_onpageshow = &get_onpageshow,
-        .get_onpageswap = &get_onpageswap,
-        .get_onpopstate = &get_onpopstate,
-        .get_onportalactivate = &get_onportalactivate,
-        .get_onrejectionhandled = &get_onrejectionhandled,
-        .get_onstorage = &get_onstorage,
-        .get_onunhandledrejection = &get_onunhandledrejection,
-        .get_onunload = &get_onunload,
-        .get_text = &get_text,
-        .get_vLink = &get_vLink,
+        .get_aLink = if (implemented.get_aLink) &get_aLink else null,
+        .get_background = if (implemented.get_background) &get_background else null,
+        .get_bgColor = if (implemented.get_bgColor) &get_bgColor else null,
+        .get_link = if (implemented.get_link) &get_link else null,
+        .get_onafterprint = if (implemented.get_onafterprint) &get_onafterprint else null,
+        .get_onbeforeprint = if (implemented.get_onbeforeprint) &get_onbeforeprint else null,
+        .get_onbeforeunload = if (implemented.get_onbeforeunload) &get_onbeforeunload else null,
+        .get_ongamepadconnected = if (implemented.get_ongamepadconnected) &get_ongamepadconnected else null,
+        .get_ongamepaddisconnected = if (implemented.get_ongamepaddisconnected) &get_ongamepaddisconnected else null,
+        .get_onhashchange = if (implemented.get_onhashchange) &get_onhashchange else null,
+        .get_onlanguagechange = if (implemented.get_onlanguagechange) &get_onlanguagechange else null,
+        .get_onmessage = if (implemented.get_onmessage) &get_onmessage else null,
+        .get_onmessageerror = if (implemented.get_onmessageerror) &get_onmessageerror else null,
+        .get_onoffline = if (implemented.get_onoffline) &get_onoffline else null,
+        .get_ononline = if (implemented.get_ononline) &get_ononline else null,
+        .get_onorientationchange = if (implemented.get_onorientationchange) &get_onorientationchange else null,
+        .get_onpagehide = if (implemented.get_onpagehide) &get_onpagehide else null,
+        .get_onpagereveal = if (implemented.get_onpagereveal) &get_onpagereveal else null,
+        .get_onpageshow = if (implemented.get_onpageshow) &get_onpageshow else null,
+        .get_onpageswap = if (implemented.get_onpageswap) &get_onpageswap else null,
+        .get_onpopstate = if (implemented.get_onpopstate) &get_onpopstate else null,
+        .get_onportalactivate = if (implemented.get_onportalactivate) &get_onportalactivate else null,
+        .get_onrejectionhandled = if (implemented.get_onrejectionhandled) &get_onrejectionhandled else null,
+        .get_onstorage = if (implemented.get_onstorage) &get_onstorage else null,
+        .get_onunhandledrejection = if (implemented.get_onunhandledrejection) &get_onunhandledrejection else null,
+        .get_onunload = if (implemented.get_onunload) &get_onunload else null,
+        .get_text = if (implemented.get_text) &get_text else null,
+        .get_vLink = if (implemented.get_vLink) &get_vLink else null,
 
-        .set_aLink = &set_aLink,
-        .set_background = &set_background,
-        .set_bgColor = &set_bgColor,
-        .set_link = &set_link,
-        .set_onafterprint = &set_onafterprint,
-        .set_onbeforeprint = &set_onbeforeprint,
-        .set_onbeforeunload = &set_onbeforeunload,
-        .set_ongamepadconnected = &set_ongamepadconnected,
-        .set_ongamepaddisconnected = &set_ongamepaddisconnected,
-        .set_onhashchange = &set_onhashchange,
-        .set_onlanguagechange = &set_onlanguagechange,
-        .set_onmessage = &set_onmessage,
-        .set_onmessageerror = &set_onmessageerror,
-        .set_onoffline = &set_onoffline,
-        .set_ononline = &set_ononline,
-        .set_onorientationchange = &set_onorientationchange,
-        .set_onpagehide = &set_onpagehide,
-        .set_onpagereveal = &set_onpagereveal,
-        .set_onpageshow = &set_onpageshow,
-        .set_onpageswap = &set_onpageswap,
-        .set_onpopstate = &set_onpopstate,
-        .set_onportalactivate = &set_onportalactivate,
-        .set_onrejectionhandled = &set_onrejectionhandled,
-        .set_onstorage = &set_onstorage,
-        .set_onunhandledrejection = &set_onunhandledrejection,
-        .set_onunload = &set_onunload,
-        .set_text = &set_text,
-        .set_vLink = &set_vLink,
+        .set_aLink = if (implemented.set_aLink) &set_aLink else null,
+        .set_background = if (implemented.set_background) &set_background else null,
+        .set_bgColor = if (implemented.set_bgColor) &set_bgColor else null,
+        .set_link = if (implemented.set_link) &set_link else null,
+        .set_onafterprint = if (implemented.set_onafterprint) &set_onafterprint else null,
+        .set_onbeforeprint = if (implemented.set_onbeforeprint) &set_onbeforeprint else null,
+        .set_onbeforeunload = if (implemented.set_onbeforeunload) &set_onbeforeunload else null,
+        .set_ongamepadconnected = if (implemented.set_ongamepadconnected) &set_ongamepadconnected else null,
+        .set_ongamepaddisconnected = if (implemented.set_ongamepaddisconnected) &set_ongamepaddisconnected else null,
+        .set_onhashchange = if (implemented.set_onhashchange) &set_onhashchange else null,
+        .set_onlanguagechange = if (implemented.set_onlanguagechange) &set_onlanguagechange else null,
+        .set_onmessage = if (implemented.set_onmessage) &set_onmessage else null,
+        .set_onmessageerror = if (implemented.set_onmessageerror) &set_onmessageerror else null,
+        .set_onoffline = if (implemented.set_onoffline) &set_onoffline else null,
+        .set_ononline = if (implemented.set_ononline) &set_ononline else null,
+        .set_onorientationchange = if (implemented.set_onorientationchange) &set_onorientationchange else null,
+        .set_onpagehide = if (implemented.set_onpagehide) &set_onpagehide else null,
+        .set_onpagereveal = if (implemented.set_onpagereveal) &set_onpagereveal else null,
+        .set_onpageshow = if (implemented.set_onpageshow) &set_onpageshow else null,
+        .set_onpageswap = if (implemented.set_onpageswap) &set_onpageswap else null,
+        .set_onpopstate = if (implemented.set_onpopstate) &set_onpopstate else null,
+        .set_onportalactivate = if (implemented.set_onportalactivate) &set_onportalactivate else null,
+        .set_onrejectionhandled = if (implemented.set_onrejectionhandled) &set_onrejectionhandled else null,
+        .set_onstorage = if (implemented.set_onstorage) &set_onstorage else null,
+        .set_onunhandledrejection = if (implemented.set_onunhandledrejection) &set_onunhandledrejection else null,
+        .set_onunload = if (implemented.set_onunload) &set_onunload else null,
+        .set_text = if (implemented.set_text) &set_text else null,
+        .set_vLink = if (implemented.set_vLink) &set_vLink else null,
 
         .deinit = &deinit,
     };
@@ -464,6 +466,7 @@ pub const HTMLBodyElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLBodyElementImpl declares no call_constructor: HTMLBodyElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLBodyElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -677,5 +680,69 @@ pub const HTMLBodyElement = struct {
         "set_aLink",
         "set_bgColor",
         "set_background",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onorientationchange = true,
+        .set_onorientationchange = true,
+        .get_text = true,
+        .set_text = true,
+        .get_link = true,
+        .set_link = true,
+        .get_vLink = true,
+        .set_vLink = true,
+        .get_aLink = true,
+        .set_aLink = true,
+        .get_bgColor = true,
+        .set_bgColor = true,
+        .get_background = true,
+        .set_background = true,
+        .get_onafterprint = mixins.WindowEventHandlers.implemented.get_onafterprint,
+        .set_onafterprint = mixins.WindowEventHandlers.implemented.set_onafterprint,
+        .get_onbeforeprint = mixins.WindowEventHandlers.implemented.get_onbeforeprint,
+        .set_onbeforeprint = mixins.WindowEventHandlers.implemented.set_onbeforeprint,
+        .get_onbeforeunload = mixins.WindowEventHandlers.implemented.get_onbeforeunload,
+        .set_onbeforeunload = mixins.WindowEventHandlers.implemented.set_onbeforeunload,
+        .get_onhashchange = mixins.WindowEventHandlers.implemented.get_onhashchange,
+        .set_onhashchange = mixins.WindowEventHandlers.implemented.set_onhashchange,
+        .get_onlanguagechange = mixins.WindowEventHandlers.implemented.get_onlanguagechange,
+        .set_onlanguagechange = mixins.WindowEventHandlers.implemented.set_onlanguagechange,
+        .get_onmessage = mixins.WindowEventHandlers.implemented.get_onmessage,
+        .set_onmessage = mixins.WindowEventHandlers.implemented.set_onmessage,
+        .get_onmessageerror = mixins.WindowEventHandlers.implemented.get_onmessageerror,
+        .set_onmessageerror = mixins.WindowEventHandlers.implemented.set_onmessageerror,
+        .get_onoffline = mixins.WindowEventHandlers.implemented.get_onoffline,
+        .set_onoffline = mixins.WindowEventHandlers.implemented.set_onoffline,
+        .get_ononline = mixins.WindowEventHandlers.implemented.get_ononline,
+        .set_ononline = mixins.WindowEventHandlers.implemented.set_ononline,
+        .get_onpagehide = mixins.WindowEventHandlers.implemented.get_onpagehide,
+        .set_onpagehide = mixins.WindowEventHandlers.implemented.set_onpagehide,
+        .get_onpagereveal = mixins.WindowEventHandlers.implemented.get_onpagereveal,
+        .set_onpagereveal = mixins.WindowEventHandlers.implemented.set_onpagereveal,
+        .get_onpageshow = mixins.WindowEventHandlers.implemented.get_onpageshow,
+        .set_onpageshow = mixins.WindowEventHandlers.implemented.set_onpageshow,
+        .get_onpageswap = mixins.WindowEventHandlers.implemented.get_onpageswap,
+        .set_onpageswap = mixins.WindowEventHandlers.implemented.set_onpageswap,
+        .get_onpopstate = mixins.WindowEventHandlers.implemented.get_onpopstate,
+        .set_onpopstate = mixins.WindowEventHandlers.implemented.set_onpopstate,
+        .get_onrejectionhandled = mixins.WindowEventHandlers.implemented.get_onrejectionhandled,
+        .set_onrejectionhandled = mixins.WindowEventHandlers.implemented.set_onrejectionhandled,
+        .get_onstorage = mixins.WindowEventHandlers.implemented.get_onstorage,
+        .set_onstorage = mixins.WindowEventHandlers.implemented.set_onstorage,
+        .get_onunhandledrejection = mixins.WindowEventHandlers.implemented.get_onunhandledrejection,
+        .set_onunhandledrejection = mixins.WindowEventHandlers.implemented.set_onunhandledrejection,
+        .get_onunload = mixins.WindowEventHandlers.implemented.get_onunload,
+        .set_onunload = mixins.WindowEventHandlers.implemented.set_onunload,
+        .get_ongamepadconnected = mixins.WindowEventHandlers.implemented.get_ongamepadconnected,
+        .set_ongamepadconnected = mixins.WindowEventHandlers.implemented.set_ongamepadconnected,
+        .get_ongamepaddisconnected = mixins.WindowEventHandlers.implemented.get_ongamepaddisconnected,
+        .set_ongamepaddisconnected = mixins.WindowEventHandlers.implemented.set_ongamepaddisconnected,
+        .get_onportalactivate = mixins.WindowEventHandlers.implemented.get_onportalactivate,
+        .set_onportalactivate = mixins.WindowEventHandlers.implemented.set_onportalactivate,
+        .call_constructor = @hasDecl(HTMLBodyElementImpl, "call_constructor"),
     };
 };

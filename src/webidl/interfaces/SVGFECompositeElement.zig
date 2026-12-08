@@ -99,8 +99,9 @@ pub const SVGFECompositeElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFECompositeElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "in2", "get_in2", null },
             .{ "operator", "get_operator", null },
@@ -113,7 +114,7 @@ pub const SVGFECompositeElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -132,8 +133,9 @@ pub const SVGFECompositeElement = struct {
             "result",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -266,7 +268,7 @@ pub const SVGFECompositeElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFECompositeElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "in2", "get_in2", null },
             .{ "operator", "get_operator", null },
@@ -279,10 +281,10 @@ pub const SVGFECompositeElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFECompositeElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -360,18 +362,18 @@ pub const SVGFECompositeElement = struct {
         .get_SVG_FECOMPOSITE_OPERATOR_OVER = &get_SVG_FECOMPOSITE_OPERATOR_OVER,
         .get_SVG_FECOMPOSITE_OPERATOR_UNKNOWN = &get_SVG_FECOMPOSITE_OPERATOR_UNKNOWN,
         .get_SVG_FECOMPOSITE_OPERATOR_XOR = &get_SVG_FECOMPOSITE_OPERATOR_XOR,
-        .get_height = &get_height,
-        .get_in1 = &get_in1,
-        .get_in2 = &get_in2,
-        .get_k1 = &get_k1,
-        .get_k2 = &get_k2,
-        .get_k3 = &get_k3,
-        .get_k4 = &get_k4,
-        .get_operator = &get_operator,
-        .get_result = &get_result,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_in1 = if (implemented.get_in1) &get_in1 else null,
+        .get_in2 = if (implemented.get_in2) &get_in2 else null,
+        .get_k1 = if (implemented.get_k1) &get_k1 else null,
+        .get_k2 = if (implemented.get_k2) &get_k2 else null,
+        .get_k3 = if (implemented.get_k3) &get_k3 else null,
+        .get_k4 = if (implemented.get_k4) &get_k4 else null,
+        .get_operator = if (implemented.get_operator) &get_operator else null,
+        .get_result = if (implemented.get_result) &get_result else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -466,6 +468,7 @@ pub const SVGFECompositeElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in1) @compileError("SVGFECompositeElementImpl declares no get_in1: SVGFECompositeElement.in1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in1) |cached| {
@@ -479,6 +482,7 @@ pub const SVGFECompositeElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in2(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in2) @compileError("SVGFECompositeElementImpl declares no get_in2: SVGFECompositeElement.in2 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in2) |cached| {
@@ -492,6 +496,7 @@ pub const SVGFECompositeElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_operator(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_operator) @compileError("SVGFECompositeElementImpl declares no get_operator: SVGFECompositeElement.operator is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_operator) |cached| {
@@ -505,6 +510,7 @@ pub const SVGFECompositeElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_k1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_k1) @compileError("SVGFECompositeElementImpl declares no get_k1: SVGFECompositeElement.k1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_k1) |cached| {
@@ -518,6 +524,7 @@ pub const SVGFECompositeElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_k2(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_k2) @compileError("SVGFECompositeElementImpl declares no get_k2: SVGFECompositeElement.k2 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_k2) |cached| {
@@ -531,6 +538,7 @@ pub const SVGFECompositeElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_k3(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_k3) @compileError("SVGFECompositeElementImpl declares no get_k3: SVGFECompositeElement.k3 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_k3) |cached| {
@@ -544,6 +552,7 @@ pub const SVGFECompositeElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_k4(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_k4) @compileError("SVGFECompositeElementImpl declares no get_k4: SVGFECompositeElement.k4 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_k4) |cached| {
@@ -619,4 +628,23 @@ pub const SVGFECompositeElement = struct {
         state.own.cached_result = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_in1 = @hasDecl(SVGFECompositeElementImpl, "get_in1"),
+        .get_in2 = @hasDecl(SVGFECompositeElementImpl, "get_in2"),
+        .get_operator = @hasDecl(SVGFECompositeElementImpl, "get_operator"),
+        .get_k1 = @hasDecl(SVGFECompositeElementImpl, "get_k1"),
+        .get_k2 = @hasDecl(SVGFECompositeElementImpl, "get_k2"),
+        .get_k3 = @hasDecl(SVGFECompositeElementImpl, "get_k3"),
+        .get_k4 = @hasDecl(SVGFECompositeElementImpl, "get_k4"),
+        .get_x = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_x,
+        .get_y = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_y,
+        .get_width = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_width,
+        .get_height = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_height,
+        .get_result = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_result,
+    };
 };

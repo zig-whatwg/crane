@@ -104,14 +104,15 @@ pub const SVGTextPositioningElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGTextPositioningElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "dx", "get_dx", null },
             .{ "dy", "get_dy", null },
             .{ "rotate", "get_rotate", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -123,8 +124,9 @@ pub const SVGTextPositioningElement = struct {
             "rotate",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -257,16 +259,16 @@ pub const SVGTextPositioningElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGTextPositioningElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "dx", "get_dx", null },
             .{ "dy", "get_dy", null },
             .{ "rotate", "get_rotate", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGTextPositioningElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -285,11 +287,11 @@ pub const SVGTextPositioningElement = struct {
     );
 
     const delegates = .{
-        .get_dx = &get_dx,
-        .get_dy = &get_dy,
-        .get_rotate = &get_rotate,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_dx = if (implemented.get_dx) &get_dx else null,
+        .get_dy = if (implemented.get_dy) &get_dy else null,
+        .get_rotate = if (implemented.get_rotate) &get_rotate else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -384,6 +386,7 @@ pub const SVGTextPositioningElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x) @compileError("SVGTextPositioningElementImpl declares no get_x: SVGTextPositioningElement.x is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_x) |cached| {
@@ -397,6 +400,7 @@ pub const SVGTextPositioningElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y) @compileError("SVGTextPositioningElementImpl declares no get_y: SVGTextPositioningElement.y is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_y) |cached| {
@@ -410,6 +414,7 @@ pub const SVGTextPositioningElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_dx(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_dx) @compileError("SVGTextPositioningElementImpl declares no get_dx: SVGTextPositioningElement.dx is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_dx) |cached| {
@@ -423,6 +428,7 @@ pub const SVGTextPositioningElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_dy(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_dy) @compileError("SVGTextPositioningElementImpl declares no get_dy: SVGTextPositioningElement.dy is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_dy) |cached| {
@@ -436,6 +442,7 @@ pub const SVGTextPositioningElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_rotate(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_rotate) @compileError("SVGTextPositioningElementImpl declares no get_rotate: SVGTextPositioningElement.rotate is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_rotate) |cached| {
@@ -446,4 +453,16 @@ pub const SVGTextPositioningElement = struct {
         state.own.cached_rotate = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(SVGTextPositioningElementImpl, "get_x"),
+        .get_y = @hasDecl(SVGTextPositioningElementImpl, "get_y"),
+        .get_dx = @hasDecl(SVGTextPositioningElementImpl, "get_dx"),
+        .get_dy = @hasDecl(SVGTextPositioningElementImpl, "get_dy"),
+        .get_rotate = @hasDecl(SVGTextPositioningElementImpl, "get_rotate"),
+    };
 };

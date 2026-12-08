@@ -32,15 +32,16 @@ pub const IntersectionObserver = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IntersectionObserver", implemented, .{
             .{ "root", "get_root", null },
             .{ "rootMargin", "get_rootMargin", null },
             .{ "scrollMargin", "get_scrollMargin", null },
             .{ "thresholds", "get_thresholds", null },
             .{ "delay", "get_delay", null },
             .{ "trackVisibility", "get_trackVisibility", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -48,13 +49,14 @@ pub const IntersectionObserver = struct {
             "thresholds",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "observe", "call_observe", 1 },
             .{ "unobserve", "call_unobserve", 1 },
             .{ "disconnect", "call_disconnect", 0 },
             .{ "takeRecords", "call_takeRecords", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -68,19 +70,19 @@ pub const IntersectionObserver = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("IntersectionObserver", implemented, .{
             .{ "root", "get_root", null },
             .{ "rootMargin", "get_rootMargin", null },
             .{ "scrollMargin", "get_scrollMargin", null },
             .{ "thresholds", "get_thresholds", null },
             .{ "delay", "get_delay", null },
             .{ "trackVisibility", "get_trackVisibility", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IntersectionObserver", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -96,17 +98,17 @@ pub const IntersectionObserver = struct {
     );
 
     const delegates = .{
-        .get_delay = &get_delay,
-        .get_root = &get_root,
-        .get_rootMargin = &get_rootMargin,
-        .get_scrollMargin = &get_scrollMargin,
-        .get_thresholds = &get_thresholds,
-        .get_trackVisibility = &get_trackVisibility,
+        .get_delay = if (implemented.get_delay) &get_delay else null,
+        .get_root = if (implemented.get_root) &get_root else null,
+        .get_rootMargin = if (implemented.get_rootMargin) &get_rootMargin else null,
+        .get_scrollMargin = if (implemented.get_scrollMargin) &get_scrollMargin else null,
+        .get_thresholds = if (implemented.get_thresholds) &get_thresholds else null,
+        .get_trackVisibility = if (implemented.get_trackVisibility) &get_trackVisibility else null,
 
-        .call_disconnect = &call_disconnect,
-        .call_observe = &call_observe,
-        .call_takeRecords = &call_takeRecords,
-        .call_unobserve = &call_unobserve,
+        .call_disconnect = if (implemented.call_disconnect) &call_disconnect else null,
+        .call_observe = if (implemented.call_observe) &call_observe else null,
+        .call_takeRecords = if (implemented.call_takeRecords) &call_takeRecords else null,
+        .call_unobserve = if (implemented.call_unobserve) &call_unobserve else null,
 
         .deinit = &deinit,
     };
@@ -202,6 +204,7 @@ pub const IntersectionObserver = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, callback: IntersectionObserverCallback, options: webidl.Opt(IntersectionObserverInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("IntersectionObserverImpl declares no call_constructor: IntersectionObserver's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(IntersectionObserverImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -219,42 +222,54 @@ pub const IntersectionObserver = struct {
     }
 
     pub fn get_root(instance: *runtime.Instance) anyerror!?ElementOrDocument {
+        if (comptime !implemented.get_root) @compileError("IntersectionObserverImpl declares no get_root: IntersectionObserver.root is not implemented");
         return try IntersectionObserverImpl.get_root(instance);
     }
 
     pub fn get_rootMargin(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_rootMargin) @compileError("IntersectionObserverImpl declares no get_rootMargin: IntersectionObserver.rootMargin is not implemented");
         return try IntersectionObserverImpl.get_rootMargin(instance);
     }
 
     pub fn get_scrollMargin(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_scrollMargin) @compileError("IntersectionObserverImpl declares no get_scrollMargin: IntersectionObserver.scrollMargin is not implemented");
         return try IntersectionObserverImpl.get_scrollMargin(instance);
     }
 
     pub fn get_thresholds(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_thresholds) @compileError("IntersectionObserverImpl declares no get_thresholds: IntersectionObserver.thresholds is not implemented");
         return try IntersectionObserverImpl.get_thresholds(instance);
     }
 
     pub fn get_delay(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_delay) @compileError("IntersectionObserverImpl declares no get_delay: IntersectionObserver.delay is not implemented");
         return try IntersectionObserverImpl.get_delay(instance);
     }
 
     pub fn get_trackVisibility(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_trackVisibility) @compileError("IntersectionObserverImpl declares no get_trackVisibility: IntersectionObserver.trackVisibility is not implemented");
         return try IntersectionObserverImpl.get_trackVisibility(instance);
     }
 
     pub fn call_unobserve(instance: *runtime.Instance, target: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_unobserve) @compileError("IntersectionObserverImpl declares no call_unobserve: IntersectionObserver.unobserve is not implemented");
+
         return try IntersectionObserverImpl.call_unobserve(instance, target);
     }
 
     pub fn call_observe(instance: *runtime.Instance, target: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_observe) @compileError("IntersectionObserverImpl declares no call_observe: IntersectionObserver.observe is not implemented");
+
         return try IntersectionObserverImpl.call_observe(instance, target);
     }
 
     pub fn call_disconnect(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_disconnect) @compileError("IntersectionObserverImpl declares no call_disconnect: IntersectionObserver.disconnect is not implemented");
         return try IntersectionObserverImpl.call_disconnect(instance);
     }
 
     pub fn call_takeRecords(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_takeRecords) @compileError("IntersectionObserverImpl declares no call_takeRecords: IntersectionObserver.takeRecords is not implemented");
         return try IntersectionObserverImpl.call_takeRecords(instance);
     }
 
@@ -265,5 +280,23 @@ pub const IntersectionObserver = struct {
     pub const interface_arguments = .{
         .{ "call_unobserve", 0, "Element" },
         .{ "call_observe", 0, "Element" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_root = @hasDecl(IntersectionObserverImpl, "get_root"),
+        .get_rootMargin = @hasDecl(IntersectionObserverImpl, "get_rootMargin"),
+        .get_scrollMargin = @hasDecl(IntersectionObserverImpl, "get_scrollMargin"),
+        .get_thresholds = @hasDecl(IntersectionObserverImpl, "get_thresholds"),
+        .get_delay = @hasDecl(IntersectionObserverImpl, "get_delay"),
+        .get_trackVisibility = @hasDecl(IntersectionObserverImpl, "get_trackVisibility"),
+        .call_unobserve = @hasDecl(IntersectionObserverImpl, "call_unobserve"),
+        .call_observe = @hasDecl(IntersectionObserverImpl, "call_observe"),
+        .call_disconnect = @hasDecl(IntersectionObserverImpl, "call_disconnect"),
+        .call_takeRecords = @hasDecl(IntersectionObserverImpl, "call_takeRecords"),
+        .call_constructor = @hasDecl(IntersectionObserverImpl, "call_constructor"),
     };
 };

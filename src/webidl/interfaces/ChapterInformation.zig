@@ -28,12 +28,13 @@ pub const ChapterInformation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ChapterInformation", implemented, .{
             .{ "title", "get_title", null },
             .{ "startTime", "get_startTime", null },
             .{ "artwork", "get_artwork", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -41,8 +42,9 @@ pub const ChapterInformation = struct {
             "artwork",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -51,14 +53,14 @@ pub const ChapterInformation = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ChapterInformation", implemented, .{
             .{ "title", "get_title", null },
             .{ "startTime", "get_startTime", null },
             .{ "artwork", "get_artwork", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ChapterInformation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -73,9 +75,9 @@ pub const ChapterInformation = struct {
     );
 
     const delegates = .{
-        .get_artwork = &get_artwork,
-        .get_startTime = &get_startTime,
-        .get_title = &get_title,
+        .get_artwork = if (implemented.get_artwork) &get_artwork else null,
+        .get_startTime = if (implemented.get_startTime) &get_startTime else null,
+        .get_title = if (implemented.get_title) &get_title else null,
 
         .deinit = &deinit,
     };
@@ -167,15 +169,28 @@ pub const ChapterInformation = struct {
     }
 
     pub fn get_title(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_title) @compileError("ChapterInformationImpl declares no get_title: ChapterInformation.title is not implemented");
         return try ChapterInformationImpl.get_title(instance);
     }
 
     pub fn get_startTime(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_startTime) @compileError("ChapterInformationImpl declares no get_startTime: ChapterInformation.startTime is not implemented");
         return try ChapterInformationImpl.get_startTime(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_artwork(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_artwork) @compileError("ChapterInformationImpl declares no get_artwork: ChapterInformation.artwork is not implemented");
         return try ChapterInformationImpl.get_artwork(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_title = @hasDecl(ChapterInformationImpl, "get_title"),
+        .get_startTime = @hasDecl(ChapterInformationImpl, "get_startTime"),
+        .get_artwork = @hasDecl(ChapterInformationImpl, "get_artwork"),
+    };
 };

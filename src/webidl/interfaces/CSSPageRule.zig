@@ -33,11 +33,12 @@ pub const CSSPageRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSPageRule", implemented, .{
             .{ "selectorText", "get_selectorText", "set_selectorText" },
             .{ "style", "get_style", "set_style" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -51,8 +52,9 @@ pub const CSSPageRule = struct {
             .{ "style", "cssText" },
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -64,13 +66,13 @@ pub const CSSPageRule = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSPageRule", implemented, .{
             .{ "selectorText", "get_selectorText", "set_selectorText" },
             .{ "style", "get_style", "set_style" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSPageRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -85,11 +87,11 @@ pub const CSSPageRule = struct {
     );
 
     const delegates = .{
-        .get_selectorText = &get_selectorText,
-        .get_style = &get_style,
+        .get_selectorText = if (implemented.get_selectorText) &get_selectorText else null,
+        .get_style = if (implemented.get_style) &get_style else null,
 
-        .set_selectorText = &set_selectorText,
-        .set_style = &set_style,
+        .set_selectorText = if (implemented.set_selectorText) &set_selectorText else null,
+        .set_style = if (implemented.set_style) &set_style else null,
 
         .deinit = &deinit,
     };
@@ -183,15 +185,18 @@ pub const CSSPageRule = struct {
     }
 
     pub fn get_selectorText(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_selectorText) @compileError("CSSPageRuleImpl declares no get_selectorText: CSSPageRule.selectorText is not implemented");
         return try CSSPageRuleImpl.get_selectorText(instance);
     }
 
     pub fn set_selectorText(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_selectorText) @compileError("CSSPageRuleImpl declares no set_selectorText: CSSPageRule.selectorText is not implemented");
         try CSSPageRuleImpl.set_selectorText(instance, value);
     }
 
     /// Extended attributes: [SameObject], [PutForwards=cssText]
     pub fn get_style(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_style) @compileError("CSSPageRuleImpl declares no get_style: CSSPageRule.style is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_style) |cached| {
@@ -213,4 +218,15 @@ pub const CSSPageRule = struct {
         // This respects prototype chain and user-defined setters
         try runtime.setPropertyOnInstance(target, "cssText", value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_selectorText = @hasDecl(CSSPageRuleImpl, "get_selectorText"),
+        .set_selectorText = @hasDecl(CSSPageRuleImpl, "set_selectorText"),
+        .get_style = @hasDecl(CSSPageRuleImpl, "get_style"),
+        .set_style = @hasDecl(CSSPageRuleImpl, "set_style"),
+    };
 };

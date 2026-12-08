@@ -39,10 +39,11 @@ pub const XRBoundedReferenceSpace = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRBoundedReferenceSpace", implemented, .{
             .{ "boundsGeometry", "get_boundsGeometry", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -50,8 +51,9 @@ pub const XRBoundedReferenceSpace = struct {
             "boundsGeometry",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -66,12 +68,12 @@ pub const XRBoundedReferenceSpace = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRBoundedReferenceSpace", implemented, .{
             .{ "boundsGeometry", "get_boundsGeometry", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRBoundedReferenceSpace", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -85,7 +87,7 @@ pub const XRBoundedReferenceSpace = struct {
     );
 
     const delegates = .{
-        .get_boundsGeometry = &get_boundsGeometry,
+        .get_boundsGeometry = if (implemented.get_boundsGeometry) &get_boundsGeometry else null,
 
         .deinit = &deinit,
     };
@@ -178,6 +180,15 @@ pub const XRBoundedReferenceSpace = struct {
     }
 
     pub fn get_boundsGeometry(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_boundsGeometry) @compileError("XRBoundedReferenceSpaceImpl declares no get_boundsGeometry: XRBoundedReferenceSpace.boundsGeometry is not implemented");
         return try XRBoundedReferenceSpaceImpl.get_boundsGeometry(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_boundsGeometry = @hasDecl(XRBoundedReferenceSpaceImpl, "get_boundsGeometry"),
+    };
 };

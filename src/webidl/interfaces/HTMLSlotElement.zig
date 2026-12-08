@@ -97,17 +97,19 @@ pub const HTMLSlotElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLSlotElement", implemented, .{
             .{ "name", "get_name", "set_name" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "assignedNodes", "call_assignedNodes", 0 },
             .{ "assignedElements", "call_assignedElements", 0 },
             .{ "assign", "call_assign", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -237,14 +239,14 @@ pub const HTMLSlotElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLSlotElement", implemented, .{
             .{ "name", "get_name", "set_name" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLSlotElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -261,13 +263,13 @@ pub const HTMLSlotElement = struct {
     );
 
     const delegates = .{
-        .get_name = &get_name,
+        .get_name = if (implemented.get_name) &get_name else null,
 
-        .set_name = &set_name,
+        .set_name = if (implemented.set_name) &set_name else null,
 
-        .call_assign = &call_assign,
-        .call_assignedElements = &call_assignedElements,
-        .call_assignedNodes = &call_assignedNodes,
+        .call_assign = if (implemented.call_assign) &call_assign else null,
+        .call_assignedElements = if (implemented.call_assignedElements) &call_assignedElements else null,
+        .call_assignedNodes = if (implemented.call_assignedNodes) &call_assignedNodes else null,
 
         .deinit = &deinit,
     };
@@ -365,6 +367,7 @@ pub const HTMLSlotElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLSlotElementImpl declares no call_constructor: HTMLSlotElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLSlotElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -400,14 +403,20 @@ pub const HTMLSlotElement = struct {
     }
 
     pub fn call_assign(instance: *runtime.Instance, nodes: []const ElementOrText) anyerror!void {
+        if (comptime !implemented.call_assign) @compileError("HTMLSlotElementImpl declares no call_assign: HTMLSlotElement.assign is not implemented");
+
         return try HTMLSlotElementImpl.call_assign(instance, nodes);
     }
 
     pub fn call_assignedElements(instance: *runtime.Instance, options: webidl.Opt(AssignedNodesOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_assignedElements) @compileError("HTMLSlotElementImpl declares no call_assignedElements: HTMLSlotElement.assignedElements is not implemented");
+
         return try HTMLSlotElementImpl.call_assignedElements(instance, options);
     }
 
     pub fn call_assignedNodes(instance: *runtime.Instance, options: webidl.Opt(AssignedNodesOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_assignedNodes) @compileError("HTMLSlotElementImpl declares no call_assignedNodes: HTMLSlotElement.assignedNodes is not implemented");
+
         return try HTMLSlotElementImpl.call_assignedNodes(instance, options);
     }
 
@@ -417,5 +426,18 @@ pub const HTMLSlotElement = struct {
     /// pending.
     pub const ce_reactions = .{
         "set_name",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = true,
+        .set_name = true,
+        .call_assign = @hasDecl(HTMLSlotElementImpl, "call_assign"),
+        .call_assignedElements = @hasDecl(HTMLSlotElementImpl, "call_assignedElements"),
+        .call_assignedNodes = @hasDecl(HTMLSlotElementImpl, "call_assignedNodes"),
+        .call_constructor = @hasDecl(HTMLSlotElementImpl, "call_constructor"),
     };
 };

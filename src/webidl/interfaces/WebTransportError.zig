@@ -36,14 +36,16 @@ pub const WebTransportError = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WebTransportError", implemented, .{
             .{ "source", "get_source", null },
             .{ "streamErrorCode", "get_streamErrorCode", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -52,15 +54,15 @@ pub const WebTransportError = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WebTransportError", implemented, .{
             .{ "source", "get_source", null },
             .{ "streamErrorCode", "get_streamErrorCode", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WebTransportError", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -72,8 +74,8 @@ pub const WebTransportError = struct {
     );
 
     const delegates = .{
-        .get_source = &get_source,
-        .get_streamErrorCode = &get_streamErrorCode,
+        .get_source = if (implemented.get_source) &get_source else null,
+        .get_streamErrorCode = if (implemented.get_streamErrorCode) &get_streamErrorCode else null,
 
         .deinit = &deinit,
     };
@@ -208,6 +210,7 @@ pub const WebTransportError = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, message: webidl.Opt(runtime.DOMString), options: webidl.Opt(WebTransportErrorOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("WebTransportErrorImpl declares no call_constructor: WebTransportError's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(WebTransportErrorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -225,10 +228,22 @@ pub const WebTransportError = struct {
     }
 
     pub fn get_source(instance: *runtime.Instance) anyerror!WebTransportErrorSource {
+        if (comptime !implemented.get_source) @compileError("WebTransportErrorImpl declares no get_source: WebTransportError.source is not implemented");
         return try WebTransportErrorImpl.get_source(instance);
     }
 
     pub fn get_streamErrorCode(instance: *runtime.Instance) anyerror!?u32 {
+        if (comptime !implemented.get_streamErrorCode) @compileError("WebTransportErrorImpl declares no get_streamErrorCode: WebTransportError.streamErrorCode is not implemented");
         return try WebTransportErrorImpl.get_streamErrorCode(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_source = @hasDecl(WebTransportErrorImpl, "get_source"),
+        .get_streamErrorCode = @hasDecl(WebTransportErrorImpl, "get_streamErrorCode"),
+        .call_constructor = @hasDecl(WebTransportErrorImpl, "call_constructor"),
+    };
 };

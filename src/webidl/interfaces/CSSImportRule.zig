@@ -32,14 +32,15 @@ pub const CSSImportRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSImportRule", implemented, .{
             .{ "href", "get_href", null },
             .{ "media", "get_media", "set_media" },
             .{ "styleSheet", "get_styleSheet", null },
             .{ "layerName", "get_layerName", null },
             .{ "supportsText", "get_supportsText", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -54,8 +55,9 @@ pub const CSSImportRule = struct {
             .{ "media", "mediaText" },
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -64,16 +66,16 @@ pub const CSSImportRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSImportRule", implemented, .{
             .{ "href", "get_href", null },
             .{ "media", "get_media", "set_media" },
             .{ "styleSheet", "get_styleSheet", null },
             .{ "layerName", "get_layerName", null },
             .{ "supportsText", "get_supportsText", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSImportRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -89,13 +91,13 @@ pub const CSSImportRule = struct {
     );
 
     const delegates = .{
-        .get_href = &get_href,
-        .get_layerName = &get_layerName,
-        .get_media = &get_media,
-        .get_styleSheet = &get_styleSheet,
-        .get_supportsText = &get_supportsText,
+        .get_href = if (implemented.get_href) &get_href else null,
+        .get_layerName = if (implemented.get_layerName) &get_layerName else null,
+        .get_media = if (implemented.get_media) &get_media else null,
+        .get_styleSheet = if (implemented.get_styleSheet) &get_styleSheet else null,
+        .get_supportsText = if (implemented.get_supportsText) &get_supportsText else null,
 
-        .set_media = &set_media,
+        .set_media = if (implemented.set_media) &set_media else null,
 
         .deinit = &deinit,
     };
@@ -189,11 +191,13 @@ pub const CSSImportRule = struct {
     }
 
     pub fn get_href(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_href) @compileError("CSSImportRuleImpl declares no get_href: CSSImportRule.href is not implemented");
         return try CSSImportRuleImpl.get_href(instance);
     }
 
     /// Extended attributes: [SameObject], [PutForwards=mediaText]
     pub fn get_media(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_media) @compileError("CSSImportRuleImpl declares no get_media: CSSImportRule.media is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_media) |cached| {
@@ -218,6 +222,7 @@ pub const CSSImportRule = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_styleSheet(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_styleSheet) @compileError("CSSImportRuleImpl declares no get_styleSheet: CSSImportRule.styleSheet is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_styleSheet) |cached| {
@@ -230,10 +235,25 @@ pub const CSSImportRule = struct {
     }
 
     pub fn get_layerName(instance: *runtime.Instance) anyerror!?CSSOMString {
+        if (comptime !implemented.get_layerName) @compileError("CSSImportRuleImpl declares no get_layerName: CSSImportRule.layerName is not implemented");
         return try CSSImportRuleImpl.get_layerName(instance);
     }
 
     pub fn get_supportsText(instance: *runtime.Instance) anyerror!?CSSOMString {
+        if (comptime !implemented.get_supportsText) @compileError("CSSImportRuleImpl declares no get_supportsText: CSSImportRule.supportsText is not implemented");
         return try CSSImportRuleImpl.get_supportsText(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_href = @hasDecl(CSSImportRuleImpl, "get_href"),
+        .get_media = @hasDecl(CSSImportRuleImpl, "get_media"),
+        .set_media = @hasDecl(CSSImportRuleImpl, "set_media"),
+        .get_styleSheet = @hasDecl(CSSImportRuleImpl, "get_styleSheet"),
+        .get_layerName = @hasDecl(CSSImportRuleImpl, "get_layerName"),
+        .get_supportsText = @hasDecl(CSSImportRuleImpl, "get_supportsText"),
+    };
 };

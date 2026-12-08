@@ -29,14 +29,16 @@ pub const NavigationPrecommitController = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigationPrecommitController", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "redirect", "call_redirect", 1 },
             .{ "addHandler", "call_addHandler", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -48,10 +50,10 @@ pub const NavigationPrecommitController = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("NavigationPrecommitController", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigationPrecommitController", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -65,8 +67,8 @@ pub const NavigationPrecommitController = struct {
     );
 
     const delegates = .{
-        .call_addHandler = &call_addHandler,
-        .call_redirect = &call_redirect,
+        .call_addHandler = if (implemented.call_addHandler) &call_addHandler else null,
+        .call_redirect = if (implemented.call_redirect) &call_redirect else null,
 
         .deinit = &deinit,
     };
@@ -157,10 +159,23 @@ pub const NavigationPrecommitController = struct {
     }
 
     pub fn call_addHandler(instance: *runtime.Instance, handler: NavigationInterceptHandler) anyerror!void {
+        if (comptime !implemented.call_addHandler) @compileError("NavigationPrecommitControllerImpl declares no call_addHandler: NavigationPrecommitController.addHandler is not implemented");
+
         return try NavigationPrecommitControllerImpl.call_addHandler(instance, handler);
     }
 
     pub fn call_redirect(instance: *runtime.Instance, url: runtime.USVString, options: webidl.Opt(NavigationNavigateOptions)) anyerror!void {
+        if (comptime !implemented.call_redirect) @compileError("NavigationPrecommitControllerImpl declares no call_redirect: NavigationPrecommitController.redirect is not implemented");
+
         return try NavigationPrecommitControllerImpl.call_redirect(instance, url, options);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_addHandler = @hasDecl(NavigationPrecommitControllerImpl, "call_addHandler"),
+        .call_redirect = @hasDecl(NavigationPrecommitControllerImpl, "call_redirect"),
+    };
 };

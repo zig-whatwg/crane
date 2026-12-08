@@ -41,8 +41,9 @@ pub const PaymentResponse = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PaymentResponse", implemented, .{
             .{ "requestId", "get_requestId", null },
             .{ "methodName", "get_methodName", null },
             .{ "details", "get_details", null },
@@ -52,14 +53,15 @@ pub const PaymentResponse = struct {
             .{ "payerEmail", "get_payerEmail", null },
             .{ "payerPhone", "get_payerPhone", null },
             .{ "onpayerdetailchange", "get_onpayerdetailchange", "set_onpayerdetailchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
             .{ "complete", "call_complete", 0 },
             .{ "retry", "call_retry", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -77,7 +79,7 @@ pub const PaymentResponse = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PaymentResponse", implemented, .{
             .{ "requestId", "get_requestId", null },
             .{ "methodName", "get_methodName", null },
             .{ "details", "get_details", null },
@@ -87,10 +89,10 @@ pub const PaymentResponse = struct {
             .{ "payerEmail", "get_payerEmail", null },
             .{ "payerPhone", "get_payerPhone", null },
             .{ "onpayerdetailchange", "get_onpayerdetailchange", "set_onpayerdetailchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PaymentResponse", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -105,32 +107,32 @@ pub const PaymentResponse = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "requestId", @import("interfaces").PaymentResponse, "get_requestId" },
-        .{ "methodName", @import("interfaces").PaymentResponse, "get_methodName" },
-        .{ "details", @import("interfaces").PaymentResponse, "get_details" },
-        .{ "shippingAddress", @import("interfaces").PaymentResponse, "get_shippingAddress" },
-        .{ "shippingOption", @import("interfaces").PaymentResponse, "get_shippingOption" },
-        .{ "payerName", @import("interfaces").PaymentResponse, "get_payerName" },
-        .{ "payerEmail", @import("interfaces").PaymentResponse, "get_payerEmail" },
-        .{ "payerPhone", @import("interfaces").PaymentResponse, "get_payerPhone" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PaymentResponse.implemented.get_requestId, .{ "requestId", @import("interfaces").PaymentResponse, "get_requestId" } },
+        .{ @import("interfaces").PaymentResponse.implemented.get_methodName, .{ "methodName", @import("interfaces").PaymentResponse, "get_methodName" } },
+        .{ @import("interfaces").PaymentResponse.implemented.get_details, .{ "details", @import("interfaces").PaymentResponse, "get_details" } },
+        .{ @import("interfaces").PaymentResponse.implemented.get_shippingAddress, .{ "shippingAddress", @import("interfaces").PaymentResponse, "get_shippingAddress" } },
+        .{ @import("interfaces").PaymentResponse.implemented.get_shippingOption, .{ "shippingOption", @import("interfaces").PaymentResponse, "get_shippingOption" } },
+        .{ @import("interfaces").PaymentResponse.implemented.get_payerName, .{ "payerName", @import("interfaces").PaymentResponse, "get_payerName" } },
+        .{ @import("interfaces").PaymentResponse.implemented.get_payerEmail, .{ "payerEmail", @import("interfaces").PaymentResponse, "get_payerEmail" } },
+        .{ @import("interfaces").PaymentResponse.implemented.get_payerPhone, .{ "payerPhone", @import("interfaces").PaymentResponse, "get_payerPhone" } },
+    });
 
     const delegates = .{
-        .get_details = &get_details,
-        .get_methodName = &get_methodName,
-        .get_onpayerdetailchange = &get_onpayerdetailchange,
-        .get_payerEmail = &get_payerEmail,
-        .get_payerName = &get_payerName,
-        .get_payerPhone = &get_payerPhone,
-        .get_requestId = &get_requestId,
-        .get_shippingAddress = &get_shippingAddress,
-        .get_shippingOption = &get_shippingOption,
+        .get_details = if (implemented.get_details) &get_details else null,
+        .get_methodName = if (implemented.get_methodName) &get_methodName else null,
+        .get_onpayerdetailchange = if (implemented.get_onpayerdetailchange) &get_onpayerdetailchange else null,
+        .get_payerEmail = if (implemented.get_payerEmail) &get_payerEmail else null,
+        .get_payerName = if (implemented.get_payerName) &get_payerName else null,
+        .get_payerPhone = if (implemented.get_payerPhone) &get_payerPhone else null,
+        .get_requestId = if (implemented.get_requestId) &get_requestId else null,
+        .get_shippingAddress = if (implemented.get_shippingAddress) &get_shippingAddress else null,
+        .get_shippingOption = if (implemented.get_shippingOption) &get_shippingOption else null,
 
-        .set_onpayerdetailchange = &set_onpayerdetailchange,
+        .set_onpayerdetailchange = if (implemented.set_onpayerdetailchange) &set_onpayerdetailchange else null,
 
-        .call_complete = &call_complete,
-        .call_retry = &call_retry,
+        .call_complete = if (implemented.call_complete) &call_complete else null,
+        .call_retry = if (implemented.call_retry) &call_retry else null,
 
         .deinit = &deinit,
     };
@@ -223,34 +225,42 @@ pub const PaymentResponse = struct {
     }
 
     pub fn get_requestId(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_requestId) @compileError("PaymentResponseImpl declares no get_requestId: PaymentResponse.requestId is not implemented");
         return try PaymentResponseImpl.get_requestId(instance);
     }
 
     pub fn get_methodName(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_methodName) @compileError("PaymentResponseImpl declares no get_methodName: PaymentResponse.methodName is not implemented");
         return try PaymentResponseImpl.get_methodName(instance);
     }
 
     pub fn get_details(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_details) @compileError("PaymentResponseImpl declares no get_details: PaymentResponse.details is not implemented");
         return try PaymentResponseImpl.get_details(instance);
     }
 
     pub fn get_shippingAddress(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_shippingAddress) @compileError("PaymentResponseImpl declares no get_shippingAddress: PaymentResponse.shippingAddress is not implemented");
         return try PaymentResponseImpl.get_shippingAddress(instance);
     }
 
     pub fn get_shippingOption(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_shippingOption) @compileError("PaymentResponseImpl declares no get_shippingOption: PaymentResponse.shippingOption is not implemented");
         return try PaymentResponseImpl.get_shippingOption(instance);
     }
 
     pub fn get_payerName(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_payerName) @compileError("PaymentResponseImpl declares no get_payerName: PaymentResponse.payerName is not implemented");
         return try PaymentResponseImpl.get_payerName(instance);
     }
 
     pub fn get_payerEmail(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_payerEmail) @compileError("PaymentResponseImpl declares no get_payerEmail: PaymentResponse.payerEmail is not implemented");
         return try PaymentResponseImpl.get_payerEmail(instance);
     }
 
     pub fn get_payerPhone(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_payerPhone) @compileError("PaymentResponseImpl declares no get_payerPhone: PaymentResponse.payerPhone is not implemented");
         return try PaymentResponseImpl.get_payerPhone(instance);
     }
 
@@ -268,6 +278,7 @@ pub const PaymentResponse = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_complete(instance: *runtime.Instance, result: webidl.Opt(PaymentComplete), details: webidl.Opt(PaymentCompleteDetails)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_complete) @compileError("PaymentResponseImpl declares no call_complete: PaymentResponse.complete is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try PaymentResponseImpl.call_complete(instance, result, details);
@@ -275,6 +286,7 @@ pub const PaymentResponse = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_retry(instance: *runtime.Instance, errorFields: webidl.Opt(PaymentValidationErrors)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_retry) @compileError("PaymentResponseImpl declares no call_retry: PaymentResponse.retry is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try PaymentResponseImpl.call_retry(instance, errorFields);
@@ -288,5 +300,25 @@ pub const PaymentResponse = struct {
     pub const promise_returning = .{
         "call_complete",
         "call_retry",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_requestId = @hasDecl(PaymentResponseImpl, "get_requestId"),
+        .get_methodName = @hasDecl(PaymentResponseImpl, "get_methodName"),
+        .get_details = @hasDecl(PaymentResponseImpl, "get_details"),
+        .get_shippingAddress = @hasDecl(PaymentResponseImpl, "get_shippingAddress"),
+        .get_shippingOption = @hasDecl(PaymentResponseImpl, "get_shippingOption"),
+        .get_payerName = @hasDecl(PaymentResponseImpl, "get_payerName"),
+        .get_payerEmail = @hasDecl(PaymentResponseImpl, "get_payerEmail"),
+        .get_payerPhone = @hasDecl(PaymentResponseImpl, "get_payerPhone"),
+        .get_onpayerdetailchange = true,
+        .set_onpayerdetailchange = true,
+        .call_toJSON = true,
+        .call_complete = @hasDecl(PaymentResponseImpl, "call_complete"),
+        .call_retry = @hasDecl(PaymentResponseImpl, "call_retry"),
     };
 };

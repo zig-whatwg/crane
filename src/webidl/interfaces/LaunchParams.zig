@@ -28,11 +28,12 @@ pub const LaunchParams = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LaunchParams", implemented, .{
             .{ "targetURL", "get_targetURL", null },
             .{ "files", "get_files", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -40,8 +41,9 @@ pub const LaunchParams = struct {
             "files",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -50,13 +52,13 @@ pub const LaunchParams = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LaunchParams", implemented, .{
             .{ "targetURL", "get_targetURL", null },
             .{ "files", "get_files", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LaunchParams", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,8 +72,8 @@ pub const LaunchParams = struct {
     );
 
     const delegates = .{
-        .get_files = &get_files,
-        .get_targetURL = &get_targetURL,
+        .get_files = if (implemented.get_files) &get_files else null,
+        .get_targetURL = if (implemented.get_targetURL) &get_targetURL else null,
 
         .deinit = &deinit,
     };
@@ -162,10 +164,21 @@ pub const LaunchParams = struct {
     }
 
     pub fn get_targetURL(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_targetURL) @compileError("LaunchParamsImpl declares no get_targetURL: LaunchParams.targetURL is not implemented");
         return try LaunchParamsImpl.get_targetURL(instance);
     }
 
     pub fn get_files(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_files) @compileError("LaunchParamsImpl declares no get_files: LaunchParams.files is not implemented");
         return try LaunchParamsImpl.get_files(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_targetURL = @hasDecl(LaunchParamsImpl, "get_targetURL"),
+        .get_files = @hasDecl(LaunchParamsImpl, "get_files"),
+    };
 };

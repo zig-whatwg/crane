@@ -32,17 +32,19 @@ pub const PreferenceManager = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PreferenceManager", implemented, .{
             .{ "colorScheme", "get_colorScheme", null },
             .{ "contrast", "get_contrast", null },
             .{ "reducedMotion", "get_reducedMotion", null },
             .{ "reducedTransparency", "get_reducedTransparency", null },
             .{ "reducedData", "get_reducedData", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -51,16 +53,16 @@ pub const PreferenceManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PreferenceManager", implemented, .{
             .{ "colorScheme", "get_colorScheme", null },
             .{ "contrast", "get_contrast", null },
             .{ "reducedMotion", "get_reducedMotion", null },
             .{ "reducedTransparency", "get_reducedTransparency", null },
             .{ "reducedData", "get_reducedData", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PreferenceManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -74,11 +76,11 @@ pub const PreferenceManager = struct {
     );
 
     const delegates = .{
-        .get_colorScheme = &get_colorScheme,
-        .get_contrast = &get_contrast,
-        .get_reducedData = &get_reducedData,
-        .get_reducedMotion = &get_reducedMotion,
-        .get_reducedTransparency = &get_reducedTransparency,
+        .get_colorScheme = if (implemented.get_colorScheme) &get_colorScheme else null,
+        .get_contrast = if (implemented.get_contrast) &get_contrast else null,
+        .get_reducedData = if (implemented.get_reducedData) &get_reducedData else null,
+        .get_reducedMotion = if (implemented.get_reducedMotion) &get_reducedMotion else null,
+        .get_reducedTransparency = if (implemented.get_reducedTransparency) &get_reducedTransparency else null,
 
         .deinit = &deinit,
     };
@@ -169,22 +171,39 @@ pub const PreferenceManager = struct {
     }
 
     pub fn get_colorScheme(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_colorScheme) @compileError("PreferenceManagerImpl declares no get_colorScheme: PreferenceManager.colorScheme is not implemented");
         return try PreferenceManagerImpl.get_colorScheme(instance);
     }
 
     pub fn get_contrast(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_contrast) @compileError("PreferenceManagerImpl declares no get_contrast: PreferenceManager.contrast is not implemented");
         return try PreferenceManagerImpl.get_contrast(instance);
     }
 
     pub fn get_reducedMotion(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_reducedMotion) @compileError("PreferenceManagerImpl declares no get_reducedMotion: PreferenceManager.reducedMotion is not implemented");
         return try PreferenceManagerImpl.get_reducedMotion(instance);
     }
 
     pub fn get_reducedTransparency(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_reducedTransparency) @compileError("PreferenceManagerImpl declares no get_reducedTransparency: PreferenceManager.reducedTransparency is not implemented");
         return try PreferenceManagerImpl.get_reducedTransparency(instance);
     }
 
     pub fn get_reducedData(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_reducedData) @compileError("PreferenceManagerImpl declares no get_reducedData: PreferenceManager.reducedData is not implemented");
         return try PreferenceManagerImpl.get_reducedData(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_colorScheme = @hasDecl(PreferenceManagerImpl, "get_colorScheme"),
+        .get_contrast = @hasDecl(PreferenceManagerImpl, "get_contrast"),
+        .get_reducedMotion = @hasDecl(PreferenceManagerImpl, "get_reducedMotion"),
+        .get_reducedTransparency = @hasDecl(PreferenceManagerImpl, "get_reducedTransparency"),
+        .get_reducedData = @hasDecl(PreferenceManagerImpl, "get_reducedData"),
+    };
 };

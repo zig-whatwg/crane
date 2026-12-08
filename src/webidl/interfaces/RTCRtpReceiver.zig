@@ -36,26 +36,28 @@ pub const RTCRtpReceiver = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCRtpReceiver", implemented, .{
             .{ "track", "get_track", null },
             .{ "transport", "get_transport", null },
             .{ "jitterBufferTarget", "get_jitterBufferTarget", "set_jitterBufferTarget" },
             .{ "transform", "get_transform", "set_transform" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getParameters", "call_getParameters", 0 },
             .{ "getContributingSources", "call_getContributingSources", 0 },
             .{ "getSynchronizationSources", "call_getSynchronizationSources", 0 },
             .{ "getStats", "call_getStats", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "getCapabilities", "call_static_getCapabilities", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -70,15 +72,15 @@ pub const RTCRtpReceiver = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCRtpReceiver", implemented, .{
             .{ "track", "get_track", null },
             .{ "transport", "get_transport", null },
             .{ "jitterBufferTarget", "get_jitterBufferTarget", "set_jitterBufferTarget" },
             .{ "transform", "get_transform", "set_transform" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCRtpReceiver", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -92,18 +94,18 @@ pub const RTCRtpReceiver = struct {
     );
 
     const delegates = .{
-        .get_jitterBufferTarget = &get_jitterBufferTarget,
-        .get_track = &get_track,
-        .get_transform = &get_transform,
-        .get_transport = &get_transport,
+        .get_jitterBufferTarget = if (implemented.get_jitterBufferTarget) &get_jitterBufferTarget else null,
+        .get_track = if (implemented.get_track) &get_track else null,
+        .get_transform = if (implemented.get_transform) &get_transform else null,
+        .get_transport = if (implemented.get_transport) &get_transport else null,
 
-        .set_jitterBufferTarget = &set_jitterBufferTarget,
-        .set_transform = &set_transform,
+        .set_jitterBufferTarget = if (implemented.set_jitterBufferTarget) &set_jitterBufferTarget else null,
+        .set_transform = if (implemented.set_transform) &set_transform else null,
 
-        .call_getContributingSources = &call_getContributingSources,
-        .call_getParameters = &call_getParameters,
-        .call_getStats = &call_getStats,
-        .call_getSynchronizationSources = &call_getSynchronizationSources,
+        .call_getContributingSources = if (implemented.call_getContributingSources) &call_getContributingSources else null,
+        .call_getParameters = if (implemented.call_getParameters) &call_getParameters else null,
+        .call_getStats = if (implemented.call_getStats) &call_getStats else null,
+        .call_getSynchronizationSources = if (implemented.call_getSynchronizationSources) &call_getSynchronizationSources else null,
 
         .deinit = &deinit,
     };
@@ -194,46 +196,58 @@ pub const RTCRtpReceiver = struct {
     }
 
     pub fn get_track(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_track) @compileError("RTCRtpReceiverImpl declares no get_track: RTCRtpReceiver.track is not implemented");
         return try RTCRtpReceiverImpl.get_track(instance);
     }
 
     pub fn get_transport(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_transport) @compileError("RTCRtpReceiverImpl declares no get_transport: RTCRtpReceiver.transport is not implemented");
         return try RTCRtpReceiverImpl.get_transport(instance);
     }
 
     pub fn get_jitterBufferTarget(instance: *runtime.Instance) anyerror!?DOMHighResTimeStamp {
+        if (comptime !implemented.get_jitterBufferTarget) @compileError("RTCRtpReceiverImpl declares no get_jitterBufferTarget: RTCRtpReceiver.jitterBufferTarget is not implemented");
         return try RTCRtpReceiverImpl.get_jitterBufferTarget(instance);
     }
 
     pub fn set_jitterBufferTarget(instance: *runtime.Instance, value: ?DOMHighResTimeStamp) anyerror!void {
+        if (comptime !implemented.set_jitterBufferTarget) @compileError("RTCRtpReceiverImpl declares no set_jitterBufferTarget: RTCRtpReceiver.jitterBufferTarget is not implemented");
         try RTCRtpReceiverImpl.set_jitterBufferTarget(instance, value);
     }
 
     pub fn get_transform(instance: *runtime.Instance) anyerror!?RTCRtpReceiverTransform {
+        if (comptime !implemented.get_transform) @compileError("RTCRtpReceiverImpl declares no get_transform: RTCRtpReceiver.transform is not implemented");
         return try RTCRtpReceiverImpl.get_transform(instance);
     }
 
     pub fn set_transform(instance: *runtime.Instance, value: ?RTCRtpReceiverTransform) anyerror!void {
+        if (comptime !implemented.set_transform) @compileError("RTCRtpReceiverImpl declares no set_transform: RTCRtpReceiver.transform is not implemented");
         try RTCRtpReceiverImpl.set_transform(instance, value);
     }
 
     pub fn call_getParameters(instance: *runtime.Instance) anyerror!RTCRtpReceiveParameters {
+        if (comptime !implemented.call_getParameters) @compileError("RTCRtpReceiverImpl declares no call_getParameters: RTCRtpReceiver.getParameters is not implemented");
         return try RTCRtpReceiverImpl.call_getParameters(instance);
     }
 
     pub fn call_getStats(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getStats) @compileError("RTCRtpReceiverImpl declares no call_getStats: RTCRtpReceiver.getStats is not implemented");
         return try RTCRtpReceiverImpl.call_getStats(instance);
     }
 
     pub fn call_static_getCapabilities(instance: *runtime.Instance, kind: runtime.DOMString) anyerror!?RTCRtpCapabilities {
+        if (comptime !implemented.call_static_getCapabilities) @compileError("RTCRtpReceiverImpl declares no call_static_getCapabilities: RTCRtpReceiver.getCapabilities is not implemented");
+
         return try RTCRtpReceiverImpl.call_static_getCapabilities(instance, kind);
     }
 
     pub fn call_getSynchronizationSources(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getSynchronizationSources) @compileError("RTCRtpReceiverImpl declares no call_getSynchronizationSources: RTCRtpReceiver.getSynchronizationSources is not implemented");
         return try RTCRtpReceiverImpl.call_getSynchronizationSources(instance);
     }
 
     pub fn call_getContributingSources(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getContributingSources) @compileError("RTCRtpReceiverImpl declares no call_getContributingSources: RTCRtpReceiver.getContributingSources is not implemented");
         return try RTCRtpReceiverImpl.call_getContributingSources(instance);
     }
 
@@ -248,5 +262,23 @@ pub const RTCRtpReceiver = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_getStats",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_track = @hasDecl(RTCRtpReceiverImpl, "get_track"),
+        .get_transport = @hasDecl(RTCRtpReceiverImpl, "get_transport"),
+        .get_jitterBufferTarget = @hasDecl(RTCRtpReceiverImpl, "get_jitterBufferTarget"),
+        .set_jitterBufferTarget = @hasDecl(RTCRtpReceiverImpl, "set_jitterBufferTarget"),
+        .get_transform = @hasDecl(RTCRtpReceiverImpl, "get_transform"),
+        .set_transform = @hasDecl(RTCRtpReceiverImpl, "set_transform"),
+        .call_getParameters = @hasDecl(RTCRtpReceiverImpl, "call_getParameters"),
+        .call_getStats = @hasDecl(RTCRtpReceiverImpl, "call_getStats"),
+        .call_static_getCapabilities = @hasDecl(RTCRtpReceiverImpl, "call_static_getCapabilities"),
+        .call_getSynchronizationSources = @hasDecl(RTCRtpReceiverImpl, "call_getSynchronizationSources"),
+        .call_getContributingSources = @hasDecl(RTCRtpReceiverImpl, "call_getContributingSources"),
     };
 };

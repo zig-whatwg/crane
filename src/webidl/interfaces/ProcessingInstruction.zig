@@ -49,14 +49,16 @@ pub const ProcessingInstruction = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ProcessingInstruction", implemented, .{
             .{ "target", "get_target", null },
             .{ "sheet", "get_sheet", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "hasAttributes", "call_hasAttributes", 0 },
             .{ "getAttributeNames", "call_getAttributeNames", 0 },
             .{ "getAttribute", "call_getAttribute", 1 },
@@ -64,7 +66,7 @@ pub const ProcessingInstruction = struct {
             .{ "removeAttribute", "call_removeAttribute", 1 },
             .{ "toggleAttribute", "call_toggleAttribute", 1 },
             .{ "hasAttribute", "call_hasAttribute", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -122,15 +124,15 @@ pub const ProcessingInstruction = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ProcessingInstruction", implemented, .{
             .{ "target", "get_target", null },
             .{ "sheet", "get_sheet", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ProcessingInstruction", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -142,16 +144,16 @@ pub const ProcessingInstruction = struct {
     );
 
     const delegates = .{
-        .get_sheet = &get_sheet,
-        .get_target = &get_target,
+        .get_sheet = if (implemented.get_sheet) &get_sheet else null,
+        .get_target = if (implemented.get_target) &get_target else null,
 
-        .call_getAttribute = &call_getAttribute,
-        .call_getAttributeNames = &call_getAttributeNames,
-        .call_hasAttribute = &call_hasAttribute,
-        .call_hasAttributes = &call_hasAttributes,
-        .call_removeAttribute = &call_removeAttribute,
-        .call_setAttribute = &call_setAttribute,
-        .call_toggleAttribute = &call_toggleAttribute,
+        .call_getAttribute = if (implemented.call_getAttribute) &call_getAttribute else null,
+        .call_getAttributeNames = if (implemented.call_getAttributeNames) &call_getAttributeNames else null,
+        .call_hasAttribute = if (implemented.call_hasAttribute) &call_hasAttribute else null,
+        .call_hasAttributes = if (implemented.call_hasAttributes) &call_hasAttributes else null,
+        .call_removeAttribute = if (implemented.call_removeAttribute) &call_removeAttribute else null,
+        .call_setAttribute = if (implemented.call_setAttribute) &call_setAttribute else null,
+        .call_toggleAttribute = if (implemented.call_toggleAttribute) &call_toggleAttribute else null,
 
         .deinit = &deinit,
     };
@@ -249,6 +251,7 @@ pub const ProcessingInstruction = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, target: runtime.DOMString, data: webidl.Opt(runtime.DOMString)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ProcessingInstructionImpl declares no call_constructor: ProcessingInstruction's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ProcessingInstructionImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -266,36 +269,66 @@ pub const ProcessingInstruction = struct {
     }
 
     pub fn get_target(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_target) @compileError("ProcessingInstructionImpl declares no get_target: ProcessingInstruction.target is not implemented");
         return try ProcessingInstructionImpl.get_target(instance);
     }
 
     pub const get_sheet = mixins.LinkStyle.get_sheet;
 
     pub fn call_hasAttributes(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_hasAttributes) @compileError("ProcessingInstructionImpl declares no call_hasAttributes: ProcessingInstruction.hasAttributes is not implemented");
         return try ProcessingInstructionImpl.call_hasAttributes(instance);
     }
 
     pub fn call_toggleAttribute(instance: *runtime.Instance, name: runtime.DOMString, force: webidl.Opt(bool)) anyerror!bool {
+        if (comptime !implemented.call_toggleAttribute) @compileError("ProcessingInstructionImpl declares no call_toggleAttribute: ProcessingInstruction.toggleAttribute is not implemented");
+
         return try ProcessingInstructionImpl.call_toggleAttribute(instance, name, force);
     }
 
     pub fn call_hasAttribute(instance: *runtime.Instance, name: runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_hasAttribute) @compileError("ProcessingInstructionImpl declares no call_hasAttribute: ProcessingInstruction.hasAttribute is not implemented");
+
         return try ProcessingInstructionImpl.call_hasAttribute(instance, name);
     }
 
     pub fn call_getAttribute(instance: *runtime.Instance, name: runtime.DOMString) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_getAttribute) @compileError("ProcessingInstructionImpl declares no call_getAttribute: ProcessingInstruction.getAttribute is not implemented");
+
         return try ProcessingInstructionImpl.call_getAttribute(instance, name);
     }
 
     pub fn call_getAttributeNames(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAttributeNames) @compileError("ProcessingInstructionImpl declares no call_getAttributeNames: ProcessingInstruction.getAttributeNames is not implemented");
         return try ProcessingInstructionImpl.call_getAttributeNames(instance);
     }
 
     pub fn call_removeAttribute(instance: *runtime.Instance, name: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_removeAttribute) @compileError("ProcessingInstructionImpl declares no call_removeAttribute: ProcessingInstruction.removeAttribute is not implemented");
+
         return try ProcessingInstructionImpl.call_removeAttribute(instance, name);
     }
 
     pub fn call_setAttribute(instance: *runtime.Instance, name: runtime.DOMString, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setAttribute) @compileError("ProcessingInstructionImpl declares no call_setAttribute: ProcessingInstruction.setAttribute is not implemented");
+
         return try ProcessingInstructionImpl.call_setAttribute(instance, name, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_target = @hasDecl(ProcessingInstructionImpl, "get_target"),
+        .get_sheet = mixins.LinkStyle.implemented.get_sheet,
+        .call_hasAttributes = @hasDecl(ProcessingInstructionImpl, "call_hasAttributes"),
+        .call_toggleAttribute = @hasDecl(ProcessingInstructionImpl, "call_toggleAttribute"),
+        .call_hasAttribute = @hasDecl(ProcessingInstructionImpl, "call_hasAttribute"),
+        .call_getAttribute = @hasDecl(ProcessingInstructionImpl, "call_getAttribute"),
+        .call_getAttributeNames = @hasDecl(ProcessingInstructionImpl, "call_getAttributeNames"),
+        .call_removeAttribute = @hasDecl(ProcessingInstructionImpl, "call_removeAttribute"),
+        .call_setAttribute = @hasDecl(ProcessingInstructionImpl, "call_setAttribute"),
+        .call_constructor = @hasDecl(ProcessingInstructionImpl, "call_constructor"),
+    };
 };

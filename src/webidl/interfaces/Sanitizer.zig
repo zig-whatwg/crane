@@ -32,11 +32,13 @@ pub const Sanitizer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Sanitizer", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "get", "call_get", 0 },
             .{ "allowElement", "call_allowElement", 1 },
             .{ "removeElement", "call_removeElement", 1 },
@@ -49,7 +51,7 @@ pub const Sanitizer = struct {
             .{ "setDataAttributes", "call_setDataAttributes", 1 },
             .{ "setJavascriptURLs", "call_setJavascriptURLs", 1 },
             .{ "removeUnsafe", "call_removeUnsafe", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -71,12 +73,12 @@ pub const Sanitizer = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Sanitizer", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Sanitizer", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -88,18 +90,18 @@ pub const Sanitizer = struct {
     );
 
     const delegates = .{
-        .call_allowAttribute = &call_allowAttribute,
-        .call_allowElement = &call_allowElement,
-        .call_allowProcessingInstruction = &call_allowProcessingInstruction,
-        .call_get = &call_get,
-        .call_removeAttribute = &call_removeAttribute,
-        .call_removeElement = &call_removeElement,
-        .call_removeProcessingInstruction = &call_removeProcessingInstruction,
-        .call_removeUnsafe = &call_removeUnsafe,
-        .call_replaceElementWithChildren = &call_replaceElementWithChildren,
-        .call_setComments = &call_setComments,
-        .call_setDataAttributes = &call_setDataAttributes,
-        .call_setJavascriptURLs = &call_setJavascriptURLs,
+        .call_allowAttribute = if (implemented.call_allowAttribute) &call_allowAttribute else null,
+        .call_allowElement = if (implemented.call_allowElement) &call_allowElement else null,
+        .call_allowProcessingInstruction = if (implemented.call_allowProcessingInstruction) &call_allowProcessingInstruction else null,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_removeAttribute = if (implemented.call_removeAttribute) &call_removeAttribute else null,
+        .call_removeElement = if (implemented.call_removeElement) &call_removeElement else null,
+        .call_removeProcessingInstruction = if (implemented.call_removeProcessingInstruction) &call_removeProcessingInstruction else null,
+        .call_removeUnsafe = if (implemented.call_removeUnsafe) &call_removeUnsafe else null,
+        .call_replaceElementWithChildren = if (implemented.call_replaceElementWithChildren) &call_replaceElementWithChildren else null,
+        .call_setComments = if (implemented.call_setComments) &call_setComments else null,
+        .call_setDataAttributes = if (implemented.call_setDataAttributes) &call_setDataAttributes else null,
+        .call_setJavascriptURLs = if (implemented.call_setJavascriptURLs) &call_setJavascriptURLs else null,
 
         .deinit = &deinit,
     };
@@ -195,6 +197,7 @@ pub const Sanitizer = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, configuration: webidl.Opt(SanitizerConfigOrSanitizerPresets)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("SanitizerImpl declares no call_constructor: Sanitizer's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(SanitizerImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -212,50 +215,92 @@ pub const Sanitizer = struct {
     }
 
     pub fn call_removeElement(instance: *runtime.Instance, element: SanitizerElement) anyerror!bool {
+        if (comptime !implemented.call_removeElement) @compileError("SanitizerImpl declares no call_removeElement: Sanitizer.removeElement is not implemented");
+
         return try SanitizerImpl.call_removeElement(instance, element);
     }
 
     pub fn call_replaceElementWithChildren(instance: *runtime.Instance, element: SanitizerElement) anyerror!bool {
+        if (comptime !implemented.call_replaceElementWithChildren) @compileError("SanitizerImpl declares no call_replaceElementWithChildren: Sanitizer.replaceElementWithChildren is not implemented");
+
         return try SanitizerImpl.call_replaceElementWithChildren(instance, element);
     }
 
     pub fn call_get(instance: *runtime.Instance) anyerror!SanitizerConfig {
+        if (comptime !implemented.call_get) @compileError("SanitizerImpl declares no call_get: Sanitizer.get is not implemented");
         return try SanitizerImpl.call_get(instance);
     }
 
     pub fn call_setJavascriptURLs(instance: *runtime.Instance, allow: bool) anyerror!bool {
+        if (comptime !implemented.call_setJavascriptURLs) @compileError("SanitizerImpl declares no call_setJavascriptURLs: Sanitizer.setJavascriptURLs is not implemented");
+
         return try SanitizerImpl.call_setJavascriptURLs(instance, allow);
     }
 
     pub fn call_allowElement(instance: *runtime.Instance, element: SanitizerElementWithAttributes) anyerror!bool {
+        if (comptime !implemented.call_allowElement) @compileError("SanitizerImpl declares no call_allowElement: Sanitizer.allowElement is not implemented");
+
         return try SanitizerImpl.call_allowElement(instance, element);
     }
 
     pub fn call_allowProcessingInstruction(instance: *runtime.Instance, pi: SanitizerPI) anyerror!bool {
+        if (comptime !implemented.call_allowProcessingInstruction) @compileError("SanitizerImpl declares no call_allowProcessingInstruction: Sanitizer.allowProcessingInstruction is not implemented");
+
         return try SanitizerImpl.call_allowProcessingInstruction(instance, pi);
     }
 
     pub fn call_allowAttribute(instance: *runtime.Instance, attribute: SanitizerAttribute) anyerror!bool {
+        if (comptime !implemented.call_allowAttribute) @compileError("SanitizerImpl declares no call_allowAttribute: Sanitizer.allowAttribute is not implemented");
+
         return try SanitizerImpl.call_allowAttribute(instance, attribute);
     }
 
     pub fn call_setDataAttributes(instance: *runtime.Instance, allow: bool) anyerror!bool {
+        if (comptime !implemented.call_setDataAttributes) @compileError("SanitizerImpl declares no call_setDataAttributes: Sanitizer.setDataAttributes is not implemented");
+
         return try SanitizerImpl.call_setDataAttributes(instance, allow);
     }
 
     pub fn call_setComments(instance: *runtime.Instance, allow: bool) anyerror!bool {
+        if (comptime !implemented.call_setComments) @compileError("SanitizerImpl declares no call_setComments: Sanitizer.setComments is not implemented");
+
         return try SanitizerImpl.call_setComments(instance, allow);
     }
 
     pub fn call_removeUnsafe(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_removeUnsafe) @compileError("SanitizerImpl declares no call_removeUnsafe: Sanitizer.removeUnsafe is not implemented");
         return try SanitizerImpl.call_removeUnsafe(instance);
     }
 
     pub fn call_removeAttribute(instance: *runtime.Instance, attribute: SanitizerAttribute) anyerror!bool {
+        if (comptime !implemented.call_removeAttribute) @compileError("SanitizerImpl declares no call_removeAttribute: Sanitizer.removeAttribute is not implemented");
+
         return try SanitizerImpl.call_removeAttribute(instance, attribute);
     }
 
     pub fn call_removeProcessingInstruction(instance: *runtime.Instance, pi: SanitizerPI) anyerror!bool {
+        if (comptime !implemented.call_removeProcessingInstruction) @compileError("SanitizerImpl declares no call_removeProcessingInstruction: Sanitizer.removeProcessingInstruction is not implemented");
+
         return try SanitizerImpl.call_removeProcessingInstruction(instance, pi);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_removeElement = @hasDecl(SanitizerImpl, "call_removeElement"),
+        .call_replaceElementWithChildren = @hasDecl(SanitizerImpl, "call_replaceElementWithChildren"),
+        .call_get = @hasDecl(SanitizerImpl, "call_get"),
+        .call_setJavascriptURLs = @hasDecl(SanitizerImpl, "call_setJavascriptURLs"),
+        .call_allowElement = @hasDecl(SanitizerImpl, "call_allowElement"),
+        .call_allowProcessingInstruction = @hasDecl(SanitizerImpl, "call_allowProcessingInstruction"),
+        .call_allowAttribute = @hasDecl(SanitizerImpl, "call_allowAttribute"),
+        .call_setDataAttributes = @hasDecl(SanitizerImpl, "call_setDataAttributes"),
+        .call_setComments = @hasDecl(SanitizerImpl, "call_setComments"),
+        .call_removeUnsafe = @hasDecl(SanitizerImpl, "call_removeUnsafe"),
+        .call_removeAttribute = @hasDecl(SanitizerImpl, "call_removeAttribute"),
+        .call_removeProcessingInstruction = @hasDecl(SanitizerImpl, "call_removeProcessingInstruction"),
+        .call_constructor = @hasDecl(SanitizerImpl, "call_constructor"),
+    };
 };

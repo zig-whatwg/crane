@@ -40,8 +40,9 @@ pub const Node = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Node", implemented, .{
             .{ "nodeType", "get_nodeType", null },
             .{ "nodeName", "get_nodeName", null },
             .{ "baseURI", "get_baseURI", null },
@@ -56,7 +57,7 @@ pub const Node = struct {
             .{ "nextSibling", "get_nextSibling", null },
             .{ "nodeValue", "get_nodeValue", "set_nodeValue" },
             .{ "textContent", "get_textContent", "set_textContent" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -64,8 +65,9 @@ pub const Node = struct {
             "childNodes",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getRootNode", "call_getRootNode", 0 },
             .{ "hasChildNodes", "call_hasChildNodes", 0 },
             .{ "normalize", "call_normalize", 0 },
@@ -81,7 +83,7 @@ pub const Node = struct {
             .{ "appendChild", "call_appendChild", 1 },
             .{ "replaceChild", "call_replaceChild", 2 },
             .{ "removeChild", "call_removeChild", 1 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -133,7 +135,7 @@ pub const Node = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Node", implemented, .{
             .{ "nodeType", "get_nodeType", null },
             .{ "nodeName", "get_nodeName", null },
             .{ "baseURI", "get_baseURI", null },
@@ -148,10 +150,10 @@ pub const Node = struct {
             .{ "nextSibling", "get_nextSibling", null },
             .{ "nodeValue", "get_nodeValue", "set_nodeValue" },
             .{ "textContent", "get_textContent", "set_textContent" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Node", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -277,39 +279,39 @@ pub const Node = struct {
         .get_NOTATION_NODE = &get_NOTATION_NODE,
         .get_PROCESSING_INSTRUCTION_NODE = &get_PROCESSING_INSTRUCTION_NODE,
         .get_TEXT_NODE = &get_TEXT_NODE,
-        .get_baseURI = &get_baseURI,
-        .get_childNodes = &get_childNodes,
-        .get_firstChild = &get_firstChild,
-        .get_isConnected = &get_isConnected,
-        .get_lastChild = &get_lastChild,
-        .get_nextSibling = &get_nextSibling,
-        .get_nodeName = &get_nodeName,
-        .get_nodeType = &get_nodeType,
-        .get_nodeValue = &get_nodeValue,
-        .get_ownerDocument = &get_ownerDocument,
-        .get_parentElement = &get_parentElement,
-        .get_parentNode = &get_parentNode,
-        .get_previousSibling = &get_previousSibling,
-        .get_textContent = &get_textContent,
+        .get_baseURI = if (implemented.get_baseURI) &get_baseURI else null,
+        .get_childNodes = if (implemented.get_childNodes) &get_childNodes else null,
+        .get_firstChild = if (implemented.get_firstChild) &get_firstChild else null,
+        .get_isConnected = if (implemented.get_isConnected) &get_isConnected else null,
+        .get_lastChild = if (implemented.get_lastChild) &get_lastChild else null,
+        .get_nextSibling = if (implemented.get_nextSibling) &get_nextSibling else null,
+        .get_nodeName = if (implemented.get_nodeName) &get_nodeName else null,
+        .get_nodeType = if (implemented.get_nodeType) &get_nodeType else null,
+        .get_nodeValue = if (implemented.get_nodeValue) &get_nodeValue else null,
+        .get_ownerDocument = if (implemented.get_ownerDocument) &get_ownerDocument else null,
+        .get_parentElement = if (implemented.get_parentElement) &get_parentElement else null,
+        .get_parentNode = if (implemented.get_parentNode) &get_parentNode else null,
+        .get_previousSibling = if (implemented.get_previousSibling) &get_previousSibling else null,
+        .get_textContent = if (implemented.get_textContent) &get_textContent else null,
 
-        .set_nodeValue = &set_nodeValue,
-        .set_textContent = &set_textContent,
+        .set_nodeValue = if (implemented.set_nodeValue) &set_nodeValue else null,
+        .set_textContent = if (implemented.set_textContent) &set_textContent else null,
 
-        .call_appendChild = &call_appendChild,
-        .call_cloneNode = &call_cloneNode,
-        .call_compareDocumentPosition = &call_compareDocumentPosition,
-        .call_contains = &call_contains,
-        .call_getRootNode = &call_getRootNode,
-        .call_hasChildNodes = &call_hasChildNodes,
-        .call_insertBefore = &call_insertBefore,
-        .call_isDefaultNamespace = &call_isDefaultNamespace,
-        .call_isEqualNode = &call_isEqualNode,
-        .call_isSameNode = &call_isSameNode,
-        .call_lookupNamespaceURI = &call_lookupNamespaceURI,
-        .call_lookupPrefix = &call_lookupPrefix,
-        .call_normalize = &call_normalize,
-        .call_removeChild = &call_removeChild,
-        .call_replaceChild = &call_replaceChild,
+        .call_appendChild = if (implemented.call_appendChild) &call_appendChild else null,
+        .call_cloneNode = if (implemented.call_cloneNode) &call_cloneNode else null,
+        .call_compareDocumentPosition = if (implemented.call_compareDocumentPosition) &call_compareDocumentPosition else null,
+        .call_contains = if (implemented.call_contains) &call_contains else null,
+        .call_getRootNode = if (implemented.call_getRootNode) &call_getRootNode else null,
+        .call_hasChildNodes = if (implemented.call_hasChildNodes) &call_hasChildNodes else null,
+        .call_insertBefore = if (implemented.call_insertBefore) &call_insertBefore else null,
+        .call_isDefaultNamespace = if (implemented.call_isDefaultNamespace) &call_isDefaultNamespace else null,
+        .call_isEqualNode = if (implemented.call_isEqualNode) &call_isEqualNode else null,
+        .call_isSameNode = if (implemented.call_isSameNode) &call_isSameNode else null,
+        .call_lookupNamespaceURI = if (implemented.call_lookupNamespaceURI) &call_lookupNamespaceURI else null,
+        .call_lookupPrefix = if (implemented.call_lookupPrefix) &call_lookupPrefix else null,
+        .call_normalize = if (implemented.call_normalize) &call_normalize else null,
+        .call_removeChild = if (implemented.call_removeChild) &call_removeChild else null,
+        .call_replaceChild = if (implemented.call_replaceChild) &call_replaceChild else null,
 
         .deinit = &deinit,
     };
@@ -403,35 +405,43 @@ pub const Node = struct {
     }
 
     pub fn get_nodeType(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_nodeType) @compileError("NodeImpl declares no get_nodeType: Node.nodeType is not implemented");
         return try NodeImpl.get_nodeType(instance);
     }
 
     pub fn get_nodeName(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_nodeName) @compileError("NodeImpl declares no get_nodeName: Node.nodeName is not implemented");
         return try NodeImpl.get_nodeName(instance);
     }
 
     pub fn get_baseURI(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_baseURI) @compileError("NodeImpl declares no get_baseURI: Node.baseURI is not implemented");
         return try NodeImpl.get_baseURI(instance);
     }
 
     pub fn get_isConnected(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isConnected) @compileError("NodeImpl declares no get_isConnected: Node.isConnected is not implemented");
         return try NodeImpl.get_isConnected(instance);
     }
 
     pub fn get_ownerDocument(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_ownerDocument) @compileError("NodeImpl declares no get_ownerDocument: Node.ownerDocument is not implemented");
         return try NodeImpl.get_ownerDocument(instance);
     }
 
     pub fn get_parentNode(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_parentNode) @compileError("NodeImpl declares no get_parentNode: Node.parentNode is not implemented");
         return try NodeImpl.get_parentNode(instance);
     }
 
     pub fn get_parentElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_parentElement) @compileError("NodeImpl declares no get_parentElement: Node.parentElement is not implemented");
         return try NodeImpl.get_parentElement(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_childNodes(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_childNodes) @compileError("NodeImpl declares no get_childNodes: Node.childNodes is not implemented");
         // [SameObject] - Return the instance the node's rare data keeps
         if (@import("dom").same_object_cache.nodeGet(instance, .child_nodes)) |cached| {
             return cached;
@@ -443,28 +453,34 @@ pub const Node = struct {
     }
 
     pub fn get_firstChild(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_firstChild) @compileError("NodeImpl declares no get_firstChild: Node.firstChild is not implemented");
         return try NodeImpl.get_firstChild(instance);
     }
 
     pub fn get_lastChild(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_lastChild) @compileError("NodeImpl declares no get_lastChild: Node.lastChild is not implemented");
         return try NodeImpl.get_lastChild(instance);
     }
 
     pub fn get_previousSibling(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_previousSibling) @compileError("NodeImpl declares no get_previousSibling: Node.previousSibling is not implemented");
         return try NodeImpl.get_previousSibling(instance);
     }
 
     pub fn get_nextSibling(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_nextSibling) @compileError("NodeImpl declares no get_nextSibling: Node.nextSibling is not implemented");
         return try NodeImpl.get_nextSibling(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_nodeValue(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_nodeValue) @compileError("NodeImpl declares no get_nodeValue: Node.nodeValue is not implemented");
         return try NodeImpl.get_nodeValue(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_nodeValue(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_nodeValue) @compileError("NodeImpl declares no set_nodeValue: Node.nodeValue is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -474,11 +490,13 @@ pub const Node = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_textContent(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_textContent) @compileError("NodeImpl declares no get_textContent: Node.textContent is not implemented");
         return try NodeImpl.get_textContent(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_textContent(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_textContent) @compileError("NodeImpl declares no set_textContent: Node.textContent is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -488,6 +506,7 @@ pub const Node = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_insertBefore(instance: *runtime.Instance, node: *runtime.Instance, child: ?*runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_insertBefore) @compileError("NodeImpl declares no call_insertBefore: Node.insertBefore is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -503,11 +522,14 @@ pub const Node = struct {
     }
 
     pub fn call_isSameNode(instance: *runtime.Instance, otherNode: ?*runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_isSameNode) @compileError("NodeImpl declares no call_isSameNode: Node.isSameNode is not implemented");
+
         return try NodeImpl.call_isSameNode(instance, otherNode);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_replaceChild(instance: *runtime.Instance, node: *runtime.Instance, child: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_replaceChild) @compileError("NodeImpl declares no call_replaceChild: Node.replaceChild is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -523,11 +545,14 @@ pub const Node = struct {
     }
 
     pub fn call_lookupNamespaceURI(instance: *runtime.Instance, prefix: ?runtime.DOMString) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_lookupNamespaceURI) @compileError("NodeImpl declares no call_lookupNamespaceURI: Node.lookupNamespaceURI is not implemented");
+
         return try NodeImpl.call_lookupNamespaceURI(instance, prefix);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_normalize(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_normalize) @compileError("NodeImpl declares no call_normalize: Node.normalize is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -536,11 +561,14 @@ pub const Node = struct {
     }
 
     pub fn call_compareDocumentPosition(instance: *runtime.Instance, other: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.call_compareDocumentPosition) @compileError("NodeImpl declares no call_compareDocumentPosition: Node.compareDocumentPosition is not implemented");
+
         return try NodeImpl.call_compareDocumentPosition(instance, other);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_appendChild(instance: *runtime.Instance, node: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_appendChild) @compileError("NodeImpl declares no call_appendChild: Node.appendChild is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -556,15 +584,20 @@ pub const Node = struct {
     }
 
     pub fn call_isEqualNode(instance: *runtime.Instance, otherNode: ?*runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_isEqualNode) @compileError("NodeImpl declares no call_isEqualNode: Node.isEqualNode is not implemented");
+
         return try NodeImpl.call_isEqualNode(instance, otherNode);
     }
 
     pub fn call_isDefaultNamespace(instance: *runtime.Instance, namespace: ?runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_isDefaultNamespace) @compileError("NodeImpl declares no call_isDefaultNamespace: Node.isDefaultNamespace is not implemented");
+
         return try NodeImpl.call_isDefaultNamespace(instance, namespace);
     }
 
     /// Extended attributes: [CEReactions], [NewObject]
     pub fn call_cloneNode(instance: *runtime.Instance, subtree: webidl.Opt(bool)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cloneNode) @compileError("NodeImpl declares no call_cloneNode: Node.cloneNode is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         // [NewObject] - Caller owns the returned object
@@ -581,11 +614,13 @@ pub const Node = struct {
     }
 
     pub fn call_hasChildNodes(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_hasChildNodes) @compileError("NodeImpl declares no call_hasChildNodes: Node.hasChildNodes is not implemented");
         return try NodeImpl.call_hasChildNodes(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_removeChild(instance: *runtime.Instance, child: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_removeChild) @compileError("NodeImpl declares no call_removeChild: Node.removeChild is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -601,14 +636,20 @@ pub const Node = struct {
     }
 
     pub fn call_getRootNode(instance: *runtime.Instance, options: webidl.Opt(GetRootNodeOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getRootNode) @compileError("NodeImpl declares no call_getRootNode: Node.getRootNode is not implemented");
+
         return try NodeImpl.call_getRootNode(instance, options);
     }
 
     pub fn call_lookupPrefix(instance: *runtime.Instance, namespace: ?runtime.DOMString) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_lookupPrefix) @compileError("NodeImpl declares no call_lookupPrefix: Node.lookupPrefix is not implemented");
+
         return try NodeImpl.call_lookupPrefix(instance, namespace);
     }
 
     pub fn call_contains(instance: *runtime.Instance, other: ?*runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_contains) @compileError("NodeImpl declares no call_contains: Node.contains is not implemented");
+
         return try NodeImpl.call_contains(instance, other);
     }
 
@@ -648,5 +689,43 @@ pub const Node = struct {
         "call_appendChild",
         "call_cloneNode",
         "call_removeChild",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_nodeType = @hasDecl(NodeImpl, "get_nodeType"),
+        .get_nodeName = @hasDecl(NodeImpl, "get_nodeName"),
+        .get_baseURI = @hasDecl(NodeImpl, "get_baseURI"),
+        .get_isConnected = @hasDecl(NodeImpl, "get_isConnected"),
+        .get_ownerDocument = @hasDecl(NodeImpl, "get_ownerDocument"),
+        .get_parentNode = @hasDecl(NodeImpl, "get_parentNode"),
+        .get_parentElement = @hasDecl(NodeImpl, "get_parentElement"),
+        .get_childNodes = @hasDecl(NodeImpl, "get_childNodes"),
+        .get_firstChild = @hasDecl(NodeImpl, "get_firstChild"),
+        .get_lastChild = @hasDecl(NodeImpl, "get_lastChild"),
+        .get_previousSibling = @hasDecl(NodeImpl, "get_previousSibling"),
+        .get_nextSibling = @hasDecl(NodeImpl, "get_nextSibling"),
+        .get_nodeValue = @hasDecl(NodeImpl, "get_nodeValue"),
+        .set_nodeValue = @hasDecl(NodeImpl, "set_nodeValue"),
+        .get_textContent = @hasDecl(NodeImpl, "get_textContent"),
+        .set_textContent = @hasDecl(NodeImpl, "set_textContent"),
+        .call_insertBefore = @hasDecl(NodeImpl, "call_insertBefore"),
+        .call_isSameNode = @hasDecl(NodeImpl, "call_isSameNode"),
+        .call_replaceChild = @hasDecl(NodeImpl, "call_replaceChild"),
+        .call_lookupNamespaceURI = @hasDecl(NodeImpl, "call_lookupNamespaceURI"),
+        .call_normalize = @hasDecl(NodeImpl, "call_normalize"),
+        .call_compareDocumentPosition = @hasDecl(NodeImpl, "call_compareDocumentPosition"),
+        .call_appendChild = @hasDecl(NodeImpl, "call_appendChild"),
+        .call_isEqualNode = @hasDecl(NodeImpl, "call_isEqualNode"),
+        .call_isDefaultNamespace = @hasDecl(NodeImpl, "call_isDefaultNamespace"),
+        .call_cloneNode = @hasDecl(NodeImpl, "call_cloneNode"),
+        .call_hasChildNodes = @hasDecl(NodeImpl, "call_hasChildNodes"),
+        .call_removeChild = @hasDecl(NodeImpl, "call_removeChild"),
+        .call_getRootNode = @hasDecl(NodeImpl, "call_getRootNode"),
+        .call_lookupPrefix = @hasDecl(NodeImpl, "call_lookupPrefix"),
+        .call_contains = @hasDecl(NodeImpl, "call_contains"),
     };
 };

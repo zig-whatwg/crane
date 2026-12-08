@@ -50,8 +50,9 @@ pub const Request = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Request", implemented, .{
             .{ "method", "get_method", null },
             .{ "url", "get_url", null },
             .{ "headers", "get_headers", null },
@@ -71,7 +72,7 @@ pub const Request = struct {
             .{ "targetAddressSpace", "get_targetAddressSpace", null },
             .{ "body", "get_body", null },
             .{ "bodyUsed", "get_bodyUsed", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -79,8 +80,9 @@ pub const Request = struct {
             "headers",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "clone", "call_clone", 0 },
             .{ "arrayBuffer", "call_arrayBuffer", 0 },
             .{ "blob", "call_blob", 0 },
@@ -89,7 +91,7 @@ pub const Request = struct {
             .{ "json", "call_json", 0 },
             .{ "text", "call_text", 0 },
             .{ "textStream", "call_textStream", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -107,7 +109,7 @@ pub const Request = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Request", implemented, .{
             .{ "method", "get_method", null },
             .{ "url", "get_url", null },
             .{ "headers", "get_headers", null },
@@ -127,12 +129,12 @@ pub const Request = struct {
             .{ "targetAddressSpace", "get_targetAddressSpace", null },
             .{ "body", "get_body", null },
             .{ "bodyUsed", "get_bodyUsed", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Request", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -147,34 +149,34 @@ pub const Request = struct {
     );
 
     const delegates = .{
-        .get_body = &get_body,
-        .get_bodyUsed = &get_bodyUsed,
-        .get_cache = &get_cache,
-        .get_credentials = &get_credentials,
-        .get_destination = &get_destination,
-        .get_duplex = &get_duplex,
-        .get_headers = &get_headers,
-        .get_integrity = &get_integrity,
-        .get_isHistoryNavigation = &get_isHistoryNavigation,
-        .get_isReloadNavigation = &get_isReloadNavigation,
-        .get_keepalive = &get_keepalive,
-        .get_method = &get_method,
-        .get_mode = &get_mode,
-        .get_redirect = &get_redirect,
-        .get_referrer = &get_referrer,
-        .get_referrerPolicy = &get_referrerPolicy,
-        .get_signal = &get_signal,
-        .get_targetAddressSpace = &get_targetAddressSpace,
-        .get_url = &get_url,
+        .get_body = if (implemented.get_body) &get_body else null,
+        .get_bodyUsed = if (implemented.get_bodyUsed) &get_bodyUsed else null,
+        .get_cache = if (implemented.get_cache) &get_cache else null,
+        .get_credentials = if (implemented.get_credentials) &get_credentials else null,
+        .get_destination = if (implemented.get_destination) &get_destination else null,
+        .get_duplex = if (implemented.get_duplex) &get_duplex else null,
+        .get_headers = if (implemented.get_headers) &get_headers else null,
+        .get_integrity = if (implemented.get_integrity) &get_integrity else null,
+        .get_isHistoryNavigation = if (implemented.get_isHistoryNavigation) &get_isHistoryNavigation else null,
+        .get_isReloadNavigation = if (implemented.get_isReloadNavigation) &get_isReloadNavigation else null,
+        .get_keepalive = if (implemented.get_keepalive) &get_keepalive else null,
+        .get_method = if (implemented.get_method) &get_method else null,
+        .get_mode = if (implemented.get_mode) &get_mode else null,
+        .get_redirect = if (implemented.get_redirect) &get_redirect else null,
+        .get_referrer = if (implemented.get_referrer) &get_referrer else null,
+        .get_referrerPolicy = if (implemented.get_referrerPolicy) &get_referrerPolicy else null,
+        .get_signal = if (implemented.get_signal) &get_signal else null,
+        .get_targetAddressSpace = if (implemented.get_targetAddressSpace) &get_targetAddressSpace else null,
+        .get_url = if (implemented.get_url) &get_url else null,
 
-        .call_arrayBuffer = &call_arrayBuffer,
-        .call_blob = &call_blob,
-        .call_bytes = &call_bytes,
-        .call_clone = &call_clone,
-        .call_formData = &call_formData,
-        .call_json = &call_json,
-        .call_text = &call_text,
-        .call_textStream = &call_textStream,
+        .call_arrayBuffer = if (implemented.call_arrayBuffer) &call_arrayBuffer else null,
+        .call_blob = if (implemented.call_blob) &call_blob else null,
+        .call_bytes = if (implemented.call_bytes) &call_bytes else null,
+        .call_clone = if (implemented.call_clone) &call_clone else null,
+        .call_formData = if (implemented.call_formData) &call_formData else null,
+        .call_json = if (implemented.call_json) &call_json else null,
+        .call_text = if (implemented.call_text) &call_text else null,
+        .call_textStream = if (implemented.call_textStream) &call_textStream else null,
 
         .deinit = &deinit,
     };
@@ -271,6 +273,7 @@ pub const Request = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, input: RequestInfo, init_data: webidl.Opt(RequestInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RequestImpl declares no call_constructor: Request's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RequestImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -288,15 +291,18 @@ pub const Request = struct {
     }
 
     pub fn get_method(instance: *runtime.Instance) anyerror!runtime.ByteString {
+        if (comptime !implemented.get_method) @compileError("RequestImpl declares no get_method: Request.method is not implemented");
         return try RequestImpl.get_method(instance);
     }
 
     pub fn get_url(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_url) @compileError("RequestImpl declares no get_url: Request.url is not implemented");
         return try RequestImpl.get_url(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_headers(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_headers) @compileError("RequestImpl declares no get_headers: Request.headers is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_headers) |cached| {
@@ -309,58 +315,72 @@ pub const Request = struct {
     }
 
     pub fn get_destination(instance: *runtime.Instance) anyerror!RequestDestination {
+        if (comptime !implemented.get_destination) @compileError("RequestImpl declares no get_destination: Request.destination is not implemented");
         return try RequestImpl.get_destination(instance);
     }
 
     pub fn get_referrer(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_referrer) @compileError("RequestImpl declares no get_referrer: Request.referrer is not implemented");
         return try RequestImpl.get_referrer(instance);
     }
 
     pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!ReferrerPolicy {
+        if (comptime !implemented.get_referrerPolicy) @compileError("RequestImpl declares no get_referrerPolicy: Request.referrerPolicy is not implemented");
         return try RequestImpl.get_referrerPolicy(instance);
     }
 
     pub fn get_mode(instance: *runtime.Instance) anyerror!RequestMode {
+        if (comptime !implemented.get_mode) @compileError("RequestImpl declares no get_mode: Request.mode is not implemented");
         return try RequestImpl.get_mode(instance);
     }
 
     pub fn get_credentials(instance: *runtime.Instance) anyerror!RequestCredentials {
+        if (comptime !implemented.get_credentials) @compileError("RequestImpl declares no get_credentials: Request.credentials is not implemented");
         return try RequestImpl.get_credentials(instance);
     }
 
     pub fn get_cache(instance: *runtime.Instance) anyerror!RequestCache {
+        if (comptime !implemented.get_cache) @compileError("RequestImpl declares no get_cache: Request.cache is not implemented");
         return try RequestImpl.get_cache(instance);
     }
 
     pub fn get_redirect(instance: *runtime.Instance) anyerror!RequestRedirect {
+        if (comptime !implemented.get_redirect) @compileError("RequestImpl declares no get_redirect: Request.redirect is not implemented");
         return try RequestImpl.get_redirect(instance);
     }
 
     pub fn get_integrity(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_integrity) @compileError("RequestImpl declares no get_integrity: Request.integrity is not implemented");
         return try RequestImpl.get_integrity(instance);
     }
 
     pub fn get_keepalive(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_keepalive) @compileError("RequestImpl declares no get_keepalive: Request.keepalive is not implemented");
         return try RequestImpl.get_keepalive(instance);
     }
 
     pub fn get_isReloadNavigation(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isReloadNavigation) @compileError("RequestImpl declares no get_isReloadNavigation: Request.isReloadNavigation is not implemented");
         return try RequestImpl.get_isReloadNavigation(instance);
     }
 
     pub fn get_isHistoryNavigation(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isHistoryNavigation) @compileError("RequestImpl declares no get_isHistoryNavigation: Request.isHistoryNavigation is not implemented");
         return try RequestImpl.get_isHistoryNavigation(instance);
     }
 
     pub fn get_signal(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_signal) @compileError("RequestImpl declares no get_signal: Request.signal is not implemented");
         return try RequestImpl.get_signal(instance);
     }
 
     pub fn get_duplex(instance: *runtime.Instance) anyerror!RequestDuplex {
+        if (comptime !implemented.get_duplex) @compileError("RequestImpl declares no get_duplex: Request.duplex is not implemented");
         return try RequestImpl.get_duplex(instance);
     }
 
     pub fn get_targetAddressSpace(instance: *runtime.Instance) anyerror!IPAddressSpace {
+        if (comptime !implemented.get_targetAddressSpace) @compileError("RequestImpl declares no get_targetAddressSpace: Request.targetAddressSpace is not implemented");
         return try RequestImpl.get_targetAddressSpace(instance);
     }
 
@@ -384,6 +404,7 @@ pub const Request = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_clone(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_clone) @compileError("RequestImpl declares no call_clone: Request.clone is not implemented");
         // [NewObject] - Caller owns the returned object
         return try RequestImpl.call_clone(instance);
     }
@@ -409,5 +430,40 @@ pub const Request = struct {
     pub const new_object_operations = .{
         "call_textStream",
         "call_clone",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_method = @hasDecl(RequestImpl, "get_method"),
+        .get_url = @hasDecl(RequestImpl, "get_url"),
+        .get_headers = @hasDecl(RequestImpl, "get_headers"),
+        .get_destination = @hasDecl(RequestImpl, "get_destination"),
+        .get_referrer = @hasDecl(RequestImpl, "get_referrer"),
+        .get_referrerPolicy = @hasDecl(RequestImpl, "get_referrerPolicy"),
+        .get_mode = @hasDecl(RequestImpl, "get_mode"),
+        .get_credentials = @hasDecl(RequestImpl, "get_credentials"),
+        .get_cache = @hasDecl(RequestImpl, "get_cache"),
+        .get_redirect = @hasDecl(RequestImpl, "get_redirect"),
+        .get_integrity = @hasDecl(RequestImpl, "get_integrity"),
+        .get_keepalive = @hasDecl(RequestImpl, "get_keepalive"),
+        .get_isReloadNavigation = @hasDecl(RequestImpl, "get_isReloadNavigation"),
+        .get_isHistoryNavigation = @hasDecl(RequestImpl, "get_isHistoryNavigation"),
+        .get_signal = @hasDecl(RequestImpl, "get_signal"),
+        .get_duplex = @hasDecl(RequestImpl, "get_duplex"),
+        .get_targetAddressSpace = @hasDecl(RequestImpl, "get_targetAddressSpace"),
+        .get_body = mixins.Body.implemented.get_body,
+        .get_bodyUsed = mixins.Body.implemented.get_bodyUsed,
+        .call_arrayBuffer = mixins.Body.implemented.call_arrayBuffer,
+        .call_json = mixins.Body.implemented.call_json,
+        .call_text = mixins.Body.implemented.call_text,
+        .call_blob = mixins.Body.implemented.call_blob,
+        .call_bytes = mixins.Body.implemented.call_bytes,
+        .call_textStream = mixins.Body.implemented.call_textStream,
+        .call_formData = mixins.Body.implemented.call_formData,
+        .call_clone = @hasDecl(RequestImpl, "call_clone"),
+        .call_constructor = @hasDecl(RequestImpl, "call_constructor"),
     };
 };

@@ -46,22 +46,24 @@ pub const ServiceWorkerContainer = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ServiceWorkerContainer", implemented, .{
             .{ "controller", "get_controller", null },
             .{ "ready", "get_ready", null },
             .{ "oncontrollerchange", "get_oncontrollerchange", "set_oncontrollerchange" },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "onmessageerror", "get_onmessageerror", "set_onmessageerror" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "register", "call_register", 1 },
             .{ "getRegistration", "call_getRegistration", 0 },
             .{ "getRegistrations", "call_getRegistrations", 0 },
             .{ "startMessages", "call_startMessages", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -80,16 +82,16 @@ pub const ServiceWorkerContainer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ServiceWorkerContainer", implemented, .{
             .{ "controller", "get_controller", null },
             .{ "ready", "get_ready", null },
             .{ "oncontrollerchange", "get_oncontrollerchange", "set_oncontrollerchange" },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "onmessageerror", "get_onmessageerror", "set_onmessageerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ServiceWorkerContainer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -103,20 +105,20 @@ pub const ServiceWorkerContainer = struct {
     );
 
     const delegates = .{
-        .get_controller = &get_controller,
-        .get_oncontrollerchange = &get_oncontrollerchange,
-        .get_onmessage = &get_onmessage,
-        .get_onmessageerror = &get_onmessageerror,
-        .get_ready = &get_ready,
+        .get_controller = if (implemented.get_controller) &get_controller else null,
+        .get_oncontrollerchange = if (implemented.get_oncontrollerchange) &get_oncontrollerchange else null,
+        .get_onmessage = if (implemented.get_onmessage) &get_onmessage else null,
+        .get_onmessageerror = if (implemented.get_onmessageerror) &get_onmessageerror else null,
+        .get_ready = if (implemented.get_ready) &get_ready else null,
 
-        .set_oncontrollerchange = &set_oncontrollerchange,
-        .set_onmessage = &set_onmessage,
-        .set_onmessageerror = &set_onmessageerror,
+        .set_oncontrollerchange = if (implemented.set_oncontrollerchange) &set_oncontrollerchange else null,
+        .set_onmessage = if (implemented.set_onmessage) &set_onmessage else null,
+        .set_onmessageerror = if (implemented.set_onmessageerror) &set_onmessageerror else null,
 
-        .call_getRegistration = &call_getRegistration,
-        .call_getRegistrations = &call_getRegistrations,
-        .call_register = &call_register,
-        .call_startMessages = &call_startMessages,
+        .call_getRegistration = if (implemented.call_getRegistration) &call_getRegistration else null,
+        .call_getRegistrations = if (implemented.call_getRegistrations) &call_getRegistrations else null,
+        .call_register = if (implemented.call_register) &call_register else null,
+        .call_startMessages = if (implemented.call_startMessages) &call_startMessages else null,
 
         .deinit = &deinit,
     };
@@ -209,10 +211,12 @@ pub const ServiceWorkerContainer = struct {
     }
 
     pub fn get_controller(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_controller) @compileError("ServiceWorkerContainerImpl declares no get_controller: ServiceWorkerContainer.controller is not implemented");
         return try ServiceWorkerContainerImpl.get_controller(instance);
     }
 
     pub fn get_ready(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_ready) @compileError("ServiceWorkerContainerImpl declares no get_ready: ServiceWorkerContainer.ready is not implemented");
         return try ServiceWorkerContainerImpl.get_ready(instance);
     }
 
@@ -250,6 +254,7 @@ pub const ServiceWorkerContainer = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_getRegistration(instance: *runtime.Instance, clientURL: webidl.Opt(runtime.USVString)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getRegistration) @compileError("ServiceWorkerContainerImpl declares no call_getRegistration: ServiceWorkerContainer.getRegistration is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try ServiceWorkerContainerImpl.call_getRegistration(instance, clientURL);
@@ -257,16 +262,19 @@ pub const ServiceWorkerContainer = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_getRegistrations(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getRegistrations) @compileError("ServiceWorkerContainerImpl declares no call_getRegistrations: ServiceWorkerContainer.getRegistrations is not implemented");
         // [NewObject] - Caller owns the returned object
         return try ServiceWorkerContainerImpl.call_getRegistrations(instance);
     }
 
     pub fn call_startMessages(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_startMessages) @compileError("ServiceWorkerContainerImpl declares no call_startMessages: ServiceWorkerContainer.startMessages is not implemented");
         return try ServiceWorkerContainerImpl.call_startMessages(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_register(instance: *runtime.Instance, scriptURL: TrustedScriptURLOrUSVString, options: webidl.Opt(RegistrationOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_register) @compileError("ServiceWorkerContainerImpl declares no call_register: ServiceWorkerContainer.register is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try ServiceWorkerContainerImpl.call_register(instance, scriptURL, options);
@@ -283,5 +291,24 @@ pub const ServiceWorkerContainer = struct {
         "call_getRegistration",
         "call_getRegistrations",
         "call_register",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_controller = @hasDecl(ServiceWorkerContainerImpl, "get_controller"),
+        .get_ready = @hasDecl(ServiceWorkerContainerImpl, "get_ready"),
+        .get_oncontrollerchange = true,
+        .set_oncontrollerchange = true,
+        .get_onmessage = true,
+        .set_onmessage = true,
+        .get_onmessageerror = true,
+        .set_onmessageerror = true,
+        .call_getRegistration = @hasDecl(ServiceWorkerContainerImpl, "call_getRegistration"),
+        .call_getRegistrations = @hasDecl(ServiceWorkerContainerImpl, "call_getRegistrations"),
+        .call_startMessages = @hasDecl(ServiceWorkerContainerImpl, "call_startMessages"),
+        .call_register = @hasDecl(ServiceWorkerContainerImpl, "call_register"),
     };
 };

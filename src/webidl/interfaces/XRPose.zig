@@ -29,13 +29,14 @@ pub const XRPose = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRPose", implemented, .{
             .{ "transform", "get_transform", null },
             .{ "linearVelocity", "get_linearVelocity", null },
             .{ "angularVelocity", "get_angularVelocity", null },
             .{ "emulatedPosition", "get_emulatedPosition", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -45,8 +46,9 @@ pub const XRPose = struct {
             "angularVelocity",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -55,15 +57,15 @@ pub const XRPose = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRPose", implemented, .{
             .{ "transform", "get_transform", null },
             .{ "linearVelocity", "get_linearVelocity", null },
             .{ "angularVelocity", "get_angularVelocity", null },
             .{ "emulatedPosition", "get_emulatedPosition", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRPose", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -80,10 +82,10 @@ pub const XRPose = struct {
     );
 
     const delegates = .{
-        .get_angularVelocity = &get_angularVelocity,
-        .get_emulatedPosition = &get_emulatedPosition,
-        .get_linearVelocity = &get_linearVelocity,
-        .get_transform = &get_transform,
+        .get_angularVelocity = if (implemented.get_angularVelocity) &get_angularVelocity else null,
+        .get_emulatedPosition = if (implemented.get_emulatedPosition) &get_emulatedPosition else null,
+        .get_linearVelocity = if (implemented.get_linearVelocity) &get_linearVelocity else null,
+        .get_transform = if (implemented.get_transform) &get_transform else null,
 
         .deinit = &deinit,
     };
@@ -176,6 +178,7 @@ pub const XRPose = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_transform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_transform) @compileError("XRPoseImpl declares no get_transform: XRPose.transform is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_transform) |cached| {
@@ -189,6 +192,7 @@ pub const XRPose = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_linearVelocity(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_linearVelocity) @compileError("XRPoseImpl declares no get_linearVelocity: XRPose.linearVelocity is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_linearVelocity) |cached| {
@@ -202,6 +206,7 @@ pub const XRPose = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_angularVelocity(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_angularVelocity) @compileError("XRPoseImpl declares no get_angularVelocity: XRPose.angularVelocity is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_angularVelocity) |cached| {
@@ -214,6 +219,18 @@ pub const XRPose = struct {
     }
 
     pub fn get_emulatedPosition(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_emulatedPosition) @compileError("XRPoseImpl declares no get_emulatedPosition: XRPose.emulatedPosition is not implemented");
         return try XRPoseImpl.get_emulatedPosition(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_transform = @hasDecl(XRPoseImpl, "get_transform"),
+        .get_linearVelocity = @hasDecl(XRPoseImpl, "get_linearVelocity"),
+        .get_angularVelocity = @hasDecl(XRPoseImpl, "get_angularVelocity"),
+        .get_emulatedPosition = @hasDecl(XRPoseImpl, "get_emulatedPosition"),
+    };
 };

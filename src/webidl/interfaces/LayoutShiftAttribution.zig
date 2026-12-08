@@ -28,17 +28,19 @@ pub const LayoutShiftAttribution = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LayoutShiftAttribution", implemented, .{
             .{ "node", "get_node", null },
             .{ "previousRect", "get_previousRect", null },
             .{ "currentRect", "get_currentRect", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -49,14 +51,14 @@ pub const LayoutShiftAttribution = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LayoutShiftAttribution", implemented, .{
             .{ "node", "get_node", null },
             .{ "previousRect", "get_previousRect", null },
             .{ "currentRect", "get_currentRect", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LayoutShiftAttribution", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,15 +73,15 @@ pub const LayoutShiftAttribution = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "previousRect", @import("interfaces").LayoutShiftAttribution, "get_previousRect" },
-        .{ "currentRect", @import("interfaces").LayoutShiftAttribution, "get_currentRect" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").LayoutShiftAttribution.implemented.get_previousRect, .{ "previousRect", @import("interfaces").LayoutShiftAttribution, "get_previousRect" } },
+        .{ @import("interfaces").LayoutShiftAttribution.implemented.get_currentRect, .{ "currentRect", @import("interfaces").LayoutShiftAttribution, "get_currentRect" } },
+    });
 
     const delegates = .{
-        .get_currentRect = &get_currentRect,
-        .get_node = &get_node,
-        .get_previousRect = &get_previousRect,
+        .get_currentRect = if (implemented.get_currentRect) &get_currentRect else null,
+        .get_node = if (implemented.get_node) &get_node else null,
+        .get_previousRect = if (implemented.get_previousRect) &get_previousRect else null,
 
         .deinit = &deinit,
     };
@@ -170,14 +172,28 @@ pub const LayoutShiftAttribution = struct {
     }
 
     pub fn get_node(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_node) @compileError("LayoutShiftAttributionImpl declares no get_node: LayoutShiftAttribution.node is not implemented");
         return try LayoutShiftAttributionImpl.get_node(instance);
     }
 
     pub fn get_previousRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_previousRect) @compileError("LayoutShiftAttributionImpl declares no get_previousRect: LayoutShiftAttribution.previousRect is not implemented");
         return try LayoutShiftAttributionImpl.get_previousRect(instance);
     }
 
     pub fn get_currentRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_currentRect) @compileError("LayoutShiftAttributionImpl declares no get_currentRect: LayoutShiftAttribution.currentRect is not implemented");
         return try LayoutShiftAttributionImpl.get_currentRect(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_node = @hasDecl(LayoutShiftAttributionImpl, "get_node"),
+        .get_previousRect = @hasDecl(LayoutShiftAttributionImpl, "get_previousRect"),
+        .get_currentRect = @hasDecl(LayoutShiftAttributionImpl, "get_currentRect"),
+        .call_toJSON = true,
+    };
 };

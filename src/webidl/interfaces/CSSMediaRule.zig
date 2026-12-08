@@ -33,11 +33,12 @@ pub const CSSMediaRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSMediaRule", implemented, .{
             .{ "media", "get_media", "set_media" },
             .{ "matches", "get_matches", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -51,8 +52,9 @@ pub const CSSMediaRule = struct {
             .{ "media", "mediaText" },
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -64,13 +66,13 @@ pub const CSSMediaRule = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSMediaRule", implemented, .{
             .{ "media", "get_media", "set_media" },
             .{ "matches", "get_matches", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSMediaRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -85,10 +87,10 @@ pub const CSSMediaRule = struct {
     );
 
     const delegates = .{
-        .get_matches = &get_matches,
-        .get_media = &get_media,
+        .get_matches = if (implemented.get_matches) &get_matches else null,
+        .get_media = if (implemented.get_media) &get_media else null,
 
-        .set_media = &set_media,
+        .set_media = if (implemented.set_media) &set_media else null,
 
         .deinit = &deinit,
     };
@@ -183,6 +185,7 @@ pub const CSSMediaRule = struct {
 
     /// Extended attributes: [SameObject], [PutForwards=mediaText]
     pub fn get_media(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_media) @compileError("CSSMediaRuleImpl declares no get_media: CSSMediaRule.media is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_media) |cached| {
@@ -206,6 +209,17 @@ pub const CSSMediaRule = struct {
     }
 
     pub fn get_matches(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_matches) @compileError("CSSMediaRuleImpl declares no get_matches: CSSMediaRule.matches is not implemented");
         return try CSSMediaRuleImpl.get_matches(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_media = @hasDecl(CSSMediaRuleImpl, "get_media"),
+        .set_media = @hasDecl(CSSMediaRuleImpl, "set_media"),
+        .get_matches = @hasDecl(CSSMediaRuleImpl, "get_matches"),
+    };
 };

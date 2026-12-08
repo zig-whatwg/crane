@@ -45,26 +45,28 @@ pub const AudioDecoder = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioDecoder", implemented, .{
             .{ "state", "get_state", null },
             .{ "decodeQueueSize", "get_decodeQueueSize", null },
             .{ "ondequeue", "get_ondequeue", "set_ondequeue" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "configure", "call_configure", 1 },
             .{ "decode", "call_decode", 1 },
             .{ "flush", "call_flush", 0 },
             .{ "reset", "call_reset", 0 },
             .{ "close", "call_close", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "isConfigSupported", "call_static_isConfigSupported", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -85,16 +87,16 @@ pub const AudioDecoder = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioDecoder", implemented, .{
             .{ "state", "get_state", null },
             .{ "decodeQueueSize", "get_decodeQueueSize", null },
             .{ "ondequeue", "get_ondequeue", "set_ondequeue" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioDecoder", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -106,17 +108,17 @@ pub const AudioDecoder = struct {
     );
 
     const delegates = .{
-        .get_decodeQueueSize = &get_decodeQueueSize,
-        .get_ondequeue = &get_ondequeue,
-        .get_state = &get_state,
+        .get_decodeQueueSize = if (implemented.get_decodeQueueSize) &get_decodeQueueSize else null,
+        .get_ondequeue = if (implemented.get_ondequeue) &get_ondequeue else null,
+        .get_state = if (implemented.get_state) &get_state else null,
 
-        .set_ondequeue = &set_ondequeue,
+        .set_ondequeue = if (implemented.set_ondequeue) &set_ondequeue else null,
 
-        .call_close = &call_close,
-        .call_configure = &call_configure,
-        .call_decode = &call_decode,
-        .call_flush = &call_flush,
-        .call_reset = &call_reset,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_configure = if (implemented.call_configure) &call_configure else null,
+        .call_decode = if (implemented.call_decode) &call_decode else null,
+        .call_flush = if (implemented.call_flush) &call_flush else null,
+        .call_reset = if (implemented.call_reset) &call_reset else null,
 
         .deinit = &deinit,
     };
@@ -214,6 +216,7 @@ pub const AudioDecoder = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: AudioDecoderInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AudioDecoderImpl declares no call_constructor: AudioDecoder's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AudioDecoderImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -231,10 +234,12 @@ pub const AudioDecoder = struct {
     }
 
     pub fn get_state(instance: *runtime.Instance) anyerror!CodecState {
+        if (comptime !implemented.get_state) @compileError("AudioDecoderImpl declares no get_state: AudioDecoder.state is not implemented");
         return try AudioDecoderImpl.get_state(instance);
     }
 
     pub fn get_decodeQueueSize(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_decodeQueueSize) @compileError("AudioDecoderImpl declares no get_decodeQueueSize: AudioDecoder.decodeQueueSize is not implemented");
         return try AudioDecoderImpl.get_decodeQueueSize(instance);
     }
 
@@ -251,26 +256,35 @@ pub const AudioDecoder = struct {
     }
 
     pub fn call_reset(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_reset) @compileError("AudioDecoderImpl declares no call_reset: AudioDecoder.reset is not implemented");
         return try AudioDecoderImpl.call_reset(instance);
     }
 
     pub fn call_configure(instance: *runtime.Instance, config: AudioDecoderConfig) anyerror!void {
+        if (comptime !implemented.call_configure) @compileError("AudioDecoderImpl declares no call_configure: AudioDecoder.configure is not implemented");
+
         return try AudioDecoderImpl.call_configure(instance, config);
     }
 
     pub fn call_decode(instance: *runtime.Instance, chunk: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_decode) @compileError("AudioDecoderImpl declares no call_decode: AudioDecoder.decode is not implemented");
+
         return try AudioDecoderImpl.call_decode(instance, chunk);
     }
 
     pub fn call_flush(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_flush) @compileError("AudioDecoderImpl declares no call_flush: AudioDecoder.flush is not implemented");
         return try AudioDecoderImpl.call_flush(instance);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("AudioDecoderImpl declares no call_close: AudioDecoder.close is not implemented");
         return try AudioDecoderImpl.call_close(instance);
     }
 
     pub fn call_static_isConfigSupported(instance: *runtime.Instance, config: AudioDecoderConfig) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_isConfigSupported) @compileError("AudioDecoderImpl declares no call_static_isConfigSupported: AudioDecoder.isConfigSupported is not implemented");
+
         return try AudioDecoderImpl.call_static_isConfigSupported(instance, config);
     }
 
@@ -290,5 +304,23 @@ pub const AudioDecoder = struct {
     pub const promise_returning = .{
         "call_flush",
         "call_static_isConfigSupported",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_state = @hasDecl(AudioDecoderImpl, "get_state"),
+        .get_decodeQueueSize = @hasDecl(AudioDecoderImpl, "get_decodeQueueSize"),
+        .get_ondequeue = true,
+        .set_ondequeue = true,
+        .call_reset = @hasDecl(AudioDecoderImpl, "call_reset"),
+        .call_configure = @hasDecl(AudioDecoderImpl, "call_configure"),
+        .call_decode = @hasDecl(AudioDecoderImpl, "call_decode"),
+        .call_flush = @hasDecl(AudioDecoderImpl, "call_flush"),
+        .call_close = @hasDecl(AudioDecoderImpl, "call_close"),
+        .call_static_isConfigSupported = @hasDecl(AudioDecoderImpl, "call_static_isConfigSupported"),
+        .call_constructor = @hasDecl(AudioDecoderImpl, "call_constructor"),
     };
 };

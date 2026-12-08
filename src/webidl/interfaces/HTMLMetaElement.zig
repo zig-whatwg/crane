@@ -96,17 +96,19 @@ pub const HTMLMetaElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLMetaElement", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "httpEquiv", "get_httpEquiv", "set_httpEquiv" },
             .{ "content", "get_content", "set_content" },
             .{ "media", "get_media", "set_media" },
             .{ "scheme", "get_scheme", "set_scheme" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -232,18 +234,18 @@ pub const HTMLMetaElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLMetaElement", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "httpEquiv", "get_httpEquiv", "set_httpEquiv" },
             .{ "content", "get_content", "set_content" },
             .{ "media", "get_media", "set_media" },
             .{ "scheme", "get_scheme", "set_scheme" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLMetaElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -260,17 +262,17 @@ pub const HTMLMetaElement = struct {
     );
 
     const delegates = .{
-        .get_content = &get_content,
-        .get_httpEquiv = &get_httpEquiv,
-        .get_media = &get_media,
-        .get_name = &get_name,
-        .get_scheme = &get_scheme,
+        .get_content = if (implemented.get_content) &get_content else null,
+        .get_httpEquiv = if (implemented.get_httpEquiv) &get_httpEquiv else null,
+        .get_media = if (implemented.get_media) &get_media else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_scheme = if (implemented.get_scheme) &get_scheme else null,
 
-        .set_content = &set_content,
-        .set_httpEquiv = &set_httpEquiv,
-        .set_media = &set_media,
-        .set_name = &set_name,
-        .set_scheme = &set_scheme,
+        .set_content = if (implemented.set_content) &set_content else null,
+        .set_httpEquiv = if (implemented.set_httpEquiv) &set_httpEquiv else null,
+        .set_media = if (implemented.set_media) &set_media else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_scheme = if (implemented.set_scheme) &set_scheme else null,
 
         .deinit = &deinit,
     };
@@ -368,6 +370,7 @@ pub const HTMLMetaElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLMetaElementImpl declares no call_constructor: HTMLMetaElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLMetaElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -476,5 +479,23 @@ pub const HTMLMetaElement = struct {
         "set_content",
         "set_media",
         "set_scheme",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = true,
+        .set_name = true,
+        .get_httpEquiv = true,
+        .set_httpEquiv = true,
+        .get_content = true,
+        .set_content = true,
+        .get_media = true,
+        .set_media = true,
+        .get_scheme = true,
+        .set_scheme = true,
+        .call_constructor = @hasDecl(HTMLMetaElementImpl, "call_constructor"),
     };
 };

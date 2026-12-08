@@ -27,14 +27,16 @@ pub const XRCamera = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRCamera", implemented, .{
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -43,13 +45,13 @@ pub const XRCamera = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRCamera", implemented, .{
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRCamera", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -63,8 +65,8 @@ pub const XRCamera = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_width = &get_width,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
         .deinit = &deinit,
     };
@@ -155,10 +157,21 @@ pub const XRCamera = struct {
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_width) @compileError("XRCameraImpl declares no get_width: XRCamera.width is not implemented");
         return try XRCameraImpl.get_width(instance);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_height) @compileError("XRCameraImpl declares no get_height: XRCamera.height is not implemented");
         return try XRCameraImpl.get_height(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_width = @hasDecl(XRCameraImpl, "get_width"),
+        .get_height = @hasDecl(XRCameraImpl, "get_height"),
+    };
 };

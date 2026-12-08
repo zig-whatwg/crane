@@ -41,13 +41,14 @@ pub const PreferenceObject = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PreferenceObject", implemented, .{
             .{ "override", "get_override", null },
             .{ "value", "get_value", null },
             .{ "validValues", "get_validValues", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -55,11 +56,12 @@ pub const PreferenceObject = struct {
             "validValues",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "clearOverride", "call_clearOverride", 0 },
             .{ "requestOverride", "call_requestOverride", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -76,15 +78,15 @@ pub const PreferenceObject = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PreferenceObject", implemented, .{
             .{ "override", "get_override", null },
             .{ "value", "get_value", null },
             .{ "validValues", "get_validValues", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PreferenceObject", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -98,15 +100,15 @@ pub const PreferenceObject = struct {
     );
 
     const delegates = .{
-        .get_onchange = &get_onchange,
-        .get_override = &get_override,
-        .get_validValues = &get_validValues,
-        .get_value = &get_value,
+        .get_onchange = if (implemented.get_onchange) &get_onchange else null,
+        .get_override = if (implemented.get_override) &get_override else null,
+        .get_validValues = if (implemented.get_validValues) &get_validValues else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
-        .set_onchange = &set_onchange,
+        .set_onchange = if (implemented.set_onchange) &set_onchange else null,
 
-        .call_clearOverride = &call_clearOverride,
-        .call_requestOverride = &call_requestOverride,
+        .call_clearOverride = if (implemented.call_clearOverride) &call_clearOverride else null,
+        .call_requestOverride = if (implemented.call_requestOverride) &call_requestOverride else null,
 
         .deinit = &deinit,
     };
@@ -199,14 +201,17 @@ pub const PreferenceObject = struct {
     }
 
     pub fn get_override(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_override) @compileError("PreferenceObjectImpl declares no get_override: PreferenceObject.override is not implemented");
         return try PreferenceObjectImpl.get_override(instance);
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_value) @compileError("PreferenceObjectImpl declares no get_value: PreferenceObject.value is not implemented");
         return try PreferenceObjectImpl.get_value(instance);
     }
 
     pub fn get_validValues(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_validValues) @compileError("PreferenceObjectImpl declares no get_validValues: PreferenceObject.validValues is not implemented");
         return try PreferenceObjectImpl.get_validValues(instance);
     }
 
@@ -223,10 +228,13 @@ pub const PreferenceObject = struct {
     }
 
     pub fn call_requestOverride(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestOverride) @compileError("PreferenceObjectImpl declares no call_requestOverride: PreferenceObject.requestOverride is not implemented");
+
         return try PreferenceObjectImpl.call_requestOverride(instance, value);
     }
 
     pub fn call_clearOverride(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clearOverride) @compileError("PreferenceObjectImpl declares no call_clearOverride: PreferenceObject.clearOverride is not implemented");
         return try PreferenceObjectImpl.call_clearOverride(instance);
     }
 
@@ -237,5 +245,19 @@ pub const PreferenceObject = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_requestOverride",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_override = @hasDecl(PreferenceObjectImpl, "get_override"),
+        .get_value = @hasDecl(PreferenceObjectImpl, "get_value"),
+        .get_validValues = @hasDecl(PreferenceObjectImpl, "get_validValues"),
+        .get_onchange = true,
+        .set_onchange = true,
+        .call_requestOverride = @hasDecl(PreferenceObjectImpl, "call_requestOverride"),
+        .call_clearOverride = @hasDecl(PreferenceObjectImpl, "call_clearOverride"),
     };
 };

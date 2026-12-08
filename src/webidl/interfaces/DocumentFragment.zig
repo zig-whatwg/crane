@@ -46,13 +46,14 @@ pub const DocumentFragment = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DocumentFragment", implemented, .{
             .{ "children", "get_children", null },
             .{ "firstElementChild", "get_firstElementChild", null },
             .{ "lastElementChild", "get_lastElementChild", null },
             .{ "childElementCount", "get_childElementCount", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -60,8 +61,9 @@ pub const DocumentFragment = struct {
             "children",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getElementById", "call_getElementById", 1 },
             .{ "prepend", "call_prepend", 0 },
             .{ "append", "call_append", 0 },
@@ -69,7 +71,7 @@ pub const DocumentFragment = struct {
             .{ "moveBefore", "call_moveBefore", 2 },
             .{ "querySelector", "call_querySelector", 1 },
             .{ "querySelectorAll", "call_querySelectorAll", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -106,17 +108,17 @@ pub const DocumentFragment = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DocumentFragment", implemented, .{
             .{ "children", "get_children", null },
             .{ "firstElementChild", "get_firstElementChild", null },
             .{ "lastElementChild", "get_lastElementChild", null },
             .{ "childElementCount", "get_childElementCount", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DocumentFragment", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// Members marked with [Unscopable] extended attribute
         pub const unscopables = .{
@@ -137,18 +139,18 @@ pub const DocumentFragment = struct {
     );
 
     const delegates = .{
-        .get_childElementCount = &get_childElementCount,
-        .get_children = &get_children,
-        .get_firstElementChild = &get_firstElementChild,
-        .get_lastElementChild = &get_lastElementChild,
+        .get_childElementCount = if (implemented.get_childElementCount) &get_childElementCount else null,
+        .get_children = if (implemented.get_children) &get_children else null,
+        .get_firstElementChild = if (implemented.get_firstElementChild) &get_firstElementChild else null,
+        .get_lastElementChild = if (implemented.get_lastElementChild) &get_lastElementChild else null,
 
-        .call_append = &call_append,
-        .call_getElementById = &call_getElementById,
-        .call_moveBefore = &call_moveBefore,
-        .call_prepend = &call_prepend,
-        .call_querySelector = &call_querySelector,
-        .call_querySelectorAll = &call_querySelectorAll,
-        .call_replaceChildren = &call_replaceChildren,
+        .call_append = if (implemented.call_append) &call_append else null,
+        .call_getElementById = if (implemented.call_getElementById) &call_getElementById else null,
+        .call_moveBefore = if (implemented.call_moveBefore) &call_moveBefore else null,
+        .call_prepend = if (implemented.call_prepend) &call_prepend else null,
+        .call_querySelector = if (implemented.call_querySelector) &call_querySelector else null,
+        .call_querySelectorAll = if (implemented.call_querySelectorAll) &call_querySelectorAll else null,
+        .call_replaceChildren = if (implemented.call_replaceChildren) &call_replaceChildren else null,
 
         .deinit = &deinit,
     };
@@ -247,6 +249,7 @@ pub const DocumentFragment = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DocumentFragmentImpl declares no call_constructor: DocumentFragment's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DocumentFragmentImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -321,5 +324,24 @@ pub const DocumentFragment = struct {
         "call_replaceChildren",
         "call_moveBefore",
         "call_append",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_children = mixins.ParentNode.implemented.get_children,
+        .get_firstElementChild = mixins.ParentNode.implemented.get_firstElementChild,
+        .get_lastElementChild = mixins.ParentNode.implemented.get_lastElementChild,
+        .get_childElementCount = mixins.ParentNode.implemented.get_childElementCount,
+        .call_getElementById = mixins.NonElementParentNode.implemented.call_getElementById,
+        .call_querySelectorAll = mixins.ParentNode.implemented.call_querySelectorAll,
+        .call_prepend = mixins.ParentNode.implemented.call_prepend,
+        .call_replaceChildren = mixins.ParentNode.implemented.call_replaceChildren,
+        .call_querySelector = mixins.ParentNode.implemented.call_querySelector,
+        .call_moveBefore = mixins.ParentNode.implemented.call_moveBefore,
+        .call_append = mixins.ParentNode.implemented.call_append,
+        .call_constructor = @hasDecl(DocumentFragmentImpl, "call_constructor"),
     };
 };

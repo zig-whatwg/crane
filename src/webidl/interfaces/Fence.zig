@@ -30,17 +30,19 @@ pub const Fence = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Fence", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "reportEvent", "call_reportEvent", 0 },
             .{ "setReportEventDataForAutomaticBeacons", "call_setReportEventDataForAutomaticBeacons", 0 },
             .{ "getNestedConfigs", "call_getNestedConfigs", 0 },
             .{ "disableUntrustedNetwork", "call_disableUntrustedNetwork", 0 },
             .{ "notifyEvent", "call_notifyEvent", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,10 +57,10 @@ pub const Fence = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Fence", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Fence", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -72,11 +74,11 @@ pub const Fence = struct {
     );
 
     const delegates = .{
-        .call_disableUntrustedNetwork = &call_disableUntrustedNetwork,
-        .call_getNestedConfigs = &call_getNestedConfigs,
-        .call_notifyEvent = &call_notifyEvent,
-        .call_reportEvent = &call_reportEvent,
-        .call_setReportEventDataForAutomaticBeacons = &call_setReportEventDataForAutomaticBeacons,
+        .call_disableUntrustedNetwork = if (implemented.call_disableUntrustedNetwork) &call_disableUntrustedNetwork else null,
+        .call_getNestedConfigs = if (implemented.call_getNestedConfigs) &call_getNestedConfigs else null,
+        .call_notifyEvent = if (implemented.call_notifyEvent) &call_notifyEvent else null,
+        .call_reportEvent = if (implemented.call_reportEvent) &call_reportEvent else null,
+        .call_setReportEventDataForAutomaticBeacons = if (implemented.call_setReportEventDataForAutomaticBeacons) &call_setReportEventDataForAutomaticBeacons else null,
 
         .deinit = &deinit,
     };
@@ -167,22 +169,30 @@ pub const Fence = struct {
     }
 
     pub fn call_reportEvent(instance: *runtime.Instance, event: webidl.Opt(ReportEventType)) anyerror!void {
+        if (comptime !implemented.call_reportEvent) @compileError("FenceImpl declares no call_reportEvent: Fence.reportEvent is not implemented");
+
         return try FenceImpl.call_reportEvent(instance, event);
     }
 
     pub fn call_notifyEvent(instance: *runtime.Instance, event: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_notifyEvent) @compileError("FenceImpl declares no call_notifyEvent: Fence.notifyEvent is not implemented");
+
         return try FenceImpl.call_notifyEvent(instance, event);
     }
 
     pub fn call_getNestedConfigs(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getNestedConfigs) @compileError("FenceImpl declares no call_getNestedConfigs: Fence.getNestedConfigs is not implemented");
         return try FenceImpl.call_getNestedConfigs(instance);
     }
 
     pub fn call_setReportEventDataForAutomaticBeacons(instance: *runtime.Instance, event: webidl.Opt(FenceEvent)) anyerror!void {
+        if (comptime !implemented.call_setReportEventDataForAutomaticBeacons) @compileError("FenceImpl declares no call_setReportEventDataForAutomaticBeacons: Fence.setReportEventDataForAutomaticBeacons is not implemented");
+
         return try FenceImpl.call_setReportEventDataForAutomaticBeacons(instance, event);
     }
 
     pub fn call_disableUntrustedNetwork(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_disableUntrustedNetwork) @compileError("FenceImpl declares no call_disableUntrustedNetwork: Fence.disableUntrustedNetwork is not implemented");
         return try FenceImpl.call_disableUntrustedNetwork(instance);
     }
 
@@ -198,5 +208,17 @@ pub const Fence = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_disableUntrustedNetwork",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_reportEvent = @hasDecl(FenceImpl, "call_reportEvent"),
+        .call_notifyEvent = @hasDecl(FenceImpl, "call_notifyEvent"),
+        .call_getNestedConfigs = @hasDecl(FenceImpl, "call_getNestedConfigs"),
+        .call_setReportEventDataForAutomaticBeacons = @hasDecl(FenceImpl, "call_setReportEventDataForAutomaticBeacons"),
+        .call_disableUntrustedNetwork = @hasDecl(FenceImpl, "call_disableUntrustedNetwork"),
     };
 };

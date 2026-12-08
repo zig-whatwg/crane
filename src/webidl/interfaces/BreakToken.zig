@@ -27,11 +27,12 @@ pub const BreakToken = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .LayoutWorklet = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BreakToken", implemented, .{
             .{ "childBreakTokens", "get_childBreakTokens", null },
             .{ "data", "get_data", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -39,8 +40,9 @@ pub const BreakToken = struct {
             "childBreakTokens",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -49,13 +51,13 @@ pub const BreakToken = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BreakToken", implemented, .{
             .{ "childBreakTokens", "get_childBreakTokens", null },
             .{ "data", "get_data", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BreakToken", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -69,8 +71,8 @@ pub const BreakToken = struct {
     );
 
     const delegates = .{
-        .get_childBreakTokens = &get_childBreakTokens,
-        .get_data = &get_data,
+        .get_childBreakTokens = if (implemented.get_childBreakTokens) &get_childBreakTokens else null,
+        .get_data = if (implemented.get_data) &get_data else null,
 
         .deinit = &deinit,
     };
@@ -161,10 +163,21 @@ pub const BreakToken = struct {
     }
 
     pub fn get_childBreakTokens(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_childBreakTokens) @compileError("BreakTokenImpl declares no get_childBreakTokens: BreakToken.childBreakTokens is not implemented");
         return try BreakTokenImpl.get_childBreakTokens(instance);
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_data) @compileError("BreakTokenImpl declares no get_data: BreakToken.data is not implemented");
         return try BreakTokenImpl.get_data(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_childBreakTokens = @hasDecl(BreakTokenImpl, "get_childBreakTokens"),
+        .get_data = @hasDecl(BreakTokenImpl, "get_data"),
+    };
 };

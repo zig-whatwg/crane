@@ -24,5 +24,14 @@ pub fn installHooks() void {
 }
 
 pub fn get_pushManager(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_pushManager) @compileError("PushManagerAttributeImpl declares no get_pushManager: PushManagerAttribute.pushManager is not implemented");
     return try PushManagerAttributeImpl.get_pushManager(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_pushManager = @hasDecl(PushManagerAttributeImpl, "get_pushManager"),
+};

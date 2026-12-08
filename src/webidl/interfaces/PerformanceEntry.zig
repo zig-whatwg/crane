@@ -31,20 +31,22 @@ pub const PerformanceEntry = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceEntry", implemented, .{
             .{ "id", "get_id", null },
             .{ "name", "get_name", null },
             .{ "entryType", "get_entryType", null },
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
             .{ "navigationId", "get_navigationId", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,17 +57,17 @@ pub const PerformanceEntry = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PerformanceEntry", implemented, .{
             .{ "id", "get_id", null },
             .{ "name", "get_name", null },
             .{ "entryType", "get_entryType", null },
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
             .{ "navigationId", "get_navigationId", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceEntry", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -80,22 +82,22 @@ pub const PerformanceEntry = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+    });
 
     const delegates = .{
-        .get_duration = &get_duration,
-        .get_entryType = &get_entryType,
-        .get_id = &get_id,
-        .get_name = &get_name,
-        .get_navigationId = &get_navigationId,
-        .get_startTime = &get_startTime,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_entryType = if (implemented.get_entryType) &get_entryType else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_navigationId = if (implemented.get_navigationId) &get_navigationId else null,
+        .get_startTime = if (implemented.get_startTime) &get_startTime else null,
 
         .deinit = &deinit,
     };
@@ -186,26 +188,46 @@ pub const PerformanceEntry = struct {
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_id) @compileError("PerformanceEntryImpl declares no get_id: PerformanceEntry.id is not implemented");
         return try PerformanceEntryImpl.get_id(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("PerformanceEntryImpl declares no get_name: PerformanceEntry.name is not implemented");
         return try PerformanceEntryImpl.get_name(instance);
     }
 
     pub fn get_entryType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_entryType) @compileError("PerformanceEntryImpl declares no get_entryType: PerformanceEntry.entryType is not implemented");
         return try PerformanceEntryImpl.get_entryType(instance);
     }
 
     pub fn get_startTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_startTime) @compileError("PerformanceEntryImpl declares no get_startTime: PerformanceEntry.startTime is not implemented");
         return try PerformanceEntryImpl.get_startTime(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_duration) @compileError("PerformanceEntryImpl declares no get_duration: PerformanceEntry.duration is not implemented");
         return try PerformanceEntryImpl.get_duration(instance);
     }
 
     pub fn get_navigationId(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_navigationId) @compileError("PerformanceEntryImpl declares no get_navigationId: PerformanceEntry.navigationId is not implemented");
         return try PerformanceEntryImpl.get_navigationId(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_id = @hasDecl(PerformanceEntryImpl, "get_id"),
+        .get_name = @hasDecl(PerformanceEntryImpl, "get_name"),
+        .get_entryType = @hasDecl(PerformanceEntryImpl, "get_entryType"),
+        .get_startTime = @hasDecl(PerformanceEntryImpl, "get_startTime"),
+        .get_duration = @hasDecl(PerformanceEntryImpl, "get_duration"),
+        .get_navigationId = @hasDecl(PerformanceEntryImpl, "get_navigationId"),
+        .call_toJSON = true,
+    };
 };

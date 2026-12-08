@@ -38,18 +38,20 @@ pub const ScreenOrientation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ScreenOrientation", implemented, .{
             .{ "type", "get_type", null },
             .{ "angle", "get_angle", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "lock", "call_lock", 1 },
             .{ "unlock", "call_unlock", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -66,14 +68,14 @@ pub const ScreenOrientation = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ScreenOrientation", implemented, .{
             .{ "type", "get_type", null },
             .{ "angle", "get_angle", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ScreenOrientation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -87,14 +89,14 @@ pub const ScreenOrientation = struct {
     );
 
     const delegates = .{
-        .get_angle = &get_angle,
-        .get_onchange = &get_onchange,
-        .get_type = &get_type,
+        .get_angle = if (implemented.get_angle) &get_angle else null,
+        .get_onchange = if (implemented.get_onchange) &get_onchange else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_onchange = &set_onchange,
+        .set_onchange = if (implemented.set_onchange) &set_onchange else null,
 
-        .call_lock = &call_lock,
-        .call_unlock = &call_unlock,
+        .call_lock = if (implemented.call_lock) &call_lock else null,
+        .call_unlock = if (implemented.call_unlock) &call_unlock else null,
 
         .deinit = &deinit,
     };
@@ -187,10 +189,12 @@ pub const ScreenOrientation = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!OrientationType {
+        if (comptime !implemented.get_type) @compileError("ScreenOrientationImpl declares no get_type: ScreenOrientation.type is not implemented");
         return try ScreenOrientationImpl.get_type(instance);
     }
 
     pub fn get_angle(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_angle) @compileError("ScreenOrientationImpl declares no get_angle: ScreenOrientation.angle is not implemented");
         return try ScreenOrientationImpl.get_angle(instance);
     }
 
@@ -207,10 +211,13 @@ pub const ScreenOrientation = struct {
     }
 
     pub fn call_unlock(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_unlock) @compileError("ScreenOrientationImpl declares no call_unlock: ScreenOrientation.unlock is not implemented");
         return try ScreenOrientationImpl.call_unlock(instance);
     }
 
     pub fn call_lock(instance: *runtime.Instance, orientation: OrientationLockType) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_lock) @compileError("ScreenOrientationImpl declares no call_lock: ScreenOrientation.lock is not implemented");
+
         return try ScreenOrientationImpl.call_lock(instance, orientation);
     }
 
@@ -221,5 +228,18 @@ pub const ScreenOrientation = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_lock",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = @hasDecl(ScreenOrientationImpl, "get_type"),
+        .get_angle = @hasDecl(ScreenOrientationImpl, "get_angle"),
+        .get_onchange = true,
+        .set_onchange = true,
+        .call_unlock = @hasDecl(ScreenOrientationImpl, "call_unlock"),
+        .call_lock = @hasDecl(ScreenOrientationImpl, "call_lock"),
     };
 };

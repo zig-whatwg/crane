@@ -23,5 +23,14 @@ pub fn installHooks() void {
 }
 
 pub fn get_hardwareConcurrency(instance: *runtime.Instance) anyerror!u64 {
+    if (comptime !implemented.get_hardwareConcurrency) @compileError("NavigatorConcurrentHardwareImpl declares no get_hardwareConcurrency: NavigatorConcurrentHardware.hardwareConcurrency is not implemented");
     return try NavigatorConcurrentHardwareImpl.get_hardwareConcurrency(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_hardwareConcurrency = @hasDecl(NavigatorConcurrentHardwareImpl, "get_hardwareConcurrency"),
+};

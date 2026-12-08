@@ -54,13 +54,15 @@ pub const GPURenderBundleEncoder = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPURenderBundleEncoder", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "finish", "call_finish", 0 },
             .{ "pushDebugGroup", "call_pushDebugGroup", 1 },
             .{ "popDebugGroup", "call_popDebugGroup", 0 },
@@ -74,7 +76,7 @@ pub const GPURenderBundleEncoder = struct {
             .{ "drawIndexed", "call_drawIndexed", 1 },
             .{ "drawIndirect", "call_drawIndirect", 2 },
             .{ "drawIndexedIndirect", "call_drawIndexedIndirect", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -97,12 +99,12 @@ pub const GPURenderBundleEncoder = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPURenderBundleEncoder", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPURenderBundleEncoder", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -116,23 +118,23 @@ pub const GPURenderBundleEncoder = struct {
     );
 
     const delegates = .{
-        .get_label = &get_label,
+        .get_label = if (implemented.get_label) &get_label else null,
 
-        .set_label = &set_label,
+        .set_label = if (implemented.set_label) &set_label else null,
 
-        .call_draw = &call_draw,
-        .call_drawIndexed = &call_drawIndexed,
-        .call_drawIndexedIndirect = &call_drawIndexedIndirect,
-        .call_drawIndirect = &call_drawIndirect,
-        .call_finish = &call_finish,
-        .call_insertDebugMarker = &call_insertDebugMarker,
-        .call_popDebugGroup = &call_popDebugGroup,
-        .call_pushDebugGroup = &call_pushDebugGroup,
-        .call_setBindGroup = &call_setBindGroup,
-        .call_setImmediates = &call_setImmediates,
-        .call_setIndexBuffer = &call_setIndexBuffer,
-        .call_setPipeline = &call_setPipeline,
-        .call_setVertexBuffer = &call_setVertexBuffer,
+        .call_draw = if (implemented.call_draw) &call_draw else null,
+        .call_drawIndexed = if (implemented.call_drawIndexed) &call_drawIndexed else null,
+        .call_drawIndexedIndirect = if (implemented.call_drawIndexedIndirect) &call_drawIndexedIndirect else null,
+        .call_drawIndirect = if (implemented.call_drawIndirect) &call_drawIndirect else null,
+        .call_finish = if (implemented.call_finish) &call_finish else null,
+        .call_insertDebugMarker = if (implemented.call_insertDebugMarker) &call_insertDebugMarker else null,
+        .call_popDebugGroup = if (implemented.call_popDebugGroup) &call_popDebugGroup else null,
+        .call_pushDebugGroup = if (implemented.call_pushDebugGroup) &call_pushDebugGroup else null,
+        .call_setBindGroup = if (implemented.call_setBindGroup) &call_setBindGroup else null,
+        .call_setImmediates = if (implemented.call_setImmediates) &call_setImmediates else null,
+        .call_setIndexBuffer = if (implemented.call_setIndexBuffer) &call_setIndexBuffer else null,
+        .call_setPipeline = if (implemented.call_setPipeline) &call_setPipeline else null,
+        .call_setVertexBuffer = if (implemented.call_setVertexBuffer) &call_setVertexBuffer else null,
 
         .deinit = &deinit,
     };
@@ -226,6 +228,8 @@ pub const GPURenderBundleEncoder = struct {
     pub const set_label = mixins.GPUObjectBase.set_label;
 
     pub fn call_finish(instance: *runtime.Instance, descriptor: webidl.Opt(GPURenderBundleDescriptor)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_finish) @compileError("GPURenderBundleEncoderImpl declares no call_finish: GPURenderBundleEncoder.finish is not implemented");
+
         return try GPURenderBundleEncoderImpl.call_finish(instance, descriptor);
     }
 
@@ -278,5 +282,27 @@ pub const GPURenderBundleEncoder = struct {
         .{ "call_setBindGroup", 1, "GPUBindGroup" },
         .{ "call_setBindGroup__1", 1, "GPUBindGroup" },
         .{ "call_setPipeline", 0, "GPURenderPipeline" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_label = mixins.GPUObjectBase.implemented.get_label,
+        .set_label = mixins.GPUObjectBase.implemented.set_label,
+        .call_finish = @hasDecl(GPURenderBundleEncoderImpl, "call_finish"),
+        .call_setVertexBuffer = mixins.GPURenderCommandsMixin.implemented.call_setVertexBuffer,
+        .call_setIndexBuffer = mixins.GPURenderCommandsMixin.implemented.call_setIndexBuffer,
+        .call_drawIndexedIndirect = mixins.GPURenderCommandsMixin.implemented.call_drawIndexedIndirect,
+        .call_drawIndexed = mixins.GPURenderCommandsMixin.implemented.call_drawIndexed,
+        .call_insertDebugMarker = mixins.GPUDebugCommandsMixin.implemented.call_insertDebugMarker,
+        .call_drawIndirect = mixins.GPURenderCommandsMixin.implemented.call_drawIndirect,
+        .call_popDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_popDebugGroup,
+        .call_setBindGroup = mixins.GPUBindingCommandsMixin.implemented.call_setBindGroup,
+        .call_setImmediates = mixins.GPUBindingCommandsMixin.implemented.call_setImmediates,
+        .call_draw = mixins.GPURenderCommandsMixin.implemented.call_draw,
+        .call_pushDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_pushDebugGroup,
+        .call_setPipeline = mixins.GPURenderCommandsMixin.implemented.call_setPipeline,
     };
 };

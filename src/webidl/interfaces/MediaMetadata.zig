@@ -29,14 +29,15 @@ pub const MediaMetadata = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaMetadata", implemented, .{
             .{ "title", "get_title", "set_title" },
             .{ "artist", "get_artist", "set_artist" },
             .{ "album", "get_album", "set_album" },
             .{ "artwork", "get_artwork", "set_artwork" },
             .{ "chapterInfo", "get_chapterInfo", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -45,8 +46,9 @@ pub const MediaMetadata = struct {
             "chapterInfo",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -55,18 +57,18 @@ pub const MediaMetadata = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaMetadata", implemented, .{
             .{ "title", "get_title", "set_title" },
             .{ "artist", "get_artist", "set_artist" },
             .{ "album", "get_album", "set_album" },
             .{ "artwork", "get_artwork", "set_artwork" },
             .{ "chapterInfo", "get_chapterInfo", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaMetadata", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -79,16 +81,16 @@ pub const MediaMetadata = struct {
     );
 
     const delegates = .{
-        .get_album = &get_album,
-        .get_artist = &get_artist,
-        .get_artwork = &get_artwork,
-        .get_chapterInfo = &get_chapterInfo,
-        .get_title = &get_title,
+        .get_album = if (implemented.get_album) &get_album else null,
+        .get_artist = if (implemented.get_artist) &get_artist else null,
+        .get_artwork = if (implemented.get_artwork) &get_artwork else null,
+        .get_chapterInfo = if (implemented.get_chapterInfo) &get_chapterInfo else null,
+        .get_title = if (implemented.get_title) &get_title else null,
 
-        .set_album = &set_album,
-        .set_artist = &set_artist,
-        .set_artwork = &set_artwork,
-        .set_title = &set_title,
+        .set_album = if (implemented.set_album) &set_album else null,
+        .set_artist = if (implemented.set_artist) &set_artist else null,
+        .set_artwork = if (implemented.set_artwork) &set_artwork else null,
+        .set_title = if (implemented.set_title) &set_title else null,
 
         .deinit = &deinit,
     };
@@ -185,6 +187,7 @@ pub const MediaMetadata = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: webidl.Opt(MediaMetadataInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MediaMetadataImpl declares no call_constructor: MediaMetadata's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MediaMetadataImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -202,39 +205,65 @@ pub const MediaMetadata = struct {
     }
 
     pub fn get_title(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_title) @compileError("MediaMetadataImpl declares no get_title: MediaMetadata.title is not implemented");
         return try MediaMetadataImpl.get_title(instance);
     }
 
     pub fn set_title(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_title) @compileError("MediaMetadataImpl declares no set_title: MediaMetadata.title is not implemented");
         try MediaMetadataImpl.set_title(instance, value);
     }
 
     pub fn get_artist(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_artist) @compileError("MediaMetadataImpl declares no get_artist: MediaMetadata.artist is not implemented");
         return try MediaMetadataImpl.get_artist(instance);
     }
 
     pub fn set_artist(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_artist) @compileError("MediaMetadataImpl declares no set_artist: MediaMetadata.artist is not implemented");
         try MediaMetadataImpl.set_artist(instance, value);
     }
 
     pub fn get_album(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_album) @compileError("MediaMetadataImpl declares no get_album: MediaMetadata.album is not implemented");
         return try MediaMetadataImpl.get_album(instance);
     }
 
     pub fn set_album(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_album) @compileError("MediaMetadataImpl declares no set_album: MediaMetadata.album is not implemented");
         try MediaMetadataImpl.set_album(instance, value);
     }
 
     pub fn get_artwork(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_artwork) @compileError("MediaMetadataImpl declares no get_artwork: MediaMetadata.artwork is not implemented");
         return try MediaMetadataImpl.get_artwork(instance);
     }
 
     pub fn set_artwork(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_artwork) @compileError("MediaMetadataImpl declares no set_artwork: MediaMetadata.artwork is not implemented");
         try MediaMetadataImpl.set_artwork(instance, value);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_chapterInfo(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_chapterInfo) @compileError("MediaMetadataImpl declares no get_chapterInfo: MediaMetadata.chapterInfo is not implemented");
         return try MediaMetadataImpl.get_chapterInfo(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_title = @hasDecl(MediaMetadataImpl, "get_title"),
+        .set_title = @hasDecl(MediaMetadataImpl, "set_title"),
+        .get_artist = @hasDecl(MediaMetadataImpl, "get_artist"),
+        .set_artist = @hasDecl(MediaMetadataImpl, "set_artist"),
+        .get_album = @hasDecl(MediaMetadataImpl, "get_album"),
+        .set_album = @hasDecl(MediaMetadataImpl, "set_album"),
+        .get_artwork = @hasDecl(MediaMetadataImpl, "get_artwork"),
+        .set_artwork = @hasDecl(MediaMetadataImpl, "set_artwork"),
+        .get_chapterInfo = @hasDecl(MediaMetadataImpl, "get_chapterInfo"),
+        .call_constructor = @hasDecl(MediaMetadataImpl, "call_constructor"),
+    };
 };

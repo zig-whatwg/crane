@@ -22,14 +22,16 @@ pub const CanvasImageSmoothing = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CanvasImageSmoothing", implemented, .{
             .{ "imageSmoothingEnabled", "get_imageSmoothingEnabled", "set_imageSmoothingEnabled" },
             .{ "imageSmoothingQuality", "get_imageSmoothingQuality", "set_imageSmoothingQuality" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -38,13 +40,13 @@ pub const CanvasImageSmoothing = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CanvasImageSmoothing", implemented, .{
             .{ "imageSmoothingEnabled", "get_imageSmoothingEnabled", "set_imageSmoothingEnabled" },
             .{ "imageSmoothingQuality", "get_imageSmoothingQuality", "set_imageSmoothingQuality" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CanvasImageSmoothing", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,18 +69,33 @@ pub const CanvasImageSmoothing = struct {
     }
 
     pub fn get_imageSmoothingEnabled(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_imageSmoothingEnabled) @compileError("CanvasImageSmoothingImpl declares no get_imageSmoothingEnabled: CanvasImageSmoothing.imageSmoothingEnabled is not implemented");
         return try CanvasImageSmoothingImpl.get_imageSmoothingEnabled(instance);
     }
 
     pub fn set_imageSmoothingEnabled(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_imageSmoothingEnabled) @compileError("CanvasImageSmoothingImpl declares no set_imageSmoothingEnabled: CanvasImageSmoothing.imageSmoothingEnabled is not implemented");
         try CanvasImageSmoothingImpl.set_imageSmoothingEnabled(instance, value);
     }
 
     pub fn get_imageSmoothingQuality(instance: *runtime.Instance) anyerror!ImageSmoothingQuality {
+        if (comptime !implemented.get_imageSmoothingQuality) @compileError("CanvasImageSmoothingImpl declares no get_imageSmoothingQuality: CanvasImageSmoothing.imageSmoothingQuality is not implemented");
         return try CanvasImageSmoothingImpl.get_imageSmoothingQuality(instance);
     }
 
     pub fn set_imageSmoothingQuality(instance: *runtime.Instance, value: ImageSmoothingQuality) anyerror!void {
+        if (comptime !implemented.set_imageSmoothingQuality) @compileError("CanvasImageSmoothingImpl declares no set_imageSmoothingQuality: CanvasImageSmoothing.imageSmoothingQuality is not implemented");
         try CanvasImageSmoothingImpl.set_imageSmoothingQuality(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_imageSmoothingEnabled = @hasDecl(CanvasImageSmoothingImpl, "get_imageSmoothingEnabled"),
+        .set_imageSmoothingEnabled = @hasDecl(CanvasImageSmoothingImpl, "set_imageSmoothingEnabled"),
+        .get_imageSmoothingQuality = @hasDecl(CanvasImageSmoothingImpl, "get_imageSmoothingQuality"),
+        .set_imageSmoothingQuality = @hasDecl(CanvasImageSmoothingImpl, "set_imageSmoothingQuality"),
+    };
 };

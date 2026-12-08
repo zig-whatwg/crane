@@ -38,15 +38,17 @@ pub const File = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("File", implemented, .{
             .{ "name", "get_name", null },
             .{ "lastModified", "get_lastModified", null },
             .{ "webkitRelativePath", "get_webkitRelativePath", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -62,16 +64,16 @@ pub const File = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("File", implemented, .{
             .{ "name", "get_name", null },
             .{ "lastModified", "get_lastModified", null },
             .{ "webkitRelativePath", "get_webkitRelativePath", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("File", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -83,9 +85,9 @@ pub const File = struct {
     );
 
     const delegates = .{
-        .get_lastModified = &get_lastModified,
-        .get_name = &get_name,
-        .get_webkitRelativePath = &get_webkitRelativePath,
+        .get_lastModified = if (implemented.get_lastModified) &get_lastModified else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_webkitRelativePath = if (implemented.get_webkitRelativePath) &get_webkitRelativePath else null,
 
         .deinit = &deinit,
     };
@@ -220,6 +222,7 @@ pub const File = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, fileBits: runtime.JSValue, fileName: runtime.USVString, options: webidl.Opt(FilePropertyBag)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("FileImpl declares no call_constructor: File's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(FileImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -237,14 +240,28 @@ pub const File = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("FileImpl declares no get_name: File.name is not implemented");
         return try FileImpl.get_name(instance);
     }
 
     pub fn get_lastModified(instance: *runtime.Instance) anyerror!i64 {
+        if (comptime !implemented.get_lastModified) @compileError("FileImpl declares no get_lastModified: File.lastModified is not implemented");
         return try FileImpl.get_lastModified(instance);
     }
 
     pub fn get_webkitRelativePath(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_webkitRelativePath) @compileError("FileImpl declares no get_webkitRelativePath: File.webkitRelativePath is not implemented");
         return try FileImpl.get_webkitRelativePath(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(FileImpl, "get_name"),
+        .get_lastModified = @hasDecl(FileImpl, "get_lastModified"),
+        .get_webkitRelativePath = @hasDecl(FileImpl, "get_webkitRelativePath"),
+        .call_constructor = @hasDecl(FileImpl, "call_constructor"),
+    };
 };

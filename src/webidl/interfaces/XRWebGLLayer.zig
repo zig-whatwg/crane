@@ -42,15 +42,16 @@ pub const XRWebGLLayer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRWebGLLayer", implemented, .{
             .{ "antialias", "get_antialias", null },
             .{ "ignoreDepthValues", "get_ignoreDepthValues", null },
             .{ "fixedFoveation", "get_fixedFoveation", "set_fixedFoveation" },
             .{ "framebuffer", "get_framebuffer", null },
             .{ "framebufferWidth", "get_framebufferWidth", null },
             .{ "framebufferHeight", "get_framebufferHeight", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -58,15 +59,16 @@ pub const XRWebGLLayer = struct {
             "framebuffer",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getViewport", "call_getViewport", 1 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "getNativeFramebufferScaleFactor", "call_static_getNativeFramebufferScaleFactor", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -83,19 +85,19 @@ pub const XRWebGLLayer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRWebGLLayer", implemented, .{
             .{ "antialias", "get_antialias", null },
             .{ "ignoreDepthValues", "get_ignoreDepthValues", null },
             .{ "fixedFoveation", "get_fixedFoveation", "set_fixedFoveation" },
             .{ "framebuffer", "get_framebuffer", null },
             .{ "framebufferWidth", "get_framebufferWidth", null },
             .{ "framebufferHeight", "get_framebufferHeight", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRWebGLLayer", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -108,16 +110,16 @@ pub const XRWebGLLayer = struct {
     );
 
     const delegates = .{
-        .get_antialias = &get_antialias,
-        .get_fixedFoveation = &get_fixedFoveation,
-        .get_framebuffer = &get_framebuffer,
-        .get_framebufferHeight = &get_framebufferHeight,
-        .get_framebufferWidth = &get_framebufferWidth,
-        .get_ignoreDepthValues = &get_ignoreDepthValues,
+        .get_antialias = if (implemented.get_antialias) &get_antialias else null,
+        .get_fixedFoveation = if (implemented.get_fixedFoveation) &get_fixedFoveation else null,
+        .get_framebuffer = if (implemented.get_framebuffer) &get_framebuffer else null,
+        .get_framebufferHeight = if (implemented.get_framebufferHeight) &get_framebufferHeight else null,
+        .get_framebufferWidth = if (implemented.get_framebufferWidth) &get_framebufferWidth else null,
+        .get_ignoreDepthValues = if (implemented.get_ignoreDepthValues) &get_ignoreDepthValues else null,
 
-        .set_fixedFoveation = &set_fixedFoveation,
+        .set_fixedFoveation = if (implemented.set_fixedFoveation) &set_fixedFoveation else null,
 
-        .call_getViewport = &call_getViewport,
+        .call_getViewport = if (implemented.call_getViewport) &call_getViewport else null,
 
         .deinit = &deinit,
     };
@@ -216,6 +218,7 @@ pub const XRWebGLLayer = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, session: *runtime.Instance, context: XRWebGLRenderingContext, layerInit: webidl.Opt(XRWebGLLayerInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("XRWebGLLayerImpl declares no call_constructor: XRWebGLLayer's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(XRWebGLLayerImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -240,23 +243,28 @@ pub const XRWebGLLayer = struct {
     };
 
     pub fn get_antialias(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_antialias) @compileError("XRWebGLLayerImpl declares no get_antialias: XRWebGLLayer.antialias is not implemented");
         return try XRWebGLLayerImpl.get_antialias(instance);
     }
 
     pub fn get_ignoreDepthValues(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_ignoreDepthValues) @compileError("XRWebGLLayerImpl declares no get_ignoreDepthValues: XRWebGLLayer.ignoreDepthValues is not implemented");
         return try XRWebGLLayerImpl.get_ignoreDepthValues(instance);
     }
 
     pub fn get_fixedFoveation(instance: *runtime.Instance) anyerror!?f32 {
+        if (comptime !implemented.get_fixedFoveation) @compileError("XRWebGLLayerImpl declares no get_fixedFoveation: XRWebGLLayer.fixedFoveation is not implemented");
         return try XRWebGLLayerImpl.get_fixedFoveation(instance);
     }
 
     pub fn set_fixedFoveation(instance: *runtime.Instance, value: ?f32) anyerror!void {
+        if (comptime !implemented.set_fixedFoveation) @compileError("XRWebGLLayerImpl declares no set_fixedFoveation: XRWebGLLayer.fixedFoveation is not implemented");
         try XRWebGLLayerImpl.set_fixedFoveation(instance, value);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_framebuffer(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_framebuffer) @compileError("XRWebGLLayerImpl declares no get_framebuffer: XRWebGLLayer.framebuffer is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_framebuffer) |cached| {
@@ -269,18 +277,24 @@ pub const XRWebGLLayer = struct {
     }
 
     pub fn get_framebufferWidth(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_framebufferWidth) @compileError("XRWebGLLayerImpl declares no get_framebufferWidth: XRWebGLLayer.framebufferWidth is not implemented");
         return try XRWebGLLayerImpl.get_framebufferWidth(instance);
     }
 
     pub fn get_framebufferHeight(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_framebufferHeight) @compileError("XRWebGLLayerImpl declares no get_framebufferHeight: XRWebGLLayer.framebufferHeight is not implemented");
         return try XRWebGLLayerImpl.get_framebufferHeight(instance);
     }
 
     pub fn call_getViewport(instance: *runtime.Instance, view: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getViewport) @compileError("XRWebGLLayerImpl declares no call_getViewport: XRWebGLLayer.getViewport is not implemented");
+
         return try XRWebGLLayerImpl.call_getViewport(instance, view);
     }
 
     pub fn call_static_getNativeFramebufferScaleFactor(instance: *runtime.Instance, session: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.call_static_getNativeFramebufferScaleFactor) @compileError("XRWebGLLayerImpl declares no call_static_getNativeFramebufferScaleFactor: XRWebGLLayer.getNativeFramebufferScaleFactor is not implemented");
+
         return try XRWebGLLayerImpl.call_static_getNativeFramebufferScaleFactor(instance, session);
     }
 
@@ -298,5 +312,22 @@ pub const XRWebGLLayer = struct {
     pub const interface_arguments = .{
         .{ "call_getViewport", 0, "XRView" },
         .{ "call_static_getNativeFramebufferScaleFactor", 0, "XRSession" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_antialias = @hasDecl(XRWebGLLayerImpl, "get_antialias"),
+        .get_ignoreDepthValues = @hasDecl(XRWebGLLayerImpl, "get_ignoreDepthValues"),
+        .get_fixedFoveation = @hasDecl(XRWebGLLayerImpl, "get_fixedFoveation"),
+        .set_fixedFoveation = @hasDecl(XRWebGLLayerImpl, "set_fixedFoveation"),
+        .get_framebuffer = @hasDecl(XRWebGLLayerImpl, "get_framebuffer"),
+        .get_framebufferWidth = @hasDecl(XRWebGLLayerImpl, "get_framebufferWidth"),
+        .get_framebufferHeight = @hasDecl(XRWebGLLayerImpl, "get_framebufferHeight"),
+        .call_getViewport = @hasDecl(XRWebGLLayerImpl, "call_getViewport"),
+        .call_static_getNativeFramebufferScaleFactor = @hasDecl(XRWebGLLayerImpl, "call_static_getNativeFramebufferScaleFactor"),
+        .call_constructor = @hasDecl(XRWebGLLayerImpl, "call_constructor"),
     };
 };

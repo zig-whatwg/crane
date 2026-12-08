@@ -75,5 +75,6 @@ test "a static attribute has no vtable entry" {
     const output = buffer.written();
     try testing.expect(std.mem.indexOf(u8, output, "permission") == null);
     try testing.expect(std.mem.indexOf(u8, output, "limit") == null);
-    try testing.expect(std.mem.indexOf(u8, output, ".get_title = &get_title") != null);
+    // GH #216: an absent getter is named nowhere.
+    try testing.expect(std.mem.indexOf(u8, output, ".get_title = if (implemented.get_title) &get_title else null") != null);
 }

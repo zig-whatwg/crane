@@ -33,13 +33,15 @@ pub const ExtendableEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .ServiceWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ExtendableEvent", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "waitUntil", "call_waitUntil", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -56,12 +58,12 @@ pub const ExtendableEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("ExtendableEvent", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ExtendableEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -73,7 +75,7 @@ pub const ExtendableEvent = struct {
     );
 
     const delegates = .{
-        .call_waitUntil = &call_waitUntil,
+        .call_waitUntil = if (implemented.call_waitUntil) &call_waitUntil else null,
 
         .deinit = &deinit,
     };
@@ -171,6 +173,7 @@ pub const ExtendableEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(ExtendableEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ExtendableEventImpl declares no call_constructor: ExtendableEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ExtendableEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -188,6 +191,17 @@ pub const ExtendableEvent = struct {
     }
 
     pub fn call_waitUntil(instance: *runtime.Instance, f: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_waitUntil) @compileError("ExtendableEventImpl declares no call_waitUntil: ExtendableEvent.waitUntil is not implemented");
+
         return try ExtendableEventImpl.call_waitUntil(instance, f);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_waitUntil = @hasDecl(ExtendableEventImpl, "call_waitUntil"),
+        .call_constructor = @hasDecl(ExtendableEventImpl, "call_constructor"),
+    };
 };

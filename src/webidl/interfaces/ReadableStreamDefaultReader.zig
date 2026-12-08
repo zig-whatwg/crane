@@ -31,17 +31,19 @@ pub const ReadableStreamDefaultReader = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ReadableStreamDefaultReader", implemented, .{
             .{ "closed", "get_closed", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "read", "call_read", 0 },
             .{ "releaseLock", "call_releaseLock", 0 },
             .{ "cancel", "call_cancel", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,14 +56,14 @@ pub const ReadableStreamDefaultReader = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ReadableStreamDefaultReader", implemented, .{
             .{ "closed", "get_closed", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ReadableStreamDefaultReader", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -73,11 +75,11 @@ pub const ReadableStreamDefaultReader = struct {
     );
 
     const delegates = .{
-        .get_closed = &get_closed,
+        .get_closed = if (implemented.get_closed) &get_closed else null,
 
-        .call_cancel = &call_cancel,
-        .call_read = &call_read,
-        .call_releaseLock = &call_releaseLock,
+        .call_cancel = if (implemented.call_cancel) &call_cancel else null,
+        .call_read = if (implemented.call_read) &call_read else null,
+        .call_releaseLock = if (implemented.call_releaseLock) &call_releaseLock else null,
 
         .deinit = &deinit,
     };
@@ -173,6 +175,7 @@ pub const ReadableStreamDefaultReader = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, stream: *runtime.Instance) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ReadableStreamDefaultReaderImpl declares no call_constructor: ReadableStreamDefaultReader's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ReadableStreamDefaultReaderImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -201,10 +204,12 @@ pub const ReadableStreamDefaultReader = struct {
     pub const call_cancel = mixins.ReadableStreamGenericReader.call_cancel;
 
     pub fn call_read(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_read) @compileError("ReadableStreamDefaultReaderImpl declares no call_read: ReadableStreamDefaultReader.read is not implemented");
         return try ReadableStreamDefaultReaderImpl.call_read(instance);
     }
 
     pub fn call_releaseLock(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_releaseLock) @compileError("ReadableStreamDefaultReaderImpl declares no call_releaseLock: ReadableStreamDefaultReader.releaseLock is not implemented");
         return try ReadableStreamDefaultReaderImpl.call_releaseLock(instance);
     }
 
@@ -215,5 +220,17 @@ pub const ReadableStreamDefaultReader = struct {
         "get_closed",
         "call_cancel",
         "call_read",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_closed = mixins.ReadableStreamGenericReader.implemented.get_closed,
+        .call_cancel = mixins.ReadableStreamGenericReader.implemented.call_cancel,
+        .call_read = @hasDecl(ReadableStreamDefaultReaderImpl, "call_read"),
+        .call_releaseLock = @hasDecl(ReadableStreamDefaultReaderImpl, "call_releaseLock"),
+        .call_constructor = @hasDecl(ReadableStreamDefaultReaderImpl, "call_constructor"),
     };
 };

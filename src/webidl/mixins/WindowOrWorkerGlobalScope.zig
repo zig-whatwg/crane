@@ -42,6 +42,7 @@ pub fn installHooks() void {
 
 /// Extended attributes: [Replaceable]
 pub fn get_origin(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_origin) @compileError("WindowOrWorkerGlobalScopeImpl declares no get_origin: WindowOrWorkerGlobalScope.origin is not implemented");
     return try WindowOrWorkerGlobalScopeImpl.get_origin(instance);
 }
 
@@ -54,20 +55,24 @@ pub fn set_origin(instance: *runtime.Instance, value: runtime.JSValue) anyerror!
 }
 
 pub fn get_isSecureContext(instance: *runtime.Instance) anyerror!bool {
+    if (comptime !implemented.get_isSecureContext) @compileError("WindowOrWorkerGlobalScopeImpl declares no get_isSecureContext: WindowOrWorkerGlobalScope.isSecureContext is not implemented");
     return try WindowOrWorkerGlobalScopeImpl.get_isSecureContext(instance);
 }
 
 pub fn get_crossOriginIsolated(instance: *runtime.Instance) anyerror!bool {
+    if (comptime !implemented.get_crossOriginIsolated) @compileError("WindowOrWorkerGlobalScopeImpl declares no get_crossOriginIsolated: WindowOrWorkerGlobalScope.crossOriginIsolated is not implemented");
     return try WindowOrWorkerGlobalScopeImpl.get_crossOriginIsolated(instance);
 }
 
 /// Extended attributes: [SameObject]
 pub fn get_indexedDB(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_indexedDB) @compileError("WindowOrWorkerGlobalScopeImpl declares no get_indexedDB: WindowOrWorkerGlobalScope.indexedDB is not implemented");
     return try WindowOrWorkerGlobalScopeImpl.get_indexedDB(instance);
 }
 
 /// Extended attributes: [Replaceable]
 pub fn get_performance(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_performance) @compileError("WindowOrWorkerGlobalScopeImpl declares no get_performance: WindowOrWorkerGlobalScope.performance is not implemented");
     return try WindowOrWorkerGlobalScopeImpl.get_performance(instance);
 }
 
@@ -81,6 +86,7 @@ pub fn set_performance(instance: *runtime.Instance, value: runtime.JSValue) anye
 
 /// Extended attributes: [Replaceable]
 pub fn get_scheduler(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_scheduler) @compileError("WindowOrWorkerGlobalScopeImpl declares no get_scheduler: WindowOrWorkerGlobalScope.scheduler is not implemented");
     return try WindowOrWorkerGlobalScopeImpl.get_scheduler(instance);
 }
 
@@ -94,62 +100,86 @@ pub fn set_scheduler(instance: *runtime.Instance, value: runtime.JSValue) anyerr
 
 /// Extended attributes: [SecureContext], [SameObject]
 pub fn get_caches(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_caches) @compileError("WindowOrWorkerGlobalScopeImpl declares no get_caches: WindowOrWorkerGlobalScope.caches is not implemented");
     return try WindowOrWorkerGlobalScopeImpl.get_caches(instance);
 }
 
 pub fn get_trustedTypes(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_trustedTypes) @compileError("WindowOrWorkerGlobalScopeImpl declares no get_trustedTypes: WindowOrWorkerGlobalScope.trustedTypes is not implemented");
     return try WindowOrWorkerGlobalScopeImpl.get_trustedTypes(instance);
 }
 
 /// Extended attributes: [SameObject]
 pub fn get_crypto(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_crypto) @compileError("WindowOrWorkerGlobalScopeImpl declares no get_crypto: WindowOrWorkerGlobalScope.crypto is not implemented");
     return try WindowOrWorkerGlobalScopeImpl.get_crypto(instance);
 }
 
 pub fn call_setTimeout(instance: *runtime.Instance, handler: TimerHandler, timeout: webidl.Opt(i32), arguments: []const runtime.JSValue) anyerror!i32 {
+    if (comptime !implemented.call_setTimeout) @compileError("WindowOrWorkerGlobalScopeImpl declares no call_setTimeout: WindowOrWorkerGlobalScope.setTimeout is not implemented");
+
     return try WindowOrWorkerGlobalScopeImpl.call_setTimeout(instance, handler, timeout, arguments);
 }
 
 pub fn call_structuredClone(instance: *runtime.Instance, value: runtime.JSValue, options: webidl.Opt(StructuredSerializeOptions)) anyerror!runtime.JSValue {
+    if (comptime !implemented.call_structuredClone) @compileError("WindowOrWorkerGlobalScopeImpl declares no call_structuredClone: WindowOrWorkerGlobalScope.structuredClone is not implemented");
+
     return try WindowOrWorkerGlobalScopeImpl.call_structuredClone(instance, value, options);
 }
 
 pub fn call_atob(instance: *runtime.Instance, data: runtime.DOMString) anyerror!runtime.ByteString {
+    if (comptime !implemented.call_atob) @compileError("WindowOrWorkerGlobalScopeImpl declares no call_atob: WindowOrWorkerGlobalScope.atob is not implemented");
+
     return try WindowOrWorkerGlobalScopeImpl.call_atob(instance, data);
 }
 
 pub fn call_setInterval(instance: *runtime.Instance, handler: TimerHandler, timeout: webidl.Opt(i32), arguments: []const runtime.JSValue) anyerror!i32 {
+    if (comptime !implemented.call_setInterval) @compileError("WindowOrWorkerGlobalScopeImpl declares no call_setInterval: WindowOrWorkerGlobalScope.setInterval is not implemented");
+
     return try WindowOrWorkerGlobalScopeImpl.call_setInterval(instance, handler, timeout, arguments);
 }
 
 pub fn call_btoa(instance: *runtime.Instance, data: runtime.DOMString) anyerror!runtime.DOMString {
+    if (comptime !implemented.call_btoa) @compileError("WindowOrWorkerGlobalScopeImpl declares no call_btoa: WindowOrWorkerGlobalScope.btoa is not implemented");
+
     return try WindowOrWorkerGlobalScopeImpl.call_btoa(instance, data);
 }
 
 pub fn call_reportError(instance: *runtime.Instance, e: runtime.JSValue) anyerror!void {
+    if (comptime !implemented.call_reportError) @compileError("WindowOrWorkerGlobalScopeImpl declares no call_reportError: WindowOrWorkerGlobalScope.reportError is not implemented");
+
     return try WindowOrWorkerGlobalScopeImpl.call_reportError(instance, e);
 }
 
 pub fn call_queueMicrotask(instance: *runtime.Instance, callback: VoidFunction) anyerror!void {
+    if (comptime !implemented.call_queueMicrotask) @compileError("WindowOrWorkerGlobalScopeImpl declares no call_queueMicrotask: WindowOrWorkerGlobalScope.queueMicrotask is not implemented");
+
     return try WindowOrWorkerGlobalScopeImpl.call_queueMicrotask(instance, callback);
 }
 
 pub fn call_createImageBitmap(instance: *runtime.Instance, image: ImageBitmapSource, options: webidl.Opt(ImageBitmapOptions)) anyerror!runtime.JSValue {
+    if (comptime !implemented.call_createImageBitmap) @compileError("WindowOrWorkerGlobalScopeImpl declares no call_createImageBitmap: WindowOrWorkerGlobalScope.createImageBitmap is not implemented");
+
     return try WindowOrWorkerGlobalScopeImpl.call_createImageBitmap(instance, image, options);
 }
 
 /// Extended attributes: [NewObject]
 pub fn call_fetch(instance: *runtime.Instance, input: RequestInfo, init_data: webidl.Opt(RequestInit)) anyerror!runtime.JSValue {
+    if (comptime !implemented.call_fetch) @compileError("WindowOrWorkerGlobalScopeImpl declares no call_fetch: WindowOrWorkerGlobalScope.fetch is not implemented");
     // [NewObject] - Caller owns the returned object
 
     return try WindowOrWorkerGlobalScopeImpl.call_fetch(instance, input, init_data);
 }
 
 pub fn call_clearInterval(instance: *runtime.Instance, id: webidl.Opt(i32)) anyerror!void {
+    if (comptime !implemented.call_clearInterval) @compileError("WindowOrWorkerGlobalScopeImpl declares no call_clearInterval: WindowOrWorkerGlobalScope.clearInterval is not implemented");
+
     return try WindowOrWorkerGlobalScopeImpl.call_clearInterval(instance, id);
 }
 
 pub fn call_clearTimeout(instance: *runtime.Instance, id: webidl.Opt(i32)) anyerror!void {
+    if (comptime !implemented.call_clearTimeout) @compileError("WindowOrWorkerGlobalScopeImpl declares no call_clearTimeout: WindowOrWorkerGlobalScope.clearTimeout is not implemented");
+
     return try WindowOrWorkerGlobalScopeImpl.call_clearTimeout(instance, id);
 }
 
@@ -183,4 +213,34 @@ pub const promise_returning = .{
     "call_createImageBitmap",
     "call_createImageBitmap__1",
     "call_fetch",
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_origin = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_origin"),
+    .set_origin = @hasDecl(WindowOrWorkerGlobalScopeImpl, "set_origin"),
+    .get_isSecureContext = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_isSecureContext"),
+    .get_crossOriginIsolated = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_crossOriginIsolated"),
+    .get_indexedDB = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_indexedDB"),
+    .get_performance = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_performance"),
+    .set_performance = @hasDecl(WindowOrWorkerGlobalScopeImpl, "set_performance"),
+    .get_scheduler = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_scheduler"),
+    .set_scheduler = @hasDecl(WindowOrWorkerGlobalScopeImpl, "set_scheduler"),
+    .get_caches = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_caches"),
+    .get_trustedTypes = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_trustedTypes"),
+    .get_crypto = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_crypto"),
+    .call_setTimeout = @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_setTimeout"),
+    .call_structuredClone = @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_structuredClone"),
+    .call_atob = @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_atob"),
+    .call_setInterval = @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_setInterval"),
+    .call_btoa = @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_btoa"),
+    .call_reportError = @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_reportError"),
+    .call_queueMicrotask = @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_queueMicrotask"),
+    .call_createImageBitmap = webidl.exposure.overloadSet("WindowOrWorkerGlobalScope", "createImageBitmap", .{ @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_createImageBitmap"), @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_createImageBitmap__1") }),
+    .call_fetch = @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_fetch"),
+    .call_clearInterval = @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_clearInterval"),
+    .call_clearTimeout = @hasDecl(WindowOrWorkerGlobalScopeImpl, "call_clearTimeout"),
 };

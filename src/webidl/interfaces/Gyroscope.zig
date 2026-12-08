@@ -39,15 +39,17 @@ pub const Gyroscope = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Gyroscope", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "z", "get_z", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -63,16 +65,16 @@ pub const Gyroscope = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Gyroscope", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "z", "get_z", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Gyroscope", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -84,9 +86,9 @@ pub const Gyroscope = struct {
     );
 
     const delegates = .{
-        .get_x = &get_x,
-        .get_y = &get_y,
-        .get_z = &get_z,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
+        .get_z = if (implemented.get_z) &get_z else null,
 
         .deinit = &deinit,
     };
@@ -184,6 +186,7 @@ pub const Gyroscope = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, sensorOptions: webidl.Opt(GyroscopeSensorOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("GyroscopeImpl declares no call_constructor: Gyroscope's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(GyroscopeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -201,14 +204,28 @@ pub const Gyroscope = struct {
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_x) @compileError("GyroscopeImpl declares no get_x: Gyroscope.x is not implemented");
         return try GyroscopeImpl.get_x(instance);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_y) @compileError("GyroscopeImpl declares no get_y: Gyroscope.y is not implemented");
         return try GyroscopeImpl.get_y(instance);
     }
 
     pub fn get_z(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_z) @compileError("GyroscopeImpl declares no get_z: Gyroscope.z is not implemented");
         return try GyroscopeImpl.get_z(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(GyroscopeImpl, "get_x"),
+        .get_y = @hasDecl(GyroscopeImpl, "get_y"),
+        .get_z = @hasDecl(GyroscopeImpl, "get_z"),
+        .call_constructor = @hasDecl(GyroscopeImpl, "call_constructor"),
+    };
 };

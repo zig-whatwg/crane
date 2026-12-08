@@ -29,8 +29,9 @@ pub const TextMetrics = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TextMetrics", implemented, .{
             .{ "width", "get_width", null },
             .{ "actualBoundingBoxLeft", "get_actualBoundingBoxLeft", null },
             .{ "actualBoundingBoxRight", "get_actualBoundingBoxRight", null },
@@ -43,10 +44,11 @@ pub const TextMetrics = struct {
             .{ "hangingBaseline", "get_hangingBaseline", null },
             .{ "alphabeticBaseline", "get_alphabeticBaseline", null },
             .{ "ideographicBaseline", "get_ideographicBaseline", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -55,7 +57,7 @@ pub const TextMetrics = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TextMetrics", implemented, .{
             .{ "width", "get_width", null },
             .{ "actualBoundingBoxLeft", "get_actualBoundingBoxLeft", null },
             .{ "actualBoundingBoxRight", "get_actualBoundingBoxRight", null },
@@ -68,10 +70,10 @@ pub const TextMetrics = struct {
             .{ "hangingBaseline", "get_hangingBaseline", null },
             .{ "alphabeticBaseline", "get_alphabeticBaseline", null },
             .{ "ideographicBaseline", "get_ideographicBaseline", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TextMetrics", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -85,18 +87,18 @@ pub const TextMetrics = struct {
     );
 
     const delegates = .{
-        .get_actualBoundingBoxAscent = &get_actualBoundingBoxAscent,
-        .get_actualBoundingBoxDescent = &get_actualBoundingBoxDescent,
-        .get_actualBoundingBoxLeft = &get_actualBoundingBoxLeft,
-        .get_actualBoundingBoxRight = &get_actualBoundingBoxRight,
-        .get_alphabeticBaseline = &get_alphabeticBaseline,
-        .get_emHeightAscent = &get_emHeightAscent,
-        .get_emHeightDescent = &get_emHeightDescent,
-        .get_fontBoundingBoxAscent = &get_fontBoundingBoxAscent,
-        .get_fontBoundingBoxDescent = &get_fontBoundingBoxDescent,
-        .get_hangingBaseline = &get_hangingBaseline,
-        .get_ideographicBaseline = &get_ideographicBaseline,
-        .get_width = &get_width,
+        .get_actualBoundingBoxAscent = if (implemented.get_actualBoundingBoxAscent) &get_actualBoundingBoxAscent else null,
+        .get_actualBoundingBoxDescent = if (implemented.get_actualBoundingBoxDescent) &get_actualBoundingBoxDescent else null,
+        .get_actualBoundingBoxLeft = if (implemented.get_actualBoundingBoxLeft) &get_actualBoundingBoxLeft else null,
+        .get_actualBoundingBoxRight = if (implemented.get_actualBoundingBoxRight) &get_actualBoundingBoxRight else null,
+        .get_alphabeticBaseline = if (implemented.get_alphabeticBaseline) &get_alphabeticBaseline else null,
+        .get_emHeightAscent = if (implemented.get_emHeightAscent) &get_emHeightAscent else null,
+        .get_emHeightDescent = if (implemented.get_emHeightDescent) &get_emHeightDescent else null,
+        .get_fontBoundingBoxAscent = if (implemented.get_fontBoundingBoxAscent) &get_fontBoundingBoxAscent else null,
+        .get_fontBoundingBoxDescent = if (implemented.get_fontBoundingBoxDescent) &get_fontBoundingBoxDescent else null,
+        .get_hangingBaseline = if (implemented.get_hangingBaseline) &get_hangingBaseline else null,
+        .get_ideographicBaseline = if (implemented.get_ideographicBaseline) &get_ideographicBaseline else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
         .deinit = &deinit,
     };
@@ -187,50 +189,81 @@ pub const TextMetrics = struct {
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_width) @compileError("TextMetricsImpl declares no get_width: TextMetrics.width is not implemented");
         return try TextMetricsImpl.get_width(instance);
     }
 
     pub fn get_actualBoundingBoxLeft(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_actualBoundingBoxLeft) @compileError("TextMetricsImpl declares no get_actualBoundingBoxLeft: TextMetrics.actualBoundingBoxLeft is not implemented");
         return try TextMetricsImpl.get_actualBoundingBoxLeft(instance);
     }
 
     pub fn get_actualBoundingBoxRight(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_actualBoundingBoxRight) @compileError("TextMetricsImpl declares no get_actualBoundingBoxRight: TextMetrics.actualBoundingBoxRight is not implemented");
         return try TextMetricsImpl.get_actualBoundingBoxRight(instance);
     }
 
     pub fn get_fontBoundingBoxAscent(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_fontBoundingBoxAscent) @compileError("TextMetricsImpl declares no get_fontBoundingBoxAscent: TextMetrics.fontBoundingBoxAscent is not implemented");
         return try TextMetricsImpl.get_fontBoundingBoxAscent(instance);
     }
 
     pub fn get_fontBoundingBoxDescent(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_fontBoundingBoxDescent) @compileError("TextMetricsImpl declares no get_fontBoundingBoxDescent: TextMetrics.fontBoundingBoxDescent is not implemented");
         return try TextMetricsImpl.get_fontBoundingBoxDescent(instance);
     }
 
     pub fn get_actualBoundingBoxAscent(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_actualBoundingBoxAscent) @compileError("TextMetricsImpl declares no get_actualBoundingBoxAscent: TextMetrics.actualBoundingBoxAscent is not implemented");
         return try TextMetricsImpl.get_actualBoundingBoxAscent(instance);
     }
 
     pub fn get_actualBoundingBoxDescent(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_actualBoundingBoxDescent) @compileError("TextMetricsImpl declares no get_actualBoundingBoxDescent: TextMetrics.actualBoundingBoxDescent is not implemented");
         return try TextMetricsImpl.get_actualBoundingBoxDescent(instance);
     }
 
     pub fn get_emHeightAscent(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_emHeightAscent) @compileError("TextMetricsImpl declares no get_emHeightAscent: TextMetrics.emHeightAscent is not implemented");
         return try TextMetricsImpl.get_emHeightAscent(instance);
     }
 
     pub fn get_emHeightDescent(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_emHeightDescent) @compileError("TextMetricsImpl declares no get_emHeightDescent: TextMetrics.emHeightDescent is not implemented");
         return try TextMetricsImpl.get_emHeightDescent(instance);
     }
 
     pub fn get_hangingBaseline(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_hangingBaseline) @compileError("TextMetricsImpl declares no get_hangingBaseline: TextMetrics.hangingBaseline is not implemented");
         return try TextMetricsImpl.get_hangingBaseline(instance);
     }
 
     pub fn get_alphabeticBaseline(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_alphabeticBaseline) @compileError("TextMetricsImpl declares no get_alphabeticBaseline: TextMetrics.alphabeticBaseline is not implemented");
         return try TextMetricsImpl.get_alphabeticBaseline(instance);
     }
 
     pub fn get_ideographicBaseline(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_ideographicBaseline) @compileError("TextMetricsImpl declares no get_ideographicBaseline: TextMetrics.ideographicBaseline is not implemented");
         return try TextMetricsImpl.get_ideographicBaseline(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_width = @hasDecl(TextMetricsImpl, "get_width"),
+        .get_actualBoundingBoxLeft = @hasDecl(TextMetricsImpl, "get_actualBoundingBoxLeft"),
+        .get_actualBoundingBoxRight = @hasDecl(TextMetricsImpl, "get_actualBoundingBoxRight"),
+        .get_fontBoundingBoxAscent = @hasDecl(TextMetricsImpl, "get_fontBoundingBoxAscent"),
+        .get_fontBoundingBoxDescent = @hasDecl(TextMetricsImpl, "get_fontBoundingBoxDescent"),
+        .get_actualBoundingBoxAscent = @hasDecl(TextMetricsImpl, "get_actualBoundingBoxAscent"),
+        .get_actualBoundingBoxDescent = @hasDecl(TextMetricsImpl, "get_actualBoundingBoxDescent"),
+        .get_emHeightAscent = @hasDecl(TextMetricsImpl, "get_emHeightAscent"),
+        .get_emHeightDescent = @hasDecl(TextMetricsImpl, "get_emHeightDescent"),
+        .get_hangingBaseline = @hasDecl(TextMetricsImpl, "get_hangingBaseline"),
+        .get_alphabeticBaseline = @hasDecl(TextMetricsImpl, "get_alphabeticBaseline"),
+        .get_ideographicBaseline = @hasDecl(TextMetricsImpl, "get_ideographicBaseline"),
+    };
 };

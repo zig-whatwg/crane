@@ -30,16 +30,18 @@ pub const DOMImplementation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DOMImplementation", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createDocumentType", "call_createDocumentType", 3 },
             .{ "createDocument", "call_createDocument", 2 },
             .{ "createHTMLDocument", "call_createHTMLDocument", 0 },
             .{ "hasFeature", "call_hasFeature", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,10 +55,10 @@ pub const DOMImplementation = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("DOMImplementation", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DOMImplementation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,10 +72,10 @@ pub const DOMImplementation = struct {
     );
 
     const delegates = .{
-        .call_createDocument = &call_createDocument,
-        .call_createDocumentType = &call_createDocumentType,
-        .call_createHTMLDocument = &call_createHTMLDocument,
-        .call_hasFeature = &call_hasFeature,
+        .call_createDocument = if (implemented.call_createDocument) &call_createDocument else null,
+        .call_createDocumentType = if (implemented.call_createDocumentType) &call_createDocumentType else null,
+        .call_createHTMLDocument = if (implemented.call_createHTMLDocument) &call_createHTMLDocument else null,
+        .call_hasFeature = if (implemented.call_hasFeature) &call_hasFeature else null,
 
         .deinit = &deinit,
     };
@@ -165,17 +167,20 @@ pub const DOMImplementation = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_createHTMLDocument(instance: *runtime.Instance, title: webidl.Opt(runtime.DOMString)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createHTMLDocument) @compileError("DOMImplementationImpl declares no call_createHTMLDocument: DOMImplementation.createHTMLDocument is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DOMImplementationImpl.call_createHTMLDocument(instance, title);
     }
 
     pub fn call_hasFeature(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_hasFeature) @compileError("DOMImplementationImpl declares no call_hasFeature: DOMImplementation.hasFeature is not implemented");
         return try DOMImplementationImpl.call_hasFeature(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createDocument(instance: *runtime.Instance, namespace: ?runtime.DOMString, qualifiedName: runtime.DOMString, doctype: webidl.Opt(?*runtime.Instance)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createDocument) @compileError("DOMImplementationImpl declares no call_createDocument: DOMImplementation.createDocument is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DOMImplementationImpl.call_createDocument(instance, namespace, qualifiedName, doctype);
@@ -183,6 +188,7 @@ pub const DOMImplementation = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_createDocumentType(instance: *runtime.Instance, name: runtime.DOMString, publicId: runtime.DOMString, systemId: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createDocumentType) @compileError("DOMImplementationImpl declares no call_createDocumentType: DOMImplementation.createDocumentType is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DOMImplementationImpl.call_createDocumentType(instance, name, publicId, systemId);
@@ -208,5 +214,16 @@ pub const DOMImplementation = struct {
         "call_createHTMLDocument",
         "call_createDocument",
         "call_createDocumentType",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_createHTMLDocument = @hasDecl(DOMImplementationImpl, "call_createHTMLDocument"),
+        .call_hasFeature = @hasDecl(DOMImplementationImpl, "call_hasFeature"),
+        .call_createDocument = @hasDecl(DOMImplementationImpl, "call_createDocument"),
+        .call_createDocumentType = @hasDecl(DOMImplementationImpl, "call_createDocumentType"),
     };
 };

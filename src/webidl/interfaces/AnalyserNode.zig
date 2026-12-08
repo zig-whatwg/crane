@@ -40,22 +40,24 @@ pub const AnalyserNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AnalyserNode", implemented, .{
             .{ "fftSize", "get_fftSize", "set_fftSize" },
             .{ "frequencyBinCount", "get_frequencyBinCount", null },
             .{ "minDecibels", "get_minDecibels", "set_minDecibels" },
             .{ "maxDecibels", "get_maxDecibels", "set_maxDecibels" },
             .{ "smoothingTimeConstant", "get_smoothingTimeConstant", "set_smoothingTimeConstant" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getFloatFrequencyData", "call_getFloatFrequencyData", 1 },
             .{ "getByteFrequencyData", "call_getByteFrequencyData", 1 },
             .{ "getFloatTimeDomainData", "call_getFloatTimeDomainData", 1 },
             .{ "getByteTimeDomainData", "call_getByteTimeDomainData", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -83,18 +85,18 @@ pub const AnalyserNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AnalyserNode", implemented, .{
             .{ "fftSize", "get_fftSize", "set_fftSize" },
             .{ "frequencyBinCount", "get_frequencyBinCount", null },
             .{ "minDecibels", "get_minDecibels", "set_minDecibels" },
             .{ "maxDecibels", "get_maxDecibels", "set_maxDecibels" },
             .{ "smoothingTimeConstant", "get_smoothingTimeConstant", "set_smoothingTimeConstant" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AnalyserNode", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -106,21 +108,21 @@ pub const AnalyserNode = struct {
     );
 
     const delegates = .{
-        .get_fftSize = &get_fftSize,
-        .get_frequencyBinCount = &get_frequencyBinCount,
-        .get_maxDecibels = &get_maxDecibels,
-        .get_minDecibels = &get_minDecibels,
-        .get_smoothingTimeConstant = &get_smoothingTimeConstant,
+        .get_fftSize = if (implemented.get_fftSize) &get_fftSize else null,
+        .get_frequencyBinCount = if (implemented.get_frequencyBinCount) &get_frequencyBinCount else null,
+        .get_maxDecibels = if (implemented.get_maxDecibels) &get_maxDecibels else null,
+        .get_minDecibels = if (implemented.get_minDecibels) &get_minDecibels else null,
+        .get_smoothingTimeConstant = if (implemented.get_smoothingTimeConstant) &get_smoothingTimeConstant else null,
 
-        .set_fftSize = &set_fftSize,
-        .set_maxDecibels = &set_maxDecibels,
-        .set_minDecibels = &set_minDecibels,
-        .set_smoothingTimeConstant = &set_smoothingTimeConstant,
+        .set_fftSize = if (implemented.set_fftSize) &set_fftSize else null,
+        .set_maxDecibels = if (implemented.set_maxDecibels) &set_maxDecibels else null,
+        .set_minDecibels = if (implemented.set_minDecibels) &set_minDecibels else null,
+        .set_smoothingTimeConstant = if (implemented.set_smoothingTimeConstant) &set_smoothingTimeConstant else null,
 
-        .call_getByteFrequencyData = &call_getByteFrequencyData,
-        .call_getByteTimeDomainData = &call_getByteTimeDomainData,
-        .call_getFloatFrequencyData = &call_getFloatFrequencyData,
-        .call_getFloatTimeDomainData = &call_getFloatTimeDomainData,
+        .call_getByteFrequencyData = if (implemented.call_getByteFrequencyData) &call_getByteFrequencyData else null,
+        .call_getByteTimeDomainData = if (implemented.call_getByteTimeDomainData) &call_getByteTimeDomainData else null,
+        .call_getFloatFrequencyData = if (implemented.call_getFloatFrequencyData) &call_getFloatFrequencyData else null,
+        .call_getFloatTimeDomainData = if (implemented.call_getFloatTimeDomainData) &call_getFloatTimeDomainData else null,
 
         .deinit = &deinit,
     };
@@ -218,6 +220,7 @@ pub const AnalyserNode = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, context: *runtime.Instance, options: webidl.Opt(AnalyserOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AnalyserNodeImpl declares no call_constructor: AnalyserNode's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AnalyserNodeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -242,54 +245,71 @@ pub const AnalyserNode = struct {
     };
 
     pub fn get_fftSize(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_fftSize) @compileError("AnalyserNodeImpl declares no get_fftSize: AnalyserNode.fftSize is not implemented");
         return try AnalyserNodeImpl.get_fftSize(instance);
     }
 
     pub fn set_fftSize(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_fftSize) @compileError("AnalyserNodeImpl declares no set_fftSize: AnalyserNode.fftSize is not implemented");
         try AnalyserNodeImpl.set_fftSize(instance, value);
     }
 
     pub fn get_frequencyBinCount(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_frequencyBinCount) @compileError("AnalyserNodeImpl declares no get_frequencyBinCount: AnalyserNode.frequencyBinCount is not implemented");
         return try AnalyserNodeImpl.get_frequencyBinCount(instance);
     }
 
     pub fn get_minDecibels(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_minDecibels) @compileError("AnalyserNodeImpl declares no get_minDecibels: AnalyserNode.minDecibels is not implemented");
         return try AnalyserNodeImpl.get_minDecibels(instance);
     }
 
     pub fn set_minDecibels(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_minDecibels) @compileError("AnalyserNodeImpl declares no set_minDecibels: AnalyserNode.minDecibels is not implemented");
         try AnalyserNodeImpl.set_minDecibels(instance, value);
     }
 
     pub fn get_maxDecibels(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_maxDecibels) @compileError("AnalyserNodeImpl declares no get_maxDecibels: AnalyserNode.maxDecibels is not implemented");
         return try AnalyserNodeImpl.get_maxDecibels(instance);
     }
 
     pub fn set_maxDecibels(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_maxDecibels) @compileError("AnalyserNodeImpl declares no set_maxDecibels: AnalyserNode.maxDecibels is not implemented");
         try AnalyserNodeImpl.set_maxDecibels(instance, value);
     }
 
     pub fn get_smoothingTimeConstant(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_smoothingTimeConstant) @compileError("AnalyserNodeImpl declares no get_smoothingTimeConstant: AnalyserNode.smoothingTimeConstant is not implemented");
         return try AnalyserNodeImpl.get_smoothingTimeConstant(instance);
     }
 
     pub fn set_smoothingTimeConstant(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_smoothingTimeConstant) @compileError("AnalyserNodeImpl declares no set_smoothingTimeConstant: AnalyserNode.smoothingTimeConstant is not implemented");
         try AnalyserNodeImpl.set_smoothingTimeConstant(instance, value);
     }
 
     pub fn call_getByteFrequencyData(instance: *runtime.Instance, array: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_getByteFrequencyData) @compileError("AnalyserNodeImpl declares no call_getByteFrequencyData: AnalyserNode.getByteFrequencyData is not implemented");
+
         return try AnalyserNodeImpl.call_getByteFrequencyData(instance, array);
     }
 
     pub fn call_getFloatFrequencyData(instance: *runtime.Instance, array: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_getFloatFrequencyData) @compileError("AnalyserNodeImpl declares no call_getFloatFrequencyData: AnalyserNode.getFloatFrequencyData is not implemented");
+
         return try AnalyserNodeImpl.call_getFloatFrequencyData(instance, array);
     }
 
     pub fn call_getFloatTimeDomainData(instance: *runtime.Instance, array: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_getFloatTimeDomainData) @compileError("AnalyserNodeImpl declares no call_getFloatTimeDomainData: AnalyserNode.getFloatTimeDomainData is not implemented");
+
         return try AnalyserNodeImpl.call_getFloatTimeDomainData(instance, array);
     }
 
     pub fn call_getByteTimeDomainData(instance: *runtime.Instance, array: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_getByteTimeDomainData) @compileError("AnalyserNodeImpl declares no call_getByteTimeDomainData: AnalyserNode.getByteTimeDomainData is not implemented");
+
         return try AnalyserNodeImpl.call_getByteTimeDomainData(instance, array);
     }
 
@@ -300,5 +320,26 @@ pub const AnalyserNode = struct {
         .{ "set_minDecibels", 0b1 },
         .{ "set_maxDecibels", 0b1 },
         .{ "set_smoothingTimeConstant", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_fftSize = @hasDecl(AnalyserNodeImpl, "get_fftSize"),
+        .set_fftSize = @hasDecl(AnalyserNodeImpl, "set_fftSize"),
+        .get_frequencyBinCount = @hasDecl(AnalyserNodeImpl, "get_frequencyBinCount"),
+        .get_minDecibels = @hasDecl(AnalyserNodeImpl, "get_minDecibels"),
+        .set_minDecibels = @hasDecl(AnalyserNodeImpl, "set_minDecibels"),
+        .get_maxDecibels = @hasDecl(AnalyserNodeImpl, "get_maxDecibels"),
+        .set_maxDecibels = @hasDecl(AnalyserNodeImpl, "set_maxDecibels"),
+        .get_smoothingTimeConstant = @hasDecl(AnalyserNodeImpl, "get_smoothingTimeConstant"),
+        .set_smoothingTimeConstant = @hasDecl(AnalyserNodeImpl, "set_smoothingTimeConstant"),
+        .call_getByteFrequencyData = @hasDecl(AnalyserNodeImpl, "call_getByteFrequencyData"),
+        .call_getFloatFrequencyData = @hasDecl(AnalyserNodeImpl, "call_getFloatFrequencyData"),
+        .call_getFloatTimeDomainData = @hasDecl(AnalyserNodeImpl, "call_getFloatTimeDomainData"),
+        .call_getByteTimeDomainData = @hasDecl(AnalyserNodeImpl, "call_getByteTimeDomainData"),
+        .call_constructor = @hasDecl(AnalyserNodeImpl, "call_constructor"),
     };
 };

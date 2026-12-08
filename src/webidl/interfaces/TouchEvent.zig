@@ -37,8 +37,9 @@ pub const TouchEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TouchEvent", implemented, .{
             .{ "touches", "get_touches", null },
             .{ "targetTouches", "get_targetTouches", null },
             .{ "changedTouches", "get_changedTouches", null },
@@ -46,12 +47,13 @@ pub const TouchEvent = struct {
             .{ "metaKey", "get_metaKey", null },
             .{ "ctrlKey", "get_ctrlKey", null },
             .{ "shiftKey", "get_shiftKey", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getModifierState", "call_getModifierState", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -69,7 +71,7 @@ pub const TouchEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TouchEvent", implemented, .{
             .{ "touches", "get_touches", null },
             .{ "targetTouches", "get_targetTouches", null },
             .{ "changedTouches", "get_changedTouches", null },
@@ -77,12 +79,12 @@ pub const TouchEvent = struct {
             .{ "metaKey", "get_metaKey", null },
             .{ "ctrlKey", "get_ctrlKey", null },
             .{ "shiftKey", "get_shiftKey", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TouchEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -94,15 +96,15 @@ pub const TouchEvent = struct {
     );
 
     const delegates = .{
-        .get_altKey = &get_altKey,
-        .get_changedTouches = &get_changedTouches,
-        .get_ctrlKey = &get_ctrlKey,
-        .get_metaKey = &get_metaKey,
-        .get_shiftKey = &get_shiftKey,
-        .get_targetTouches = &get_targetTouches,
-        .get_touches = &get_touches,
+        .get_altKey = if (implemented.get_altKey) &get_altKey else null,
+        .get_changedTouches = if (implemented.get_changedTouches) &get_changedTouches else null,
+        .get_ctrlKey = if (implemented.get_ctrlKey) &get_ctrlKey else null,
+        .get_metaKey = if (implemented.get_metaKey) &get_metaKey else null,
+        .get_shiftKey = if (implemented.get_shiftKey) &get_shiftKey else null,
+        .get_targetTouches = if (implemented.get_targetTouches) &get_targetTouches else null,
+        .get_touches = if (implemented.get_touches) &get_touches else null,
 
-        .call_getModifierState = &call_getModifierState,
+        .call_getModifierState = if (implemented.call_getModifierState) &call_getModifierState else null,
 
         .deinit = &deinit,
     };
@@ -200,6 +202,7 @@ pub const TouchEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(TouchEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TouchEventImpl declares no call_constructor: TouchEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TouchEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -217,34 +220,59 @@ pub const TouchEvent = struct {
     }
 
     pub fn get_touches(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_touches) @compileError("TouchEventImpl declares no get_touches: TouchEvent.touches is not implemented");
         return try TouchEventImpl.get_touches(instance);
     }
 
     pub fn get_targetTouches(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_targetTouches) @compileError("TouchEventImpl declares no get_targetTouches: TouchEvent.targetTouches is not implemented");
         return try TouchEventImpl.get_targetTouches(instance);
     }
 
     pub fn get_changedTouches(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_changedTouches) @compileError("TouchEventImpl declares no get_changedTouches: TouchEvent.changedTouches is not implemented");
         return try TouchEventImpl.get_changedTouches(instance);
     }
 
     pub fn get_altKey(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_altKey) @compileError("TouchEventImpl declares no get_altKey: TouchEvent.altKey is not implemented");
         return try TouchEventImpl.get_altKey(instance);
     }
 
     pub fn get_metaKey(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_metaKey) @compileError("TouchEventImpl declares no get_metaKey: TouchEvent.metaKey is not implemented");
         return try TouchEventImpl.get_metaKey(instance);
     }
 
     pub fn get_ctrlKey(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_ctrlKey) @compileError("TouchEventImpl declares no get_ctrlKey: TouchEvent.ctrlKey is not implemented");
         return try TouchEventImpl.get_ctrlKey(instance);
     }
 
     pub fn get_shiftKey(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_shiftKey) @compileError("TouchEventImpl declares no get_shiftKey: TouchEvent.shiftKey is not implemented");
         return try TouchEventImpl.get_shiftKey(instance);
     }
 
     pub fn call_getModifierState(instance: *runtime.Instance, keyArg: runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_getModifierState) @compileError("TouchEventImpl declares no call_getModifierState: TouchEvent.getModifierState is not implemented");
+
         return try TouchEventImpl.call_getModifierState(instance, keyArg);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_touches = @hasDecl(TouchEventImpl, "get_touches"),
+        .get_targetTouches = @hasDecl(TouchEventImpl, "get_targetTouches"),
+        .get_changedTouches = @hasDecl(TouchEventImpl, "get_changedTouches"),
+        .get_altKey = @hasDecl(TouchEventImpl, "get_altKey"),
+        .get_metaKey = @hasDecl(TouchEventImpl, "get_metaKey"),
+        .get_ctrlKey = @hasDecl(TouchEventImpl, "get_ctrlKey"),
+        .get_shiftKey = @hasDecl(TouchEventImpl, "get_shiftKey"),
+        .call_getModifierState = @hasDecl(TouchEventImpl, "call_getModifierState"),
+        .call_constructor = @hasDecl(TouchEventImpl, "call_constructor"),
+    };
 };

@@ -35,14 +35,16 @@ pub const USBOutTransferResult = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{ "SharedWorker", "ServiceWorker" };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("USBOutTransferResult", implemented, .{
             .{ "bytesWritten", "get_bytesWritten", null },
             .{ "status", "get_status", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -51,15 +53,15 @@ pub const USBOutTransferResult = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("USBOutTransferResult", implemented, .{
             .{ "bytesWritten", "get_bytesWritten", null },
             .{ "status", "get_status", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("USBOutTransferResult", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -71,8 +73,8 @@ pub const USBOutTransferResult = struct {
     );
 
     const delegates = .{
-        .get_bytesWritten = &get_bytesWritten,
-        .get_status = &get_status,
+        .get_bytesWritten = if (implemented.get_bytesWritten) &get_bytesWritten else null,
+        .get_status = if (implemented.get_status) &get_status else null,
 
         .deinit = &deinit,
     };
@@ -168,6 +170,7 @@ pub const USBOutTransferResult = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, status: USBTransferStatus, bytesWritten: webidl.Opt(u32)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("USBOutTransferResultImpl declares no call_constructor: USBOutTransferResult's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(USBOutTransferResultImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -185,10 +188,22 @@ pub const USBOutTransferResult = struct {
     }
 
     pub fn get_bytesWritten(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_bytesWritten) @compileError("USBOutTransferResultImpl declares no get_bytesWritten: USBOutTransferResult.bytesWritten is not implemented");
         return try USBOutTransferResultImpl.get_bytesWritten(instance);
     }
 
     pub fn get_status(instance: *runtime.Instance) anyerror!USBTransferStatus {
+        if (comptime !implemented.get_status) @compileError("USBOutTransferResultImpl declares no get_status: USBOutTransferResult.status is not implemented");
         return try USBOutTransferResultImpl.get_status(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_bytesWritten = @hasDecl(USBOutTransferResultImpl, "get_bytesWritten"),
+        .get_status = @hasDecl(USBOutTransferResultImpl, "get_status"),
+        .call_constructor = @hasDecl(USBOutTransferResultImpl, "call_constructor"),
+    };
 };

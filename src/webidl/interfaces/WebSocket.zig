@@ -43,8 +43,9 @@ pub const WebSocket = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WebSocket", implemented, .{
             .{ "url", "get_url", null },
             .{ "readyState", "get_readyState", null },
             .{ "bufferedAmount", "get_bufferedAmount", null },
@@ -55,13 +56,14 @@ pub const WebSocket = struct {
             .{ "protocol", "get_protocol", null },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "binaryType", "get_binaryType", "set_binaryType" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "close", "call_close", 0 },
             .{ "send", "call_send", 1 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -86,7 +88,7 @@ pub const WebSocket = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WebSocket", implemented, .{
             .{ "url", "get_url", null },
             .{ "readyState", "get_readyState", null },
             .{ "bufferedAmount", "get_bufferedAmount", null },
@@ -97,12 +99,12 @@ pub const WebSocket = struct {
             .{ "protocol", "get_protocol", null },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "binaryType", "get_binaryType", "set_binaryType" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WebSocket", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -148,25 +150,25 @@ pub const WebSocket = struct {
         .get_CLOSING = &get_CLOSING,
         .get_CONNECTING = &get_CONNECTING,
         .get_OPEN = &get_OPEN,
-        .get_binaryType = &get_binaryType,
-        .get_bufferedAmount = &get_bufferedAmount,
-        .get_extensions = &get_extensions,
-        .get_onclose = &get_onclose,
-        .get_onerror = &get_onerror,
-        .get_onmessage = &get_onmessage,
-        .get_onopen = &get_onopen,
-        .get_protocol = &get_protocol,
-        .get_readyState = &get_readyState,
-        .get_url = &get_url,
+        .get_binaryType = if (implemented.get_binaryType) &get_binaryType else null,
+        .get_bufferedAmount = if (implemented.get_bufferedAmount) &get_bufferedAmount else null,
+        .get_extensions = if (implemented.get_extensions) &get_extensions else null,
+        .get_onclose = if (implemented.get_onclose) &get_onclose else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onmessage = if (implemented.get_onmessage) &get_onmessage else null,
+        .get_onopen = if (implemented.get_onopen) &get_onopen else null,
+        .get_protocol = if (implemented.get_protocol) &get_protocol else null,
+        .get_readyState = if (implemented.get_readyState) &get_readyState else null,
+        .get_url = if (implemented.get_url) &get_url else null,
 
-        .set_binaryType = &set_binaryType,
-        .set_onclose = &set_onclose,
-        .set_onerror = &set_onerror,
-        .set_onmessage = &set_onmessage,
-        .set_onopen = &set_onopen,
+        .set_binaryType = if (implemented.set_binaryType) &set_binaryType else null,
+        .set_onclose = if (implemented.set_onclose) &set_onclose else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onmessage = if (implemented.set_onmessage) &set_onmessage else null,
+        .set_onopen = if (implemented.set_onopen) &set_onopen else null,
 
-        .call_close = &call_close,
-        .call_send = &call_send,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_send = if (implemented.call_send) &call_send else null,
 
         .deinit = &deinit,
     };
@@ -264,6 +266,7 @@ pub const WebSocket = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, url: runtime.USVString, protocols: webidl.Opt(DOMStringOrSequenceOfDOMString)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("WebSocketImpl declares no call_constructor: WebSocket's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(WebSocketImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -281,14 +284,17 @@ pub const WebSocket = struct {
     }
 
     pub fn get_url(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_url) @compileError("WebSocketImpl declares no get_url: WebSocket.url is not implemented");
         return try WebSocketImpl.get_url(instance);
     }
 
     pub fn get_readyState(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_readyState) @compileError("WebSocketImpl declares no get_readyState: WebSocket.readyState is not implemented");
         return try WebSocketImpl.get_readyState(instance);
     }
 
     pub fn get_bufferedAmount(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_bufferedAmount) @compileError("WebSocketImpl declares no get_bufferedAmount: WebSocket.bufferedAmount is not implemented");
         return try WebSocketImpl.get_bufferedAmount(instance);
     }
 
@@ -325,10 +331,12 @@ pub const WebSocket = struct {
     }
 
     pub fn get_extensions(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_extensions) @compileError("WebSocketImpl declares no get_extensions: WebSocket.extensions is not implemented");
         return try WebSocketImpl.get_extensions(instance);
     }
 
     pub fn get_protocol(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_protocol) @compileError("WebSocketImpl declares no get_protocol: WebSocket.protocol is not implemented");
         return try WebSocketImpl.get_protocol(instance);
     }
 
@@ -343,18 +351,24 @@ pub const WebSocket = struct {
     }
 
     pub fn get_binaryType(instance: *runtime.Instance) anyerror!BinaryType {
+        if (comptime !implemented.get_binaryType) @compileError("WebSocketImpl declares no get_binaryType: WebSocket.binaryType is not implemented");
         return try WebSocketImpl.get_binaryType(instance);
     }
 
     pub fn set_binaryType(instance: *runtime.Instance, value: BinaryType) anyerror!void {
+        if (comptime !implemented.set_binaryType) @compileError("WebSocketImpl declares no set_binaryType: WebSocket.binaryType is not implemented");
         try WebSocketImpl.set_binaryType(instance, value);
     }
 
     pub fn call_send(instance: *runtime.Instance, data: BufferSourceOrBlobOrUSVString) anyerror!void {
+        if (comptime !implemented.call_send) @compileError("WebSocketImpl declares no call_send: WebSocket.send is not implemented");
+
         return try WebSocketImpl.call_send(instance, data);
     }
 
     pub fn call_close(instance: *runtime.Instance, code: webidl.Opt(u16), reason: webidl.Opt(runtime.USVString)) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("WebSocketImpl declares no call_close: WebSocket.close is not implemented");
+
         return try WebSocketImpl.call_close(instance, code, reason);
     }
 
@@ -366,5 +380,30 @@ pub const WebSocket = struct {
     /// an attribute setter's value is bit 0).
     pub const clamp = .{
         .{ "call_close", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_url = @hasDecl(WebSocketImpl, "get_url"),
+        .get_readyState = @hasDecl(WebSocketImpl, "get_readyState"),
+        .get_bufferedAmount = @hasDecl(WebSocketImpl, "get_bufferedAmount"),
+        .get_onopen = true,
+        .set_onopen = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_onclose = true,
+        .set_onclose = true,
+        .get_extensions = @hasDecl(WebSocketImpl, "get_extensions"),
+        .get_protocol = @hasDecl(WebSocketImpl, "get_protocol"),
+        .get_onmessage = true,
+        .set_onmessage = true,
+        .get_binaryType = @hasDecl(WebSocketImpl, "get_binaryType"),
+        .set_binaryType = @hasDecl(WebSocketImpl, "set_binaryType"),
+        .call_send = @hasDecl(WebSocketImpl, "call_send"),
+        .call_close = @hasDecl(WebSocketImpl, "call_close"),
+        .call_constructor = @hasDecl(WebSocketImpl, "call_constructor"),
     };
 };

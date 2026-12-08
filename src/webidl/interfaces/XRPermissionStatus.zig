@@ -41,10 +41,11 @@ pub const XRPermissionStatus = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRPermissionStatus", implemented, .{
             .{ "granted", "get_granted", "set_granted" },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -52,8 +53,9 @@ pub const XRPermissionStatus = struct {
             "granted",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -67,12 +69,12 @@ pub const XRPermissionStatus = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRPermissionStatus", implemented, .{
             .{ "granted", "get_granted", "set_granted" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRPermissionStatus", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -86,9 +88,9 @@ pub const XRPermissionStatus = struct {
     );
 
     const delegates = .{
-        .get_granted = &get_granted,
+        .get_granted = if (implemented.get_granted) &get_granted else null,
 
-        .set_granted = &set_granted,
+        .set_granted = if (implemented.set_granted) &set_granted else null,
 
         .deinit = &deinit,
     };
@@ -181,10 +183,21 @@ pub const XRPermissionStatus = struct {
     }
 
     pub fn get_granted(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_granted) @compileError("XRPermissionStatusImpl declares no get_granted: XRPermissionStatus.granted is not implemented");
         return try XRPermissionStatusImpl.get_granted(instance);
     }
 
     pub fn set_granted(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_granted) @compileError("XRPermissionStatusImpl declares no set_granted: XRPermissionStatus.granted is not implemented");
         try XRPermissionStatusImpl.set_granted(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_granted = @hasDecl(XRPermissionStatusImpl, "get_granted"),
+        .set_granted = @hasDecl(XRPermissionStatusImpl, "set_granted"),
+    };
 };

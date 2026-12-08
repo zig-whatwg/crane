@@ -46,18 +46,20 @@ pub const ServiceWorker = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ServiceWorker", implemented, .{
             .{ "scriptURL", "get_scriptURL", null },
             .{ "state", "get_state", null },
             .{ "onstatechange", "get_onstatechange", "set_onstatechange" },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "postMessage", "call_postMessage", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -73,15 +75,15 @@ pub const ServiceWorker = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ServiceWorker", implemented, .{
             .{ "scriptURL", "get_scriptURL", null },
             .{ "state", "get_state", null },
             .{ "onstatechange", "get_onstatechange", "set_onstatechange" },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ServiceWorker", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -95,15 +97,15 @@ pub const ServiceWorker = struct {
     );
 
     const delegates = .{
-        .get_onerror = &get_onerror,
-        .get_onstatechange = &get_onstatechange,
-        .get_scriptURL = &get_scriptURL,
-        .get_state = &get_state,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onstatechange = if (implemented.get_onstatechange) &get_onstatechange else null,
+        .get_scriptURL = if (implemented.get_scriptURL) &get_scriptURL else null,
+        .get_state = if (implemented.get_state) &get_state else null,
 
-        .set_onerror = &set_onerror,
-        .set_onstatechange = &set_onstatechange,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onstatechange = if (implemented.set_onstatechange) &set_onstatechange else null,
 
-        .call_postMessage = &call_postMessage,
+        .call_postMessage = if (implemented.call_postMessage) &call_postMessage else null,
 
         .deinit = &deinit,
     };
@@ -196,10 +198,12 @@ pub const ServiceWorker = struct {
     }
 
     pub fn get_scriptURL(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_scriptURL) @compileError("ServiceWorkerImpl declares no get_scriptURL: ServiceWorker.scriptURL is not implemented");
         return try ServiceWorkerImpl.get_scriptURL(instance);
     }
 
     pub fn get_state(instance: *runtime.Instance) anyerror!ServiceWorkerState {
+        if (comptime !implemented.get_state) @compileError("ServiceWorkerImpl declares no get_state: ServiceWorker.state is not implemented");
         return try ServiceWorkerImpl.get_state(instance);
     }
 
@@ -219,6 +223,8 @@ pub const ServiceWorker = struct {
     pub const set_onerror = mixins.AbstractWorker.set_onerror;
 
     pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_postMessage) @compileError("ServiceWorkerImpl declares no call_postMessage: ServiceWorker.postMessage is not implemented");
+
         return try ServiceWorkerImpl.call_postMessage(instance, message, transfer);
     }
 
@@ -248,5 +254,19 @@ pub const ServiceWorker = struct {
     /// not an Object throws a TypeError (bit i = argument i).
     pub const object_arguments = .{
         .{ "call_postMessage", 0b10 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_scriptURL = @hasDecl(ServiceWorkerImpl, "get_scriptURL"),
+        .get_state = @hasDecl(ServiceWorkerImpl, "get_state"),
+        .get_onstatechange = true,
+        .set_onstatechange = true,
+        .get_onerror = mixins.AbstractWorker.implemented.get_onerror,
+        .set_onerror = mixins.AbstractWorker.implemented.set_onerror,
+        .call_postMessage = webidl.exposure.overloadSet("ServiceWorker", "postMessage", .{ @hasDecl(ServiceWorkerImpl, "call_postMessage"), @hasDecl(ServiceWorkerImpl, "call_postMessage__1") }),
     };
 };

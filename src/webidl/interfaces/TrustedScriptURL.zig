@@ -31,14 +31,16 @@ pub const TrustedScriptURL = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TrustedScriptURL", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
             .{ "toString", "serialize", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -50,10 +52,10 @@ pub const TrustedScriptURL = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("TrustedScriptURL", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TrustedScriptURL", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,7 +69,7 @@ pub const TrustedScriptURL = struct {
     );
 
     const delegates = .{
-        .call_toJSON = &call_toJSON,
+        .call_toJSON = if (implemented.call_toJSON) &call_toJSON else null,
 
         .deinit = &deinit,
     };
@@ -158,16 +160,28 @@ pub const TrustedScriptURL = struct {
     }
 
     pub fn call_stringifier(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_stringifier) @compileError("TrustedScriptURLImpl declares no call_stringifier: TrustedScriptURL.stringifier is not implemented");
         return try TrustedScriptURLImpl.call_stringifier(instance);
     }
 
     pub fn call_toJSON(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.call_toJSON) @compileError("TrustedScriptURLImpl declares no call_toJSON: TrustedScriptURL.toJSON is not implemented");
         return try TrustedScriptURLImpl.call_toJSON(instance);
     }
 
     /// Stringifier delegate - toString() implementation
     /// Per WebIDL spec: https://webidl.spec.whatwg.org/#es-stringifier
     pub fn serialize(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.serialize) @compileError("TrustedScriptURLImpl declares no serialize: TrustedScriptURL.toString is not implemented");
         return try TrustedScriptURLImpl.serialize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_toJSON = @hasDecl(TrustedScriptURLImpl, "call_toJSON"),
+        .serialize = @hasDecl(TrustedScriptURLImpl, "serialize"),
+    };
 };

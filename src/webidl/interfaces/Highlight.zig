@@ -28,14 +28,16 @@ pub const Highlight = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Highlight", implemented, .{
             .{ "priority", "get_priority", "set_priority" },
             .{ "type", "get_type", "set_type" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -44,15 +46,15 @@ pub const Highlight = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Highlight", implemented, .{
             .{ "priority", "get_priority", "set_priority" },
             .{ "type", "get_type", "set_type" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Highlight", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// Setlike declaration (WebIDL 2.5.12): the binding defines its members
         /// (3.7.12) over the impl's set entries (`setlikeEntries`).
@@ -68,11 +70,11 @@ pub const Highlight = struct {
     );
 
     const delegates = .{
-        .get_priority = &get_priority,
-        .get_type = &get_type,
+        .get_priority = if (implemented.get_priority) &get_priority else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_priority = &set_priority,
-        .set_type = &set_type,
+        .set_priority = if (implemented.set_priority) &set_priority else null,
+        .set_type = if (implemented.set_type) &set_type else null,
 
         .deinit = &deinit,
     };
@@ -168,6 +170,7 @@ pub const Highlight = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, initialRanges: []const *runtime.Instance) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HighlightImpl declares no call_constructor: Highlight's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HighlightImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -192,20 +195,36 @@ pub const Highlight = struct {
     };
 
     pub fn get_priority(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_priority) @compileError("HighlightImpl declares no get_priority: Highlight.priority is not implemented");
         return try HighlightImpl.get_priority(instance);
     }
 
     pub fn set_priority(instance: *runtime.Instance, value: i32) anyerror!void {
+        if (comptime !implemented.set_priority) @compileError("HighlightImpl declares no set_priority: Highlight.priority is not implemented");
         try HighlightImpl.set_priority(instance, value);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!HighlightType {
+        if (comptime !implemented.get_type) @compileError("HighlightImpl declares no get_type: Highlight.type is not implemented");
         return try HighlightImpl.get_type(instance);
     }
 
     pub fn set_type(instance: *runtime.Instance, value: HighlightType) anyerror!void {
+        if (comptime !implemented.set_type) @compileError("HighlightImpl declares no set_type: Highlight.type is not implemented");
         try HighlightImpl.set_type(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_priority = @hasDecl(HighlightImpl, "get_priority"),
+        .set_priority = @hasDecl(HighlightImpl, "set_priority"),
+        .get_type = @hasDecl(HighlightImpl, "get_type"),
+        .set_type = @hasDecl(HighlightImpl, "set_type"),
+        .call_constructor = @hasDecl(HighlightImpl, "call_constructor"),
+    };
 
     /// The set entries of this setlike object (WebIDL 2.5.12), for the
     /// binding's setlike members.

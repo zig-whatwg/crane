@@ -34,13 +34,15 @@ pub const Range = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Range", implemented, .{
             .{ "commonAncestorContainer", "get_commonAncestorContainer", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setStart", "call_setStart", 2 },
             .{ "setEnd", "call_setEnd", 2 },
             .{ "setStartBefore", "call_setStartBefore", 1 },
@@ -65,7 +67,7 @@ pub const Range = struct {
             .{ "getBoundingClientRect", "call_getBoundingClientRect", 0 },
             .{ "createContextualFragment", "call_createContextualFragment", 1 },
             .{ "toString", "serialize", 0 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -107,14 +109,14 @@ pub const Range = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Range", implemented, .{
             .{ "commonAncestorContainer", "get_commonAncestorContainer", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Range", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -154,31 +156,31 @@ pub const Range = struct {
         .get_END_TO_START = &get_END_TO_START,
         .get_START_TO_END = &get_START_TO_END,
         .get_START_TO_START = &get_START_TO_START,
-        .get_commonAncestorContainer = &get_commonAncestorContainer,
+        .get_commonAncestorContainer = if (implemented.get_commonAncestorContainer) &get_commonAncestorContainer else null,
 
-        .call_cloneContents = &call_cloneContents,
-        .call_cloneRange = &call_cloneRange,
-        .call_collapse = &call_collapse,
-        .call_compareBoundaryPoints = &call_compareBoundaryPoints,
-        .call_comparePoint = &call_comparePoint,
-        .call_createContextualFragment = &call_createContextualFragment,
-        .call_deleteContents = &call_deleteContents,
-        .call_detach = &call_detach,
-        .call_extractContents = &call_extractContents,
-        .call_getBoundingClientRect = &call_getBoundingClientRect,
-        .call_getClientRects = &call_getClientRects,
-        .call_insertNode = &call_insertNode,
-        .call_intersectsNode = &call_intersectsNode,
-        .call_isPointInRange = &call_isPointInRange,
-        .call_selectNode = &call_selectNode,
-        .call_selectNodeContents = &call_selectNodeContents,
-        .call_setEnd = &call_setEnd,
-        .call_setEndAfter = &call_setEndAfter,
-        .call_setEndBefore = &call_setEndBefore,
-        .call_setStart = &call_setStart,
-        .call_setStartAfter = &call_setStartAfter,
-        .call_setStartBefore = &call_setStartBefore,
-        .call_surroundContents = &call_surroundContents,
+        .call_cloneContents = if (implemented.call_cloneContents) &call_cloneContents else null,
+        .call_cloneRange = if (implemented.call_cloneRange) &call_cloneRange else null,
+        .call_collapse = if (implemented.call_collapse) &call_collapse else null,
+        .call_compareBoundaryPoints = if (implemented.call_compareBoundaryPoints) &call_compareBoundaryPoints else null,
+        .call_comparePoint = if (implemented.call_comparePoint) &call_comparePoint else null,
+        .call_createContextualFragment = if (implemented.call_createContextualFragment) &call_createContextualFragment else null,
+        .call_deleteContents = if (implemented.call_deleteContents) &call_deleteContents else null,
+        .call_detach = if (implemented.call_detach) &call_detach else null,
+        .call_extractContents = if (implemented.call_extractContents) &call_extractContents else null,
+        .call_getBoundingClientRect = if (implemented.call_getBoundingClientRect) &call_getBoundingClientRect else null,
+        .call_getClientRects = if (implemented.call_getClientRects) &call_getClientRects else null,
+        .call_insertNode = if (implemented.call_insertNode) &call_insertNode else null,
+        .call_intersectsNode = if (implemented.call_intersectsNode) &call_intersectsNode else null,
+        .call_isPointInRange = if (implemented.call_isPointInRange) &call_isPointInRange else null,
+        .call_selectNode = if (implemented.call_selectNode) &call_selectNode else null,
+        .call_selectNodeContents = if (implemented.call_selectNodeContents) &call_selectNodeContents else null,
+        .call_setEnd = if (implemented.call_setEnd) &call_setEnd else null,
+        .call_setEndAfter = if (implemented.call_setEndAfter) &call_setEndAfter else null,
+        .call_setEndBefore = if (implemented.call_setEndBefore) &call_setEndBefore else null,
+        .call_setStart = if (implemented.call_setStart) &call_setStart else null,
+        .call_setStartAfter = if (implemented.call_setStartAfter) &call_setStartAfter else null,
+        .call_setStartBefore = if (implemented.call_setStartBefore) &call_setStartBefore else null,
+        .call_surroundContents = if (implemented.call_surroundContents) &call_surroundContents else null,
 
         .deinit = &deinit,
     };
@@ -276,6 +278,7 @@ pub const Range = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RangeImpl declares no call_constructor: Range's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RangeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -293,37 +296,49 @@ pub const Range = struct {
     }
 
     pub fn get_commonAncestorContainer(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_commonAncestorContainer) @compileError("RangeImpl declares no get_commonAncestorContainer: Range.commonAncestorContainer is not implemented");
         return try RangeImpl.get_commonAncestorContainer(instance);
     }
 
     pub fn call_getClientRects(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getClientRects) @compileError("RangeImpl declares no call_getClientRects: Range.getClientRects is not implemented");
         return try RangeImpl.call_getClientRects(instance);
     }
 
     pub fn call_setEnd(instance: *runtime.Instance, node: *runtime.Instance, offset: u32) anyerror!void {
+        if (comptime !implemented.call_setEnd) @compileError("RangeImpl declares no call_setEnd: Range.setEnd is not implemented");
+
         return try RangeImpl.call_setEnd(instance, node, offset);
     }
 
     pub fn call_setStartBefore(instance: *runtime.Instance, node: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_setStartBefore) @compileError("RangeImpl declares no call_setStartBefore: Range.setStartBefore is not implemented");
+
         return try RangeImpl.call_setStartBefore(instance, node);
     }
 
     pub fn call_setEndAfter(instance: *runtime.Instance, node: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_setEndAfter) @compileError("RangeImpl declares no call_setEndAfter: Range.setEndAfter is not implemented");
+
         return try RangeImpl.call_setEndAfter(instance, node);
     }
 
     pub fn call_selectNodeContents(instance: *runtime.Instance, node: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_selectNodeContents) @compileError("RangeImpl declares no call_selectNodeContents: Range.selectNodeContents is not implemented");
+
         return try RangeImpl.call_selectNodeContents(instance, node);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_getBoundingClientRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getBoundingClientRect) @compileError("RangeImpl declares no call_getBoundingClientRect: Range.getBoundingClientRect is not implemented");
         // [NewObject] - Caller owns the returned object
         return try RangeImpl.call_getBoundingClientRect(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_insertNode(instance: *runtime.Instance, node: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_insertNode) @compileError("RangeImpl declares no call_insertNode: Range.insertNode is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -332,11 +347,13 @@ pub const Range = struct {
     }
 
     pub fn call_stringifier(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_stringifier) @compileError("RangeImpl declares no call_stringifier: Range.stringifier is not implemented");
         return try RangeImpl.call_stringifier(instance);
     }
 
     /// Extended attributes: [CEReactions], [NewObject]
     pub fn call_cloneContents(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cloneContents) @compileError("RangeImpl declares no call_cloneContents: Range.cloneContents is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         // [NewObject] - Caller owns the returned object
@@ -353,6 +370,7 @@ pub const Range = struct {
 
     /// Extended attributes: [CEReactions], [NewObject]
     pub fn call_createContextualFragment(instance: *runtime.Instance, string: TrustedHTMLOrDOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createContextualFragment) @compileError("RangeImpl declares no call_createContextualFragment: Range.createContextualFragment is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         // [NewObject] - Caller owns the returned object
@@ -369,11 +387,14 @@ pub const Range = struct {
     }
 
     pub fn call_setStartAfter(instance: *runtime.Instance, node: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_setStartAfter) @compileError("RangeImpl declares no call_setStartAfter: Range.setStartAfter is not implemented");
+
         return try RangeImpl.call_setStartAfter(instance, node);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_surroundContents(instance: *runtime.Instance, newParent: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_surroundContents) @compileError("RangeImpl declares no call_surroundContents: Range.surroundContents is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -383,6 +404,7 @@ pub const Range = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_deleteContents(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteContents) @compileError("RangeImpl declares no call_deleteContents: Range.deleteContents is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -391,11 +413,14 @@ pub const Range = struct {
     }
 
     pub fn call_selectNode(instance: *runtime.Instance, node: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_selectNode) @compileError("RangeImpl declares no call_selectNode: Range.selectNode is not implemented");
+
         return try RangeImpl.call_selectNode(instance, node);
     }
 
     /// Extended attributes: [CEReactions], [NewObject]
     pub fn call_extractContents(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_extractContents) @compileError("RangeImpl declares no call_extractContents: Range.extractContents is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         // [NewObject] - Caller owns the returned object
@@ -411,39 +436,55 @@ pub const Range = struct {
     }
 
     pub fn call_intersectsNode(instance: *runtime.Instance, node: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_intersectsNode) @compileError("RangeImpl declares no call_intersectsNode: Range.intersectsNode is not implemented");
+
         return try RangeImpl.call_intersectsNode(instance, node);
     }
 
     pub fn call_setStart(instance: *runtime.Instance, node: *runtime.Instance, offset: u32) anyerror!void {
+        if (comptime !implemented.call_setStart) @compileError("RangeImpl declares no call_setStart: Range.setStart is not implemented");
+
         return try RangeImpl.call_setStart(instance, node, offset);
     }
 
     pub fn call_collapse(instance: *runtime.Instance, toStart: webidl.Opt(bool)) anyerror!void {
+        if (comptime !implemented.call_collapse) @compileError("RangeImpl declares no call_collapse: Range.collapse is not implemented");
+
         return try RangeImpl.call_collapse(instance, toStart);
     }
 
     pub fn call_detach(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_detach) @compileError("RangeImpl declares no call_detach: Range.detach is not implemented");
         return try RangeImpl.call_detach(instance);
     }
 
     pub fn call_isPointInRange(instance: *runtime.Instance, node: *runtime.Instance, offset: u32) anyerror!bool {
+        if (comptime !implemented.call_isPointInRange) @compileError("RangeImpl declares no call_isPointInRange: Range.isPointInRange is not implemented");
+
         return try RangeImpl.call_isPointInRange(instance, node, offset);
     }
 
     pub fn call_setEndBefore(instance: *runtime.Instance, node: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_setEndBefore) @compileError("RangeImpl declares no call_setEndBefore: Range.setEndBefore is not implemented");
+
         return try RangeImpl.call_setEndBefore(instance, node);
     }
 
     pub fn call_comparePoint(instance: *runtime.Instance, node: *runtime.Instance, offset: u32) anyerror!i16 {
+        if (comptime !implemented.call_comparePoint) @compileError("RangeImpl declares no call_comparePoint: Range.comparePoint is not implemented");
+
         return try RangeImpl.call_comparePoint(instance, node, offset);
     }
 
     pub fn call_compareBoundaryPoints(instance: *runtime.Instance, how: u16, sourceRange: *runtime.Instance) anyerror!i16 {
+        if (comptime !implemented.call_compareBoundaryPoints) @compileError("RangeImpl declares no call_compareBoundaryPoints: Range.compareBoundaryPoints is not implemented");
+
         return try RangeImpl.call_compareBoundaryPoints(instance, how, sourceRange);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_cloneRange(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cloneRange) @compileError("RangeImpl declares no call_cloneRange: Range.cloneRange is not implemented");
         // [NewObject] - Caller owns the returned object
         return try RangeImpl.call_cloneRange(instance);
     }
@@ -495,6 +536,40 @@ pub const Range = struct {
     /// Stringifier delegate - toString() implementation
     /// Per WebIDL spec: https://webidl.spec.whatwg.org/#es-stringifier
     pub fn serialize(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.serialize) @compileError("RangeImpl declares no serialize: Range.toString is not implemented");
         return try RangeImpl.serialize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_commonAncestorContainer = @hasDecl(RangeImpl, "get_commonAncestorContainer"),
+        .call_getClientRects = @hasDecl(RangeImpl, "call_getClientRects"),
+        .call_setEnd = @hasDecl(RangeImpl, "call_setEnd"),
+        .call_setStartBefore = @hasDecl(RangeImpl, "call_setStartBefore"),
+        .call_setEndAfter = @hasDecl(RangeImpl, "call_setEndAfter"),
+        .call_selectNodeContents = @hasDecl(RangeImpl, "call_selectNodeContents"),
+        .call_getBoundingClientRect = @hasDecl(RangeImpl, "call_getBoundingClientRect"),
+        .call_insertNode = @hasDecl(RangeImpl, "call_insertNode"),
+        .call_cloneContents = @hasDecl(RangeImpl, "call_cloneContents"),
+        .call_createContextualFragment = @hasDecl(RangeImpl, "call_createContextualFragment"),
+        .call_setStartAfter = @hasDecl(RangeImpl, "call_setStartAfter"),
+        .call_surroundContents = @hasDecl(RangeImpl, "call_surroundContents"),
+        .call_deleteContents = @hasDecl(RangeImpl, "call_deleteContents"),
+        .call_selectNode = @hasDecl(RangeImpl, "call_selectNode"),
+        .call_extractContents = @hasDecl(RangeImpl, "call_extractContents"),
+        .call_intersectsNode = @hasDecl(RangeImpl, "call_intersectsNode"),
+        .call_setStart = @hasDecl(RangeImpl, "call_setStart"),
+        .call_collapse = @hasDecl(RangeImpl, "call_collapse"),
+        .call_detach = @hasDecl(RangeImpl, "call_detach"),
+        .call_isPointInRange = @hasDecl(RangeImpl, "call_isPointInRange"),
+        .call_setEndBefore = @hasDecl(RangeImpl, "call_setEndBefore"),
+        .call_comparePoint = @hasDecl(RangeImpl, "call_comparePoint"),
+        .call_compareBoundaryPoints = @hasDecl(RangeImpl, "call_compareBoundaryPoints"),
+        .call_cloneRange = @hasDecl(RangeImpl, "call_cloneRange"),
+        .serialize = @hasDecl(RangeImpl, "serialize"),
+        .call_constructor = @hasDecl(RangeImpl, "call_constructor"),
+    };
 };

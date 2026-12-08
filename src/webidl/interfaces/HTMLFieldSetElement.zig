@@ -98,8 +98,9 @@ pub const HTMLFieldSetElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLFieldSetElement", implemented, .{
             .{ "disabled", "get_disabled", "set_disabled" },
             .{ "form", "get_form", null },
             .{ "name", "get_name", "set_name" },
@@ -108,7 +109,7 @@ pub const HTMLFieldSetElement = struct {
             .{ "willValidate", "get_willValidate", null },
             .{ "validity", "get_validity", null },
             .{ "validationMessage", "get_validationMessage", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -117,12 +118,13 @@ pub const HTMLFieldSetElement = struct {
             "validity",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "checkValidity", "call_checkValidity", 0 },
             .{ "reportValidity", "call_reportValidity", 0 },
             .{ "setCustomValidity", "call_setCustomValidity", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -252,7 +254,7 @@ pub const HTMLFieldSetElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLFieldSetElement", implemented, .{
             .{ "disabled", "get_disabled", "set_disabled" },
             .{ "form", "get_form", null },
             .{ "name", "get_name", "set_name" },
@@ -261,12 +263,12 @@ pub const HTMLFieldSetElement = struct {
             .{ "willValidate", "get_willValidate", null },
             .{ "validity", "get_validity", null },
             .{ "validationMessage", "get_validationMessage", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLFieldSetElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -284,21 +286,21 @@ pub const HTMLFieldSetElement = struct {
     );
 
     const delegates = .{
-        .get_disabled = &get_disabled,
-        .get_elements = &get_elements,
-        .get_form = &get_form,
-        .get_name = &get_name,
-        .get_type = &get_type,
-        .get_validationMessage = &get_validationMessage,
-        .get_validity = &get_validity,
-        .get_willValidate = &get_willValidate,
+        .get_disabled = if (implemented.get_disabled) &get_disabled else null,
+        .get_elements = if (implemented.get_elements) &get_elements else null,
+        .get_form = if (implemented.get_form) &get_form else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_validationMessage = if (implemented.get_validationMessage) &get_validationMessage else null,
+        .get_validity = if (implemented.get_validity) &get_validity else null,
+        .get_willValidate = if (implemented.get_willValidate) &get_willValidate else null,
 
-        .set_disabled = &set_disabled,
-        .set_name = &set_name,
+        .set_disabled = if (implemented.set_disabled) &set_disabled else null,
+        .set_name = if (implemented.set_name) &set_name else null,
 
-        .call_checkValidity = &call_checkValidity,
-        .call_reportValidity = &call_reportValidity,
-        .call_setCustomValidity = &call_setCustomValidity,
+        .call_checkValidity = if (implemented.call_checkValidity) &call_checkValidity else null,
+        .call_reportValidity = if (implemented.call_reportValidity) &call_reportValidity else null,
+        .call_setCustomValidity = if (implemented.call_setCustomValidity) &call_setCustomValidity else null,
 
         .deinit = &deinit,
     };
@@ -397,6 +399,7 @@ pub const HTMLFieldSetElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLFieldSetElementImpl declares no call_constructor: HTMLFieldSetElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLFieldSetElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -432,6 +435,7 @@ pub const HTMLFieldSetElement = struct {
     }
 
     pub fn get_form(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_form) @compileError("HTMLFieldSetElementImpl declares no get_form: HTMLFieldSetElement.form is not implemented");
         return try HTMLFieldSetElementImpl.get_form(instance);
     }
 
@@ -452,20 +456,24 @@ pub const HTMLFieldSetElement = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("HTMLFieldSetElementImpl declares no get_type: HTMLFieldSetElement.type is not implemented");
         return try HTMLFieldSetElementImpl.get_type(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_elements(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_elements) @compileError("HTMLFieldSetElementImpl declares no get_elements: HTMLFieldSetElement.elements is not implemented");
         return try HTMLFieldSetElementImpl.get_elements(instance);
     }
 
     pub fn get_willValidate(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_willValidate) @compileError("HTMLFieldSetElementImpl declares no get_willValidate: HTMLFieldSetElement.willValidate is not implemented");
         return try HTMLFieldSetElementImpl.get_willValidate(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_validity(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_validity) @compileError("HTMLFieldSetElementImpl declares no get_validity: HTMLFieldSetElement.validity is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_validity) |cached| {
@@ -478,18 +486,23 @@ pub const HTMLFieldSetElement = struct {
     }
 
     pub fn get_validationMessage(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_validationMessage) @compileError("HTMLFieldSetElementImpl declares no get_validationMessage: HTMLFieldSetElement.validationMessage is not implemented");
         return try HTMLFieldSetElementImpl.get_validationMessage(instance);
     }
 
     pub fn call_setCustomValidity(instance: *runtime.Instance, @"error": runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setCustomValidity) @compileError("HTMLFieldSetElementImpl declares no call_setCustomValidity: HTMLFieldSetElement.setCustomValidity is not implemented");
+
         return try HTMLFieldSetElementImpl.call_setCustomValidity(instance, @"error");
     }
 
     pub fn call_reportValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_reportValidity) @compileError("HTMLFieldSetElementImpl declares no call_reportValidity: HTMLFieldSetElement.reportValidity is not implemented");
         return try HTMLFieldSetElementImpl.call_reportValidity(instance);
     }
 
     pub fn call_checkValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_checkValidity) @compileError("HTMLFieldSetElementImpl declares no call_checkValidity: HTMLFieldSetElement.checkValidity is not implemented");
         return try HTMLFieldSetElementImpl.call_checkValidity(instance);
     }
 
@@ -500,5 +513,26 @@ pub const HTMLFieldSetElement = struct {
     pub const ce_reactions = .{
         "set_disabled",
         "set_name",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_disabled = true,
+        .set_disabled = true,
+        .get_form = @hasDecl(HTMLFieldSetElementImpl, "get_form"),
+        .get_name = true,
+        .set_name = true,
+        .get_type = @hasDecl(HTMLFieldSetElementImpl, "get_type"),
+        .get_elements = @hasDecl(HTMLFieldSetElementImpl, "get_elements"),
+        .get_willValidate = @hasDecl(HTMLFieldSetElementImpl, "get_willValidate"),
+        .get_validity = @hasDecl(HTMLFieldSetElementImpl, "get_validity"),
+        .get_validationMessage = @hasDecl(HTMLFieldSetElementImpl, "get_validationMessage"),
+        .call_setCustomValidity = @hasDecl(HTMLFieldSetElementImpl, "call_setCustomValidity"),
+        .call_reportValidity = @hasDecl(HTMLFieldSetElementImpl, "call_reportValidity"),
+        .call_checkValidity = @hasDecl(HTMLFieldSetElementImpl, "call_checkValidity"),
+        .call_constructor = @hasDecl(HTMLFieldSetElementImpl, "call_constructor"),
     };
 };

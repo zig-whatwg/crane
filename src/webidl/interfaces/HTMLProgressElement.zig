@@ -96,16 +96,18 @@ pub const HTMLProgressElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLProgressElement", implemented, .{
             .{ "value", "get_value", "set_value" },
             .{ "max", "get_max", "set_max" },
             .{ "position", "get_position", null },
             .{ "labels", "get_labels", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -231,17 +233,17 @@ pub const HTMLProgressElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLProgressElement", implemented, .{
             .{ "value", "get_value", "set_value" },
             .{ "max", "get_max", "set_max" },
             .{ "position", "get_position", null },
             .{ "labels", "get_labels", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLProgressElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -258,13 +260,13 @@ pub const HTMLProgressElement = struct {
     );
 
     const delegates = .{
-        .get_labels = &get_labels,
-        .get_max = &get_max,
-        .get_position = &get_position,
-        .get_value = &get_value,
+        .get_labels = if (implemented.get_labels) &get_labels else null,
+        .get_max = if (implemented.get_max) &get_max else null,
+        .get_position = if (implemented.get_position) &get_position else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
-        .set_max = &set_max,
-        .set_value = &set_value,
+        .set_max = if (implemented.set_max) &set_max else null,
+        .set_value = if (implemented.set_value) &set_value else null,
 
         .deinit = &deinit,
     };
@@ -362,6 +364,7 @@ pub const HTMLProgressElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLProgressElementImpl declares no call_constructor: HTMLProgressElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLProgressElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -382,6 +385,7 @@ pub const HTMLProgressElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_value(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_value) @compileError("HTMLProgressElementImpl declares no get_value: HTMLProgressElement.value is not implemented");
         return try HTMLProgressElementImpl.get_value(instance);
     }
 
@@ -412,10 +416,12 @@ pub const HTMLProgressElement = struct {
     }
 
     pub fn get_position(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_position) @compileError("HTMLProgressElementImpl declares no get_position: HTMLProgressElement.position is not implemented");
         return try HTMLProgressElementImpl.get_position(instance);
     }
 
     pub fn get_labels(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_labels) @compileError("HTMLProgressElementImpl declares no get_labels: HTMLProgressElement.labels is not implemented");
         return try HTMLProgressElementImpl.get_labels(instance);
     }
 
@@ -434,5 +440,19 @@ pub const HTMLProgressElement = struct {
     pub const ce_reactions = .{
         "set_value",
         "set_max",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_value = @hasDecl(HTMLProgressElementImpl, "get_value"),
+        .set_value = true,
+        .get_max = true,
+        .set_max = true,
+        .get_position = @hasDecl(HTMLProgressElementImpl, "get_position"),
+        .get_labels = @hasDecl(HTMLProgressElementImpl, "get_labels"),
+        .call_constructor = @hasDecl(HTMLProgressElementImpl, "call_constructor"),
     };
 };

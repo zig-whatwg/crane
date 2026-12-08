@@ -34,8 +34,9 @@ pub const PerformanceLongAnimationFrameTiming = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceLongAnimationFrameTiming", implemented, .{
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
             .{ "name", "get_name", null },
@@ -49,7 +50,7 @@ pub const PerformanceLongAnimationFrameTiming = struct {
             .{ "scripts", "get_scripts", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -57,10 +58,11 @@ pub const PerformanceLongAnimationFrameTiming = struct {
             "scripts",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -71,7 +73,7 @@ pub const PerformanceLongAnimationFrameTiming = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PerformanceLongAnimationFrameTiming", implemented, .{
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
             .{ "name", "get_name", null },
@@ -85,10 +87,10 @@ pub const PerformanceLongAnimationFrameTiming = struct {
             .{ "scripts", "get_scripts", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceLongAnimationFrameTiming", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -109,42 +111,42 @@ pub const PerformanceLongAnimationFrameTiming = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-        .{ "startTime", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_duration" },
-        .{ "name", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_entryType" },
-        .{ "renderStart", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_renderStart" },
-        .{ "styleAndLayoutStart", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_styleAndLayoutStart" },
-        .{ "styleDuration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_styleDuration" },
-        .{ "layoutDuration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_layoutDuration" },
-        .{ "blockingDuration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_blockingDuration" },
-        .{ "firstUIEventTimestamp", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_firstUIEventTimestamp" },
-        .{ "scripts", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_scripts" },
-        .{ "paintTime", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_paintTime" },
-        .{ "presentationTime", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_presentationTime" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_startTime" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_duration" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_name, .{ "name", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_name" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_entryType" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_renderStart, .{ "renderStart", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_renderStart" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_styleAndLayoutStart, .{ "styleAndLayoutStart", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_styleAndLayoutStart" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_styleDuration, .{ "styleDuration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_styleDuration" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_layoutDuration, .{ "layoutDuration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_layoutDuration" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_blockingDuration, .{ "blockingDuration", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_blockingDuration" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_firstUIEventTimestamp, .{ "firstUIEventTimestamp", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_firstUIEventTimestamp" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_scripts, .{ "scripts", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_scripts" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_paintTime, .{ "paintTime", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_paintTime" } },
+        .{ @import("interfaces").PerformanceLongAnimationFrameTiming.implemented.get_presentationTime, .{ "presentationTime", @import("interfaces").PerformanceLongAnimationFrameTiming, "get_presentationTime" } },
+    });
 
     const delegates = .{
-        .get_blockingDuration = &get_blockingDuration,
-        .get_duration = &get_duration,
-        .get_entryType = &get_entryType,
-        .get_firstUIEventTimestamp = &get_firstUIEventTimestamp,
-        .get_layoutDuration = &get_layoutDuration,
-        .get_name = &get_name,
-        .get_paintTime = &get_paintTime,
-        .get_presentationTime = &get_presentationTime,
-        .get_renderStart = &get_renderStart,
-        .get_scripts = &get_scripts,
-        .get_startTime = &get_startTime,
-        .get_styleAndLayoutStart = &get_styleAndLayoutStart,
-        .get_styleDuration = &get_styleDuration,
+        .get_blockingDuration = if (implemented.get_blockingDuration) &get_blockingDuration else null,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_entryType = if (implemented.get_entryType) &get_entryType else null,
+        .get_firstUIEventTimestamp = if (implemented.get_firstUIEventTimestamp) &get_firstUIEventTimestamp else null,
+        .get_layoutDuration = if (implemented.get_layoutDuration) &get_layoutDuration else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_paintTime = if (implemented.get_paintTime) &get_paintTime else null,
+        .get_presentationTime = if (implemented.get_presentationTime) &get_presentationTime else null,
+        .get_renderStart = if (implemented.get_renderStart) &get_renderStart else null,
+        .get_scripts = if (implemented.get_scripts) &get_scripts else null,
+        .get_startTime = if (implemented.get_startTime) &get_startTime else null,
+        .get_styleAndLayoutStart = if (implemented.get_styleAndLayoutStart) &get_styleAndLayoutStart else null,
+        .get_styleDuration = if (implemented.get_styleDuration) &get_styleDuration else null,
 
         .deinit = &deinit,
     };
@@ -238,47 +240,58 @@ pub const PerformanceLongAnimationFrameTiming = struct {
     }
 
     pub fn get_startTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_startTime) @compileError("PerformanceLongAnimationFrameTimingImpl declares no get_startTime: PerformanceLongAnimationFrameTiming.startTime is not implemented");
         return try PerformanceLongAnimationFrameTimingImpl.get_startTime(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_duration) @compileError("PerformanceLongAnimationFrameTimingImpl declares no get_duration: PerformanceLongAnimationFrameTiming.duration is not implemented");
         return try PerformanceLongAnimationFrameTimingImpl.get_duration(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("PerformanceLongAnimationFrameTimingImpl declares no get_name: PerformanceLongAnimationFrameTiming.name is not implemented");
         return try PerformanceLongAnimationFrameTimingImpl.get_name(instance);
     }
 
     pub fn get_entryType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_entryType) @compileError("PerformanceLongAnimationFrameTimingImpl declares no get_entryType: PerformanceLongAnimationFrameTiming.entryType is not implemented");
         return try PerformanceLongAnimationFrameTimingImpl.get_entryType(instance);
     }
 
     pub fn get_renderStart(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_renderStart) @compileError("PerformanceLongAnimationFrameTimingImpl declares no get_renderStart: PerformanceLongAnimationFrameTiming.renderStart is not implemented");
         return try PerformanceLongAnimationFrameTimingImpl.get_renderStart(instance);
     }
 
     pub fn get_styleAndLayoutStart(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_styleAndLayoutStart) @compileError("PerformanceLongAnimationFrameTimingImpl declares no get_styleAndLayoutStart: PerformanceLongAnimationFrameTiming.styleAndLayoutStart is not implemented");
         return try PerformanceLongAnimationFrameTimingImpl.get_styleAndLayoutStart(instance);
     }
 
     pub fn get_styleDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_styleDuration) @compileError("PerformanceLongAnimationFrameTimingImpl declares no get_styleDuration: PerformanceLongAnimationFrameTiming.styleDuration is not implemented");
         return try PerformanceLongAnimationFrameTimingImpl.get_styleDuration(instance);
     }
 
     pub fn get_layoutDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_layoutDuration) @compileError("PerformanceLongAnimationFrameTimingImpl declares no get_layoutDuration: PerformanceLongAnimationFrameTiming.layoutDuration is not implemented");
         return try PerformanceLongAnimationFrameTimingImpl.get_layoutDuration(instance);
     }
 
     pub fn get_blockingDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_blockingDuration) @compileError("PerformanceLongAnimationFrameTimingImpl declares no get_blockingDuration: PerformanceLongAnimationFrameTiming.blockingDuration is not implemented");
         return try PerformanceLongAnimationFrameTimingImpl.get_blockingDuration(instance);
     }
 
     pub fn get_firstUIEventTimestamp(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_firstUIEventTimestamp) @compileError("PerformanceLongAnimationFrameTimingImpl declares no get_firstUIEventTimestamp: PerformanceLongAnimationFrameTiming.firstUIEventTimestamp is not implemented");
         return try PerformanceLongAnimationFrameTimingImpl.get_firstUIEventTimestamp(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_scripts(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_scripts) @compileError("PerformanceLongAnimationFrameTimingImpl declares no get_scripts: PerformanceLongAnimationFrameTiming.scripts is not implemented");
         return try PerformanceLongAnimationFrameTimingImpl.get_scripts(instance);
     }
 
@@ -287,4 +300,25 @@ pub const PerformanceLongAnimationFrameTiming = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub const get_presentationTime = mixins.PaintTimingMixin.get_presentationTime;
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_startTime = @hasDecl(PerformanceLongAnimationFrameTimingImpl, "get_startTime"),
+        .get_duration = @hasDecl(PerformanceLongAnimationFrameTimingImpl, "get_duration"),
+        .get_name = @hasDecl(PerformanceLongAnimationFrameTimingImpl, "get_name"),
+        .get_entryType = @hasDecl(PerformanceLongAnimationFrameTimingImpl, "get_entryType"),
+        .get_renderStart = @hasDecl(PerformanceLongAnimationFrameTimingImpl, "get_renderStart"),
+        .get_styleAndLayoutStart = @hasDecl(PerformanceLongAnimationFrameTimingImpl, "get_styleAndLayoutStart"),
+        .get_styleDuration = @hasDecl(PerformanceLongAnimationFrameTimingImpl, "get_styleDuration"),
+        .get_layoutDuration = @hasDecl(PerformanceLongAnimationFrameTimingImpl, "get_layoutDuration"),
+        .get_blockingDuration = @hasDecl(PerformanceLongAnimationFrameTimingImpl, "get_blockingDuration"),
+        .get_firstUIEventTimestamp = @hasDecl(PerformanceLongAnimationFrameTimingImpl, "get_firstUIEventTimestamp"),
+        .get_scripts = @hasDecl(PerformanceLongAnimationFrameTimingImpl, "get_scripts"),
+        .get_paintTime = mixins.PaintTimingMixin.implemented.get_paintTime,
+        .get_presentationTime = mixins.PaintTimingMixin.implemented.get_presentationTime,
+        .call_toJSON = true,
+    };
 };

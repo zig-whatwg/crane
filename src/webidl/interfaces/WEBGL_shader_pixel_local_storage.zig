@@ -38,11 +38,13 @@ pub const WEBGL_shader_pixel_local_storage = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WEBGL_shader_pixel_local_storage", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "isCoherent", "call_isCoherent", 0 },
             .{ "framebufferTexturePixelLocalStorageWEBGL", "call_framebufferTexturePixelLocalStorageWEBGL", 5 },
             .{ "framebufferPixelLocalClearValuefvWEBGL", "call_framebufferPixelLocalClearValuefvWEBGL", 2 },
@@ -52,7 +54,7 @@ pub const WEBGL_shader_pixel_local_storage = struct {
             .{ "endPixelLocalStorageWEBGL", "call_endPixelLocalStorageWEBGL", 1 },
             .{ "pixelLocalStorageBarrierWEBGL", "call_pixelLocalStorageBarrierWEBGL", 0 },
             .{ "getFramebufferPixelLocalStorageParameterWEBGL", "call_getFramebufferPixelLocalStorageParameterWEBGL", 2 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -91,10 +93,10 @@ pub const WEBGL_shader_pixel_local_storage = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("WEBGL_shader_pixel_local_storage", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WEBGL_shader_pixel_local_storage", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -209,15 +211,15 @@ pub const WEBGL_shader_pixel_local_storage = struct {
         .get_PIXEL_LOCAL_USAGE_WEBGL = &get_PIXEL_LOCAL_USAGE_WEBGL,
         .get_STORE_OP_STORE_WEBGL = &get_STORE_OP_STORE_WEBGL,
 
-        .call_beginPixelLocalStorageWEBGL = &call_beginPixelLocalStorageWEBGL,
-        .call_endPixelLocalStorageWEBGL = &call_endPixelLocalStorageWEBGL,
-        .call_framebufferPixelLocalClearValuefvWEBGL = &call_framebufferPixelLocalClearValuefvWEBGL,
-        .call_framebufferPixelLocalClearValueivWEBGL = &call_framebufferPixelLocalClearValueivWEBGL,
-        .call_framebufferPixelLocalClearValueuivWEBGL = &call_framebufferPixelLocalClearValueuivWEBGL,
-        .call_framebufferTexturePixelLocalStorageWEBGL = &call_framebufferTexturePixelLocalStorageWEBGL,
-        .call_getFramebufferPixelLocalStorageParameterWEBGL = &call_getFramebufferPixelLocalStorageParameterWEBGL,
-        .call_isCoherent = &call_isCoherent,
-        .call_pixelLocalStorageBarrierWEBGL = &call_pixelLocalStorageBarrierWEBGL,
+        .call_beginPixelLocalStorageWEBGL = if (implemented.call_beginPixelLocalStorageWEBGL) &call_beginPixelLocalStorageWEBGL else null,
+        .call_endPixelLocalStorageWEBGL = if (implemented.call_endPixelLocalStorageWEBGL) &call_endPixelLocalStorageWEBGL else null,
+        .call_framebufferPixelLocalClearValuefvWEBGL = if (implemented.call_framebufferPixelLocalClearValuefvWEBGL) &call_framebufferPixelLocalClearValuefvWEBGL else null,
+        .call_framebufferPixelLocalClearValueivWEBGL = if (implemented.call_framebufferPixelLocalClearValueivWEBGL) &call_framebufferPixelLocalClearValueivWEBGL else null,
+        .call_framebufferPixelLocalClearValueuivWEBGL = if (implemented.call_framebufferPixelLocalClearValueuivWEBGL) &call_framebufferPixelLocalClearValueuivWEBGL else null,
+        .call_framebufferTexturePixelLocalStorageWEBGL = if (implemented.call_framebufferTexturePixelLocalStorageWEBGL) &call_framebufferTexturePixelLocalStorageWEBGL else null,
+        .call_getFramebufferPixelLocalStorageParameterWEBGL = if (implemented.call_getFramebufferPixelLocalStorageParameterWEBGL) &call_getFramebufferPixelLocalStorageParameterWEBGL else null,
+        .call_isCoherent = if (implemented.call_isCoherent) &call_isCoherent else null,
+        .call_pixelLocalStorageBarrierWEBGL = if (implemented.call_pixelLocalStorageBarrierWEBGL) &call_pixelLocalStorageBarrierWEBGL else null,
 
         .deinit = &deinit,
     };
@@ -308,38 +310,54 @@ pub const WEBGL_shader_pixel_local_storage = struct {
     }
 
     pub fn call_framebufferTexturePixelLocalStorageWEBGL(instance: *runtime.Instance, plane: GLint, texture: ?*runtime.Instance, level: GLint, layer: GLint, usage: GLbitfield) anyerror!void {
+        if (comptime !implemented.call_framebufferTexturePixelLocalStorageWEBGL) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_framebufferTexturePixelLocalStorageWEBGL: WEBGL_shader_pixel_local_storage.framebufferTexturePixelLocalStorageWEBGL is not implemented");
+
         return try WEBGL_shader_pixel_local_storageImpl.call_framebufferTexturePixelLocalStorageWEBGL(instance, plane, texture, level, layer, usage);
     }
 
     pub fn call_endPixelLocalStorageWEBGL(instance: *runtime.Instance, storeops: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_endPixelLocalStorageWEBGL) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_endPixelLocalStorageWEBGL: WEBGL_shader_pixel_local_storage.endPixelLocalStorageWEBGL is not implemented");
+
         return try WEBGL_shader_pixel_local_storageImpl.call_endPixelLocalStorageWEBGL(instance, storeops);
     }
 
     pub fn call_isCoherent(instance: *runtime.Instance) anyerror!GLboolean {
+        if (comptime !implemented.call_isCoherent) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_isCoherent: WEBGL_shader_pixel_local_storage.isCoherent is not implemented");
         return try WEBGL_shader_pixel_local_storageImpl.call_isCoherent(instance);
     }
 
     pub fn call_framebufferPixelLocalClearValueivWEBGL(instance: *runtime.Instance, plane: GLint, value: Int32List, srcOffset: webidl.Opt(u64)) anyerror!void {
+        if (comptime !implemented.call_framebufferPixelLocalClearValueivWEBGL) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_framebufferPixelLocalClearValueivWEBGL: WEBGL_shader_pixel_local_storage.framebufferPixelLocalClearValueivWEBGL is not implemented");
+
         return try WEBGL_shader_pixel_local_storageImpl.call_framebufferPixelLocalClearValueivWEBGL(instance, plane, value, srcOffset);
     }
 
     pub fn call_getFramebufferPixelLocalStorageParameterWEBGL(instance: *runtime.Instance, plane: GLint, pname: GLenum) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getFramebufferPixelLocalStorageParameterWEBGL) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_getFramebufferPixelLocalStorageParameterWEBGL: WEBGL_shader_pixel_local_storage.getFramebufferPixelLocalStorageParameterWEBGL is not implemented");
+
         return try WEBGL_shader_pixel_local_storageImpl.call_getFramebufferPixelLocalStorageParameterWEBGL(instance, plane, pname);
     }
 
     pub fn call_framebufferPixelLocalClearValuefvWEBGL(instance: *runtime.Instance, plane: GLint, value: Float32List, srcOffset: webidl.Opt(u64)) anyerror!void {
+        if (comptime !implemented.call_framebufferPixelLocalClearValuefvWEBGL) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_framebufferPixelLocalClearValuefvWEBGL: WEBGL_shader_pixel_local_storage.framebufferPixelLocalClearValuefvWEBGL is not implemented");
+
         return try WEBGL_shader_pixel_local_storageImpl.call_framebufferPixelLocalClearValuefvWEBGL(instance, plane, value, srcOffset);
     }
 
     pub fn call_beginPixelLocalStorageWEBGL(instance: *runtime.Instance, loadops: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_beginPixelLocalStorageWEBGL) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_beginPixelLocalStorageWEBGL: WEBGL_shader_pixel_local_storage.beginPixelLocalStorageWEBGL is not implemented");
+
         return try WEBGL_shader_pixel_local_storageImpl.call_beginPixelLocalStorageWEBGL(instance, loadops);
     }
 
     pub fn call_framebufferPixelLocalClearValueuivWEBGL(instance: *runtime.Instance, plane: GLint, value: Uint32List, srcOffset: webidl.Opt(u64)) anyerror!void {
+        if (comptime !implemented.call_framebufferPixelLocalClearValueuivWEBGL) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_framebufferPixelLocalClearValueuivWEBGL: WEBGL_shader_pixel_local_storage.framebufferPixelLocalClearValueuivWEBGL is not implemented");
+
         return try WEBGL_shader_pixel_local_storageImpl.call_framebufferPixelLocalClearValueuivWEBGL(instance, plane, value, srcOffset);
     }
 
     pub fn call_pixelLocalStorageBarrierWEBGL(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_pixelLocalStorageBarrierWEBGL) @compileError("WEBGL_shader_pixel_local_storageImpl declares no call_pixelLocalStorageBarrierWEBGL: WEBGL_shader_pixel_local_storage.pixelLocalStorageBarrierWEBGL is not implemented");
         return try WEBGL_shader_pixel_local_storageImpl.call_pixelLocalStorageBarrierWEBGL(instance);
     }
 
@@ -349,5 +367,21 @@ pub const WEBGL_shader_pixel_local_storage = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_framebufferTexturePixelLocalStorageWEBGL", 1, "WebGLTexture" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_framebufferTexturePixelLocalStorageWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_framebufferTexturePixelLocalStorageWEBGL"),
+        .call_endPixelLocalStorageWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_endPixelLocalStorageWEBGL"),
+        .call_isCoherent = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_isCoherent"),
+        .call_framebufferPixelLocalClearValueivWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_framebufferPixelLocalClearValueivWEBGL"),
+        .call_getFramebufferPixelLocalStorageParameterWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_getFramebufferPixelLocalStorageParameterWEBGL"),
+        .call_framebufferPixelLocalClearValuefvWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_framebufferPixelLocalClearValuefvWEBGL"),
+        .call_beginPixelLocalStorageWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_beginPixelLocalStorageWEBGL"),
+        .call_framebufferPixelLocalClearValueuivWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_framebufferPixelLocalClearValueuivWEBGL"),
+        .call_pixelLocalStorageBarrierWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_pixelLocalStorageBarrierWEBGL"),
     };
 };

@@ -29,16 +29,18 @@ pub const XRAnchor = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRAnchor", implemented, .{
             .{ "anchorSpace", "get_anchorSpace", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "requestPersistentHandle", "call_requestPersistentHandle", 0 },
             .{ "delete", "call_delete", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -50,12 +52,12 @@ pub const XRAnchor = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRAnchor", implemented, .{
             .{ "anchorSpace", "get_anchorSpace", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRAnchor", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -69,10 +71,10 @@ pub const XRAnchor = struct {
     );
 
     const delegates = .{
-        .get_anchorSpace = &get_anchorSpace,
+        .get_anchorSpace = if (implemented.get_anchorSpace) &get_anchorSpace else null,
 
-        .call_delete = &call_delete,
-        .call_requestPersistentHandle = &call_requestPersistentHandle,
+        .call_delete = if (implemented.call_delete) &call_delete else null,
+        .call_requestPersistentHandle = if (implemented.call_requestPersistentHandle) &call_requestPersistentHandle else null,
 
         .deinit = &deinit,
     };
@@ -163,14 +165,17 @@ pub const XRAnchor = struct {
     }
 
     pub fn get_anchorSpace(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_anchorSpace) @compileError("XRAnchorImpl declares no get_anchorSpace: XRAnchor.anchorSpace is not implemented");
         return try XRAnchorImpl.get_anchorSpace(instance);
     }
 
     pub fn call_requestPersistentHandle(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestPersistentHandle) @compileError("XRAnchorImpl declares no call_requestPersistentHandle: XRAnchor.requestPersistentHandle is not implemented");
         return try XRAnchorImpl.call_requestPersistentHandle(instance);
     }
 
     pub fn call_delete(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_delete) @compileError("XRAnchorImpl declares no call_delete: XRAnchor.delete is not implemented");
         return try XRAnchorImpl.call_delete(instance);
     }
 
@@ -178,5 +183,15 @@ pub const XRAnchor = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_requestPersistentHandle",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_anchorSpace = @hasDecl(XRAnchorImpl, "get_anchorSpace"),
+        .call_requestPersistentHandle = @hasDecl(XRAnchorImpl, "call_requestPersistentHandle"),
+        .call_delete = @hasDecl(XRAnchorImpl, "call_delete"),
     };
 };

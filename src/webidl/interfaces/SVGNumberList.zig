@@ -27,14 +27,16 @@ pub const SVGNumberList = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGNumberList", implemented, .{
             .{ "length", "get_length", null },
             .{ "numberOfItems", "get_numberOfItems", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "clear", "call_clear", 0 },
             .{ "initialize", "call_initialize", 1 },
             .{ "getItem", "call_getItem", 1 },
@@ -42,7 +44,7 @@ pub const SVGNumberList = struct {
             .{ "replaceItem", "call_replaceItem", 2 },
             .{ "removeItem", "call_removeItem", 1 },
             .{ "appendItem", "call_appendItem", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -59,13 +61,13 @@ pub const SVGNumberList = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGNumberList", implemented, .{
             .{ "length", "get_length", null },
             .{ "numberOfItems", "get_numberOfItems", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGNumberList", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -87,16 +89,16 @@ pub const SVGNumberList = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
-        .get_numberOfItems = &get_numberOfItems,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_numberOfItems = if (implemented.get_numberOfItems) &get_numberOfItems else null,
 
-        .call_appendItem = &call_appendItem,
-        .call_clear = &call_clear,
-        .call_getItem = &call_getItem,
-        .call_initialize = &call_initialize,
-        .call_insertItemBefore = &call_insertItemBefore,
-        .call_removeItem = &call_removeItem,
-        .call_replaceItem = &call_replaceItem,
+        .call_appendItem = if (implemented.call_appendItem) &call_appendItem else null,
+        .call_clear = if (implemented.call_clear) &call_clear else null,
+        .call_getItem = if (implemented.call_getItem) &call_getItem else null,
+        .call_initialize = if (implemented.call_initialize) &call_initialize else null,
+        .call_insertItemBefore = if (implemented.call_insertItemBefore) &call_insertItemBefore else null,
+        .call_removeItem = if (implemented.call_removeItem) &call_removeItem else null,
+        .call_replaceItem = if (implemented.call_replaceItem) &call_replaceItem else null,
 
         .deinit = &deinit,
     };
@@ -187,10 +189,12 @@ pub const SVGNumberList = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("SVGNumberListImpl declares no get_length: SVGNumberList.length is not implemented");
         return try SVGNumberListImpl.get_length(instance);
     }
 
     pub fn get_numberOfItems(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_numberOfItems) @compileError("SVGNumberListImpl declares no get_numberOfItems: SVGNumberList.numberOfItems is not implemented");
         return try SVGNumberListImpl.get_numberOfItems(instance);
     }
 
@@ -203,30 +207,43 @@ pub const SVGNumberList = struct {
     }
 
     pub fn call_removeItem(instance: *runtime.Instance, index: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_removeItem) @compileError("SVGNumberListImpl declares no call_removeItem: SVGNumberList.removeItem is not implemented");
+
         return try SVGNumberListImpl.call_removeItem(instance, index);
     }
 
     pub fn call_clear(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clear) @compileError("SVGNumberListImpl declares no call_clear: SVGNumberList.clear is not implemented");
         return try SVGNumberListImpl.call_clear(instance);
     }
 
     pub fn call_appendItem(instance: *runtime.Instance, newItem: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_appendItem) @compileError("SVGNumberListImpl declares no call_appendItem: SVGNumberList.appendItem is not implemented");
+
         return try SVGNumberListImpl.call_appendItem(instance, newItem);
     }
 
     pub fn call_insertItemBefore(instance: *runtime.Instance, newItem: *runtime.Instance, index: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_insertItemBefore) @compileError("SVGNumberListImpl declares no call_insertItemBefore: SVGNumberList.insertItemBefore is not implemented");
+
         return try SVGNumberListImpl.call_insertItemBefore(instance, newItem, index);
     }
 
     pub fn call_initialize(instance: *runtime.Instance, newItem: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_initialize) @compileError("SVGNumberListImpl declares no call_initialize: SVGNumberList.initialize is not implemented");
+
         return try SVGNumberListImpl.call_initialize(instance, newItem);
     }
 
     pub fn call_getItem(instance: *runtime.Instance, index: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getItem) @compileError("SVGNumberListImpl declares no call_getItem: SVGNumberList.getItem is not implemented");
+
         return try SVGNumberListImpl.call_getItem(instance, index);
     }
 
     pub fn call_replaceItem(instance: *runtime.Instance, newItem: *runtime.Instance, index: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_replaceItem) @compileError("SVGNumberListImpl declares no call_replaceItem: SVGNumberList.replaceItem is not implemented");
+
         return try SVGNumberListImpl.call_replaceItem(instance, newItem, index);
     }
 
@@ -240,5 +257,21 @@ pub const SVGNumberList = struct {
         .{ "call_insertItemBefore", 0, "SVGNumber" },
         .{ "call_initialize", 0, "SVGNumber" },
         .{ "call_replaceItem", 0, "SVGNumber" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(SVGNumberListImpl, "get_length"),
+        .get_numberOfItems = @hasDecl(SVGNumberListImpl, "get_numberOfItems"),
+        .call_removeItem = @hasDecl(SVGNumberListImpl, "call_removeItem"),
+        .call_clear = @hasDecl(SVGNumberListImpl, "call_clear"),
+        .call_appendItem = @hasDecl(SVGNumberListImpl, "call_appendItem"),
+        .call_insertItemBefore = @hasDecl(SVGNumberListImpl, "call_insertItemBefore"),
+        .call_initialize = @hasDecl(SVGNumberListImpl, "call_initialize"),
+        .call_getItem = @hasDecl(SVGNumberListImpl, "call_getItem"),
+        .call_replaceItem = @hasDecl(SVGNumberListImpl, "call_replaceItem"),
     };
 };

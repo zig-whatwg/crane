@@ -4164,7 +4164,10 @@ pub fn V8Interface(comptime Interface: type) type {
                 const params = zig017ParamsOf(fn_info);
                 // Derive property name from getter_name (strip "get_" prefix)
                 const prop_name = if (getter_name.len > 4 and std.mem.eql(u8, getter_name[0..4], "get_")) getter_name[4..] else getter_name;
-                const kind: binding_plumbing.Getter.Kind = if (ReturnType == void) .not_implemented else if (params.len == 0) .constant else .instance;
+                // GH #216: an attribute nothing implements has no getter at
+                // all (its row is not in Meta.properties), so every getter
+                // here has steps: a constant's or an instance's.
+                const kind: binding_plumbing.Getter.Kind = if (params.len == 0) .constant else .instance;
                 // [SameObject]: the generated `cached_<name>` the owner keeps
                 // its child in (`recordSameObjectEdge`).
                 const same_object = kind == .instance and stateCachesSameObject("cached_" ++ prop_name);

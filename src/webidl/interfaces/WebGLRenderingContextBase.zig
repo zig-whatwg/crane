@@ -44,18 +44,20 @@ pub const WebGLRenderingContextBase = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WebGLRenderingContextBase", implemented, .{
             .{ "canvas", "get_canvas", null },
             .{ "drawingBufferWidth", "get_drawingBufferWidth", null },
             .{ "drawingBufferHeight", "get_drawingBufferHeight", null },
             .{ "drawingBufferFormat", "get_drawingBufferFormat", null },
             .{ "drawingBufferColorSpace", "get_drawingBufferColorSpace", "set_drawingBufferColorSpace" },
             .{ "unpackColorSpace", "get_unpackColorSpace", "set_unpackColorSpace" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getContextAttributes", "call_getContextAttributes", 0 },
             .{ "isContextLost", "call_isContextLost", 0 },
             .{ "getSupportedExtensions", "call_getSupportedExtensions", 0 },
@@ -176,7 +178,7 @@ pub const WebGLRenderingContextBase = struct {
             .{ "vertexAttribPointer", "call_vertexAttribPointer", 6 },
             .{ "viewport", "call_viewport", 4 },
             .{ "makeXRCompatible", "call_makeXRCompatible", 0 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -607,17 +609,17 @@ pub const WebGLRenderingContextBase = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WebGLRenderingContextBase", implemented, .{
             .{ "canvas", "get_canvas", null },
             .{ "drawingBufferWidth", "get_drawingBufferWidth", null },
             .{ "drawingBufferHeight", "get_drawingBufferHeight", null },
             .{ "drawingBufferFormat", "get_drawingBufferFormat", null },
             .{ "drawingBufferColorSpace", "get_drawingBufferColorSpace", "set_drawingBufferColorSpace" },
             .{ "unpackColorSpace", "get_unpackColorSpace", "set_unpackColorSpace" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WebGLRenderingContextBase", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -2129,529 +2131,765 @@ pub const WebGLRenderingContextBase = struct {
     }
 
     pub fn get_canvas(instance: *runtime.Instance) anyerror!HTMLCanvasElementOrOffscreenCanvas {
+        if (comptime !implemented.get_canvas) @compileError("WebGLRenderingContextBaseImpl declares no get_canvas: WebGLRenderingContextBase.canvas is not implemented");
         return try WebGLRenderingContextBaseImpl.get_canvas(instance);
     }
 
     pub fn get_drawingBufferWidth(instance: *runtime.Instance) anyerror!GLsizei {
+        if (comptime !implemented.get_drawingBufferWidth) @compileError("WebGLRenderingContextBaseImpl declares no get_drawingBufferWidth: WebGLRenderingContextBase.drawingBufferWidth is not implemented");
         return try WebGLRenderingContextBaseImpl.get_drawingBufferWidth(instance);
     }
 
     pub fn get_drawingBufferHeight(instance: *runtime.Instance) anyerror!GLsizei {
+        if (comptime !implemented.get_drawingBufferHeight) @compileError("WebGLRenderingContextBaseImpl declares no get_drawingBufferHeight: WebGLRenderingContextBase.drawingBufferHeight is not implemented");
         return try WebGLRenderingContextBaseImpl.get_drawingBufferHeight(instance);
     }
 
     pub fn get_drawingBufferFormat(instance: *runtime.Instance) anyerror!GLenum {
+        if (comptime !implemented.get_drawingBufferFormat) @compileError("WebGLRenderingContextBaseImpl declares no get_drawingBufferFormat: WebGLRenderingContextBase.drawingBufferFormat is not implemented");
         return try WebGLRenderingContextBaseImpl.get_drawingBufferFormat(instance);
     }
 
     pub fn get_drawingBufferColorSpace(instance: *runtime.Instance) anyerror!PredefinedColorSpace {
+        if (comptime !implemented.get_drawingBufferColorSpace) @compileError("WebGLRenderingContextBaseImpl declares no get_drawingBufferColorSpace: WebGLRenderingContextBase.drawingBufferColorSpace is not implemented");
         return try WebGLRenderingContextBaseImpl.get_drawingBufferColorSpace(instance);
     }
 
     pub fn set_drawingBufferColorSpace(instance: *runtime.Instance, value: PredefinedColorSpace) anyerror!void {
+        if (comptime !implemented.set_drawingBufferColorSpace) @compileError("WebGLRenderingContextBaseImpl declares no set_drawingBufferColorSpace: WebGLRenderingContextBase.drawingBufferColorSpace is not implemented");
         try WebGLRenderingContextBaseImpl.set_drawingBufferColorSpace(instance, value);
     }
 
     pub fn get_unpackColorSpace(instance: *runtime.Instance) anyerror!PredefinedColorSpace {
+        if (comptime !implemented.get_unpackColorSpace) @compileError("WebGLRenderingContextBaseImpl declares no get_unpackColorSpace: WebGLRenderingContextBase.unpackColorSpace is not implemented");
         return try WebGLRenderingContextBaseImpl.get_unpackColorSpace(instance);
     }
 
     pub fn set_unpackColorSpace(instance: *runtime.Instance, value: PredefinedColorSpace) anyerror!void {
+        if (comptime !implemented.set_unpackColorSpace) @compileError("WebGLRenderingContextBaseImpl declares no set_unpackColorSpace: WebGLRenderingContextBase.unpackColorSpace is not implemented");
         try WebGLRenderingContextBaseImpl.set_unpackColorSpace(instance, value);
     }
 
     pub fn call_generateMipmap(instance: *runtime.Instance, target: GLenum) anyerror!void {
+        if (comptime !implemented.call_generateMipmap) @compileError("WebGLRenderingContextBaseImpl declares no call_generateMipmap: WebGLRenderingContextBase.generateMipmap is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_generateMipmap(instance, target);
     }
 
     pub fn call_viewport(instance: *runtime.Instance, x: GLint, y: GLint, width: GLsizei, height: GLsizei) anyerror!void {
+        if (comptime !implemented.call_viewport) @compileError("WebGLRenderingContextBaseImpl declares no call_viewport: WebGLRenderingContextBase.viewport is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_viewport(instance, x, y, width, height);
     }
 
     pub fn call_drawElements(instance: *runtime.Instance, mode: GLenum, count: GLsizei, @"type": GLenum, offset: GLintptr) anyerror!void {
+        if (comptime !implemented.call_drawElements) @compileError("WebGLRenderingContextBaseImpl declares no call_drawElements: WebGLRenderingContextBase.drawElements is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_drawElements(instance, mode, count, @"type", offset);
     }
 
     pub fn call_vertexAttrib4f(instance: *runtime.Instance, index: GLuint, x: GLfloat, y: GLfloat, z: GLfloat, w: GLfloat) anyerror!void {
+        if (comptime !implemented.call_vertexAttrib4f) @compileError("WebGLRenderingContextBaseImpl declares no call_vertexAttrib4f: WebGLRenderingContextBase.vertexAttrib4f is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_vertexAttrib4f(instance, index, x, y, z, w);
     }
 
     pub fn call_renderbufferStorage(instance: *runtime.Instance, target: GLenum, internalformat: GLenum, width: GLsizei, height: GLsizei) anyerror!void {
+        if (comptime !implemented.call_renderbufferStorage) @compileError("WebGLRenderingContextBaseImpl declares no call_renderbufferStorage: WebGLRenderingContextBase.renderbufferStorage is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_renderbufferStorage(instance, target, internalformat, width, height);
     }
 
     pub fn call_bindAttribLocation(instance: *runtime.Instance, program: *runtime.Instance, index: GLuint, name: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_bindAttribLocation) @compileError("WebGLRenderingContextBaseImpl declares no call_bindAttribLocation: WebGLRenderingContextBase.bindAttribLocation is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_bindAttribLocation(instance, program, index, name);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_getVertexAttribOffset(instance: *runtime.Instance, index: GLuint, pname: GLenum) anyerror!GLintptr {
+        if (comptime !implemented.call_getVertexAttribOffset) @compileError("WebGLRenderingContextBaseImpl declares no call_getVertexAttribOffset: WebGLRenderingContextBase.getVertexAttribOffset is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getVertexAttribOffset(instance, index, pname);
     }
 
     pub fn call_lineWidth(instance: *runtime.Instance, width: GLfloat) anyerror!void {
+        if (comptime !implemented.call_lineWidth) @compileError("WebGLRenderingContextBaseImpl declares no call_lineWidth: WebGLRenderingContextBase.lineWidth is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_lineWidth(instance, width);
     }
 
     pub fn call_colorMask(instance: *runtime.Instance, red: GLboolean, green: GLboolean, blue: GLboolean, alpha: GLboolean) anyerror!void {
+        if (comptime !implemented.call_colorMask) @compileError("WebGLRenderingContextBaseImpl declares no call_colorMask: WebGLRenderingContextBase.colorMask is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_colorMask(instance, red, green, blue, alpha);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_isTexture(instance: *runtime.Instance, texture: ?*runtime.Instance) anyerror!GLboolean {
+        if (comptime !implemented.call_isTexture) @compileError("WebGLRenderingContextBaseImpl declares no call_isTexture: WebGLRenderingContextBase.isTexture is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_isTexture(instance, texture);
     }
 
     pub fn call_createBuffer(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createBuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_createBuffer: WebGLRenderingContextBase.createBuffer is not implemented");
         return try WebGLRenderingContextBaseImpl.call_createBuffer(instance);
     }
 
     pub fn call_getTexParameter(instance: *runtime.Instance, target: GLenum, pname: GLenum) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getTexParameter) @compileError("WebGLRenderingContextBaseImpl declares no call_getTexParameter: WebGLRenderingContextBase.getTexParameter is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getTexParameter(instance, target, pname);
     }
 
     pub fn call_getAttachedShaders(instance: *runtime.Instance, program: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.call_getAttachedShaders) @compileError("WebGLRenderingContextBaseImpl declares no call_getAttachedShaders: WebGLRenderingContextBase.getAttachedShaders is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getAttachedShaders(instance, program);
     }
 
     pub fn call_stencilOpSeparate(instance: *runtime.Instance, face: GLenum, fail: GLenum, zfail: GLenum, zpass: GLenum) anyerror!void {
+        if (comptime !implemented.call_stencilOpSeparate) @compileError("WebGLRenderingContextBaseImpl declares no call_stencilOpSeparate: WebGLRenderingContextBase.stencilOpSeparate is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_stencilOpSeparate(instance, face, fail, zfail, zpass);
     }
 
     pub fn call_deleteShader(instance: *runtime.Instance, shader: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteShader) @compileError("WebGLRenderingContextBaseImpl declares no call_deleteShader: WebGLRenderingContextBase.deleteShader is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_deleteShader(instance, shader);
     }
 
     pub fn call_getProgramInfoLog(instance: *runtime.Instance, program: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_getProgramInfoLog) @compileError("WebGLRenderingContextBaseImpl declares no call_getProgramInfoLog: WebGLRenderingContextBase.getProgramInfoLog is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getProgramInfoLog(instance, program);
     }
 
     pub fn call_pixelStorei(instance: *runtime.Instance, pname: GLenum, param: GLint) anyerror!void {
+        if (comptime !implemented.call_pixelStorei) @compileError("WebGLRenderingContextBaseImpl declares no call_pixelStorei: WebGLRenderingContextBase.pixelStorei is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_pixelStorei(instance, pname, param);
     }
 
     pub fn call_copyTexSubImage2D(instance: *runtime.Instance, target: GLenum, level: GLint, xoffset: GLint, yoffset: GLint, x: GLint, y: GLint, width: GLsizei, height: GLsizei) anyerror!void {
+        if (comptime !implemented.call_copyTexSubImage2D) @compileError("WebGLRenderingContextBaseImpl declares no call_copyTexSubImage2D: WebGLRenderingContextBase.copyTexSubImage2D is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_copyTexSubImage2D(instance, target, level, xoffset, yoffset, x, y, width, height);
     }
 
     pub fn call_texParameterf(instance: *runtime.Instance, target: GLenum, pname: GLenum, param: GLfloat) anyerror!void {
+        if (comptime !implemented.call_texParameterf) @compileError("WebGLRenderingContextBaseImpl declares no call_texParameterf: WebGLRenderingContextBase.texParameterf is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_texParameterf(instance, target, pname, param);
     }
 
     pub fn call_blendFuncSeparate(instance: *runtime.Instance, srcRGB: GLenum, dstRGB: GLenum, srcAlpha: GLenum, dstAlpha: GLenum) anyerror!void {
+        if (comptime !implemented.call_blendFuncSeparate) @compileError("WebGLRenderingContextBaseImpl declares no call_blendFuncSeparate: WebGLRenderingContextBase.blendFuncSeparate is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_blendFuncSeparate(instance, srcRGB, dstRGB, srcAlpha, dstAlpha);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_isEnabled(instance: *runtime.Instance, cap: GLenum) anyerror!GLboolean {
+        if (comptime !implemented.call_isEnabled) @compileError("WebGLRenderingContextBaseImpl declares no call_isEnabled: WebGLRenderingContextBase.isEnabled is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_isEnabled(instance, cap);
     }
 
     pub fn call_drawArrays(instance: *runtime.Instance, mode: GLenum, first: GLint, count: GLsizei) anyerror!void {
+        if (comptime !implemented.call_drawArrays) @compileError("WebGLRenderingContextBaseImpl declares no call_drawArrays: WebGLRenderingContextBase.drawArrays is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_drawArrays(instance, mode, first, count);
     }
 
     pub fn call_createRenderbuffer(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createRenderbuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_createRenderbuffer: WebGLRenderingContextBase.createRenderbuffer is not implemented");
         return try WebGLRenderingContextBaseImpl.call_createRenderbuffer(instance);
     }
 
     pub fn call_depthMask(instance: *runtime.Instance, flag: GLboolean) anyerror!void {
+        if (comptime !implemented.call_depthMask) @compileError("WebGLRenderingContextBaseImpl declares no call_depthMask: WebGLRenderingContextBase.depthMask is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_depthMask(instance, flag);
     }
 
     pub fn call_uniform4i(instance: *runtime.Instance, location: ?*runtime.Instance, x: GLint, y: GLint, z: GLint, w: GLint) anyerror!void {
+        if (comptime !implemented.call_uniform4i) @compileError("WebGLRenderingContextBaseImpl declares no call_uniform4i: WebGLRenderingContextBase.uniform4i is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_uniform4i(instance, location, x, y, z, w);
     }
 
     pub fn call_blendEquation(instance: *runtime.Instance, mode: GLenum) anyerror!void {
+        if (comptime !implemented.call_blendEquation) @compileError("WebGLRenderingContextBaseImpl declares no call_blendEquation: WebGLRenderingContextBase.blendEquation is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_blendEquation(instance, mode);
     }
 
     pub fn call_stencilOp(instance: *runtime.Instance, fail: GLenum, zfail: GLenum, zpass: GLenum) anyerror!void {
+        if (comptime !implemented.call_stencilOp) @compileError("WebGLRenderingContextBaseImpl declares no call_stencilOp: WebGLRenderingContextBase.stencilOp is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_stencilOp(instance, fail, zfail, zpass);
     }
 
     pub fn call_getUniform(instance: *runtime.Instance, program: *runtime.Instance, location: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getUniform) @compileError("WebGLRenderingContextBaseImpl declares no call_getUniform: WebGLRenderingContextBase.getUniform is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getUniform(instance, program, location);
     }
 
     pub fn call_clearStencil(instance: *runtime.Instance, s: GLint) anyerror!void {
+        if (comptime !implemented.call_clearStencil) @compileError("WebGLRenderingContextBaseImpl declares no call_clearStencil: WebGLRenderingContextBase.clearStencil is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_clearStencil(instance, s);
     }
 
     pub fn call_disable(instance: *runtime.Instance, cap: GLenum) anyerror!void {
+        if (comptime !implemented.call_disable) @compileError("WebGLRenderingContextBaseImpl declares no call_disable: WebGLRenderingContextBase.disable is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_disable(instance, cap);
     }
 
     pub fn call_vertexAttrib1fv(instance: *runtime.Instance, index: GLuint, values: Float32List) anyerror!void {
+        if (comptime !implemented.call_vertexAttrib1fv) @compileError("WebGLRenderingContextBaseImpl declares no call_vertexAttrib1fv: WebGLRenderingContextBase.vertexAttrib1fv is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_vertexAttrib1fv(instance, index, values);
     }
 
     pub fn call_getBufferParameter(instance: *runtime.Instance, target: GLenum, pname: GLenum) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getBufferParameter) @compileError("WebGLRenderingContextBaseImpl declares no call_getBufferParameter: WebGLRenderingContextBase.getBufferParameter is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getBufferParameter(instance, target, pname);
     }
 
     pub fn call_vertexAttrib2fv(instance: *runtime.Instance, index: GLuint, values: Float32List) anyerror!void {
+        if (comptime !implemented.call_vertexAttrib2fv) @compileError("WebGLRenderingContextBaseImpl declares no call_vertexAttrib2fv: WebGLRenderingContextBase.vertexAttrib2fv is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_vertexAttrib2fv(instance, index, values);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_makeXRCompatible(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_makeXRCompatible) @compileError("WebGLRenderingContextBaseImpl declares no call_makeXRCompatible: WebGLRenderingContextBase.makeXRCompatible is not implemented");
         // [NewObject] - Caller owns the returned object
         return try WebGLRenderingContextBaseImpl.call_makeXRCompatible(instance);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_isShader(instance: *runtime.Instance, shader: ?*runtime.Instance) anyerror!GLboolean {
+        if (comptime !implemented.call_isShader) @compileError("WebGLRenderingContextBaseImpl declares no call_isShader: WebGLRenderingContextBase.isShader is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_isShader(instance, shader);
     }
 
     pub fn call_deleteRenderbuffer(instance: *runtime.Instance, renderbuffer: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteRenderbuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_deleteRenderbuffer: WebGLRenderingContextBase.deleteRenderbuffer is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_deleteRenderbuffer(instance, renderbuffer);
     }
 
     pub fn call_vertexAttrib1f(instance: *runtime.Instance, index: GLuint, x: GLfloat) anyerror!void {
+        if (comptime !implemented.call_vertexAttrib1f) @compileError("WebGLRenderingContextBaseImpl declares no call_vertexAttrib1f: WebGLRenderingContextBase.vertexAttrib1f is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_vertexAttrib1f(instance, index, x);
     }
 
     pub fn call_compileShader(instance: *runtime.Instance, shader: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_compileShader) @compileError("WebGLRenderingContextBaseImpl declares no call_compileShader: WebGLRenderingContextBase.compileShader is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_compileShader(instance, shader);
     }
 
     pub fn call_getVertexAttrib(instance: *runtime.Instance, index: GLuint, pname: GLenum) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getVertexAttrib) @compileError("WebGLRenderingContextBaseImpl declares no call_getVertexAttrib: WebGLRenderingContextBase.getVertexAttrib is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getVertexAttrib(instance, index, pname);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_isBuffer(instance: *runtime.Instance, buffer: ?*runtime.Instance) anyerror!GLboolean {
+        if (comptime !implemented.call_isBuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_isBuffer: WebGLRenderingContextBase.isBuffer is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_isBuffer(instance, buffer);
     }
 
     pub fn call_createTexture(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createTexture) @compileError("WebGLRenderingContextBaseImpl declares no call_createTexture: WebGLRenderingContextBase.createTexture is not implemented");
         return try WebGLRenderingContextBaseImpl.call_createTexture(instance);
     }
 
     pub fn call_blendFunc(instance: *runtime.Instance, sfactor: GLenum, dfactor: GLenum) anyerror!void {
+        if (comptime !implemented.call_blendFunc) @compileError("WebGLRenderingContextBaseImpl declares no call_blendFunc: WebGLRenderingContextBase.blendFunc is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_blendFunc(instance, sfactor, dfactor);
     }
 
     pub fn call_uniform1f(instance: *runtime.Instance, location: ?*runtime.Instance, x: GLfloat) anyerror!void {
+        if (comptime !implemented.call_uniform1f) @compileError("WebGLRenderingContextBaseImpl declares no call_uniform1f: WebGLRenderingContextBase.uniform1f is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_uniform1f(instance, location, x);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_isContextLost(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_isContextLost) @compileError("WebGLRenderingContextBaseImpl declares no call_isContextLost: WebGLRenderingContextBase.isContextLost is not implemented");
         return try WebGLRenderingContextBaseImpl.call_isContextLost(instance);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_getContextAttributes(instance: *runtime.Instance) anyerror!?WebGLContextAttributes {
+        if (comptime !implemented.call_getContextAttributes) @compileError("WebGLRenderingContextBaseImpl declares no call_getContextAttributes: WebGLRenderingContextBase.getContextAttributes is not implemented");
         return try WebGLRenderingContextBaseImpl.call_getContextAttributes(instance);
     }
 
     pub fn call_getParameter(instance: *runtime.Instance, pname: GLenum) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getParameter) @compileError("WebGLRenderingContextBaseImpl declares no call_getParameter: WebGLRenderingContextBase.getParameter is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getParameter(instance, pname);
     }
 
     pub fn call_sampleCoverage(instance: *runtime.Instance, value: GLclampf, invert: GLboolean) anyerror!void {
+        if (comptime !implemented.call_sampleCoverage) @compileError("WebGLRenderingContextBaseImpl declares no call_sampleCoverage: WebGLRenderingContextBase.sampleCoverage is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_sampleCoverage(instance, value, invert);
     }
 
     pub fn call_texParameteri(instance: *runtime.Instance, target: GLenum, pname: GLenum, param: GLint) anyerror!void {
+        if (comptime !implemented.call_texParameteri) @compileError("WebGLRenderingContextBaseImpl declares no call_texParameteri: WebGLRenderingContextBase.texParameteri is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_texParameteri(instance, target, pname, param);
     }
 
     pub fn call_framebufferTexture2D(instance: *runtime.Instance, target: GLenum, attachment: GLenum, textarget: GLenum, texture: ?*runtime.Instance, level: GLint) anyerror!void {
+        if (comptime !implemented.call_framebufferTexture2D) @compileError("WebGLRenderingContextBaseImpl declares no call_framebufferTexture2D: WebGLRenderingContextBase.framebufferTexture2D is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_framebufferTexture2D(instance, target, attachment, textarget, texture, level);
     }
 
     pub fn call_polygonOffset(instance: *runtime.Instance, factor: GLfloat, units: GLfloat) anyerror!void {
+        if (comptime !implemented.call_polygonOffset) @compileError("WebGLRenderingContextBaseImpl declares no call_polygonOffset: WebGLRenderingContextBase.polygonOffset is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_polygonOffset(instance, factor, units);
     }
 
     pub fn call_cullFace(instance: *runtime.Instance, mode: GLenum) anyerror!void {
+        if (comptime !implemented.call_cullFace) @compileError("WebGLRenderingContextBaseImpl declares no call_cullFace: WebGLRenderingContextBase.cullFace is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_cullFace(instance, mode);
     }
 
     pub fn call_stencilMask(instance: *runtime.Instance, mask: GLuint) anyerror!void {
+        if (comptime !implemented.call_stencilMask) @compileError("WebGLRenderingContextBaseImpl declares no call_stencilMask: WebGLRenderingContextBase.stencilMask is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_stencilMask(instance, mask);
     }
 
     pub fn call_clearColor(instance: *runtime.Instance, red: GLclampf, green: GLclampf, blue: GLclampf, alpha: GLclampf) anyerror!void {
+        if (comptime !implemented.call_clearColor) @compileError("WebGLRenderingContextBaseImpl declares no call_clearColor: WebGLRenderingContextBase.clearColor is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_clearColor(instance, red, green, blue, alpha);
     }
 
     pub fn call_enableVertexAttribArray(instance: *runtime.Instance, index: GLuint) anyerror!void {
+        if (comptime !implemented.call_enableVertexAttribArray) @compileError("WebGLRenderingContextBaseImpl declares no call_enableVertexAttribArray: WebGLRenderingContextBase.enableVertexAttribArray is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_enableVertexAttribArray(instance, index);
     }
 
     pub fn call_flush(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_flush) @compileError("WebGLRenderingContextBaseImpl declares no call_flush: WebGLRenderingContextBase.flush is not implemented");
         return try WebGLRenderingContextBaseImpl.call_flush(instance);
     }
 
     pub fn call_getSupportedExtensions(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.call_getSupportedExtensions) @compileError("WebGLRenderingContextBaseImpl declares no call_getSupportedExtensions: WebGLRenderingContextBase.getSupportedExtensions is not implemented");
         return try WebGLRenderingContextBaseImpl.call_getSupportedExtensions(instance);
     }
 
     pub fn call_attachShader(instance: *runtime.Instance, program: *runtime.Instance, shader: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_attachShader) @compileError("WebGLRenderingContextBaseImpl declares no call_attachShader: WebGLRenderingContextBase.attachShader is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_attachShader(instance, program, shader);
     }
 
     pub fn call_deleteFramebuffer(instance: *runtime.Instance, framebuffer: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteFramebuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_deleteFramebuffer: WebGLRenderingContextBase.deleteFramebuffer is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_deleteFramebuffer(instance, framebuffer);
     }
 
     pub fn call_getShaderInfoLog(instance: *runtime.Instance, shader: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_getShaderInfoLog) @compileError("WebGLRenderingContextBaseImpl declares no call_getShaderInfoLog: WebGLRenderingContextBase.getShaderInfoLog is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getShaderInfoLog(instance, shader);
     }
 
     pub fn call_hint(instance: *runtime.Instance, target: GLenum, mode: GLenum) anyerror!void {
+        if (comptime !implemented.call_hint) @compileError("WebGLRenderingContextBaseImpl declares no call_hint: WebGLRenderingContextBase.hint is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_hint(instance, target, mode);
     }
 
     pub fn call_vertexAttrib4fv(instance: *runtime.Instance, index: GLuint, values: Float32List) anyerror!void {
+        if (comptime !implemented.call_vertexAttrib4fv) @compileError("WebGLRenderingContextBaseImpl declares no call_vertexAttrib4fv: WebGLRenderingContextBase.vertexAttrib4fv is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_vertexAttrib4fv(instance, index, values);
     }
 
     pub fn call_bindTexture(instance: *runtime.Instance, target: GLenum, texture: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_bindTexture) @compileError("WebGLRenderingContextBaseImpl declares no call_bindTexture: WebGLRenderingContextBase.bindTexture is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_bindTexture(instance, target, texture);
     }
 
     pub fn call_copyTexImage2D(instance: *runtime.Instance, target: GLenum, level: GLint, internalformat: GLenum, x: GLint, y: GLint, width: GLsizei, height: GLsizei, border: GLint) anyerror!void {
+        if (comptime !implemented.call_copyTexImage2D) @compileError("WebGLRenderingContextBaseImpl declares no call_copyTexImage2D: WebGLRenderingContextBase.copyTexImage2D is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_copyTexImage2D(instance, target, level, internalformat, x, y, width, height, border);
     }
 
     pub fn call_getProgramParameter(instance: *runtime.Instance, program: *runtime.Instance, pname: GLenum) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getProgramParameter) @compileError("WebGLRenderingContextBaseImpl declares no call_getProgramParameter: WebGLRenderingContextBase.getProgramParameter is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getProgramParameter(instance, program, pname);
     }
 
     pub fn call_stencilFuncSeparate(instance: *runtime.Instance, face: GLenum, func: GLenum, ref: GLint, mask: GLuint) anyerror!void {
+        if (comptime !implemented.call_stencilFuncSeparate) @compileError("WebGLRenderingContextBaseImpl declares no call_stencilFuncSeparate: WebGLRenderingContextBase.stencilFuncSeparate is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_stencilFuncSeparate(instance, face, func, ref, mask);
     }
 
     pub fn call_uniform2i(instance: *runtime.Instance, location: ?*runtime.Instance, x: GLint, y: GLint) anyerror!void {
+        if (comptime !implemented.call_uniform2i) @compileError("WebGLRenderingContextBaseImpl declares no call_uniform2i: WebGLRenderingContextBase.uniform2i is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_uniform2i(instance, location, x, y);
     }
 
     pub fn call_activeTexture(instance: *runtime.Instance, texture: GLenum) anyerror!void {
+        if (comptime !implemented.call_activeTexture) @compileError("WebGLRenderingContextBaseImpl declares no call_activeTexture: WebGLRenderingContextBase.activeTexture is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_activeTexture(instance, texture);
     }
 
     pub fn call_deleteBuffer(instance: *runtime.Instance, buffer: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteBuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_deleteBuffer: WebGLRenderingContextBase.deleteBuffer is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_deleteBuffer(instance, buffer);
     }
 
     pub fn call_shaderSource(instance: *runtime.Instance, shader: *runtime.Instance, source: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_shaderSource) @compileError("WebGLRenderingContextBaseImpl declares no call_shaderSource: WebGLRenderingContextBase.shaderSource is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_shaderSource(instance, shader, source);
     }
 
     pub fn call_scissor(instance: *runtime.Instance, x: GLint, y: GLint, width: GLsizei, height: GLsizei) anyerror!void {
+        if (comptime !implemented.call_scissor) @compileError("WebGLRenderingContextBaseImpl declares no call_scissor: WebGLRenderingContextBase.scissor is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_scissor(instance, x, y, width, height);
     }
 
     pub fn call_uniform4f(instance: *runtime.Instance, location: ?*runtime.Instance, x: GLfloat, y: GLfloat, z: GLfloat, w: GLfloat) anyerror!void {
+        if (comptime !implemented.call_uniform4f) @compileError("WebGLRenderingContextBaseImpl declares no call_uniform4f: WebGLRenderingContextBase.uniform4f is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_uniform4f(instance, location, x, y, z, w);
     }
 
     pub fn call_depthRange(instance: *runtime.Instance, zNear: GLclampf, zFar: GLclampf) anyerror!void {
+        if (comptime !implemented.call_depthRange) @compileError("WebGLRenderingContextBaseImpl declares no call_depthRange: WebGLRenderingContextBase.depthRange is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_depthRange(instance, zNear, zFar);
     }
 
     pub fn call_clear(instance: *runtime.Instance, mask: GLbitfield) anyerror!void {
+        if (comptime !implemented.call_clear) @compileError("WebGLRenderingContextBaseImpl declares no call_clear: WebGLRenderingContextBase.clear is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_clear(instance, mask);
     }
 
     pub fn call_deleteTexture(instance: *runtime.Instance, texture: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteTexture) @compileError("WebGLRenderingContextBaseImpl declares no call_deleteTexture: WebGLRenderingContextBase.deleteTexture is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_deleteTexture(instance, texture);
     }
 
     pub fn call_linkProgram(instance: *runtime.Instance, program: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_linkProgram) @compileError("WebGLRenderingContextBaseImpl declares no call_linkProgram: WebGLRenderingContextBase.linkProgram is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_linkProgram(instance, program);
     }
 
     pub fn call_framebufferRenderbuffer(instance: *runtime.Instance, target: GLenum, attachment: GLenum, renderbuffertarget: GLenum, renderbuffer: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_framebufferRenderbuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_framebufferRenderbuffer: WebGLRenderingContextBase.framebufferRenderbuffer is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_framebufferRenderbuffer(instance, target, attachment, renderbuffertarget, renderbuffer);
     }
 
     pub fn call_frontFace(instance: *runtime.Instance, mode: GLenum) anyerror!void {
+        if (comptime !implemented.call_frontFace) @compileError("WebGLRenderingContextBaseImpl declares no call_frontFace: WebGLRenderingContextBase.frontFace is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_frontFace(instance, mode);
     }
 
     pub fn call_uniform3f(instance: *runtime.Instance, location: ?*runtime.Instance, x: GLfloat, y: GLfloat, z: GLfloat) anyerror!void {
+        if (comptime !implemented.call_uniform3f) @compileError("WebGLRenderingContextBaseImpl declares no call_uniform3f: WebGLRenderingContextBase.uniform3f is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_uniform3f(instance, location, x, y, z);
     }
 
     pub fn call_validateProgram(instance: *runtime.Instance, program: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_validateProgram) @compileError("WebGLRenderingContextBaseImpl declares no call_validateProgram: WebGLRenderingContextBase.validateProgram is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_validateProgram(instance, program);
     }
 
     pub fn call_vertexAttribPointer(instance: *runtime.Instance, index: GLuint, size: GLint, @"type": GLenum, normalized: GLboolean, stride: GLsizei, offset: GLintptr) anyerror!void {
+        if (comptime !implemented.call_vertexAttribPointer) @compileError("WebGLRenderingContextBaseImpl declares no call_vertexAttribPointer: WebGLRenderingContextBase.vertexAttribPointer is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_vertexAttribPointer(instance, index, size, @"type", normalized, stride, offset);
     }
 
     pub fn call_createProgram(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createProgram) @compileError("WebGLRenderingContextBaseImpl declares no call_createProgram: WebGLRenderingContextBase.createProgram is not implemented");
         return try WebGLRenderingContextBaseImpl.call_createProgram(instance);
     }
 
     pub fn call_disableVertexAttribArray(instance: *runtime.Instance, index: GLuint) anyerror!void {
+        if (comptime !implemented.call_disableVertexAttribArray) @compileError("WebGLRenderingContextBaseImpl declares no call_disableVertexAttribArray: WebGLRenderingContextBase.disableVertexAttribArray is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_disableVertexAttribArray(instance, index);
     }
 
     pub fn call_blendEquationSeparate(instance: *runtime.Instance, modeRGB: GLenum, modeAlpha: GLenum) anyerror!void {
+        if (comptime !implemented.call_blendEquationSeparate) @compileError("WebGLRenderingContextBaseImpl declares no call_blendEquationSeparate: WebGLRenderingContextBase.blendEquationSeparate is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_blendEquationSeparate(instance, modeRGB, modeAlpha);
     }
 
     pub fn call_uniform3i(instance: *runtime.Instance, location: ?*runtime.Instance, x: GLint, y: GLint, z: GLint) anyerror!void {
+        if (comptime !implemented.call_uniform3i) @compileError("WebGLRenderingContextBaseImpl declares no call_uniform3i: WebGLRenderingContextBase.uniform3i is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_uniform3i(instance, location, x, y, z);
     }
 
     pub fn call_vertexAttrib3f(instance: *runtime.Instance, index: GLuint, x: GLfloat, y: GLfloat, z: GLfloat) anyerror!void {
+        if (comptime !implemented.call_vertexAttrib3f) @compileError("WebGLRenderingContextBaseImpl declares no call_vertexAttrib3f: WebGLRenderingContextBase.vertexAttrib3f is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_vertexAttrib3f(instance, index, x, y, z);
     }
 
     pub fn call_getActiveAttrib(instance: *runtime.Instance, program: *runtime.Instance, index: GLuint) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getActiveAttrib) @compileError("WebGLRenderingContextBaseImpl declares no call_getActiveAttrib: WebGLRenderingContextBase.getActiveAttrib is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getActiveAttrib(instance, program, index);
     }
 
     pub fn call_getShaderSource(instance: *runtime.Instance, shader: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_getShaderSource) @compileError("WebGLRenderingContextBaseImpl declares no call_getShaderSource: WebGLRenderingContextBase.getShaderSource is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getShaderSource(instance, shader);
     }
 
     pub fn call_blendColor(instance: *runtime.Instance, red: GLclampf, green: GLclampf, blue: GLclampf, alpha: GLclampf) anyerror!void {
+        if (comptime !implemented.call_blendColor) @compileError("WebGLRenderingContextBaseImpl declares no call_blendColor: WebGLRenderingContextBase.blendColor is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_blendColor(instance, red, green, blue, alpha);
     }
 
     pub fn call_stencilFunc(instance: *runtime.Instance, func: GLenum, ref: GLint, mask: GLuint) anyerror!void {
+        if (comptime !implemented.call_stencilFunc) @compileError("WebGLRenderingContextBaseImpl declares no call_stencilFunc: WebGLRenderingContextBase.stencilFunc is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_stencilFunc(instance, func, ref, mask);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_checkFramebufferStatus(instance: *runtime.Instance, target: GLenum) anyerror!GLenum {
+        if (comptime !implemented.call_checkFramebufferStatus) @compileError("WebGLRenderingContextBaseImpl declares no call_checkFramebufferStatus: WebGLRenderingContextBase.checkFramebufferStatus is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_checkFramebufferStatus(instance, target);
     }
 
     pub fn call_bindBuffer(instance: *runtime.Instance, target: GLenum, buffer: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_bindBuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_bindBuffer: WebGLRenderingContextBase.bindBuffer is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_bindBuffer(instance, target, buffer);
     }
 
     pub fn call_getExtension(instance: *runtime.Instance, name: runtime.DOMString) anyerror!?runtime.JSValue {
+        if (comptime !implemented.call_getExtension) @compileError("WebGLRenderingContextBaseImpl declares no call_getExtension: WebGLRenderingContextBase.getExtension is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getExtension(instance, name);
     }
 
     pub fn call_getShaderPrecisionFormat(instance: *runtime.Instance, shadertype: GLenum, precisiontype: GLenum) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getShaderPrecisionFormat) @compileError("WebGLRenderingContextBaseImpl declares no call_getShaderPrecisionFormat: WebGLRenderingContextBase.getShaderPrecisionFormat is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getShaderPrecisionFormat(instance, shadertype, precisiontype);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_isProgram(instance: *runtime.Instance, program: ?*runtime.Instance) anyerror!GLboolean {
+        if (comptime !implemented.call_isProgram) @compileError("WebGLRenderingContextBaseImpl declares no call_isProgram: WebGLRenderingContextBase.isProgram is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_isProgram(instance, program);
     }
 
     pub fn call_uniform2f(instance: *runtime.Instance, location: ?*runtime.Instance, x: GLfloat, y: GLfloat) anyerror!void {
+        if (comptime !implemented.call_uniform2f) @compileError("WebGLRenderingContextBaseImpl declares no call_uniform2f: WebGLRenderingContextBase.uniform2f is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_uniform2f(instance, location, x, y);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_isFramebuffer(instance: *runtime.Instance, framebuffer: ?*runtime.Instance) anyerror!GLboolean {
+        if (comptime !implemented.call_isFramebuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_isFramebuffer: WebGLRenderingContextBase.isFramebuffer is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_isFramebuffer(instance, framebuffer);
     }
 
     pub fn call_finish(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_finish) @compileError("WebGLRenderingContextBaseImpl declares no call_finish: WebGLRenderingContextBase.finish is not implemented");
         return try WebGLRenderingContextBaseImpl.call_finish(instance);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_getAttribLocation(instance: *runtime.Instance, program: *runtime.Instance, name: runtime.DOMString) anyerror!GLint {
+        if (comptime !implemented.call_getAttribLocation) @compileError("WebGLRenderingContextBaseImpl declares no call_getAttribLocation: WebGLRenderingContextBase.getAttribLocation is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getAttribLocation(instance, program, name);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_isRenderbuffer(instance: *runtime.Instance, renderbuffer: ?*runtime.Instance) anyerror!GLboolean {
+        if (comptime !implemented.call_isRenderbuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_isRenderbuffer: WebGLRenderingContextBase.isRenderbuffer is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_isRenderbuffer(instance, renderbuffer);
     }
 
     pub fn call_getActiveUniform(instance: *runtime.Instance, program: *runtime.Instance, index: GLuint) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getActiveUniform) @compileError("WebGLRenderingContextBaseImpl declares no call_getActiveUniform: WebGLRenderingContextBase.getActiveUniform is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getActiveUniform(instance, program, index);
     }
 
     pub fn call_vertexAttrib3fv(instance: *runtime.Instance, index: GLuint, values: Float32List) anyerror!void {
+        if (comptime !implemented.call_vertexAttrib3fv) @compileError("WebGLRenderingContextBaseImpl declares no call_vertexAttrib3fv: WebGLRenderingContextBase.vertexAttrib3fv is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_vertexAttrib3fv(instance, index, values);
     }
 
     pub fn call_getShaderParameter(instance: *runtime.Instance, shader: *runtime.Instance, pname: GLenum) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getShaderParameter) @compileError("WebGLRenderingContextBaseImpl declares no call_getShaderParameter: WebGLRenderingContextBase.getShaderParameter is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getShaderParameter(instance, shader, pname);
     }
 
     pub fn call_bindRenderbuffer(instance: *runtime.Instance, target: GLenum, renderbuffer: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_bindRenderbuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_bindRenderbuffer: WebGLRenderingContextBase.bindRenderbuffer is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_bindRenderbuffer(instance, target, renderbuffer);
     }
 
     pub fn call_deleteProgram(instance: *runtime.Instance, program: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteProgram) @compileError("WebGLRenderingContextBaseImpl declares no call_deleteProgram: WebGLRenderingContextBase.deleteProgram is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_deleteProgram(instance, program);
     }
 
     pub fn call_createShader(instance: *runtime.Instance, @"type": GLenum) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_createShader) @compileError("WebGLRenderingContextBaseImpl declares no call_createShader: WebGLRenderingContextBase.createShader is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_createShader(instance, @"type");
     }
 
     pub fn call_enable(instance: *runtime.Instance, cap: GLenum) anyerror!void {
+        if (comptime !implemented.call_enable) @compileError("WebGLRenderingContextBaseImpl declares no call_enable: WebGLRenderingContextBase.enable is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_enable(instance, cap);
     }
 
     pub fn call_uniform1i(instance: *runtime.Instance, location: ?*runtime.Instance, x: GLint) anyerror!void {
+        if (comptime !implemented.call_uniform1i) @compileError("WebGLRenderingContextBaseImpl declares no call_uniform1i: WebGLRenderingContextBase.uniform1i is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_uniform1i(instance, location, x);
     }
 
     pub fn call_bindFramebuffer(instance: *runtime.Instance, target: GLenum, framebuffer: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_bindFramebuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_bindFramebuffer: WebGLRenderingContextBase.bindFramebuffer is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_bindFramebuffer(instance, target, framebuffer);
     }
 
     pub fn call_createFramebuffer(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createFramebuffer) @compileError("WebGLRenderingContextBaseImpl declares no call_createFramebuffer: WebGLRenderingContextBase.createFramebuffer is not implemented");
         return try WebGLRenderingContextBaseImpl.call_createFramebuffer(instance);
     }
 
     pub fn call_depthFunc(instance: *runtime.Instance, func: GLenum) anyerror!void {
+        if (comptime !implemented.call_depthFunc) @compileError("WebGLRenderingContextBaseImpl declares no call_depthFunc: WebGLRenderingContextBase.depthFunc is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_depthFunc(instance, func);
     }
 
     pub fn call_getUniformLocation(instance: *runtime.Instance, program: *runtime.Instance, name: runtime.DOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getUniformLocation) @compileError("WebGLRenderingContextBaseImpl declares no call_getUniformLocation: WebGLRenderingContextBase.getUniformLocation is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getUniformLocation(instance, program, name);
     }
 
     pub fn call_stencilMaskSeparate(instance: *runtime.Instance, face: GLenum, mask: GLuint) anyerror!void {
+        if (comptime !implemented.call_stencilMaskSeparate) @compileError("WebGLRenderingContextBaseImpl declares no call_stencilMaskSeparate: WebGLRenderingContextBase.stencilMaskSeparate is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_stencilMaskSeparate(instance, face, mask);
     }
 
     pub fn call_useProgram(instance: *runtime.Instance, program: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_useProgram) @compileError("WebGLRenderingContextBaseImpl declares no call_useProgram: WebGLRenderingContextBase.useProgram is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_useProgram(instance, program);
     }
 
     pub fn call_vertexAttrib2f(instance: *runtime.Instance, index: GLuint, x: GLfloat, y: GLfloat) anyerror!void {
+        if (comptime !implemented.call_vertexAttrib2f) @compileError("WebGLRenderingContextBaseImpl declares no call_vertexAttrib2f: WebGLRenderingContextBase.vertexAttrib2f is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_vertexAttrib2f(instance, index, x, y);
     }
 
     pub fn call_drawingBufferStorage(instance: *runtime.Instance, sizedFormat: GLenum, width: u32, height: u32) anyerror!void {
+        if (comptime !implemented.call_drawingBufferStorage) @compileError("WebGLRenderingContextBaseImpl declares no call_drawingBufferStorage: WebGLRenderingContextBase.drawingBufferStorage is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_drawingBufferStorage(instance, sizedFormat, width, height);
     }
 
     pub fn call_getRenderbufferParameter(instance: *runtime.Instance, target: GLenum, pname: GLenum) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getRenderbufferParameter) @compileError("WebGLRenderingContextBaseImpl declares no call_getRenderbufferParameter: WebGLRenderingContextBase.getRenderbufferParameter is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getRenderbufferParameter(instance, target, pname);
     }
 
     pub fn call_detachShader(instance: *runtime.Instance, program: *runtime.Instance, shader: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_detachShader) @compileError("WebGLRenderingContextBaseImpl declares no call_detachShader: WebGLRenderingContextBase.detachShader is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_detachShader(instance, program, shader);
     }
 
     pub fn call_clearDepth(instance: *runtime.Instance, depth: GLclampf) anyerror!void {
+        if (comptime !implemented.call_clearDepth) @compileError("WebGLRenderingContextBaseImpl declares no call_clearDepth: WebGLRenderingContextBase.clearDepth is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_clearDepth(instance, depth);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_getError(instance: *runtime.Instance) anyerror!GLenum {
+        if (comptime !implemented.call_getError) @compileError("WebGLRenderingContextBaseImpl declares no call_getError: WebGLRenderingContextBase.getError is not implemented");
         return try WebGLRenderingContextBaseImpl.call_getError(instance);
     }
 
     pub fn call_getFramebufferAttachmentParameter(instance: *runtime.Instance, target: GLenum, attachment: GLenum, pname: GLenum) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getFramebufferAttachmentParameter) @compileError("WebGLRenderingContextBaseImpl declares no call_getFramebufferAttachmentParameter: WebGLRenderingContextBase.getFramebufferAttachmentParameter is not implemented");
+
         return try WebGLRenderingContextBaseImpl.call_getFramebufferAttachmentParameter(instance, target, attachment, pname);
     }
 
@@ -2714,5 +2952,140 @@ pub const WebGLRenderingContextBase = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_makeXRCompatible",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_canvas = @hasDecl(WebGLRenderingContextBaseImpl, "get_canvas"),
+        .get_drawingBufferWidth = @hasDecl(WebGLRenderingContextBaseImpl, "get_drawingBufferWidth"),
+        .get_drawingBufferHeight = @hasDecl(WebGLRenderingContextBaseImpl, "get_drawingBufferHeight"),
+        .get_drawingBufferFormat = @hasDecl(WebGLRenderingContextBaseImpl, "get_drawingBufferFormat"),
+        .get_drawingBufferColorSpace = @hasDecl(WebGLRenderingContextBaseImpl, "get_drawingBufferColorSpace"),
+        .set_drawingBufferColorSpace = @hasDecl(WebGLRenderingContextBaseImpl, "set_drawingBufferColorSpace"),
+        .get_unpackColorSpace = @hasDecl(WebGLRenderingContextBaseImpl, "get_unpackColorSpace"),
+        .set_unpackColorSpace = @hasDecl(WebGLRenderingContextBaseImpl, "set_unpackColorSpace"),
+        .call_generateMipmap = @hasDecl(WebGLRenderingContextBaseImpl, "call_generateMipmap"),
+        .call_viewport = @hasDecl(WebGLRenderingContextBaseImpl, "call_viewport"),
+        .call_drawElements = @hasDecl(WebGLRenderingContextBaseImpl, "call_drawElements"),
+        .call_vertexAttrib4f = @hasDecl(WebGLRenderingContextBaseImpl, "call_vertexAttrib4f"),
+        .call_renderbufferStorage = @hasDecl(WebGLRenderingContextBaseImpl, "call_renderbufferStorage"),
+        .call_bindAttribLocation = @hasDecl(WebGLRenderingContextBaseImpl, "call_bindAttribLocation"),
+        .call_getVertexAttribOffset = @hasDecl(WebGLRenderingContextBaseImpl, "call_getVertexAttribOffset"),
+        .call_lineWidth = @hasDecl(WebGLRenderingContextBaseImpl, "call_lineWidth"),
+        .call_colorMask = @hasDecl(WebGLRenderingContextBaseImpl, "call_colorMask"),
+        .call_isTexture = @hasDecl(WebGLRenderingContextBaseImpl, "call_isTexture"),
+        .call_createBuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_createBuffer"),
+        .call_getTexParameter = @hasDecl(WebGLRenderingContextBaseImpl, "call_getTexParameter"),
+        .call_getAttachedShaders = @hasDecl(WebGLRenderingContextBaseImpl, "call_getAttachedShaders"),
+        .call_stencilOpSeparate = @hasDecl(WebGLRenderingContextBaseImpl, "call_stencilOpSeparate"),
+        .call_deleteShader = @hasDecl(WebGLRenderingContextBaseImpl, "call_deleteShader"),
+        .call_getProgramInfoLog = @hasDecl(WebGLRenderingContextBaseImpl, "call_getProgramInfoLog"),
+        .call_pixelStorei = @hasDecl(WebGLRenderingContextBaseImpl, "call_pixelStorei"),
+        .call_copyTexSubImage2D = @hasDecl(WebGLRenderingContextBaseImpl, "call_copyTexSubImage2D"),
+        .call_texParameterf = @hasDecl(WebGLRenderingContextBaseImpl, "call_texParameterf"),
+        .call_blendFuncSeparate = @hasDecl(WebGLRenderingContextBaseImpl, "call_blendFuncSeparate"),
+        .call_isEnabled = @hasDecl(WebGLRenderingContextBaseImpl, "call_isEnabled"),
+        .call_drawArrays = @hasDecl(WebGLRenderingContextBaseImpl, "call_drawArrays"),
+        .call_createRenderbuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_createRenderbuffer"),
+        .call_depthMask = @hasDecl(WebGLRenderingContextBaseImpl, "call_depthMask"),
+        .call_uniform4i = @hasDecl(WebGLRenderingContextBaseImpl, "call_uniform4i"),
+        .call_blendEquation = @hasDecl(WebGLRenderingContextBaseImpl, "call_blendEquation"),
+        .call_stencilOp = @hasDecl(WebGLRenderingContextBaseImpl, "call_stencilOp"),
+        .call_getUniform = @hasDecl(WebGLRenderingContextBaseImpl, "call_getUniform"),
+        .call_clearStencil = @hasDecl(WebGLRenderingContextBaseImpl, "call_clearStencil"),
+        .call_disable = @hasDecl(WebGLRenderingContextBaseImpl, "call_disable"),
+        .call_vertexAttrib1fv = @hasDecl(WebGLRenderingContextBaseImpl, "call_vertexAttrib1fv"),
+        .call_getBufferParameter = @hasDecl(WebGLRenderingContextBaseImpl, "call_getBufferParameter"),
+        .call_vertexAttrib2fv = @hasDecl(WebGLRenderingContextBaseImpl, "call_vertexAttrib2fv"),
+        .call_makeXRCompatible = @hasDecl(WebGLRenderingContextBaseImpl, "call_makeXRCompatible"),
+        .call_isShader = @hasDecl(WebGLRenderingContextBaseImpl, "call_isShader"),
+        .call_deleteRenderbuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_deleteRenderbuffer"),
+        .call_vertexAttrib1f = @hasDecl(WebGLRenderingContextBaseImpl, "call_vertexAttrib1f"),
+        .call_compileShader = @hasDecl(WebGLRenderingContextBaseImpl, "call_compileShader"),
+        .call_getVertexAttrib = @hasDecl(WebGLRenderingContextBaseImpl, "call_getVertexAttrib"),
+        .call_isBuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_isBuffer"),
+        .call_createTexture = @hasDecl(WebGLRenderingContextBaseImpl, "call_createTexture"),
+        .call_blendFunc = @hasDecl(WebGLRenderingContextBaseImpl, "call_blendFunc"),
+        .call_uniform1f = @hasDecl(WebGLRenderingContextBaseImpl, "call_uniform1f"),
+        .call_isContextLost = @hasDecl(WebGLRenderingContextBaseImpl, "call_isContextLost"),
+        .call_getContextAttributes = @hasDecl(WebGLRenderingContextBaseImpl, "call_getContextAttributes"),
+        .call_getParameter = @hasDecl(WebGLRenderingContextBaseImpl, "call_getParameter"),
+        .call_sampleCoverage = @hasDecl(WebGLRenderingContextBaseImpl, "call_sampleCoverage"),
+        .call_texParameteri = @hasDecl(WebGLRenderingContextBaseImpl, "call_texParameteri"),
+        .call_framebufferTexture2D = @hasDecl(WebGLRenderingContextBaseImpl, "call_framebufferTexture2D"),
+        .call_polygonOffset = @hasDecl(WebGLRenderingContextBaseImpl, "call_polygonOffset"),
+        .call_cullFace = @hasDecl(WebGLRenderingContextBaseImpl, "call_cullFace"),
+        .call_stencilMask = @hasDecl(WebGLRenderingContextBaseImpl, "call_stencilMask"),
+        .call_clearColor = @hasDecl(WebGLRenderingContextBaseImpl, "call_clearColor"),
+        .call_enableVertexAttribArray = @hasDecl(WebGLRenderingContextBaseImpl, "call_enableVertexAttribArray"),
+        .call_flush = @hasDecl(WebGLRenderingContextBaseImpl, "call_flush"),
+        .call_getSupportedExtensions = @hasDecl(WebGLRenderingContextBaseImpl, "call_getSupportedExtensions"),
+        .call_attachShader = @hasDecl(WebGLRenderingContextBaseImpl, "call_attachShader"),
+        .call_deleteFramebuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_deleteFramebuffer"),
+        .call_getShaderInfoLog = @hasDecl(WebGLRenderingContextBaseImpl, "call_getShaderInfoLog"),
+        .call_hint = @hasDecl(WebGLRenderingContextBaseImpl, "call_hint"),
+        .call_vertexAttrib4fv = @hasDecl(WebGLRenderingContextBaseImpl, "call_vertexAttrib4fv"),
+        .call_bindTexture = @hasDecl(WebGLRenderingContextBaseImpl, "call_bindTexture"),
+        .call_copyTexImage2D = @hasDecl(WebGLRenderingContextBaseImpl, "call_copyTexImage2D"),
+        .call_getProgramParameter = @hasDecl(WebGLRenderingContextBaseImpl, "call_getProgramParameter"),
+        .call_stencilFuncSeparate = @hasDecl(WebGLRenderingContextBaseImpl, "call_stencilFuncSeparate"),
+        .call_uniform2i = @hasDecl(WebGLRenderingContextBaseImpl, "call_uniform2i"),
+        .call_activeTexture = @hasDecl(WebGLRenderingContextBaseImpl, "call_activeTexture"),
+        .call_deleteBuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_deleteBuffer"),
+        .call_shaderSource = @hasDecl(WebGLRenderingContextBaseImpl, "call_shaderSource"),
+        .call_scissor = @hasDecl(WebGLRenderingContextBaseImpl, "call_scissor"),
+        .call_uniform4f = @hasDecl(WebGLRenderingContextBaseImpl, "call_uniform4f"),
+        .call_depthRange = @hasDecl(WebGLRenderingContextBaseImpl, "call_depthRange"),
+        .call_clear = @hasDecl(WebGLRenderingContextBaseImpl, "call_clear"),
+        .call_deleteTexture = @hasDecl(WebGLRenderingContextBaseImpl, "call_deleteTexture"),
+        .call_linkProgram = @hasDecl(WebGLRenderingContextBaseImpl, "call_linkProgram"),
+        .call_framebufferRenderbuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_framebufferRenderbuffer"),
+        .call_frontFace = @hasDecl(WebGLRenderingContextBaseImpl, "call_frontFace"),
+        .call_uniform3f = @hasDecl(WebGLRenderingContextBaseImpl, "call_uniform3f"),
+        .call_validateProgram = @hasDecl(WebGLRenderingContextBaseImpl, "call_validateProgram"),
+        .call_vertexAttribPointer = @hasDecl(WebGLRenderingContextBaseImpl, "call_vertexAttribPointer"),
+        .call_createProgram = @hasDecl(WebGLRenderingContextBaseImpl, "call_createProgram"),
+        .call_disableVertexAttribArray = @hasDecl(WebGLRenderingContextBaseImpl, "call_disableVertexAttribArray"),
+        .call_blendEquationSeparate = @hasDecl(WebGLRenderingContextBaseImpl, "call_blendEquationSeparate"),
+        .call_uniform3i = @hasDecl(WebGLRenderingContextBaseImpl, "call_uniform3i"),
+        .call_vertexAttrib3f = @hasDecl(WebGLRenderingContextBaseImpl, "call_vertexAttrib3f"),
+        .call_getActiveAttrib = @hasDecl(WebGLRenderingContextBaseImpl, "call_getActiveAttrib"),
+        .call_getShaderSource = @hasDecl(WebGLRenderingContextBaseImpl, "call_getShaderSource"),
+        .call_blendColor = @hasDecl(WebGLRenderingContextBaseImpl, "call_blendColor"),
+        .call_stencilFunc = @hasDecl(WebGLRenderingContextBaseImpl, "call_stencilFunc"),
+        .call_checkFramebufferStatus = @hasDecl(WebGLRenderingContextBaseImpl, "call_checkFramebufferStatus"),
+        .call_bindBuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_bindBuffer"),
+        .call_getExtension = @hasDecl(WebGLRenderingContextBaseImpl, "call_getExtension"),
+        .call_getShaderPrecisionFormat = @hasDecl(WebGLRenderingContextBaseImpl, "call_getShaderPrecisionFormat"),
+        .call_isProgram = @hasDecl(WebGLRenderingContextBaseImpl, "call_isProgram"),
+        .call_uniform2f = @hasDecl(WebGLRenderingContextBaseImpl, "call_uniform2f"),
+        .call_isFramebuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_isFramebuffer"),
+        .call_finish = @hasDecl(WebGLRenderingContextBaseImpl, "call_finish"),
+        .call_getAttribLocation = @hasDecl(WebGLRenderingContextBaseImpl, "call_getAttribLocation"),
+        .call_isRenderbuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_isRenderbuffer"),
+        .call_getActiveUniform = @hasDecl(WebGLRenderingContextBaseImpl, "call_getActiveUniform"),
+        .call_vertexAttrib3fv = @hasDecl(WebGLRenderingContextBaseImpl, "call_vertexAttrib3fv"),
+        .call_getShaderParameter = @hasDecl(WebGLRenderingContextBaseImpl, "call_getShaderParameter"),
+        .call_bindRenderbuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_bindRenderbuffer"),
+        .call_deleteProgram = @hasDecl(WebGLRenderingContextBaseImpl, "call_deleteProgram"),
+        .call_createShader = @hasDecl(WebGLRenderingContextBaseImpl, "call_createShader"),
+        .call_enable = @hasDecl(WebGLRenderingContextBaseImpl, "call_enable"),
+        .call_uniform1i = @hasDecl(WebGLRenderingContextBaseImpl, "call_uniform1i"),
+        .call_bindFramebuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_bindFramebuffer"),
+        .call_createFramebuffer = @hasDecl(WebGLRenderingContextBaseImpl, "call_createFramebuffer"),
+        .call_depthFunc = @hasDecl(WebGLRenderingContextBaseImpl, "call_depthFunc"),
+        .call_getUniformLocation = @hasDecl(WebGLRenderingContextBaseImpl, "call_getUniformLocation"),
+        .call_stencilMaskSeparate = @hasDecl(WebGLRenderingContextBaseImpl, "call_stencilMaskSeparate"),
+        .call_useProgram = @hasDecl(WebGLRenderingContextBaseImpl, "call_useProgram"),
+        .call_vertexAttrib2f = @hasDecl(WebGLRenderingContextBaseImpl, "call_vertexAttrib2f"),
+        .call_drawingBufferStorage = @hasDecl(WebGLRenderingContextBaseImpl, "call_drawingBufferStorage"),
+        .call_getRenderbufferParameter = @hasDecl(WebGLRenderingContextBaseImpl, "call_getRenderbufferParameter"),
+        .call_detachShader = @hasDecl(WebGLRenderingContextBaseImpl, "call_detachShader"),
+        .call_clearDepth = @hasDecl(WebGLRenderingContextBaseImpl, "call_clearDepth"),
+        .call_getError = @hasDecl(WebGLRenderingContextBaseImpl, "call_getError"),
+        .call_getFramebufferAttachmentParameter = @hasDecl(WebGLRenderingContextBaseImpl, "call_getFramebufferAttachmentParameter"),
     };
 };

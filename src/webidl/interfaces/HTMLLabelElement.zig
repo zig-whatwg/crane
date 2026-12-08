@@ -97,15 +97,17 @@ pub const HTMLLabelElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLLabelElement", implemented, .{
             .{ "form", "get_form", null },
             .{ "htmlFor", "get_htmlFor", "set_htmlFor" },
             .{ "control", "get_control", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -231,16 +233,16 @@ pub const HTMLLabelElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLLabelElement", implemented, .{
             .{ "form", "get_form", null },
             .{ "htmlFor", "get_htmlFor", "set_htmlFor" },
             .{ "control", "get_control", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLLabelElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -257,11 +259,11 @@ pub const HTMLLabelElement = struct {
     );
 
     const delegates = .{
-        .get_control = &get_control,
-        .get_form = &get_form,
-        .get_htmlFor = &get_htmlFor,
+        .get_control = if (implemented.get_control) &get_control else null,
+        .get_form = if (implemented.get_form) &get_form else null,
+        .get_htmlFor = if (implemented.get_htmlFor) &get_htmlFor else null,
 
-        .set_htmlFor = &set_htmlFor,
+        .set_htmlFor = if (implemented.set_htmlFor) &set_htmlFor else null,
 
         .deinit = &deinit,
     };
@@ -359,6 +361,7 @@ pub const HTMLLabelElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLLabelElementImpl declares no call_constructor: HTMLLabelElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLLabelElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -376,6 +379,7 @@ pub const HTMLLabelElement = struct {
     }
 
     pub fn get_form(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_form) @compileError("HTMLLabelElementImpl declares no get_form: HTMLLabelElement.form is not implemented");
         return try HTMLLabelElementImpl.get_form(instance);
     }
 
@@ -398,6 +402,7 @@ pub const HTMLLabelElement = struct {
     }
 
     pub fn get_control(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_control) @compileError("HTMLLabelElementImpl declares no get_control: HTMLLabelElement.control is not implemented");
         return try HTMLLabelElementImpl.get_control(instance);
     }
 
@@ -407,5 +412,17 @@ pub const HTMLLabelElement = struct {
     /// pending.
     pub const ce_reactions = .{
         "set_htmlFor",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_form = @hasDecl(HTMLLabelElementImpl, "get_form"),
+        .get_htmlFor = true,
+        .set_htmlFor = true,
+        .get_control = @hasDecl(HTMLLabelElementImpl, "get_control"),
+        .call_constructor = @hasDecl(HTMLLabelElementImpl, "call_constructor"),
     };
 };

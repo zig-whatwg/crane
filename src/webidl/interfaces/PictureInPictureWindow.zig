@@ -36,15 +36,17 @@ pub const PictureInPictureWindow = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PictureInPictureWindow", implemented, .{
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "onresize", "get_onresize", "set_onresize" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -58,14 +60,14 @@ pub const PictureInPictureWindow = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PictureInPictureWindow", implemented, .{
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "onresize", "get_onresize", "set_onresize" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PictureInPictureWindow", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -79,11 +81,11 @@ pub const PictureInPictureWindow = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_onresize = &get_onresize,
-        .get_width = &get_width,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_onresize = if (implemented.get_onresize) &get_onresize else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_onresize = &set_onresize,
+        .set_onresize = if (implemented.set_onresize) &set_onresize else null,
 
         .deinit = &deinit,
     };
@@ -176,10 +178,12 @@ pub const PictureInPictureWindow = struct {
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_width) @compileError("PictureInPictureWindowImpl declares no get_width: PictureInPictureWindow.width is not implemented");
         return try PictureInPictureWindowImpl.get_width(instance);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_height) @compileError("PictureInPictureWindowImpl declares no get_height: PictureInPictureWindow.height is not implemented");
         return try PictureInPictureWindowImpl.get_height(instance);
     }
 
@@ -197,4 +201,15 @@ pub const PictureInPictureWindow = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onresize"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_width = @hasDecl(PictureInPictureWindowImpl, "get_width"),
+        .get_height = @hasDecl(PictureInPictureWindowImpl, "get_height"),
+        .get_onresize = true,
+        .set_onresize = true,
+    };
 };

@@ -62,19 +62,21 @@ pub const OfflineAudioContext = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("OfflineAudioContext", implemented, .{
             .{ "length", "get_length", null },
             .{ "oncomplete", "get_oncomplete", "set_oncomplete" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "startRendering", "call_startRendering", 0 },
             .{ "resume", "call_resume", 0 },
             .{ "suspend", "call_suspend", 1 },
             .{ "close", "call_close", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -112,15 +114,15 @@ pub const OfflineAudioContext = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("OfflineAudioContext", implemented, .{
             .{ "length", "get_length", null },
             .{ "oncomplete", "get_oncomplete", "set_oncomplete" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("OfflineAudioContext", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -132,15 +134,15 @@ pub const OfflineAudioContext = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
-        .get_oncomplete = &get_oncomplete,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_oncomplete = if (implemented.get_oncomplete) &get_oncomplete else null,
 
-        .set_oncomplete = &set_oncomplete,
+        .set_oncomplete = if (implemented.set_oncomplete) &set_oncomplete else null,
 
-        .call_close = &call_close,
-        .call_resume = &call_resume,
-        .call_startRendering = &call_startRendering,
-        .call_suspend = &call_suspend,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_resume = if (implemented.call_resume) &call_resume else null,
+        .call_startRendering = if (implemented.call_startRendering) &call_startRendering else null,
+        .call_suspend = if (implemented.call_suspend) &call_suspend else null,
 
         .deinit = &deinit,
     };
@@ -259,6 +261,7 @@ pub const OfflineAudioContext = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, args: ConstructorArgs) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("OfflineAudioContextImpl declares no call_constructor: OfflineAudioContext's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(OfflineAudioContextImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -283,6 +286,7 @@ pub const OfflineAudioContext = struct {
     };
 
     pub fn get_length(instance: *runtime.Instance) anyerror!?u32 {
+        if (comptime !implemented.get_length) @compileError("OfflineAudioContextImpl declares no get_length: OfflineAudioContext.length is not implemented");
         return try OfflineAudioContextImpl.get_length(instance);
     }
 
@@ -299,18 +303,24 @@ pub const OfflineAudioContext = struct {
     }
 
     pub fn call_resume(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_resume) @compileError("OfflineAudioContextImpl declares no call_resume: OfflineAudioContext.resume is not implemented");
         return try OfflineAudioContextImpl.call_resume(instance);
     }
 
     pub fn call_startRendering(instance: *runtime.Instance, chunkSize: webidl.Opt(?u32)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_startRendering) @compileError("OfflineAudioContextImpl declares no call_startRendering: OfflineAudioContext.startRendering is not implemented");
+
         return try OfflineAudioContextImpl.call_startRendering(instance, chunkSize);
     }
 
     pub fn call_suspend(instance: *runtime.Instance, suspendTime: f64) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_suspend) @compileError("OfflineAudioContextImpl declares no call_suspend: OfflineAudioContext.suspend is not implemented");
+
         return try OfflineAudioContextImpl.call_suspend(instance, suspendTime);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_close) @compileError("OfflineAudioContextImpl declares no call_close: OfflineAudioContext.close is not implemented");
         return try OfflineAudioContextImpl.call_close(instance);
     }
 
@@ -331,5 +341,20 @@ pub const OfflineAudioContext = struct {
         "call_startRendering",
         "call_suspend",
         "call_close",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(OfflineAudioContextImpl, "get_length"),
+        .get_oncomplete = true,
+        .set_oncomplete = true,
+        .call_resume = @hasDecl(OfflineAudioContextImpl, "call_resume"),
+        .call_startRendering = @hasDecl(OfflineAudioContextImpl, "call_startRendering"),
+        .call_suspend = @hasDecl(OfflineAudioContextImpl, "call_suspend"),
+        .call_close = @hasDecl(OfflineAudioContextImpl, "call_close"),
+        .call_constructor = @hasDecl(OfflineAudioContextImpl, "call_constructor"),
     };
 };

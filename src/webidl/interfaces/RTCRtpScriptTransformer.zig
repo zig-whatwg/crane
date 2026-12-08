@@ -38,19 +38,21 @@ pub const RTCRtpScriptTransformer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .DedicatedWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCRtpScriptTransformer", implemented, .{
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
             .{ "onkeyframerequest", "get_onkeyframerequest", "set_onkeyframerequest" },
             .{ "options", "get_options", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "generateKeyFrame", "call_generateKeyFrame", 0 },
             .{ "sendKeyFrameRequest", "call_sendKeyFrameRequest", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -67,15 +69,15 @@ pub const RTCRtpScriptTransformer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCRtpScriptTransformer", implemented, .{
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
             .{ "onkeyframerequest", "get_onkeyframerequest", "set_onkeyframerequest" },
             .{ "options", "get_options", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCRtpScriptTransformer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -89,15 +91,15 @@ pub const RTCRtpScriptTransformer = struct {
     );
 
     const delegates = .{
-        .get_onkeyframerequest = &get_onkeyframerequest,
-        .get_options = &get_options,
-        .get_readable = &get_readable,
-        .get_writable = &get_writable,
+        .get_onkeyframerequest = if (implemented.get_onkeyframerequest) &get_onkeyframerequest else null,
+        .get_options = if (implemented.get_options) &get_options else null,
+        .get_readable = if (implemented.get_readable) &get_readable else null,
+        .get_writable = if (implemented.get_writable) &get_writable else null,
 
-        .set_onkeyframerequest = &set_onkeyframerequest,
+        .set_onkeyframerequest = if (implemented.set_onkeyframerequest) &set_onkeyframerequest else null,
 
-        .call_generateKeyFrame = &call_generateKeyFrame,
-        .call_sendKeyFrameRequest = &call_sendKeyFrameRequest,
+        .call_generateKeyFrame = if (implemented.call_generateKeyFrame) &call_generateKeyFrame else null,
+        .call_sendKeyFrameRequest = if (implemented.call_sendKeyFrameRequest) &call_sendKeyFrameRequest else null,
 
         .deinit = &deinit,
     };
@@ -190,10 +192,12 @@ pub const RTCRtpScriptTransformer = struct {
     }
 
     pub fn get_readable(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_readable) @compileError("RTCRtpScriptTransformerImpl declares no get_readable: RTCRtpScriptTransformer.readable is not implemented");
         return try RTCRtpScriptTransformerImpl.get_readable(instance);
     }
 
     pub fn get_writable(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_writable) @compileError("RTCRtpScriptTransformerImpl declares no get_writable: RTCRtpScriptTransformer.writable is not implemented");
         return try RTCRtpScriptTransformerImpl.get_writable(instance);
     }
 
@@ -210,14 +214,18 @@ pub const RTCRtpScriptTransformer = struct {
     }
 
     pub fn get_options(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_options) @compileError("RTCRtpScriptTransformerImpl declares no get_options: RTCRtpScriptTransformer.options is not implemented");
         return try RTCRtpScriptTransformerImpl.get_options(instance);
     }
 
     pub fn call_generateKeyFrame(instance: *runtime.Instance, rid: webidl.Opt(runtime.DOMString)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_generateKeyFrame) @compileError("RTCRtpScriptTransformerImpl declares no call_generateKeyFrame: RTCRtpScriptTransformer.generateKeyFrame is not implemented");
+
         return try RTCRtpScriptTransformerImpl.call_generateKeyFrame(instance, rid);
     }
 
     pub fn call_sendKeyFrameRequest(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_sendKeyFrameRequest) @compileError("RTCRtpScriptTransformerImpl declares no call_sendKeyFrameRequest: RTCRtpScriptTransformer.sendKeyFrameRequest is not implemented");
         return try RTCRtpScriptTransformerImpl.call_sendKeyFrameRequest(instance);
     }
 
@@ -229,5 +237,19 @@ pub const RTCRtpScriptTransformer = struct {
     pub const promise_returning = .{
         "call_generateKeyFrame",
         "call_sendKeyFrameRequest",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_readable = @hasDecl(RTCRtpScriptTransformerImpl, "get_readable"),
+        .get_writable = @hasDecl(RTCRtpScriptTransformerImpl, "get_writable"),
+        .get_onkeyframerequest = true,
+        .set_onkeyframerequest = true,
+        .get_options = @hasDecl(RTCRtpScriptTransformerImpl, "get_options"),
+        .call_generateKeyFrame = @hasDecl(RTCRtpScriptTransformerImpl, "call_generateKeyFrame"),
+        .call_sendKeyFrameRequest = @hasDecl(RTCRtpScriptTransformerImpl, "call_sendKeyFrameRequest"),
     };
 };

@@ -31,14 +31,15 @@ pub const PerformanceLongTaskTiming = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceLongTaskTiming", implemented, .{
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
             .{ "name", "get_name", null },
             .{ "entryType", "get_entryType", null },
             .{ "attribution", "get_attribution", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -46,10 +47,11 @@ pub const PerformanceLongTaskTiming = struct {
             "attribution",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,16 +62,16 @@ pub const PerformanceLongTaskTiming = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PerformanceLongTaskTiming", implemented, .{
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
             .{ "name", "get_name", null },
             .{ "entryType", "get_entryType", null },
             .{ "attribution", "get_attribution", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceLongTaskTiming", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -84,26 +86,26 @@ pub const PerformanceLongTaskTiming = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-        .{ "startTime", @import("interfaces").PerformanceLongTaskTiming, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceLongTaskTiming, "get_duration" },
-        .{ "name", @import("interfaces").PerformanceLongTaskTiming, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceLongTaskTiming, "get_entryType" },
-        .{ "attribution", @import("interfaces").PerformanceLongTaskTiming, "get_attribution" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+        .{ @import("interfaces").PerformanceLongTaskTiming.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceLongTaskTiming, "get_startTime" } },
+        .{ @import("interfaces").PerformanceLongTaskTiming.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceLongTaskTiming, "get_duration" } },
+        .{ @import("interfaces").PerformanceLongTaskTiming.implemented.get_name, .{ "name", @import("interfaces").PerformanceLongTaskTiming, "get_name" } },
+        .{ @import("interfaces").PerformanceLongTaskTiming.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceLongTaskTiming, "get_entryType" } },
+        .{ @import("interfaces").PerformanceLongTaskTiming.implemented.get_attribution, .{ "attribution", @import("interfaces").PerformanceLongTaskTiming, "get_attribution" } },
+    });
 
     const delegates = .{
-        .get_attribution = &get_attribution,
-        .get_duration = &get_duration,
-        .get_entryType = &get_entryType,
-        .get_name = &get_name,
-        .get_startTime = &get_startTime,
+        .get_attribution = if (implemented.get_attribution) &get_attribution else null,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_entryType = if (implemented.get_entryType) &get_entryType else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_startTime = if (implemented.get_startTime) &get_startTime else null,
 
         .deinit = &deinit,
     };
@@ -196,22 +198,40 @@ pub const PerformanceLongTaskTiming = struct {
     }
 
     pub fn get_startTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_startTime) @compileError("PerformanceLongTaskTimingImpl declares no get_startTime: PerformanceLongTaskTiming.startTime is not implemented");
         return try PerformanceLongTaskTimingImpl.get_startTime(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_duration) @compileError("PerformanceLongTaskTimingImpl declares no get_duration: PerformanceLongTaskTiming.duration is not implemented");
         return try PerformanceLongTaskTimingImpl.get_duration(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("PerformanceLongTaskTimingImpl declares no get_name: PerformanceLongTaskTiming.name is not implemented");
         return try PerformanceLongTaskTimingImpl.get_name(instance);
     }
 
     pub fn get_entryType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_entryType) @compileError("PerformanceLongTaskTimingImpl declares no get_entryType: PerformanceLongTaskTiming.entryType is not implemented");
         return try PerformanceLongTaskTimingImpl.get_entryType(instance);
     }
 
     pub fn get_attribution(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_attribution) @compileError("PerformanceLongTaskTimingImpl declares no get_attribution: PerformanceLongTaskTiming.attribution is not implemented");
         return try PerformanceLongTaskTimingImpl.get_attribution(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_startTime = @hasDecl(PerformanceLongTaskTimingImpl, "get_startTime"),
+        .get_duration = @hasDecl(PerformanceLongTaskTimingImpl, "get_duration"),
+        .get_name = @hasDecl(PerformanceLongTaskTimingImpl, "get_name"),
+        .get_entryType = @hasDecl(PerformanceLongTaskTimingImpl, "get_entryType"),
+        .get_attribution = @hasDecl(PerformanceLongTaskTimingImpl, "get_attribution"),
+        .call_toJSON = true,
+    };
 };

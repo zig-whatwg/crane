@@ -29,17 +29,19 @@ pub const Memory = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Memory", implemented, .{
             .{ "buffer", "get_buffer", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "grow", "call_grow", 1 },
             .{ "toFixedLengthBuffer", "call_toFixedLengthBuffer", 0 },
             .{ "toResizableBuffer", "call_toResizableBuffer", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,14 +54,14 @@ pub const Memory = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Memory", implemented, .{
             .{ "buffer", "get_buffer", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Memory", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -71,11 +73,11 @@ pub const Memory = struct {
     );
 
     const delegates = .{
-        .get_buffer = &get_buffer,
+        .get_buffer = if (implemented.get_buffer) &get_buffer else null,
 
-        .call_grow = &call_grow,
-        .call_toFixedLengthBuffer = &call_toFixedLengthBuffer,
-        .call_toResizableBuffer = &call_toResizableBuffer,
+        .call_grow = if (implemented.call_grow) &call_grow else null,
+        .call_toFixedLengthBuffer = if (implemented.call_toFixedLengthBuffer) &call_toFixedLengthBuffer else null,
+        .call_toResizableBuffer = if (implemented.call_toResizableBuffer) &call_toResizableBuffer else null,
 
         .deinit = &deinit,
     };
@@ -171,6 +173,7 @@ pub const Memory = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, descriptor: MemoryDescriptor) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MemoryImpl declares no call_constructor: Memory's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MemoryImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -188,18 +191,35 @@ pub const Memory = struct {
     }
 
     pub fn get_buffer(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_buffer) @compileError("MemoryImpl declares no get_buffer: Memory.buffer is not implemented");
         return try MemoryImpl.get_buffer(instance);
     }
 
     pub fn call_toResizableBuffer(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_toResizableBuffer) @compileError("MemoryImpl declares no call_toResizableBuffer: Memory.toResizableBuffer is not implemented");
         return try MemoryImpl.call_toResizableBuffer(instance);
     }
 
     pub fn call_grow(instance: *runtime.Instance, delta: AddressValue) anyerror!AddressValue {
+        if (comptime !implemented.call_grow) @compileError("MemoryImpl declares no call_grow: Memory.grow is not implemented");
+
         return try MemoryImpl.call_grow(instance, delta);
     }
 
     pub fn call_toFixedLengthBuffer(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_toFixedLengthBuffer) @compileError("MemoryImpl declares no call_toFixedLengthBuffer: Memory.toFixedLengthBuffer is not implemented");
         return try MemoryImpl.call_toFixedLengthBuffer(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_buffer = @hasDecl(MemoryImpl, "get_buffer"),
+        .call_toResizableBuffer = @hasDecl(MemoryImpl, "call_toResizableBuffer"),
+        .call_grow = @hasDecl(MemoryImpl, "call_grow"),
+        .call_toFixedLengthBuffer = @hasDecl(MemoryImpl, "call_toFixedLengthBuffer"),
+        .call_constructor = @hasDecl(MemoryImpl, "call_constructor"),
+    };
 };
