@@ -1128,7 +1128,8 @@ fn slotExec(c: *Context, args: []const []const u8) !u8 {
 /// `ci-hook started|completed`: the GitHub Actions runner's job hooks
 /// (ACTIONS_RUNNER_HOOK_JOB_STARTED / _COMPLETED in ~/actions-runner/.env,
 /// written by install-runner). Every job on the runner holds a pool build
-/// slot for its whole length, whatever its workflow defines: GitHub runs a
+/// slot for its whole length - the reserved CI slot, ~/crane-slots/ci
+/// (pool_slot.zig, queue 282) - whatever its workflow defines: GitHub runs a
 /// workflow as the run's commit defines it, so a re-run of a run queued
 /// before the workflow took a slot would otherwise run unslotted (main's
 /// ruling, 2026-11-28). The holder is the job's Runner.Worker, which lives
@@ -1152,11 +1153,13 @@ fn ciHook(c: *Context, phase: []const u8) !u8 {
         // Run as the job's first step after the hook: the hook's slot is
         // this job's already; a second would nest (main, 12:43 PM ET).
         const slot = if (try pool_slot.liveSlotNamed(c.arena, c.io, host, name)) |n| held: {
-            c.log.line("ci-hook: the runner's job hook holds build slot {d} for {s} already: taking none", .{ n, name });
+            c.log.line("ci-hook: the runner's job hook holds build slot {s} for {s} already: taking none", .{ try pool_slot.slotName(c.arena, n), name });
             break :held n;
         } else (try pool_slot.claimAs(c.arena, c.io, host, c.env, name, worker, c.log)).slot orelse return 0;
+        // The reserved CI slot is `ci` (queue 282): CRANE_POOL_SLOT=ci.
+        const slot_name = try pool_slot.slotName(c.arena, slot);
         for ([_][]const u8{ "GITHUB_ENV", "GITHUB_OUTPUT" }) |file| if (c.env.get(file)) |path| {
-            const line = if (std.mem.eql(u8, file, "GITHUB_ENV")) try std.fmt.allocPrint(c.arena, "{s}={d}\n", .{ pool_slot.env_slot, slot }) else try std.fmt.allocPrint(c.arena, "slot={d}\n", .{slot});
+            const line = if (std.mem.eql(u8, file, "GITHUB_ENV")) try std.fmt.allocPrint(c.arena, "{s}={s}\n", .{ pool_slot.env_slot, slot_name }) else try std.fmt.allocPrint(c.arena, "slot={s}\n", .{slot_name});
             appendFile(c.io, path, line) catch |err| c.log.line("ci-hook: {s}: {t}; the job finds its slot by the holder's name", .{ file, err });
         };
         return 0;
