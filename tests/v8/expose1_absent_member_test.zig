@@ -185,7 +185,7 @@ const Host = struct {
         defer ffi.v8_ObjectTemplate_Dispose(instance_template);
         const object = ffi.v8_ObjectTemplate_NewInstance(instance_template, c) orelse return;
         defer ffi.v8_Object_Dispose(object);
-        if (comptime @hasDecl(B, "installConditionalUnforgeables")) B.installConditionalUnforgeables(isolate, c, object);
+        B.installConditionalUnforgeables(isolate, c, object);
         const global = ffi.v8_Context_Global(c) orelse return;
         defer ffi.v8_Object_Dispose(global);
         const name = ffi.v8_String_NewFromUtf8(isolate, "expose1Probe", 12) orelse return;

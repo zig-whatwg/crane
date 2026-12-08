@@ -215,6 +215,6 @@ pub const CSSPositionTryRule = struct {
     pub const implemented = .{
         .get_name = @hasDecl(CSSPositionTryRuleImpl, "get_name"),
         .get_style = @hasDecl(CSSPositionTryRuleImpl, "get_style"),
-        .set_style = @hasDecl(CSSPositionTryRuleImpl, "set_style"),
+        .set_style = @hasDecl(CSSPositionTryRuleImpl, "get_style"),
     };
 };

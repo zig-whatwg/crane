@@ -264,7 +264,7 @@ pub const StyleSheet = struct {
         .get_parentStyleSheet = @hasDecl(StyleSheetImpl, "get_parentStyleSheet"),
         .get_title = @hasDecl(StyleSheetImpl, "get_title"),
         .get_media = @hasDecl(StyleSheetImpl, "get_media"),
-        .set_media = @hasDecl(StyleSheetImpl, "set_media"),
+        .set_media = @hasDecl(StyleSheetImpl, "get_media"),
         .get_disabled = @hasDecl(StyleSheetImpl, "get_disabled"),
         .set_disabled = @hasDecl(StyleSheetImpl, "set_disabled"),
     };

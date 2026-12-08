@@ -206,6 +206,6 @@ pub const CSSNestedDeclarations = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_style = @hasDecl(CSSNestedDeclarationsImpl, "get_style"),
-        .set_style = @hasDecl(CSSNestedDeclarationsImpl, "set_style"),
+        .set_style = @hasDecl(CSSNestedDeclarationsImpl, "get_style"),
     };
 };

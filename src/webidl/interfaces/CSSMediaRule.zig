@@ -219,7 +219,7 @@ pub const CSSMediaRule = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_media = @hasDecl(CSSMediaRuleImpl, "get_media"),
-        .set_media = @hasDecl(CSSMediaRuleImpl, "set_media"),
+        .set_media = @hasDecl(CSSMediaRuleImpl, "get_media"),
         .get_matches = @hasDecl(CSSMediaRuleImpl, "get_matches"),
     };
 };

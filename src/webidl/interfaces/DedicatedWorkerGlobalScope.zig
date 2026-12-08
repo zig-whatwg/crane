@@ -321,7 +321,7 @@ pub const DedicatedWorkerGlobalScope = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_name = @hasDecl(DedicatedWorkerGlobalScopeImpl, "get_name"),
-        .set_name = @hasDecl(DedicatedWorkerGlobalScopeImpl, "set_name"),
+        .set_name = @hasDecl(DedicatedWorkerGlobalScopeImpl, "get_name"),
         .get_onrtctransform = true,
         .set_onrtctransform = true,
         .get_onmessage = mixins.MessageEventTarget.implemented.get_onmessage,

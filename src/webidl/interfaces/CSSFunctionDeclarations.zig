@@ -206,6 +206,6 @@ pub const CSSFunctionDeclarations = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_style = @hasDecl(CSSFunctionDeclarationsImpl, "get_style"),
-        .set_style = @hasDecl(CSSFunctionDeclarationsImpl, "set_style"),
+        .set_style = @hasDecl(CSSFunctionDeclarationsImpl, "get_style"),
     };
 };

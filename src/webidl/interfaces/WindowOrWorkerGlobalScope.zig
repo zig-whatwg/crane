@@ -338,14 +338,14 @@ pub const WindowOrWorkerGlobalScope = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_origin = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_origin"),
-        .set_origin = @hasDecl(WindowOrWorkerGlobalScopeImpl, "set_origin"),
+        .set_origin = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_origin"),
         .get_isSecureContext = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_isSecureContext"),
         .get_crossOriginIsolated = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_crossOriginIsolated"),
         .get_indexedDB = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_indexedDB"),
         .get_performance = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_performance"),
-        .set_performance = @hasDecl(WindowOrWorkerGlobalScopeImpl, "set_performance"),
+        .set_performance = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_performance"),
         .get_scheduler = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_scheduler"),
-        .set_scheduler = @hasDecl(WindowOrWorkerGlobalScopeImpl, "set_scheduler"),
+        .set_scheduler = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_scheduler"),
         .get_caches = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_caches"),
         .get_trustedTypes = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_trustedTypes"),
         .get_crypto = @hasDecl(WindowOrWorkerGlobalScopeImpl, "get_crypto"),

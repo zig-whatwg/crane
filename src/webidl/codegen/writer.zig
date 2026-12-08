@@ -5587,6 +5587,23 @@ const ImplementedTable = struct {
         try self.append(function, expression);
     }
 
+    /// The function `<prefix><name>`, whose steps this file writes and which
+    /// exists exactly when the function `<like_prefix><name>` does (a
+    /// [PutForwards], [Replaceable] or [LegacyLenientSetter] setter is there
+    /// with its getter): its answer is the getter's.
+    fn addLike(self: *ImplementedTable, prefix: []const u8, name: []const u8, like_prefix: []const u8, like: Steps) !void {
+        const allocator = std.heap.page_allocator;
+        const function = try std.fmt.allocPrint(allocator, "{s}{s}", .{ prefix, name });
+        const like_function = try std.fmt.allocPrint(allocator, "{s}{s}", .{ like_prefix, name });
+        defer allocator.free(like_function);
+        const expression = switch (like) {
+            .impl => try std.fmt.allocPrint(allocator, "@hasDecl({s}, \"{s}\")", .{ self.impl_name, like_function }),
+            .written => try allocator.dupe(u8, "true"),
+            .mixin => |mixin| try std.fmt.allocPrint(allocator, "mixins.{s}.implemented.{s}", .{ mixin, like_function }),
+        };
+        try self.append(function, expression);
+    }
+
     /// The function `<prefix><name>` an included mixin's module answers for.
     fn addMixin(self: *ImplementedTable, prefix: []const u8, name: []const u8, mixin: []const u8) !void {
         return self.add(prefix, name, .{ .mixin = mixin });
@@ -5923,7 +5940,7 @@ pub fn writeDelegateFunctions(
         // GH #216: a [PutForwards], [Replaceable] or [LegacyLenientSetter]
         // setter's steps are this file's own, and exist with the getter's.
         if (put_forwards != null or is_replaceable or is_legacy_lenient_setter) {
-            try implemented.add(set_prefix, sanitized_name, getter_steps);
+            try implemented.addLike(set_prefix, sanitized_name, get_prefix, getter_steps);
         }
 
         // Write setter: [PutForwards] > [Replaceable] > regular non-readonly

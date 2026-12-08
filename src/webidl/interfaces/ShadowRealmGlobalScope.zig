@@ -281,7 +281,7 @@ pub const ShadowRealmGlobalScope = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_self = @hasDecl(ShadowRealmGlobalScopeImpl, "get_self"),
-        .set_self = @hasDecl(ShadowRealmGlobalScopeImpl, "set_self"),
+        .set_self = @hasDecl(ShadowRealmGlobalScopeImpl, "get_self"),
         .get_name = @hasDecl(ShadowRealmGlobalScopeImpl, "get_name"),
         .get_origin = @hasDecl(ShadowRealmGlobalScopeImpl, "get_origin"),
         .get_isSecureContext = @hasDecl(ShadowRealmGlobalScopeImpl, "get_isSecureContext"),

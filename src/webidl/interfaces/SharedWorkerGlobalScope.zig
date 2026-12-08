@@ -257,7 +257,7 @@ pub const SharedWorkerGlobalScope = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_name = @hasDecl(SharedWorkerGlobalScopeImpl, "get_name"),
-        .set_name = @hasDecl(SharedWorkerGlobalScopeImpl, "set_name"),
+        .set_name = @hasDecl(SharedWorkerGlobalScopeImpl, "get_name"),
         .get_onconnect = true,
         .set_onconnect = true,
         .call_close = @hasDecl(SharedWorkerGlobalScopeImpl, "call_close"),

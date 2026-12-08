@@ -1218,7 +1218,7 @@ pub const MathMLElement = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_style = mixins.ElementCSSInlineStyle.implemented.get_style,
-        .set_style = mixins.ElementCSSInlineStyle.implemented.set_style,
+        .set_style = mixins.ElementCSSInlineStyle.implemented.get_style,
         .get_attributeStyleMap = mixins.ElementCSSInlineStyle.implemented.get_attributeStyleMap,
         .get_onabort = mixins.GlobalEventHandlers.implemented.get_onabort,
         .set_onabort = mixins.GlobalEventHandlers.implemented.set_onabort,

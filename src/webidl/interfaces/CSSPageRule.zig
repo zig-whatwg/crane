@@ -227,6 +227,6 @@ pub const CSSPageRule = struct {
         .get_selectorText = @hasDecl(CSSPageRuleImpl, "get_selectorText"),
         .set_selectorText = @hasDecl(CSSPageRuleImpl, "set_selectorText"),
         .get_style = @hasDecl(CSSPageRuleImpl, "get_style"),
-        .set_style = @hasDecl(CSSPageRuleImpl, "set_style"),
+        .set_style = @hasDecl(CSSPageRuleImpl, "get_style"),
     };
 };

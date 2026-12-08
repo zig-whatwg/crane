@@ -215,6 +215,6 @@ pub const CSSMarginRule = struct {
     pub const implemented = .{
         .get_name = @hasDecl(CSSMarginRuleImpl, "get_name"),
         .get_style = @hasDecl(CSSMarginRuleImpl, "get_style"),
-        .set_style = @hasDecl(CSSMarginRuleImpl, "set_style"),
+        .set_style = @hasDecl(CSSMarginRuleImpl, "get_style"),
     };
 };

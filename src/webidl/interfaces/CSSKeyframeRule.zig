@@ -222,6 +222,6 @@ pub const CSSKeyframeRule = struct {
         .get_keyText = @hasDecl(CSSKeyframeRuleImpl, "get_keyText"),
         .set_keyText = @hasDecl(CSSKeyframeRuleImpl, "set_keyText"),
         .get_style = @hasDecl(CSSKeyframeRuleImpl, "get_style"),
-        .set_style = @hasDecl(CSSKeyframeRuleImpl, "set_style"),
+        .set_style = @hasDecl(CSSKeyframeRuleImpl, "get_style"),
     };
 };

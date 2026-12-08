@@ -29,8 +29,13 @@
 //! exactly the way the table literal it replaces was (`inline for`, `.len`,
 //! `row[i]`, all at comptime).
 
+/// The branch quota of each filter: the largest table, CSSStyleProperties'
+/// attributes, has well over a thousand rows.
+const eval_quota = 1_000_000;
+
 /// The rows of `table` whose flag in `keep` is true, as a tuple.
 fn Kept(comptime table: anytype, comptime keep: []const bool) type {
+    @setEvalBranchQuota(eval_quota);
     var count: usize = 0;
     for (keep) |k| {
         if (k) count += 1;
@@ -47,6 +52,7 @@ fn Kept(comptime table: anytype, comptime keep: []const bool) type {
 }
 
 fn keepRows(comptime table: anytype, comptime keep: []const bool) Kept(table, keep) {
+    @setEvalBranchQuota(eval_quota);
     var out: Kept(table, keep) = undefined;
     comptime var j: usize = 0;
     inline for (keep, 0..) |k, i| {
@@ -85,6 +91,7 @@ pub fn attributeProblem(
 }
 
 fn attributeMask(comptime interface: []const u8, comptime implemented: anytype, comptime table: anytype) [table.len]bool {
+    @setEvalBranchQuota(eval_quota);
     var keep: [table.len]bool = undefined;
     inline for (0..table.len) |i| {
         const row = table[i];
@@ -106,6 +113,7 @@ pub fn attributes(comptime interface: []const u8, comptime implemented: anytype,
 }
 
 fn operationMask(comptime implemented: anytype, comptime table: anytype) [table.len]bool {
+    @setEvalBranchQuota(eval_quota);
     var keep: [table.len]bool = undefined;
     inline for (0..table.len) |i| keep[i] = has(implemented, table[i][1]);
     return keep;
@@ -118,18 +126,21 @@ pub fn operations(comptime implemented: anytype, comptime table: anytype) Kept(t
 }
 
 fn flagMask(comptime table: anytype) [table.len]bool {
+    @setEvalBranchQuota(eval_quota);
     var keep: [table.len]bool = undefined;
     inline for (0..table.len) |i| keep[i] = table[i][0];
     return keep;
 }
 
 fn RowsOf(comptime table: anytype) type {
+    @setEvalBranchQuota(eval_quota);
     var types: [table.len]type = undefined;
     inline for (0..table.len) |i| types[i] = @TypeOf(table[i][1]);
     return @Tuple(&types);
 }
 
 fn rowsOf(comptime table: anytype) RowsOf(table) {
+    @setEvalBranchQuota(eval_quota);
     var out: RowsOf(table) = undefined;
     inline for (0..table.len) |i| out[i] = table[i][1];
     return out;

@@ -206,6 +206,6 @@ pub const CSSFontFaceRule = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_style = @hasDecl(CSSFontFaceRuleImpl, "get_style"),
-        .set_style = @hasDecl(CSSFontFaceRuleImpl, "set_style"),
+        .set_style = @hasDecl(CSSFontFaceRuleImpl, "get_style"),
     };
 };

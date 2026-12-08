@@ -247,7 +247,7 @@ pub const CSSStyleRule = struct {
         .get_selectorText = @hasDecl(CSSStyleRuleImpl, "get_selectorText"),
         .set_selectorText = @hasDecl(CSSStyleRuleImpl, "set_selectorText"),
         .get_style = @hasDecl(CSSStyleRuleImpl, "get_style"),
-        .set_style = @hasDecl(CSSStyleRuleImpl, "set_style"),
+        .set_style = @hasDecl(CSSStyleRuleImpl, "get_style"),
         .get_styleMap = @hasDecl(CSSStyleRuleImpl, "get_styleMap"),
     };
 };

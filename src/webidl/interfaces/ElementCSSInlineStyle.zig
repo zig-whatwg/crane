@@ -122,7 +122,7 @@ pub const ElementCSSInlineStyle = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_style = @hasDecl(ElementCSSInlineStyleImpl, "get_style"),
-        .set_style = @hasDecl(ElementCSSInlineStyleImpl, "set_style"),
+        .set_style = @hasDecl(ElementCSSInlineStyleImpl, "get_style"),
         .get_attributeStyleMap = @hasDecl(ElementCSSInlineStyleImpl, "get_attributeStyleMap"),
     };
 };
