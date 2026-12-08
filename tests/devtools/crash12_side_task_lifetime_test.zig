@@ -726,6 +726,9 @@ test "Fetch.getResponseBody on a page's held response while the CPU throttle's d
     // Answered from the Browser thread once its task runs: not waited for.
     var buffer: [256]u8 = undefined;
     try held.client.?.sendText(try std.fmt.bufPrint(&buffer, "{{\"id\":900001,\"method\":\"Fetch.getResponseBody\",\"params\":{{\"requestId\":\"{s}\"}},\"sessionId\":\"{s}\"}}", .{ held.request_id, held.session }));
+    // The DevTools thread reads a connection's messages in order: once this
+    // is answered, the read's task is posted (behind the debt).
+    try expectNoError(try held.client.?.call("Browser.getVersion", "{}", ""));
     try held.stopServerThenRunQueued();
     const answer = try held.answer();
     defer gpa.allocator().free(answer);
