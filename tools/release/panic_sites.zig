@@ -30,6 +30,25 @@ const mem = std.mem;
 /// The Zig issue this works around.
 pub const zig_issue = "https://codeberg.org/ziglang/zig/issues/37915";
 
+/// The command's arguments after `panic-sites`: `[--dry-run] <nightly tag>
+/// <target> <module offset>`. The command takes its own arguments - the
+/// tool's shared option loop takes one positional argument
+/// ([ruling infra2-9]: the 12-08 dry run's call failed there).
+pub const Args = struct { dry_run: bool, tag: []const u8, target: []const u8, offset: u64 };
+
+/// `args` as `Args`: Usage for any other shape, Offset when the offset is
+/// not hex (with or without 0x). The target's name is checked by the caller
+/// (tools/release/targets.zig).
+pub fn parseArgs(args: []const []const u8) error{ Usage, Offset }!Args {
+    const dry_run = args.len > 0 and mem.eql(u8, args[0], "--dry-run");
+    const rest = args[@intFromBool(dry_run)..];
+    if (rest.len != 3) return error.Usage;
+    for (rest) |arg| if (arg.len == 0 or arg[0] == '-') return error.Usage;
+    const hex = if (mem.startsWith(u8, rest[2], "0x")) rest[2][2..] else rest[2];
+    const offset = std.fmt.parseUnsigned(u64, hex, 16) catch return error.Offset;
+    return .{ .dry_run = dry_run, .tag = rest[0], .target = rest[1], .offset = offset };
+}
+
 /// The address a module's offsets count from, from its program file's
 /// headers: an ELF's lowest PT_LOAD vaddr, a 64-bit Mach-O's __TEXT vmaddr
 /// - where crash_handler.zig's module table starts the module, and what a
