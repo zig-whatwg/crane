@@ -475,6 +475,17 @@ pub const safety_messages = [_][]const u8{
     "attempt to load uninstantiable type",
 };
 
+/// The grammar of line 1 of Crane's own checks' panics (src/base/invariant.zig,
+/// queue 273; reporter queue 270): `<kind> at <module>:<file>:<L>:<C> in
+/// <ident>`, `<kind>` one of `invariant_kinds` or `unexpected error <Name>`.
+/// Copies of invariant.zig's exports - the reporter does not link the
+/// module - which tests/cli/cli3_crash_report_test.zig holds equal.
+/// TODO(270): red stub.
+pub const invariant_kinds = [_][]const u8{};
+pub const invariant_unexpected_prefix = "";
+pub const invariant_site_separator = "";
+pub const invariant_fn_separator = "";
+
 /// The text sent for a panic `message`, written into `buffer`: one of
 /// `safety_messages` as it is; one of the safety checks that format values
 /// with its values dropped (an index, a length, a sentinel), keeping only

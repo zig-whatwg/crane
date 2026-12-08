@@ -535,8 +535,10 @@ test "crash report: a crash with the setting on starts the reporter, whose event
     try testing.expectEqual(@as(u32, 0), server.answered.load(.acquire));
     try testing.expect(server.waitReceived(1, 15_000));
     const event = server.request(0).body;
-    try expectPresent(event, &.{ "\"binary\":\"cli_report_fixture\"", "\"release\":\"cli_report_fixture@0.1.0-test+deadbeef0\"", "\"type\":\"panic\"", "\"filename\":\"tests/cli/report_fixture.zig\"" });
-    try expectAbsent(event, &.{ "secret.example", "hunter2", "could not load", m.root });
+    // Chrome's model (queue 268a): the fixture's own module and its frames
+    // as offsets inside it, symbolized by the server - no file or function.
+    try expectPresent(event, &.{ "\"binary\":\"cli_report_fixture\"", "\"release\":\"cli_report_fixture@0.1.0-test+deadbeef0\"", "\"type\":\"panic\"", "\"debug_meta\"", "\"addr_mode\":\"rel:0\"", "\"in_app\":true" });
+    try expectAbsent(event, &.{ "secret.example", "hunter2", "could not load", m.root, "\"filename\"", "\"function\"", "report_fixture.zig" });
     try testing.expect(try m.waitSent(15_000));
     // The entry stays in the log as it always was.
     const log = try m.read("crashes.log");
@@ -629,4 +631,214 @@ test "crash report: a send that failed at the crash is made by the next start" {
     try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, start.term);
     try testing.expect(server.waitReceived(2, 15_000));
     try testing.expect(try m.waitSent(15_000));
+}
+
+// ============================================================================
+// Chrome's crash model (queue 268a, 270; [ruling infra1-6], -7, -8)
+// ============================================================================
+
+/// An entry of a build that records its modules: one ELF and one Mach-O
+/// image (a parser's case, not a real process), the frames as module
+/// offsets, then the symbolized trace as before - which must not leave.
+const module_entry =
+    \\2026-12-08T07:00:36Z pid=4242 crane-nightly 2026-12-08 (abc1234) ReleaseSafe linux-x86_64 signal: SIGSEGV (Segmentation fault) at 0x10
+    \\Context: entry=mcp thread=browser uptime=lt1h tabs=5-9
+    \\Images:
+    \\  0 elf x86_64 0102030405060708090a0b0c0d0e0f1011121314 0x5f5e100 crane
+    \\  1 macho x86_64 4c4c44c2555531441a2e1234567890ab 0x2000 system
+    \\Frames:
+    \\  0 0x1a2b3c
+    \\  1 0x44
+    \\  - ?
+    \\  0 0x2b3c4d
+    \\/home/alice/crane/src/dom/node.zig:10:5: 0x41a2b3c in remove (crane-nightly)
+    \\    node.remove();
+    \\???:?:?: 0x7f0000000044 in ??? (libc.so.6)
+;
+
+/// The event of an envelope `prepare` made, parsed.
+fn eventOf(prepared: report.Prepared) !std.json.Parsed(std.json.Value) {
+    const at = std.mem.indexOf(u8, prepared.body, "\n{\"event_id\"").? + 1;
+    return std.json.parseFromSlice(std.json.Value, testing.allocator, std.mem.trimEnd(u8, prepared.body[at..], "\n"), .{});
+}
+
+test "crash report (268a): an entry with Images and Frames sends debug_meta for each module and module-relative frames - no function, file or address" {
+    var prepared = try report.prepare(testing.allocator, module_entry, sentry_dsn, "nightly", "crane-nightly/2026-12-08");
+    defer prepared.deinit(testing.allocator);
+    try expectAbsent(prepared.body, &.{ "alice", "/home", "node.zig", "remove", "\"function\"", "\"filename\"", "\"lineno\"", "0x41a2b3c", "0x7f0000000044", "libc.so", "4242" });
+    const parsed = try eventOf(prepared);
+    defer parsed.deinit();
+    const event = parsed.value.object;
+
+    const images = event.get("debug_meta").?.object.get("images").?.array.items;
+    try testing.expectEqual(@as(usize, 2), images.len);
+    const elf = images[0].object;
+    try testing.expectEqualStrings("elf", elf.get("type").?.string);
+    // An ELF build ID's first 16 bytes as a little-endian GUID; the whole ID
+    // is its code_id (Sentry's and Breakpad's rule).
+    try testing.expectEqualStrings("04030201-0605-0807-090a-0b0c0d0e0f10", elf.get("debug_id").?.string);
+    try testing.expectEqualStrings("0102030405060708090a0b0c0d0e0f1011121314", elf.get("code_id").?.string);
+    try testing.expectEqualStrings("0x0", elf.get("image_addr").?.string);
+    try testing.expectEqual(@as(i64, 0x5f5e100), elf.get("image_size").?.integer);
+    try testing.expectEqualStrings("x86_64", elf.get("arch").?.string);
+    const macho = images[1].object;
+    try testing.expectEqualStrings("macho", macho.get("type").?.string);
+    // A Mach-O UUID is the debug ID as it is.
+    try testing.expectEqualStrings("4c4c44c2-5555-3144-1a2e-1234567890ab", macho.get("debug_id").?.string);
+    try testing.expectEqualStrings("0x0", macho.get("image_addr").?.string);
+    try testing.expectEqual(@as(i64, 0x2000), macho.get("image_size").?.integer);
+
+    const exception = event.get("exception").?.object.get("values").?.array.items[0].object;
+    try testing.expectEqualStrings("SIGSEGV", exception.get("type").?.string);
+    const stacktrace = exception.get("stacktrace").?.object;
+    // The addresses are the ones the crash's own trace symbolized (a
+    // return address less one): Sentry adjusts none.
+    try testing.expectEqualStrings("none", stacktrace.get("instruction_addr_adjustment").?.string);
+    const frames = stacktrace.get("frames").?.array.items;
+    // Outermost first; the frame in no module is not sent.
+    try testing.expectEqual(@as(usize, 3), frames.len);
+    const want = [_]struct { []const u8, []const u8, bool }{ .{ "0x2b3c4d", "rel:0", true }, .{ "0x44", "rel:1", false }, .{ "0x1a2b3c", "rel:0", true } };
+    for (frames, want) |frame, w| {
+        try testing.expectEqualStrings(w[0], frame.object.get("instruction_addr").?.string);
+        try testing.expectEqualStrings(w[1], frame.object.get("addr_mode").?.string);
+        try testing.expectEqual(w[2], frame.object.get("in_app").?.bool);
+    }
+    // The Context line's fields are tags.
+    const tags = event.get("tags").?.object;
+    try testing.expectEqualStrings("mcp", tags.get("entry").?.string);
+    try testing.expectEqualStrings("browser", tags.get("thread").?.string);
+    try testing.expectEqualStrings("lt1h", tags.get("uptime").?.string);
+    try testing.expectEqualStrings("5-9", tags.get("tabs").?.string);
+}
+
+test "crash report (270): a Context key or value outside the allowlist is never sent" {
+    var prepared = try report.prepare(testing.allocator,
+        \\2026-12-08T07:00:36Z pid=1 crane 0.1.0 (abc1234) ReleaseSafe linux-x86_64 signal: SIGABRT (Aborted)
+        \\Context: entry=evil thread=alice-secret uptime=lt1h tabs=5-9 secret=hunter2
+        \\Images:
+        \\  0 elf x86_64 0102030405060708090a0b0c0d0e0f1011121314 0x1000 crane
+        \\Frames:
+        \\  0 0x10
+    , sentry_dsn, "release", "crane/0.1.0");
+    defer prepared.deinit(testing.allocator);
+    try expectAbsent(prepared.body, &.{ "evil", "alice", "secret", "hunter2", "\"entry\"", "\"thread\"" });
+    try expectPresent(prepared.body, &.{ "\"uptime\":\"lt1h\"", "\"tabs\":\"5-9\"" });
+}
+
+test "crash report (268a): `crane crash-reports show` prints the new body for a new entry" {
+    // `show` prints what `prepare` makes (browser_cli.crashReportsCommand):
+    // the module-relative event, for an entry that has the sections.
+    var prepared = try report.prepare(testing.allocator, module_entry, sentry_dsn, "nightly", "crane-nightly/2026-12-08");
+    defer prepared.deinit(testing.allocator);
+    try expectPresent(prepared.body, &.{ "\"debug_meta\"", "\"addr_mode\":\"rel:0\"" });
+}
+
+test "crash report (270): Crane's own checks send line 1 of their panic rebuilt from its parts, never anything else" {
+    var buffer: [256]u8 = undefined;
+    const accepted = [_][]const u8{
+        "assertion failed at dom:frame_timing.zig:734:5 in queueLongAnimationFrameEntry",
+        "invariant failed at css:values/units.zig:88:20 in parseUnit",
+        "unexpected error OutOfMemory at html:tokens.zig:590:31 in emit",
+        "assertion failed at dom2:a/b_c-d.zig:1:1 in f_1",
+        "assertion failed at root:main.zig:12:3 in main",
+    };
+    for (accepted) |m| try testing.expectEqualStrings(m, report.safetyMessage(&buffer, m) orelse return error.Refused);
+    const refused = [_][]const u8{
+        "assertion failed at dom:../x.zig:1:1 in f",
+        "assertion failed at dom:a/../x.zig:1:1 in f",
+        "assertion failed at dom:/abs/x.zig:1:1 in f",
+        "assertion failed at dom:a//x.zig:1:1 in f",
+        "assertion failed at dom:x.zig:1:0 in f",
+        "assertion failed at dom:x.zig:0:1 in f",
+        "assertion failed at dom:x.zig:1 in f",
+        "assertion failed at dom:x.txt:1:1 in f",
+        "assertion failed at dom:x.zig:1:1 in test.foo",
+        "assertion failed at dom:x.zig:1:1",
+        "assertion failed at dom:x.zig:1:1 in f g",
+        "assertion failed at my-mod:x.zig:1:1 in f",
+        "assertion failed at dom:x y.zig:1:1 in f",
+        "assertion failed at :x.zig:1:1 in f",
+        "unexpected error error.Foo at dom:x.zig:1:1 in f",
+        "unexpected error OutOfMemory https://secret.example/ at dom:x.zig:1:1 in f",
+        "invariant failed at dom:x.zig:1:1 in f https://secret.example/",
+        "assertion failed https://secret.example/ at dom:x.zig:1:1 in f",
+    };
+    for (refused) |m| {
+        if (report.safetyMessage(&buffer, m)) |got| {
+            std.debug.print("'{s}' must not be sent, but is: '{s}'\n", .{ m, got });
+            return error.Leaked;
+        }
+    }
+    // A two-line panic: line 1 in the header, its `what` indented under it.
+    // The event sends line 1 and the site's tags; line 2 stays in the log.
+    var prepared = try report.prepare(testing.allocator,
+        \\2026-12-08T07:00:36Z pid=1 crane 0.1.0 (abc1234) ReleaseSafe macos-aarch64 panic: invariant failed at dom:frame_timing.zig:734:5 in queueLongAnimationFrameEntry
+        \\    the entry for https://secret.example/ was 7
+        \\/Users/a/crane/src/dom/frame_timing.zig:734:5: 0x1 in queueLongAnimationFrameEntry (crane)
+    , sentry_dsn, "release", "crane/0.1.0");
+    defer prepared.deinit(testing.allocator);
+    try expectAbsent(prepared.body, &.{ "secret.example", "was 7" });
+    try expectPresent(prepared.body, &.{
+        "\"value\":\"invariant failed at dom:frame_timing.zig:734:5 in queueLongAnimationFrameEntry\"",
+        "\"check_site\":\"dom:frame_timing.zig:734:5\"",
+        "\"check_fn\":\"queueLongAnimationFrameEntry\"",
+    });
+}
+
+test "crash report (270): the reporter's copy of the checks' panic grammar is invariant.zig's" {
+    const invariant = @import("invariant");
+    try testing.expectEqual(invariant.kinds.len, report.invariant_kinds.len);
+    for (invariant.kinds, report.invariant_kinds) |a, b| try testing.expectEqualStrings(a, b);
+    try testing.expectEqualStrings(invariant.unexpected_prefix, report.invariant_unexpected_prefix);
+    try testing.expectEqualStrings(invariant.site_separator, report.invariant_site_separator);
+    try testing.expectEqualStrings(invariant.fn_separator, report.invariant_fn_separator);
+}
+
+const three_entries =
+    \\2026-12-08T10:00:00Z pid=21 crane 0.1.0 (abc1234) ReleaseSafe linux-x86_64 panic: integer overflow
+    \\/w/crane/src/a.zig:1:1: 0x1 in f (crane)
+    \\
+    \\2026-12-08T10:00:01Z pid=22 crane 0.1.0 (abc1234) ReleaseSafe linux-x86_64 panic: integer overflow
+    \\/w/crane/src/b.zig:2:2: 0x2 in g (crane)
+    \\
+    \\2026-12-08T10:00:02Z pid=23 crane 0.1.0 (abc1234) ReleaseSafe linux-x86_64 panic: integer overflow
+    \\/w/crane/src/c.zig:3:3: 0x3 in h (crane)
+    \\
+    \\
+;
+const three_keys = "2026-12-08T10:00:00Z pid=21\n2026-12-08T10:00:01Z pid=22\n2026-12-08T10:00:02Z pid=23\n";
+
+test "crash report (270): two reporters at once send each pending entry once, and the sent record names each once" {
+    // Three crashes in one second started three reporters on 2026-12-06,
+    // which sent 8 events for 4 entries: each read the pending keys, sent
+    // them all, and rewrote the sent record whole.
+    const server = try capture.Server.start(testing.allocator, .{ .mode = .hold, .hold_ms = 1000 });
+    defer server.deinit();
+    const dsn = try server.dsn(testing.allocator);
+    defer testing.allocator.free(dsn);
+    var m = try Machine.init();
+    defer m.deinit();
+    try platform.makeDirectoryPath(platform.Str.from(m.log_dir));
+    for ([_][2][]const u8{ .{ "crashes.log", three_entries }, .{ report.pending_file_name, three_keys } }) |f| {
+        const path = try std.fs.path.join(testing.allocator, &.{ m.log_dir, f[0] });
+        defer testing.allocator.free(path);
+        try platform.writeFilePrivate(platform.Str.from(path), platform.Bytes.from(f[1]));
+    }
+    var env: std.process.Environ.Map = .init(testing.allocator);
+    defer env.deinit();
+    try env.put("HOME", m.home);
+    try env.put("XDG_STATE_HOME", m.state);
+    try env.put("XDG_CONFIG_HOME", m.config);
+    try env.put(report.environment_variable, "1");
+    try env.put(report.test_dsn_variable, dsn);
+    var reporters: [2]std.process.Child = undefined;
+    for (&reporters) |*r| r.* = try std.process.spawn(testing.io, .{ .argv = &.{ cli_fixtures.report_fixture, report.reporter_switch }, .environ_map = &env, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore });
+    for (&reporters) |*r| _ = try r.wait(testing.io);
+    errdefer m.dump(null, server);
+    try testing.expectEqual(@as(u32, 3), server.received.load(.acquire));
+    const sent = try m.read(report.sent_file_name);
+    defer testing.allocator.free(sent);
+    var keys = std.mem.splitScalar(u8, three_keys[0 .. three_keys.len - 1], '\n');
+    while (keys.next()) |key| try testing.expectEqual(@as(usize, 1), std.mem.count(u8, sent, key));
+    try testing.expectEqual(@as(usize, 3), std.mem.count(u8, sent, "\n"));
 }

@@ -5545,6 +5545,11 @@ pub fn build(b: *std.Build) void {
                 },
             }),
         });
+        // Its debug information as a shipped program's (queue 268a): a build
+        // ID where the platform gives one, which a crash log entry's
+        // `Images:` line names and crash_handler_test.zig reads back from the
+        // file. The install step is never run: nothing installs a fixture.
+        platform_build.installDebugInfo(b, crash_fixture_exe, b.addInstallArtifact(crash_fixture_exe, .{}));
         // The channel fixture: crane_channel's snapshot lookup in a binary of
         // its own, which crane_cli_test.zig runs through a symlink.
         const channel_fixture_exe = b.addExecutable(.{
@@ -5581,6 +5586,7 @@ pub fn build(b: *std.Build) void {
                 },
             }),
         });
+        platform_build.installDebugInfo(b, report_fixture_exe, b.addInstallArtifact(report_fixture_exe, .{}));
         const cli_fixtures_options = b.addOptions();
         cli_fixtures_options.addOptionPath("crash_fixture", crash_fixture_exe.getEmittedBin());
         cli_fixtures_options.addOptionPath("report_fixture", report_fixture_exe.getEmittedBin());
@@ -5594,6 +5600,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "cli_fixtures", .module = cli_fixtures_options.createModule() },
             .{ .name = "crane_options", .module = crane_cli_options_mod },
             .{ .name = "crane_channel", .module = cli_channel },
+            // The crash reporter's copy of the checks' panic grammar is held
+            // equal to invariant.zig's own (queue 270).
+            .{ .name = "invariant", .module = testing_graph.invariant },
         };
         addTestFilesFromDir(b, test_step, "tests/cli", target, &cli_test_imports, true, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add cli test files: {}\n", .{err});

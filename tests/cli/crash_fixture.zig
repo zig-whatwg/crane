@@ -98,6 +98,22 @@ fn holdStderr(held: *std.atomic.Value(bool)) void {
     while (true) std.Options.debug_io.sleep(.fromSeconds(60), .awake) catch {};
 }
 
+/// Name the calling thread (what the platform's spawnThread does for a
+/// thread of Crane's: crane-browser, crane-network, ...).
+fn nameThisThread(name: [:0]const u8) void {
+    if (comptime builtin.os.tag.isDarwin()) {
+        _ = std.c.pthread_setname_np(name.ptr);
+    } else {
+        _ = std.c.pthread_setname_np(std.c.pthread_self(), name.ptr);
+    }
+}
+
+/// A panic on a thread named as the network's scheduler names its own.
+fn panicOnNetworkThread() void {
+    nameThisThread("crane-network");
+    triggerPanic();
+}
+
 noinline fn triggerNullRead() noreturn {
     const p: *allowzero volatile u8 = @ptrFromInt(0x10);
     _ = p.*;
@@ -140,6 +156,15 @@ pub fn main(init: std.process.Init) !void {
         triggerPanic();
     } else if (std.mem.eql(u8, args[1], "panic")) {
         triggerPanic();
+    } else if (std.mem.eql(u8, args[1], "panic-context")) {
+        // The Context line (queue 270): the CLI, three tabs open.
+        crash_handler.setEntry(.cli);
+        for (0..3) |_| crash_handler.tabOpened();
+        triggerPanic();
+    } else if (std.mem.eql(u8, args[1], "panic-network-thread")) {
+        crash_handler.setEntry(.cli);
+        const thread = std.Thread.spawn(.{}, panicOnNetworkThread, .{}) catch @panic("thread");
+        thread.join();
     } else if (std.mem.eql(u8, args[1], "abort")) {
         triggerAbort();
     } else if (std.mem.eql(u8, args[1], "trap")) {

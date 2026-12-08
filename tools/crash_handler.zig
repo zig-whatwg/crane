@@ -53,6 +53,11 @@ pub const BuildInfo = struct {
     /// trace, after the crash log entry and the opt-in report - may take
     /// before SIGALRM ends the process (`armFatalDeadline`).
     fatal_deadline_s: u32 = 30,
+    /// The program's build ID (lower-case hex: an ELF NT_GNU_BUILD_ID, a
+    /// Mach-O LC_UUID), for the banner's "Build ID:" line: the key its
+    /// debug files are found by (queue 268a). Filled at the crash from the
+    /// module table; empty when the program has none.
+    build_id: []const u8 = "",
 };
 
 /// What `appendCrashLog` did with this crash's entry.
@@ -406,6 +411,95 @@ fn appendRaw(buf: []u8, pos: *usize, s: []const u8) bool {
     @memcpy(buf[pos.* .. pos.* + s.len], s);
     pos.* += s.len;
     return true;
+}
+
+// ============================================================================
+// Chrome's crash model (queue 268a, 270): modules, frames, context
+// ============================================================================
+
+/// The most modules the table keeps (a Crane process loads a few hundred).
+pub const max_images = 1024;
+/// The longest build ID kept: an ELF SHA-1 build ID is 20 bytes, a Mach-O
+/// UUID 16.
+pub const max_build_id_len = 32;
+/// The most frames an entry's `Frames:` section lists.
+pub const max_frames = 128;
+
+pub const ImageFormat = enum { elf, macho };
+
+/// One loaded module (a program or a shared library): where its first byte
+/// is mapped, how far it reaches, and its build ID.
+pub const Image = struct {
+    start: usize = 0,
+    size: usize = 0,
+    build_id: [max_build_id_len]u8 = @splat(0),
+    build_id_len: u8 = 0,
+    format: ImageFormat = .elf,
+    /// Crane's own code: the module this handler is in.
+    crane: bool = false,
+
+    pub fn buildId(self: *const Image) []const u8 {
+        return self.build_id[0..self.build_id_len];
+    }
+
+    pub fn contains(self: *const Image, address: usize) bool {
+        return address >= self.start and address - self.start < self.size;
+    }
+};
+
+/// TODO(268a): red stub.
+pub fn writeModuleSections(writer: *std.Io.Writer, images: []const Image, arch: []const u8, addresses: []const usize) std.Io.Writer.Error!void {
+    _ = .{ writer, images, arch, addresses };
+}
+
+/// TODO(268a): red stub.
+pub fn loadedImages() []const Image {
+    return &.{};
+}
+
+/// How the process was started (the Context line's `entry`): set once by
+/// the front end.
+pub const EntryMode = enum { repl, cli, mcp, cdp };
+
+/// TODO(270): red stub.
+pub fn setEntry(mode: EntryMode) void {
+    _ = mode;
+}
+
+/// TODO(270): red stub.
+pub fn tabOpened() void {}
+
+/// TODO(270): red stub.
+pub fn tabClosed() void {}
+
+/// TODO(270): red stub.
+pub fn roleOfThreadName(name: []const u8, is_main: bool) []const u8 {
+    _ = .{ name, is_main };
+    return "";
+}
+
+/// TODO(270): red stub.
+pub fn uptimeBucket(ns: u64) []const u8 {
+    _ = ns;
+    return "";
+}
+
+/// TODO(270): red stub.
+pub fn tabsBucket(tabs: u32) []const u8 {
+    _ = tabs;
+    return "";
+}
+
+pub const ContextInfo = struct {
+    entry: ?EntryMode = null,
+    thread: []const u8 = "other",
+    uptime_ns: u64 = 0,
+    tabs: u32 = 0,
+};
+
+/// TODO(270): red stub.
+pub fn writeContextLine(writer: *std.Io.Writer, info: ContextInfo) std.Io.Writer.Error!void {
+    _ = .{ writer, info };
 }
 
 // ============================================================================
