@@ -125,3 +125,32 @@ const install_text =
     \\**macOS:** these binaries are not notarized yet, so macOS refuses one that a browser downloaded ("Apple could not verify ... is free of malware"). Install with the line above, or download with `curl -L` or `gh release download`, which do not quarantine the file; after a browser download, run `xattr -dr com.apple.quarantine crane-{[tag]s}-<target>` once on the extracted directory.
     \\
 ;
+
+/// The CLI release's line for a symbols asset (queue 268): the program
+/// ships without its debug information.
+pub const symbols_summary_dsym = "the program's debug information (crane-nightly.dSYM): unpack it over the program's directory for source lines in a crash trace; crash reports are symbolized by the server without it";
+pub const symbols_summary_debug = "the program's debug information (crane-nightly.debug, named by the program's .gnu_debuglink): unpack it over the program's directory for source lines in a crash trace; crash reports are symbolized by the server without it";
+
+/// NOTES.md of the library's own release (`libcrane-nightly-YYYY-MM-DD`,
+/// queue 268, GitHub #116). `built_at` is a time in ET.
+pub fn libraryNotes(a: Allocator, tag: []const u8, short_sha: []const u8, full_sha: []const u8, entries: []const Entry, built_at: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(a);
+    try out.print(a, "Automated nightly build of Crane's C ABI library from `main` at `{s}` ({s}). Not a release: Crane 0.1 is not tagged yet. The program (`crane-nightly`) is the `{s}` release.\n\n", .{ short_sha, full_sha, tag["libcrane-".len..] });
+    try out.appendSlice(a, "Each archive holds `lib/libcrane.a` - one self-contained static library: Crane, its JavaScript engine, the engine's C++ runtime and the C libraries Crane uses, so nothing else of Crane's is linked; it keeps its debug information (DWARF), so it is large - `lib/crane-link.txt` (the system libraries and frameworks to link beside it), `lib/whatwg_snapshot.bin` (the engine's startup snapshot: pass its path as `snapshot_path`), `include/crane.h`, the notices and `BUILD_INFO.txt`.\n\nEach was built, linked into a C program that loads a page and printed `ran 42` before it was published:\n\n");
+    for (entries) |e| try out.print(a, "- `{s}`: {s}\n", .{ e.asset, e.summary });
+    try out.print(a,
+        \\
+        \\Built at {s}. Verify with `sha256sum -c SHA256SUMS.txt` (macOS: `shasum -a 256 -c SHA256SUMS.txt`).
+        \\
+        \\## Link
+        \\
+        \\```bash
+        \\tar -xzf {s}-<target>.tar.gz
+        \\L={s}-<target>
+        \\cc app.c -I"$L/include" "$L/lib/libcrane.a" $(cat "$L/lib/crane-link.txt") -o app
+        \\```
+        \\
+    , .{ built_at, tag, tag });
+    return out.toOwnedSlice(a);
+}

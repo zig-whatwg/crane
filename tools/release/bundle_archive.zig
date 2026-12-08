@@ -1,0 +1,138 @@
+//! `bundle_archive`: the release library as ONE self-contained static
+//! archive (GitHub #116). A Zig static library records its link inputs but
+//! does not absorb them, so the nightly's lib/libcrane.a held Crane's own
+//! objects and left V8 (339 undefined v8:: symbols), Chromium's libc++ and
+//! the kit's C libraries (curl_easy_init, ...) undefined: no C program could
+//! link it alone. build.zig (`libraryBundle`) walks the release library's
+//! build graph and hands this tool every archive it links - Crane's first,
+//! then each static library artifact and archive file - and the system
+//! libraries and frameworks the graph names. The tool:
+//!
+//! - merges the archives with the pinned toolchain's `zig ar` (llvm-ar):
+//!   `qcL` appends each input archive's members (llvm-ar's L: members, not
+//!   the archive), then `s` writes the symbol table. The archive format is
+//!   the inputs' own (`formatOf`): BSD (darwin) for Mach-O objects, GNU for
+//!   ELF - so a build for another OS writes that OS's archive;
+//! - writes the link line the rest needs (`linkLine`): `-l<lib>` for each
+//!   system library, `-framework <name>` for each framework, which the
+//!   release ships as lib/crane-link.txt.
+//!
+//!   bundle_archive --zig=<zig> --out=<archive> --link-line=<file>
+//!                  [--lib=<name>]... [--framework=<name>]... <archive>...
+//!
+//! std only.
+
+const std = @import("std");
+const Io = std.Io;
+const Allocator = std.mem.Allocator;
+
+pub const Format = enum { gnu, darwin };
+
+/// The archive format of an archive whose first bytes are `bytes`: darwin
+/// when a member name is BSD's (`#1/<len>`, `__.SYMDEF`) or a member is a
+/// Mach-O object, else gnu. Looks at the first 16 members at most.
+pub fn formatOf(bytes: []const u8) Format {
+    const magic = "!<arch>\n";
+    if (!std.mem.startsWith(u8, bytes, magic)) return .gnu;
+    var at: usize = magic.len;
+    var seen: usize = 0;
+    while (at + 60 <= bytes.len and seen < 16) : (seen += 1) {
+        const header = bytes[at .. at + 60];
+        const name = header[0..16];
+        if (std.mem.startsWith(u8, name, "#1/") or std.mem.startsWith(u8, name, "__.SYMDEF")) return .darwin;
+        const size = std.fmt.parseUnsigned(usize, std.mem.trim(u8, header[48..58], " "), 10) catch return .gnu;
+        const data_at = at + 60;
+        if (data_at + 4 <= bytes.len) {
+            const m = std.mem.readInt(u32, bytes[data_at..][0..4], .little);
+            if (m == 0xfeedfacf or m == 0xfeedface or m == 0xcafebabe or m == 0xbebafeca) return .darwin;
+            if (std.mem.startsWith(u8, bytes[data_at..], "\x7fELF")) return .gnu;
+        }
+        at = data_at + size + (size & 1);
+    }
+    return .gnu;
+}
+
+/// The link line a program needs beside the bundled archive: each system
+/// library as -l<name>, then each framework as -framework <name>, in the
+/// order given, each once; one line ending in a newline.
+pub fn linkLine(arena: Allocator, libs: []const []const u8, frameworks: []const []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (libs) |l| {
+        if ((try seen.getOrPut(arena, try std.fmt.allocPrint(arena, "l:{s}", .{l}))).found_existing) continue;
+        if (out.items.len > 0) try out.append(arena, ' ');
+        try out.print(arena, "-l{s}", .{l});
+    }
+    for (frameworks) |f| {
+        if ((try seen.getOrPut(arena, try std.fmt.allocPrint(arena, "f:{s}", .{f}))).found_existing) continue;
+        if (out.items.len > 0) try out.append(arena, ' ');
+        try out.print(arena, "-framework {s}", .{f});
+    }
+    try out.append(arena, '\n');
+    return out.items;
+}
+
+/// The `zig ar` commands that write `out` from `inputs` in `format`: the
+/// members of every input appended in order, then the symbol table.
+pub fn arCommands(arena: Allocator, zig: []const u8, format: Format, out: []const u8, inputs: []const []const u8) ![2][]const []const u8 {
+    var merge: std.ArrayList([]const u8) = .empty;
+    try merge.appendSlice(arena, &.{ zig, "ar", "qcL", try std.fmt.allocPrint(arena, "--format={t}", .{format}), out });
+    try merge.appendSlice(arena, inputs);
+    const index = try arena.dupe([]const u8, &.{ zig, "ar", "s", try std.fmt.allocPrint(arena, "--format={t}", .{format}), out });
+    return .{ merge.items, index };
+}
+
+pub fn main(init: std.process.Init) !u8 {
+    const io = init.io;
+    var arena_state: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+
+    var zig: ?[]const u8 = null;
+    var out: ?[]const u8 = null;
+    var link_out: ?[]const u8 = null;
+    var libs: std.ArrayList([]const u8) = .empty;
+    var frameworks: std.ArrayList([]const u8) = .empty;
+    var inputs: std.ArrayList([]const u8) = .empty;
+    for (args[1..]) |a| {
+        if (std.mem.startsWith(u8, a, "--zig=")) {
+            zig = a["--zig=".len..];
+        } else if (std.mem.startsWith(u8, a, "--out=")) {
+            out = a["--out=".len..];
+        } else if (std.mem.startsWith(u8, a, "--link-line=")) {
+            link_out = a["--link-line=".len..];
+        } else if (std.mem.startsWith(u8, a, "--lib=")) {
+            try libs.append(arena, a["--lib=".len..]);
+        } else if (std.mem.startsWith(u8, a, "--framework=")) {
+            try frameworks.append(arena, a["--framework=".len..]);
+        } else if (std.mem.startsWith(u8, a, "--")) {
+            std.log.err("bundle_archive: unknown option {s}", .{a});
+            return 2;
+        } else try inputs.append(arena, a);
+    }
+    if (zig == null or out == null or link_out == null or inputs.items.len == 0) {
+        std.log.err("usage: bundle_archive --zig=<zig> --out=<archive> --link-line=<file> [--lib=<name>]... [--framework=<name>]... <archive>...", .{});
+        return 2;
+    }
+
+    // The format from the first input (Crane's own archive).
+    var head: [64 << 10]u8 = undefined;
+    const first = try Io.Dir.cwd().openFile(io, inputs.items[0], .{});
+    const n = try first.readPositionalAll(io, &head, 0);
+    first.close(io);
+    const format = formatOf(head[0..n]);
+
+    Io.Dir.cwd().deleteFile(io, out.?) catch {};
+    const commands = try arCommands(arena, zig.?, format, out.?, inputs.items);
+    for (commands) |argv| {
+        var child = try std.process.spawn(io, .{ .argv = argv, .stdin = .ignore });
+        const term = try child.wait(io);
+        if (!term.success()) {
+            std.log.err("bundle_archive: {s} {s} failed: {any}", .{ argv[1], argv[2], term });
+            return 1;
+        }
+    }
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = link_out.?, .data = try linkLine(arena, libs.items, frameworks.items) });
+    return 0;
+}

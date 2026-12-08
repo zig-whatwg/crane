@@ -8,7 +8,8 @@ A build is for one channel, `-Dchannel=release|nightly` (default `release`; [`to
 
 | | release | nightly |
 | :--- | :--- | :--- |
-| binary (and its macOS `.dSYM`) | `bin/crane` | `bin/crane-nightly` |
+| binary (without its debug information: its `.dSYM` or `.debug` is the `-symbols` asset) | `bin/crane` | `bin/crane-nightly` |
+| the C ABI library's release | `libcrane-<version>` | `libcrane-nightly-YYYY-MM-DD` |
 | `--version` and the startup banner | `crane 0.1.0 (<commit>)` | `crane-nightly 2026-12-03 (<commit>)` |
 | snapshot fallback in a packaged install | `<prefix>/share/crane/` | `<prefix>/share/crane-nightly/` |
 | default profile directory name (macOS / XDG) | `Crane` / `crane` | `Crane Nightly` / `crane-nightly` |
@@ -17,11 +18,16 @@ The channel is fixed when the binary is built, never read from the name it was s
 
 The one-line installer at the repository's root ([`install`](../install)) installs nightlies; `tests/release/install_test.zig` runs it against fixture releases.
 
+## Release host prerequisites
+
+- **Linux (the nightly's host, server1, and any Linux host that takes it over):** `llvm-objcopy` of LLVM 21 on PATH (Ubuntu: `llvm-21`/`llvm`), which strips the program into its `.debug` file. The tool reads `llvm-objcopy --version` and fails the target if it is missing or of another major version (`tools/release/targets.zig` `llvm_objcopy_major`), so moving to another LLVM is a change made there. GNU objcopy cannot read the aarch64 binary and the pinned toolchain's `zig objcopy` cannot strip these (12-07).
+- **Both release hosts:** `~/crane-release-assets/sentry-dsn` (the DSN built into the binary); on the Linux host also `sentry-auth-token` (an organization token, owner-only) and `sentry-project` (`<org>/<project>`), which the nightly's debug-file upload reads before it publishes anything.
+
 ## Signing and notarizing macOS assets (planned)
 
 The macOS nightlies are not signed with a Developer ID or notarized today, so Gatekeeper refuses a copy that a browser downloaded (README, "macOS"). This is the step `build-target` will run for the macOS targets once there is an account; none of it is implemented yet.
 
-After the smoke run passes, and before the archive is written:
+After the smoke run passes, and before the archive is written (the macOS program is not stripped - Apple's strip refuses a Zig-linked Mach-O, and its DWARF is in the dSYM anyway - so it reaches signing as the linker wrote it):
 
 1. **Sign** the one Mach-O executable in the asset - `bin/crane-nightly` (`bin/crane` for a release). `lib/libcrane.a` is a static archive, which is not signed, and the `.dSYM` bundle is debug information, which is not signed either.
 

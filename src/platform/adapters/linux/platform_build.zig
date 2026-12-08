@@ -80,9 +80,16 @@ pub fn afterTestBuild(b: *std.Build, test_exe: *std.Build.Step.Compile, run: *st
     _ = .{ b, test_exe, run, name };
 }
 
-/// A program's DWARF is in its ELF file: nothing beside it.
+/// A program's DWARF is in its ELF file: nothing beside it. It gets a
+/// build ID (NT_GNU_BUILD_ID, SHA-1 of the output: the same input gives the
+/// same ID), which names its debug information everywhere it goes: the
+/// release strips the DWARF into <program>.debug (tools/release/main.zig),
+/// a crash report sends the ID with module-relative addresses, and Sentry
+/// finds the uploaded .debug file by it (queue 268a). Without one, Sentry
+/// has no stable key for a Linux binary.
 pub fn installDebugInfo(b: *std.Build, exe: *std.Build.Step.Compile, install: *std.Build.Step.InstallArtifact) void {
-    _ = .{ b, exe, install };
+    _ = .{ b, install };
+    exe.build_id = .sha1;
 }
 
 /// Whether a compile for `target` has no sysroot here to find the system

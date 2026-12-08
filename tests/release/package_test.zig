@@ -113,6 +113,8 @@ fn fakeBuild(io: Io, dir: Io.Dir, channel: Channel) !void {
     try dir.writeFile(io, .{ .sub_path = "zig-out/bin/whatwg_snapshot.bin", .data = "snapshot" });
     try dir.createDirPath(io, "zig-out/lib");
     try dir.writeFile(io, .{ .sub_path = "zig-out/lib/libcrane.a", .data = "!<arch>" });
+    try dir.writeFile(io, .{ .sub_path = "zig-out/lib/crane-link.txt", .data = "-lm\n" });
+    try dir.writeFile(io, .{ .sub_path = try std.fmt.bufPrint(&buffer, "zig-out/bin/{s}.debug", .{name}), .data = "debug" });
     try dir.createDirPath(io, "zig-out/include");
     try dir.writeFile(io, .{ .sub_path = "zig-out/include/crane.h", .data = "/* */" });
     try dir.writeFile(io, .{ .sub_path = "LICENSE", .data = "MIT" });
@@ -145,49 +147,79 @@ fn contains(names: []const []const u8, name: []const u8) bool {
     return false;
 }
 
-test "a nightly asset holds bin/crane-nightly and its dSYM, and no bin/crane: it never shadows a release on PATH" {
+/// The asset `asset` of a fake build in `dir`, written and listed.
+fn assetMembers(a: std.mem.Allocator, io: Io, dir: Io.Dir, asset: package.Asset, channel: Channel, debug: package.Debug) ![]const []const u8 {
+    const base = try dir.realPathFileAlloc(io, ".", a);
+    const list = try package.assetEntries(a, asset, channel, .{
+        .zig_out = try std.fs.path.join(a, &.{ base, "zig-out" }),
+        .repo = base,
+        .info_path = try std.fs.path.join(a, &.{ base, "x.info" }),
+        .debug = debug,
+    });
+    const out = try std.fs.path.join(a, &.{ base, try std.fmt.allocPrint(a, "{t}.tar.gz", .{asset}) });
+    _ = try package.write(testing.allocator, io, out, try package.topDirectory(a, asset, "nightly-2026-12-08", "macos-arm64"), list);
+    return members(a, io, out);
+}
+
+test "the CLI asset holds the program, its snapshot, the notices and BUILD_INFO - no library, no debug information (queue 268)" {
     const io = testing.io;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    for ([_]Channel{ .nightly, .release }) |channel| {
+    for ([_]Channel{ .nightly, .release }) |channel| for ([_]package.Debug{ .dsym, .debuglink }) |debug| {
         var tmp = testing.tmpDir(.{});
         defer tmp.cleanup();
         try fakeBuild(io, tmp.dir, channel);
-        const base = try tmp.dir.realPathFileAlloc(io, ".", a);
-        const entries = try package.craneEntries(a, channel, .{
-            .zig_out = try std.fs.path.join(a, &.{ base, "zig-out" }),
-            .repo = base,
-            .info_path = try std.fs.path.join(a, &.{ base, "x.info" }),
-            .debug_info_required = true,
-        });
-        const out = try std.fs.path.join(a, &.{ base, "asset.tar.gz" });
-        _ = try package.write(testing.allocator, io, out, "crane-nightly-2026-12-03-macos-arm64", entries);
-        const names = try members(a, io, out);
+        const names = try assetMembers(a, io, tmp.dir, .cli, channel, debug);
         const binary = try std.fmt.allocPrint(a, "bin/{s}", .{channel.binaryName()});
-        const dsym = try std.fmt.allocPrint(a, "bin/{s}.dSYM/Contents/Resources/DWARF/{s}", .{ channel.binaryName(), channel.binaryName() });
         try testing.expect(contains(names, binary));
-        try testing.expect(contains(names, dsym));
-        for ([_][]const u8{ "bin/whatwg_snapshot.bin", "lib/libcrane.a", "include/crane.h", "LICENSE", "THIRD_PARTY_NOTICES.md", "BUILD_INFO.txt" }) |n| try testing.expect(contains(names, n));
+        for ([_][]const u8{ "bin/whatwg_snapshot.bin", "LICENSE", "THIRD_PARTY_NOTICES.md", "BUILD_INFO.txt" }) |n| try testing.expect(contains(names, n));
+        for (names) |n| {
+            try testing.expect(!std.mem.startsWith(u8, n, "lib/"));
+            try testing.expect(!std.mem.startsWith(u8, n, "include/"));
+            try testing.expect(std.mem.indexOf(u8, n, ".dSYM") == null);
+            try testing.expect(!std.mem.endsWith(u8, n, ".debug"));
+        }
         switch (channel) {
-            .nightly => {
-                try testing.expect(!contains(names, "bin/crane"));
-                try testing.expect(!contains(names, "bin/crane.dSYM"));
-            },
+            .nightly => try testing.expect(!contains(names, "bin/crane")),
             .release => try testing.expect(!contains(names, "bin/crane-nightly")),
         }
-    }
+    };
 }
 
-test "the debug information is optional only where the build makes none (Linux keeps DWARF in the binary)" {
+test "the symbols asset holds only the debug information, beside where the program unpacks (queue 268)" {
+    const io = testing.io;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    const entries = try package.craneEntries(arena.allocator(), .nightly, .{ .zig_out = "/z", .repo = "/r", .info_path = "/i", .debug_info_required = false });
-    var saw = false;
-    for (entries) |e| if (std.mem.eql(u8, e.to, "bin/crane-nightly.dSYM")) {
-        saw = true;
-        try testing.expect(e.optional);
-        try testing.expectEqualStrings("/z/bin/crane-nightly.dSYM", e.from);
-    } else try testing.expect(!e.optional);
-    try testing.expect(saw);
+    const a = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try fakeBuild(io, tmp.dir, .nightly);
+    const mac = try assetMembers(a, io, tmp.dir, .symbols, .nightly, .dsym);
+    try testing.expect(contains(mac, "bin/crane-nightly.dSYM/Contents/Resources/DWARF/crane-nightly"));
+    for (mac) |n| try testing.expect(std.mem.startsWith(u8, n, "bin/crane-nightly.dSYM"));
+    const linux = try assetMembers(a, io, tmp.dir, .symbols, .nightly, .debuglink);
+    try testing.expectEqual(@as(usize, 1), linux.len);
+    try testing.expectEqualStrings("bin/crane-nightly.debug", linux[0]);
+    // Its top-level directory is the program's, so it unpacks over it.
+    try testing.expectEqualStrings(
+        try package.topDirectory(a, .cli, "nightly-2026-12-08", "linux-x86_64"),
+        try package.topDirectory(a, .symbols, "nightly-2026-12-08", "linux-x86_64"),
+    );
+    try testing.expectEqualStrings("crane-nightly-2026-12-08-linux-x86_64-symbols", try package.assetName(a, .symbols, "nightly-2026-12-08", "linux-x86_64"));
+}
+
+test "the library asset: the self-contained archive, its link line, the snapshot, the header and the notices (queue 268, #116)" {
+    const io = testing.io;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try fakeBuild(io, tmp.dir, .nightly);
+    const names = try assetMembers(a, io, tmp.dir, .lib, .nightly, .dsym);
+    for ([_][]const u8{ "lib/libcrane.a", "lib/crane-link.txt", "lib/whatwg_snapshot.bin", "include/crane.h", "LICENSE", "THIRD_PARTY_NOTICES.md", "BUILD_INFO.txt" }) |n| try testing.expect(contains(names, n));
+    for (names) |n| try testing.expect(!std.mem.startsWith(u8, n, "bin/"));
+    try testing.expectEqualStrings("libcrane-nightly-2026-12-08-linux-x86_64", try package.assetName(a, .lib, "nightly-2026-12-08", "linux-x86_64"));
+    try testing.expectEqualStrings("libcrane-nightly-2026-12-08-linux-x86_64", try package.topDirectory(a, .lib, "nightly-2026-12-08", "linux-x86_64"));
 }

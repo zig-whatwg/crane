@@ -105,6 +105,17 @@
 //! nightly cross-builds. The check is the configure-time graph rule that
 //! fails there and passes at its parent: it compiles nothing.
 //!
+//! A test gate runs every suite (lane infra1, queue 284): `zig build test`
+//! counts only with -Dlaunch-seed=random - with the default seed (or any
+//! fixed one) a suite whose test binary already ran in that cache is a cache
+//! hit, neither run nor counted, and infra1's batch 2 gate passed with 38 of
+//! 175 suites. And a per-suite floor: the run must hold every suite of the
+//! reference run on its OS - the newest (by commit time) passing random-seed
+//! `zig build test` in another lane's evidence directory (`--floor-root`,
+//! default <main checkout>/wpt-results/lanes) whose tree is an ancestor of the
+//! merge base - each with no more than max(3, 5%) fewer tests (`floorAllows`).
+//! With no reference on an OS the floor is noted and not checked.
+//!
 //! Every count it accepts is printed with the line it matched (lesson
 //! workflow-a-count-is-a-claim-about-its-pattern...). Exit: 0 every gate has
 //! its evidence; 1 refused (each MISSING / REFUSED line says why); 2 an input
@@ -324,6 +335,12 @@ pub const Git = struct {
 
     pub fn show(g: Git, arena: Allocator, rev: []const u8, path: []const u8) !?[]const u8 {
         return g.run(arena, &.{ "show", try std.fmt.allocPrint(arena, "{s}:{s}", .{ rev, path }) });
+    }
+
+    /// The committer time of `rev` (seconds since the epoch), or null.
+    pub fn commitTime(g: Git, arena: Allocator, rev: []const u8) !?i64 {
+        const out = (try g.run(arena, &.{ "log", "-1", "--format=%ct", rev })) orelse return null;
+        return std.fmt.parseInt(i64, mem.trim(u8, out, " \t\r\n"), 10) catch null;
     }
 };
 
@@ -1066,7 +1083,58 @@ pub const Item = struct {
     /// check-cross-links: its -Dtarget, and every argument it was given.
     target: ?[]const u8 = null,
     args: []const []const u8 = &.{},
+    /// zig build test: the tests each suite ran (`suiteCounts`), for the
+    /// per-suite floor (queue 284).
+    suites: []const SuiteCount = &.{},
 };
+
+/// One test_launcher suite of a `zig build test` run: its name and how many
+/// tests its batch lines counted (PASS, SKIP, FAIL, ORDER-DEPENDENT, FLAKY
+/// and NOT-RUN together), summed over the suite's lines.
+pub const SuiteCount = struct { name: []const u8, tests: u64 };
+
+/// The suites a test run's text names in its `test_launcher: <suite>: seed
+/// <s>, batch <n>: PASS p SKIP s FAIL f ORDER-DEPENDENT o FLAKY k NOT-RUN r
+/// ...` lines, in first-seen order. A suite whose binary was a cache hit
+/// prints no line: it is absent here (lane infra1 batch 2's fixed-seed gate
+/// on a warm cache ran 38 of 175 suites).
+pub fn suiteCounts(arena: Allocator, text: []const u8) ![]const SuiteCount {
+    var list: std.ArrayList(SuiteCount) = .empty;
+    var lines = mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const l = mem.trimEnd(u8, raw, "\r");
+        const head = "test_launcher: ";
+        if (!mem.startsWith(u8, l, head)) continue;
+        const rest = l[head.len..];
+        const colon = mem.indexOf(u8, rest, ": seed ") orelse continue;
+        const name = rest[0..colon];
+        if (name.len == 0 or mem.indexOfScalar(u8, name, ' ') != null) continue;
+        const batch = mem.indexOf(u8, rest, ", batch ") orelse continue;
+        const counts = rest[batch..];
+        var tests: u64 = 0;
+        var any = false;
+        for ([_][]const u8{ " PASS ", " SKIP ", " FAIL ", " ORDER-DEPENDENT ", " FLAKY ", " NOT-RUN " }) |key| {
+            if (numberAfter(counts, key)) |n| {
+                tests += n;
+                any = true;
+            }
+        }
+        if (!any) continue;
+        const seen = for (list.items) |*s| {
+            if (mem.eql(u8, s.name, name)) break s;
+        } else null;
+        if (seen) |s| s.tests += tests else try list.append(arena, .{ .name = name, .tests = tests });
+    }
+    return list.items;
+}
+
+/// A suite may hold this many fewer tests than the reference run's without
+/// a refusal: max(3, 5%) - tests come and go with every lane; a suite that
+/// lost a twentieth of its tests did not just change.
+pub fn floorAllows(reference: u64, got: u64) bool {
+    const slack = @max(3, reference / 20);
+    return got + slack >= reference;
+}
 
 fn shownLine(arena: Allocator, file: []const u8, f: Found) ![]const u8 {
     return std.fmt.allocPrint(arena, "{s}:{d}: {s}", .{ file, f.line_no, f.line[0..@min(f.line.len, 300)] });
@@ -1184,6 +1252,12 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                                 try shown.append(arena, try shownLine(arena, file, eb.?));
                             }
                         }
+                        // Queue 284: with any other seed a suite whose binary
+                        // already ran in that cache is a cache hit, neither
+                        // run nor counted.
+                        if (problem == null and !inv.hasArg("-Dlaunch-seed=random")) {
+                            problem = "`zig build test` without -Dlaunch-seed=random: on a warm cache every suite whose test binary already ran there is a cache hit, neither run nor counted (infra1's batch 2 gate ran 38 of 175 suites and passed)";
+                        }
                     },
                     .verify_plain, .verify_tsan => {
                         const list = inv.argPrefixed("-Dverify-files=") orelse "";
@@ -1221,7 +1295,8 @@ pub fn nativeItems(arena: Allocator, file: []const u8, log: RemoteLog) ![]const 
                     .test_browser, .wpt_runner => {},
                 };
             }
-            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args });
+            const suites: []const SuiteCount = if (kind == .test_all and problem == null) try suiteCounts(arena, cut.parts[k].text) else &.{};
+            try items.append(arena, .{ .kind = kind, .file = file, .tree = log.tree, .os = log.os, .problem = problem, .shown = shown.items, .verify_files = verify_files, .target = inv.argPrefixed("-Dtarget="), .args = inv.args, .suites = suites });
         }
     }
     return items.items;
@@ -1914,6 +1989,10 @@ pub const Options = struct {
     held: []const u8,
     main_ref: []const u8 = "main",
     hot_paths: ?[]const u8 = null,
+    /// Where the other lanes' evidence directories are (`<root>/<lane>/
+    /// evidence/`): the per-suite floor's references (queue 284). Default:
+    /// the main checkout's wpt-results/lanes.
+    floor_root: ?[]const u8 = null,
 };
 
 /// What a run of the check found, in the order it prints.
@@ -1950,7 +2029,23 @@ pub const Evidence = struct {
     rulings: []Ruling = &.{},
     ignored: []const []const u8 = &.{},
     bad_rulings: []const []const u8 = &.{},
+    /// Other lanes' passing `zig build test -Dlaunch-seed=random` runs
+    /// (`floorItems`): the per-suite floor's references (queue 284).
+    floor: []const Item = &.{},
 };
+
+/// The passing whole-suite test runs among `files` (other lanes' evidence):
+/// the candidates for the per-suite floor's reference.
+pub fn floorItems(arena: Allocator, files: []const EvidenceFile) ![]const Item {
+    var out: std.ArrayList(Item) = .empty;
+    for (files) |f| {
+        const log = parseRemoteLog(f.text) orelse continue;
+        for (try nativeItems(arena, f.path, log)) |it| {
+            if (it.kind == .test_all and it.problem == null and it.suites.len > 0) try out.append(arena, it);
+        }
+    }
+    return out.items;
+}
 
 /// A file of the evidence directory: its path there and its text.
 pub const EvidenceFile = struct { path: []const u8, text: []const u8 };
@@ -2166,6 +2261,40 @@ pub const Context = struct {
 };
 
 /// Whether an item from `got` meets a need for `want` (null: any OS).
+/// The per-suite floor's reference on `os` (queue 284): of `floor` (other
+/// lanes' passing random-seed test runs), the newest by commit time whose
+/// tree is an ancestor of the tip's merge base - what main's tree last ran.
+/// Null when there is none.
+fn floorReference(arena: Allocator, git: Git, tip_base: []const u8, floor: []const Item, os: Os) !?Item {
+    var best: ?Item = null;
+    var best_time: i64 = 0;
+    for (floor) |c| {
+        if (c.os == null or c.os.? != os) continue;
+        if (!try git.isAncestor(arena, c.tree, tip_base)) continue;
+        const t = (try git.commitTime(arena, c.tree)) orelse continue;
+        if (best == null or t > best_time) {
+            best = c;
+            best_time = t;
+        }
+    }
+    return best;
+}
+
+/// Why `it`'s suites fall below `ref`'s: a suite the reference ran that did
+/// not run here, or one that ran too few of its tests (`floorAllows`); null
+/// when every suite holds.
+fn floorProblem(arena: Allocator, it: Item, ref: Item) !?[]const u8 {
+    const at = ref.tree[0..@min(10, ref.tree.len)];
+    for (ref.suites) |rs| {
+        const got: ?u64 = for (it.suites) |s| {
+            if (mem.eql(u8, s.name, rs.name)) break s.tests;
+        } else null;
+        if (got == null) return try std.fmt.allocPrint(arena, "per-suite floor: suite {s} did not run ({d} tests in {s} at {s})", .{ rs.name, rs.tests, ref.file, at });
+        if (!floorAllows(rs.tests, got.?)) return try std.fmt.allocPrint(arena, "per-suite floor: {s} ran {d} tests, the reference {d} ({s} at {s})", .{ rs.name, got.?, rs.tests, ref.file, at });
+    }
+    return null;
+}
+
 fn osMatches(want: ?Os, got: ?Os) bool {
     const w = want orelse return true;
     const g = got orelse return false;
@@ -2292,6 +2421,12 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         try report.note("verify needs: {s}", .{try mem.join(arena, ",", changed_tests.items)});
         for ([_]Os{ .macos, .linux }) |os| for ([_]NativeKind{ .verify_plain, .verify_tsan }) |k| try needs.append(arena, .{ .kind = k, .os = os });
     } else try report.note("verify: the branch adds or changes no test file (tests/**/*_test.zig, or a tools/**/*.zig or tests/wpt_runner/*.zig with test blocks)", .{});
+    // Queue 284: the per-suite floor's reference on each OS.
+    var floor_refs: [2]?Item = .{ null, null };
+    for ([_]Os{ .macos, .linux }, 0..) |os, i| {
+        floor_refs[i] = try floorReference(arena, git, tip_base, ev.floor, os);
+        if (floor_refs[i] == null) try report.note("per-suite floor on {s}: no reference run (another lane's passing `zig build test -Dlaunch-seed=random` at an ancestor of the merge base): not checked", .{@tagName(os)});
+    }
     for (needs.items) |need| {
         var nearest: ?[]const u8 = null;
         var accepted = false;
@@ -2322,9 +2457,21 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                     continue;
                 }
             }
+            var floor_line: ?[]const u8 = null;
+            if (need.kind == .test_all) if (need.os) |os| if (floor_refs[@backingInt(os)]) |ref| {
+                if (try floorProblem(arena, it, ref)) |p| {
+                    if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
+                    continue;
+                }
+                floor_line = try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] });
+            };
             accepted = true;
             try report.ok("{s} on {s}: {s}, {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", it.file, st.how });
             for (it.shown) |s| {
+                try report.ok("  {s}", .{s});
+                try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
+            }
+            if (floor_line) |s| {
                 try report.ok("  {s}", .{s});
                 try report.quote(try std.fmt.allocPrint(arena, "{s} ({s}): {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", s }));
             }
@@ -2679,7 +2826,7 @@ pub fn writeReport(w: *Io.Writer, report: *const Report, opts: Options, tip: []c
 
 const usage =
     \\usage: merge_gate --lane=<lane> --tip=<sha> [--evidence=<dir>] [--held=<held-files.md>]
-    \\                  [--main=<ref>] [--hot-paths=<file>]
+    \\                  [--main=<ref>] [--hot-paths=<file>] [--floor-root=<dir>]
     \\       (tools/merge_gate.zig says what it checks)
     \\
 ;
@@ -2692,7 +2839,7 @@ pub fn parseArgs(argv: []const []const u8, why: *[]const u8) ?Options {
                 return if (mem.startsWith(u8, a, name ++ "=")) a[name.len + 1 ..] else null;
             }
         }.f;
-        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else {
+        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else if (v(arg, "--floor-root")) |x| o.floor_root = x else {
             why.* = arg;
             return null;
         }
@@ -2702,6 +2849,32 @@ pub fn parseArgs(argv: []const []const u8, why: *[]const u8) ?Options {
         return null;
     }
     return o;
+}
+
+/// The crane-remote logs at the top of every other lane's evidence
+/// directory under `root` (`<root>/<lane>/evidence/*`, not their
+/// superseded/ or A/B subdirectories): the per-suite floor's candidates.
+/// A directory or file that cannot be read is skipped.
+fn readFloorFiles(arena: Allocator, io: Io, root: []const u8, own_lane: []const u8) ![]const EvidenceFile {
+    var out: std.ArrayList(EvidenceFile) = .empty;
+    var lanes = Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch return out.items;
+    defer lanes.close(io);
+    var it = lanes.iterate();
+    while (it.next(io) catch null) |lane| {
+        if (lane.kind != .directory or mem.eql(u8, lane.name, own_lane)) continue;
+        const dir_path = try std.fs.path.join(arena, &.{ root, lane.name, "evidence" });
+        var dir = Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch continue;
+        defer dir.close(io);
+        var files = dir.iterate();
+        while (files.next(io) catch null) |e| {
+            if (e.kind != .file) continue;
+            const full = try std.fs.path.join(arena, &.{ dir_path, e.name });
+            const text = Io.Dir.cwd().readFileAlloc(io, full, arena, .limited(64 << 20)) catch continue;
+            if (!mem.startsWith(u8, text, "crane-remote: ")) continue;
+            try out.append(arena, .{ .path = try std.fs.path.join(arena, &.{ lane.name, "evidence", e.name }), .text = text });
+        }
+    }
+    return out.items;
 }
 
 fn readTree(arena: Allocator, io: Io, root: []const u8) ![]const EvidenceFile {
@@ -2763,7 +2936,8 @@ pub fn main(init: std.process.Init) !u8 {
         try w.print("merge_gate: cannot read {s}: {t}\n", .{ opts.held, err });
         return @backingInt(Exit.input);
     };
-    const ev = try readEvidence(arena, files);
+    var ev = try readEvidence(arena, files);
+    ev.floor = try floorItems(arena, try readFloorFiles(arena, io, opts.floor_root orelse try std.fs.path.join(arena, &.{ main_checkout, "wpt-results", "lanes" }), opts.lane));
     const tip_full = (try git.resolve(arena, opts.tip)) orelse opts.tip;
     const hot: ?[]const u8 = if (opts.hot_paths) |p|
         (Io.Dir.cwd().readFileAlloc(io, p, arena, .limited(1 << 20)) catch null)
@@ -2862,12 +3036,12 @@ const test_body =
 ;
 
 test "a crane-remote log: header, body, trailer; a log without the header is not one" {
-    const text = remoteLog("tree " ++ sha_a ++ " clean", "macos", "zig build test -j2 --summary line", test_body, "0");
+    const text = remoteLog("tree " ++ sha_a ++ " clean", "macos", "zig build test -Dlaunch-seed=random -j2 --summary line", test_body, "0");
     const log = parseRemoteLog(text).?;
     try testing.expectEqualStrings(sha_a, log.tree);
     try testing.expect(log.clean);
     try testing.expectEqual(Os.macos, log.os.?);
-    try testing.expectEqualStrings("zig build test -j2 --summary line", log.command);
+    try testing.expectEqualStrings("zig build test -Dlaunch-seed=random -j2 --summary line", log.command);
     try testing.expectEqual(@as(u8, 0), log.exit.?);
     try testing.expect(mem.startsWith(u8, log.body, "test_launcher: tests-dom"));
     try testing.expect(mem.endsWith(u8, log.body, "tests passed (34 skipped)\n"));
@@ -2901,7 +3075,7 @@ test "a command: its segments and zig build invocations, quotes kept together" {
     try testing.expectEqualStrings("tests/a_test.zig,tests/b_test.zig", v.argPrefixed("-Dverify-files=").?);
     try testing.expectEqual(@as(usize, 1), v.run_args.len);
     try testing.expect(!v.piped);
-    const piped = (try invocationOf(ar, (try commandSegments(ar, "zig build test --summary line | tail -40"))[0])).?;
+    const piped = (try invocationOf(ar, (try commandSegments(ar, "zig build test -Dlaunch-seed=random --summary line | tail -40"))[0])).?;
     try testing.expect(piped.piped);
     try testing.expectEqual(@as(usize, 1), piped.steps.len);
 }
@@ -2923,28 +3097,28 @@ test "native items: a whole test run with its lints; a narrowed one, a dirty one
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const ar = arena.allocator();
-    const good = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -j2 --summary line", test_body, "0"));
+    const good = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -Dlaunch-seed=random -j2 --summary line", test_body, "0"));
     try testing.expectEqual(@as(usize, 1), good.len);
     try testing.expectEqual(NativeKind.test_all, good[0].kind);
     try testing.expect(good[0].problem == null);
     try testing.expectEqual(@as(usize, 4), good[0].shown.len);
     try testing.expect(mem.indexOf(u8, good[0].shown[0], "log.txt:10: Build Summary: 1056/1056") != null);
-    const narrowed = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -j2 -Dspec=dom --summary line", test_body, "0"));
+    const narrowed = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -Dlaunch-seed=random -j2 -Dspec=dom --summary line", test_body, "0"));
     try testing.expect(mem.indexOf(u8, narrowed[0].problem.?, "-Dspec=") != null);
-    const dirty = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " DIRTY (1 paths; first: src/a.zig)", "linux", "zig build test --summary line", test_body, "0"));
+    const dirty = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " DIRTY (1 paths; first: src/a.zig)", "linux", "zig build test -Dlaunch-seed=random --summary line", test_body, "0"));
     try testing.expect(mem.indexOf(u8, dirty[0].problem.?, "not clean") != null);
-    const killed = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test --summary line", test_body, ""));
+    const killed = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -Dlaunch-seed=random --summary line", test_body, ""));
     try testing.expect(mem.indexOf(u8, killed[0].problem.?, "no `crane-remote: exit`") != null);
-    const failed = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test --summary line", "error: 'config.test.x' failed:\nBuild Summary: 625/626 steps succeeded (1 failed)\n", "1"));
+    const failed = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -Dlaunch-seed=random --summary line", "error: 'config.test.x' failed:\nBuild Summary: 625/626 steps succeeded (1 failed)\n", "1"));
     try testing.expect(failed[0].problem != null);
     // A successful step's stderr under Zig's `failed command:` label is no failure.
-    const quoted = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test --summary line", "test\n+- test tools-x stderr\ntest_launcher: tools-x: seed 0x1, batch 10: PASS 20 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s\nfailed command: cd . && test_launcher x\n" ++ test_body, "0"));
+    const quoted = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -Dlaunch-seed=random --summary line", "test\n+- test tools-x stderr\ntest_launcher: tools-x: seed 0x1, batch 10: PASS 20 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s\nfailed command: cd . && test_launcher x\n" ++ test_body, "0"));
     try testing.expect(quoted[0].problem == null);
     // A batch line that counts a flaky test is.
-    const flaky = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test --summary line", "test_launcher: tools-x: seed 0x1, batch 10: PASS 19 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 1 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s\n" ++ test_body, "0"));
+    const flaky = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -Dlaunch-seed=random --summary line", "test_launcher: tools-x: seed 0x1, batch 10: PASS 19 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 1 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s\n" ++ test_body, "0"));
     try testing.expect(mem.indexOf(u8, flaky[0].problem.?, "FLAKY 1") != null);
     // No lint lines: not shown, so refused.
-    const no_lints = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test --summary line", "Build Summary: 9/9 steps succeeded\n", "0"));
+    const no_lints = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -Dlaunch-seed=random --summary line", "Build Summary: 9/9 steps succeeded\n", "0"));
     try testing.expect(mem.indexOf(u8, no_lints[0].problem.?, "global state") != null);
 }
 
@@ -2959,7 +3133,7 @@ test "native items: chained invocations are matched to their summaries in order,
         \\Build Summary: 60/60 steps succeeded
         \\
     ;
-    const items = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "macos", "zig build test --summary line && zig build test-browser --summary line && zig build test-verify -Dverify-files=tests/html/a_test.zig --summary line", body, "0"));
+    const items = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "macos", "zig build test -Dlaunch-seed=random --summary line && zig build test-browser --summary line && zig build test-verify -Dverify-files=tests/html/a_test.zig --summary line", body, "0"));
     try testing.expectEqual(@as(usize, 3), items.len);
     for (items) |it| try testing.expect(it.problem == null);
     try testing.expectEqual(NativeKind.verify_plain, items[2].kind);
@@ -3030,7 +3204,7 @@ test "a command written one per line: each line is a segment, a comment ends at 
     const ar = arena.allocator();
     const segs = try commandSegments(ar, "echo \"=== test $(TZ=America/New_York date '+%-I:%M %p ET')\"\n" ++
         "# the gate: zig build test; then the rest\n" ++
-        "zig build test -j2 --summary line\n" ++
+        "zig build test -Dlaunch-seed=random -j2 --summary line\n" ++
         "echo $(echo a; echo b) && zig build \\\n  test-browser --summary line\n");
     try testing.expectEqual(@as(usize, 4), segs.len);
     try testing.expectEqualStrings("=== test $(TZ=America/New_York date '+%-I:%M %p ET')", segs[0][1]);
@@ -3048,7 +3222,7 @@ test "a heredoc's lines are its text, not commands" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const ar = arena.allocator();
-    const segs = try commandSegments(ar, "cat > tmp/x.sh <<'EOF'\nzig build test --summary line\nEOF\ncat <<-END\n\tzig build test-browser\n\tEND\nzig build wpt-runner --summary line\n");
+    const segs = try commandSegments(ar, "cat > tmp/x.sh <<'EOF'\nzig build test -Dlaunch-seed=random --summary line\nEOF\ncat <<-END\n\tzig build test-browser\n\tEND\nzig build wpt-runner --summary line\n");
     var invs: usize = 0;
     for (segs) |s| if (try invocationOf(ar, s)) |inv| {
         invs += 1;
@@ -3100,6 +3274,12 @@ test "fixture, lane bindfix2's native gate as crane-remote prints it now: one co
     try testing.expectEqual(@as(usize, 4), items.len);
     for (items, [_]NativeKind{ .test_all, .test_browser, .wpt_runner, .verify_plain }) |it, kind| {
         try testing.expectEqual(kind, it.kind);
+        // That gate ran `zig build test` with the fixed seed: since queue
+        // 284 it no longer counts (everything else in it still reads).
+        if (kind == .test_all) {
+            try testing.expect(mem.indexOf(u8, it.problem.?, "-Dlaunch-seed=random") != null);
+            continue;
+        }
         if (it.problem) |p| std.debug.print("{t}: {s}\n", .{ kind, p });
         try testing.expect(it.problem == null);
     }
@@ -3452,8 +3632,8 @@ fn evidenceFiles(ar: Allocator, comptime tree: []const u8) ![]const EvidenceFile
     const t = "tree " ++ tree ++ " clean";
     const files = [_]EvidenceFile{
         .{ .path = "smoke.log", .text = remoteLog(t, "macos", "zig build repl-exe -j2 -Dwpt-runner-release -Dcpu=apple_m1 --summary line && ./zig-out/bin/repl 'data:text/html,<script>console.log(\"ran\", 6*7)</script>'", "Build Summary: 3/3 steps succeeded\nran 42\n", "0") },
-        .{ .path = "gate-mac.log", .text = remoteLog(t, "macos", "zig build test --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line", test_body ++ "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n", "0") },
-        .{ .path = "gate-linux.log", .text = remoteLog(t, "linux", "zig build test --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line", test_body ++ "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n", "0") },
+        .{ .path = "gate-mac.log", .text = remoteLog(t, "macos", "zig build test -Dlaunch-seed=random --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line", test_body ++ "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n", "0") },
+        .{ .path = "gate-linux.log", .text = remoteLog(t, "linux", "zig build test -Dlaunch-seed=random --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line", test_body ++ "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n", "0") },
         .{ .path = "ab/ab.log", .text = "A/B START 2:56 PM ET 2026-11-28: 3 files; steps ab bug rerun timers verify; out /x\n-- verify END 3:30 PM ET rc=0 over 2 files: STABLE\nA/B END 3:31 PM ET 2026-11-28 -> /x: exit 1 (findings)\n" },
         .{ .path = "ab/ab-compare.txt", .text = "==== THE A/B 3:14 PM ET: base 1111111111 against tip " ++ tree[0..10] ++ "\n" ++ ab_compare_text["==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa\n".len..] },
         .{ .path = "ab/bug-compare.txt", .text = bug_text },
@@ -4187,4 +4367,167 @@ test "the check: a lane that changes no build file needs no check-cross-links" {
     const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
     try testing.expect(reportHas(&r, "NOTE check-cross-links: not required", "changes no file of a release build's graph"));
     try testing.expectEqual(@as(u32, 0), r.problems);
+}
+
+// ---------------------------------------------------------------------------
+// Queue 284 (lane infra1 batch 3): a test gate runs every suite. infra1's
+// batch 2 gate ran `zig build test` with the fixed launch seed on a warm
+// mirror cache: each suite whose binary had already run there was a cache
+// hit, neither run nor counted - 38 of 175 suites on Linux - and the gate
+// passed.
+
+const floor_body =
+    \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\test_launcher: tests-css: seed 0x9, batch 10: PASS 1870 SKIP 2 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+    \\global state: 219 variables, none above the baseline (214).
+    \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+    \\engine boundary: 0 references in 0 files, none above the baseline.
+    \\Build Summary: 1056/1056 steps succeeded; 2854/2856 tests passed (2 skipped)
+    \\
+;
+
+test "native items: zig build test without -Dlaunch-seed=random is refused; its suites are counted (queue 284)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const fixed = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -j2 --summary line", test_body, "0"));
+    try testing.expect(fixed[0].problem != null);
+    try testing.expect(mem.indexOf(u8, fixed[0].problem.?, "-Dlaunch-seed=random") != null);
+    const random = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -Dlaunch-seed=random -j2 --summary line", floor_body, "0"));
+    try testing.expect(random[0].problem == null);
+    try testing.expectEqual(@as(usize, 2), random[0].suites.len);
+    try testing.expectEqualStrings("tests-dom", random[0].suites[0].name);
+    try testing.expectEqual(@as(u64, 984), random[0].suites[0].tests);
+    try testing.expectEqualStrings("tests-css", random[0].suites[1].name);
+    try testing.expectEqual(@as(u64, 1872), random[0].suites[1].tests);
+    // A seed given as a value is a fixed seed too: the run caches like the default's.
+    const valued = try itemsOf(ar, remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -Dlaunch-seed=0x5 -j2 --summary line", test_body, "0"));
+    try testing.expect(valued[0].problem != null);
+}
+
+test "suite counts: every counted column, summed over a suite's lines; the floor's slack" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const text =
+        \\test_launcher: tests-a: seed 0x1, batch 10: PASS 5 SKIP 1 FAIL 2 ORDER-DEPENDENT 3 FLAKY 4 NOT-RUN 6 LAUNCHER-ERROR 9; wall 0.1 s
+        \\test_launcher: tests-a: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes
+        \\test_launcher: tests-b: seed 0x1, batch 1: PASS 7 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s
+        \\test_launcher: tests-a: seed 0x1, batch 10: PASS 10 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s
+        \\  test_launcher: tests-c: seed 0x1, batch 1: PASS 99 SKIP 0 FAIL 0
+        \\
+    ;
+    const s = try suiteCounts(ar, text);
+    try testing.expectEqual(@as(usize, 2), s.len);
+    try testing.expectEqualStrings("tests-a", s[0].name);
+    try testing.expectEqual(@as(u64, 21 + 10), s[0].tests);
+    try testing.expectEqualStrings("tests-b", s[1].name);
+    try testing.expectEqual(@as(u64, 7), s[1].tests);
+    try testing.expect(floorAllows(100, 95));
+    try testing.expect(!floorAllows(100, 94));
+    try testing.expect(floorAllows(40, 37));
+    try testing.expect(!floorAllows(40, 36));
+    try testing.expect(floorAllows(1000, 950));
+    try testing.expect(!floorAllows(1000, 949));
+    try testing.expect(floorAllows(10, 200));
+}
+
+/// fakeRepo, plus two references for the floor: sha_m (older) and sha_n
+/// (newer), both ancestors of the tip's merge base sha_n.
+fn floorRepo(ar: Allocator, g: *FakeGit) !void {
+    try fakeRepo(ar, g);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_m ++ " " ++ sha_n, "");
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " " ++ sha_n, "");
+    try g.put(ar, "log -1 --format=%ct " ++ sha_m, "100\n");
+    try g.put(ar, "log -1 --format=%ct " ++ sha_n, "200\n");
+}
+
+/// The lane's evidence with every `zig build test` given -Dlaunch-seed=random
+/// and `body` as its run.
+fn randomEvidence(ar: Allocator, comptime body: []const u8) !Evidence {
+    const t = "tree " ++ sha_a ++ " clean";
+    const rest = "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n";
+    const cmd = "zig build test -Dlaunch-seed=random --summary line && zig build test-browser --summary line && zig build wpt-runner --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line && zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line";
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, sha_a)) |f| {
+        if (mem.startsWith(u8, f.path, "gate-")) continue;
+        try all.append(ar, f);
+    }
+    try all.append(ar, .{ .path = "gate-mac.log", .text = remoteLog(t, "macos", cmd, body ++ rest, "0") });
+    try all.append(ar, .{ .path = "gate-linux.log", .text = remoteLog(t, "linux", cmd, body ++ rest, "0") });
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings_text });
+    return readEvidence(ar, all.items);
+}
+
+fn floorFiles(ar: Allocator, comptime tree: []const u8, comptime body: []const u8) ![]const Item {
+    const t = "tree " ++ tree ++ " clean";
+    return floorItems(ar, &.{
+        .{ .path = "other/evidence/gate-mac.log", .text = remoteLog(t, "macos", "zig build test -Dlaunch-seed=random -j2 --summary line", body, "0") },
+        .{ .path = "other/evidence/gate-linux.log", .text = remoteLog(t, "linux", "zig build test -Dlaunch-seed=random -j2 --summary line", body, "0") },
+        // A fixed-seed run is never a reference: it may have skipped suites.
+        .{ .path = "fixed/evidence/gate-linux.log", .text = remoteLog(t, "linux", "zig build test -j2 --summary line", body, "0") },
+    });
+}
+
+test "the check: a test run must hold every suite the newest reference run held (queue 284)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try floorRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+
+    // The reference ran tests-dom and tests-css; the lane's run only tests-dom.
+    var ev = try randomEvidence(ar, test_body);
+    ev.floor = try floorFiles(ar, sha_n, floor_body);
+    try testing.expectEqual(@as(usize, 2), ev.floor.len);
+    const r1 = try check(ar, g.git(), opts, ev, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r1, "MISSING zig build test on macos", "tests-css"));
+    try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "tests-css"));
+    try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "other/evidence/gate-linux.log"));
+
+    // Every suite, at the reference's count: no problem, and the reference is named.
+    var ev2 = try randomEvidence(ar, floor_body);
+    ev2.floor = ev.floor;
+    const r2 = try check(ar, g.git(), opts, ev2, held_text, "src/dom/**\twhy\n");
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK   per-suite floor", "2 suites"));
+
+    // A suite with far fewer tests than the reference's is refused.
+    var ev3 = try randomEvidence(ar,
+        \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+        \\test_launcher: tests-css: seed 0x9, batch 10: PASS 1000 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+        \\global state: 219 variables, none above the baseline (214).
+        \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+        \\engine boundary: 0 references in 0 files, none above the baseline.
+        \\Build Summary: 1056/1056 steps succeeded; 1984/1984 tests passed
+        \\
+    );
+    ev3.floor = ev.floor;
+    const r3 = try check(ar, g.git(), opts, ev3, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "tests-css ran 1000 tests, the reference 1872"));
+
+    // The newest reference wins: an older one (sha_m) with a suite main has
+    // since removed does not hold the lane to it.
+    var ev4 = try randomEvidence(ar, floor_body);
+    var refs: std.ArrayList(Item) = .empty;
+    try refs.appendSlice(ar, try floorFiles(ar, sha_m,
+        \\test_launcher: tests-gone: seed 0x9, batch 10: PASS 5 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+        \\global state: 219 variables, none above the baseline (214).
+        \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+        \\engine boundary: 0 references in 0 files, none above the baseline.
+        \\Build Summary: 1056/1056 steps succeeded; 5/5 tests passed
+        \\
+    ));
+    try refs.appendSlice(ar, ev.floor);
+    ev4.floor = refs.items;
+    const r4 = try check(ar, g.git(), opts, ev4, held_text, "src/dom/**\twhy\n");
+    try testing.expectEqual(@as(u32, 0), r4.problems);
+
+    // No reference at all: the floor is not checked, and says so.
+    const ev5 = try randomEvidence(ar, test_body);
+    const r5 = try check(ar, g.git(), opts, ev5, held_text, "src/dom/**\twhy\n");
+    try testing.expectEqual(@as(u32, 0), r5.problems);
+    try testing.expect(reportHas(&r5, "NOTE per-suite floor", "no reference"));
 }
