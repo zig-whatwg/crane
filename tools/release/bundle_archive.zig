@@ -21,7 +21,7 @@
 //!   cc links only what it is told.
 //!
 //!   bundle_archive --zig=<zig> --out=<archive> --link-line=<file>
-//!                  --target=<os>-<abi> [--lib=<name>]... [--framework=<name>]...
+//!                  --target=<zig triple> [--lib=<name>]... [--framework=<name>]...
 //!                  <archive>...
 //!
 //! std only.
@@ -54,6 +54,17 @@ pub fn formatOf(bytes: []const u8) Format {
         at = data_at + size + (size & 1);
     }
     return .gnu;
+}
+
+/// The OS and ABI tags of a Zig target triple, `<arch>-<os>[.<versions>]-<abi>[.<version>]`
+/// (std.Target.zigTriple), or null for another shape.
+pub fn triple(text: []const u8) ?struct { os: []const u8, abi: []const u8 } {
+    var it = std.mem.splitScalar(u8, text, '-');
+    _ = it.next() orelse return null;
+    const os = it.next() orelse return null;
+    const abi = it.next() orelse return null;
+    if (it.next() != null or os.len == 0 or abi.len == 0) return null;
+    return .{ .os = os[0 .. std.mem.indexOfScalar(u8, os, '.') orelse os.len], .abi = abi[0 .. std.mem.indexOfScalar(u8, abi, '.') orelse abi.len] };
 }
 
 /// glibc's libraries apart from libc itself, which a program linked by a
@@ -131,13 +142,13 @@ pub fn main(init: std.process.Init) !u8 {
             return 2;
         } else try inputs.append(arena, a);
     }
-    const dash = if (target) |t| std.mem.indexOfScalar(u8, t, '-') else null;
-    if (zig == null or out == null or link_out == null or dash == null or inputs.items.len == 0) {
-        std.log.err("usage: bundle_archive --zig=<zig> --out=<archive> --link-line=<file> --target=<os>-<abi> [--lib=<name>]... [--framework=<name>]... <archive>...", .{});
+    const parts = if (target) |t| triple(t) else null;
+    if (zig == null or out == null or link_out == null or parts == null or inputs.items.len == 0) {
+        std.log.err("usage: bundle_archive --zig=<zig> --out=<archive> --link-line=<file> --target=<zig triple> [--lib=<name>]... [--framework=<name>]... <archive>...", .{});
         return 2;
     }
-    const os = target.?[0..dash.?];
-    const abi = target.?[dash.? + 1 ..];
+    const os = parts.?.os;
+    const abi = parts.?.abi;
 
     // The format from the first input (Crane's own archive).
     var head: [64 << 10]u8 = undefined;

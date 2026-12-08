@@ -50,6 +50,19 @@ test "the link line of a glibc target names glibc's split libraries: a system cc
     try testing.expectEqualStrings("-framework Security\n", try bundle.linkLine(a, "macos", "none", &.{}, &.{"Security"}));
 }
 
+test "the target comes as Zig's triple: its OS and ABI tags, versions dropped" {
+    // build.zig passes the library's target whole (std.Target.zigTriple) and decides
+    // nothing about it (lint-build): the tool reads the tags it needs.
+    const linux = bundle.triple("x86_64-linux.4.19...6.18-gnu.2.31").?;
+    try testing.expectEqualStrings("linux", linux.os);
+    try testing.expectEqualStrings("gnu", linux.abi);
+    const mac = bundle.triple("aarch64-macos.13.0...26.1-none").?;
+    try testing.expectEqualStrings("macos", mac.os);
+    try testing.expectEqualStrings("none", mac.abi);
+    try testing.expect(bundle.triple("x86_64-linux") == null);
+    try testing.expect(bundle.triple("a-b-c-d") == null);
+}
+
 test "zig ar appends every input's members in order, then writes the symbol table" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

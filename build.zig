@@ -1034,10 +1034,10 @@ fn libraryBundle(b: *std.Build, lib: *std.Build.Step.Compile) struct { archive: 
     run.addArg(b.fmt("--zig={s}", .{b.graph.zig_exe}));
     const archive = run.addPrefixedOutputFileArg("--out=", "libcrane.a");
     const link_line = run.addPrefixedOutputFileArg("--link-line=", "crane-link.txt");
-    // The library's own target: the tool names that C library's split
-    // libraries in the link line (GitHub #225).
+    // The library's own target, as Zig's triple: the tool decides what its C
+    // library needs on the link line (GitHub #225); this file decides nothing.
     const lib_target = lib.rootModuleTarget();
-    run.addArg(b.fmt("--target={t}-{t}", .{ lib_target.os.tag, lib_target.abi }));
+    run.addArg(b.fmt("--target={s}", .{lib_target.zigTriple(b.allocator) catch @panic("OOM")}));
     run.addArtifactArg(lib);
 
     var compiles: std.ArrayList(*std.Build.Step.Compile) = .empty;
