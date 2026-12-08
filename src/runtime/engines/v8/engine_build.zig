@@ -44,6 +44,8 @@ const engine_build = @import("../../engine_build_protocol.zig");
 const archives = @import("build/archives.zig");
 /// The snapshot generator's fixed mode (`addStartupData`).
 const snapshot_generator_mode = @import("build/snapshot_generator_mode.zig");
+/// Which generator writes the blob built into the products (`addStartupData`).
+const product_startup = @import("build/product_startup.zig");
 const configure_absence = @import("../../../../tools/configure_absence.zig");
 
 /// What the command line gave the adapter's options.
@@ -605,10 +607,12 @@ const snapshot_generator_source = "src/runtime/engines/v8/snapshot_generator.zig
 /// V8's startup data: Crane's heap snapshot, `whatwg_snapshot.bin`, which
 /// every program that runs V8 restores its isolates from (snapshot_loader.zig)
 /// - written by this build's snapshot generator (snapshot_generator.zig, an
-/// executable of its own) and installed to the install prefix's bin/, where
-/// the runner, the console and gc_bench read it beside themselves; and the
-/// same blob for tests/v8, by path. Steps `snapshot-generator` (the generator
-/// run by hand: -- passes its output path) and `snapshot` (the install).
+/// executable of its own) and built into every product (`request.products`,
+/// GitHub #211: the CLI, the console, the WPT runners, gc_bench, libcrane.a),
+/// so a copied or moved binary starts with it; and the same blob for the
+/// tests, by path. Steps `snapshot-generator` (the generator run by hand: --
+/// passes its output path) and `snapshot` (the products' blob installed to
+/// the install prefix's bin/, for a host that passes a file explicitly).
 pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.StartupRequest) ?*std.Build.Step {
     // The generator's mode is fixed - Debug, whatever -Doptimize says
     // (build/snapshot_generator_mode.zig): the blob it writes is a function
@@ -651,16 +655,17 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
     snapshot_gen_step.dependOn(&run_snapshot_gen.step);
 
     // The generator writes into the cache (an output file argument, so the
-    // run is cached on the generator's hash) and the install step copies the
-    // blob to the install prefix's bin/ - zig-out/bin/whatwg_snapshot.bin,
-    // where the runner, the console and gc_bench look for it - making that
-    // directory. The generator was handed "zig-out/bin/whatwg_snapshot.bin"
-    // to write itself, and a fresh checkout has no zig-out/bin: the snapshot
-    // step failed with FileNotFound there (server1's first native run,
-    // 2026-11-07); crane-remote.sh's `mkdir -p zig-out/bin` hid it on the
-    // pool's hosts.
+    // run is cached on the generator's hash). Every product embeds that file
+    // (`request.products.embed`: an anonymous import of the browser module's
+    // startup data, which waits for this run), and the `snapshot` step's
+    // install copies it to the install prefix's bin/ - zig-out/bin/
+    // whatwg_snapshot.bin - making that directory. The generator was handed
+    // "zig-out/bin/whatwg_snapshot.bin" to write itself, and a fresh checkout
+    // has no zig-out/bin: the snapshot step failed with FileNotFound there
+    // (server1's first native run, 2026-11-07); crane-remote.sh's `mkdir -p
+    // zig-out/bin` hid it on the pool's hosts.
     //
-    // The installed blob is the PRODUCTS' - the programs built for the
+    // The embedded blob is the PRODUCTS' - the programs built for the
     // build's target - and a snapshot is a function of the V8 build that
     // writes it and of its architecture: it comes from a generator built for
     // the target its modules are built for, linking the target's archives
@@ -672,8 +677,9 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
     // rather than a binary shipping without its startup data). Until lane
     // rel2 a cross build installed none: the linux-arm64 and macos-x86_64
     // nightlies of 2026-11-27 shipped without whatwg_snapshot.bin. A target
-    // of another OS (an iOS phone) runs nothing here: no startup data is
-    // installed for it, and its programs start V8 without one.
+    // of another OS (an iOS phone) runs nothing here: its products carry no
+    // startup data, say so (`request.products.none`), and start V8 without
+    // one (build/product_startup.zig).
     const gen_snapshot = engine_build.startupRun(b, runs_gen_exe, request);
     expectQuietSuccess(gen_snapshot);
     const product_blob = gen_snapshot.addOutputFileArg("whatwg_snapshot.bin");
@@ -705,8 +711,13 @@ pub fn addStartupData(b: *std.Build, options: Options, request: engine_build.Sta
     // root build makes them inputs of each Run step of such a program, so a
     // changed snapshot runs it again (GitHub #105).
     request.inputs.append(b.allocator, test_blob) catch @panic("OOM");
-    // A target of another OS gets no installed startup data (see above).
-    if (product_gen_exe == null) return null;
+    // A target of another OS gets no startup data (see above).
+    if (product_gen_exe == null) {
+        const target = productTarget(request) orelse b.graph.host;
+        request.products.none(product_startup.noneReason(b.allocator, target.result.os.tag, b.graph.host.result.os.tag) catch @panic("OOM"));
+        return null;
+    }
+    request.products.embed(product_blob);
     request.inputs.append(b.allocator, product_blob) catch @panic("OOM");
     return &install_snapshot.step;
 }
@@ -739,10 +750,18 @@ fn snapshotGenerator(b: *std.Build, target: std.Build.ResolvedTarget, optimize: 
 /// host's own - and null for a target of another OS, which nothing here
 /// can run.
 fn productGenerator(b: *std.Build, host_exe: *std.Build.Step.Compile, optimize: std.builtin.OptimizeMode, request: engine_build.StartupRequest) ?*std.Build.Step.Compile {
-    const target = (if (request.modules.len > 0) request.modules[0].module.resolved_target else null) orelse return host_exe;
-    if (target.query.isNative()) return host_exe;
-    if (target.result.os.tag != b.graph.host.result.os.tag) return null;
-    return snapshotGenerator(b, target, optimize, request);
+    const target = productTarget(request) orelse return host_exe;
+    return switch (product_startup.productGenerator(target.query.isNative(), target.result.os.tag, b.graph.host.result.os.tag)) {
+        .host => host_exe,
+        .target => snapshotGenerator(b, target, optimize, request),
+        .none => null,
+    };
+}
+
+/// The target the products' modules are built for (the build's -Dtarget),
+/// when the modules name one.
+fn productTarget(request: engine_build.StartupRequest) ?std.Build.ResolvedTarget {
+    return if (request.modules.len > 0) request.modules[0].module.resolved_target else null;
 }
 
 /// A build-time run of the snapshot generator succeeds only by exiting 0
@@ -919,7 +938,7 @@ const process_count_subjects = [_]engine_build.DeclaredTest{
 /// What the neutral build asks about this adapter.
 pub const facts: engine_build.Facts = .{
     .words = &.{"v8"},
-    .build_tests = &.{ "src/runtime/engines/v8/build/archives.zig", "src/runtime/engines/v8/build/snapshot_generator_mode.zig", "src/runtime/engines/v8/snapshot_generator_log.zig" },
+    .build_tests = &.{ "src/runtime/engines/v8/build/archives.zig", "src/runtime/engines/v8/build/snapshot_generator_mode.zig", "src/runtime/engines/v8/build/product_startup.zig", "src/runtime/engines/v8/snapshot_generator_log.zig" },
     .tests = tests,
     .startup = .{ .test_import = "test_snapshot" },
     // src/runtime/engines/v8/debug.zig: -Ddebug=true -Ddebug-scope=v8.

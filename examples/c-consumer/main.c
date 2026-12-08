@@ -19,7 +19,7 @@ int main(void) {
     crane_process_options_t proc_opts;
     memset(&proc_opts, 0, sizeof proc_opts);
     proc_opts.struct_size = sizeof proc_opts;
-    proc_opts.snapshot_path = "";
+    /* snapshot_path NULL: the snapshot built into libcrane.a. */
     if (crane_process_init(&proc_opts) != CRANE_OK) {
         fprintf(stderr, "crane_process_init failed\n");
         return 1;

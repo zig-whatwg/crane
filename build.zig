@@ -2364,8 +2364,9 @@ fn withCapability(b: *std.Build, list: []const []const u8, capability: []const u
 const ModuleConfig = struct {
     /// What the graph's browser module imports as "startup_data" (browser
     /// process.zig): the tests' copy of the engine's startup data for the
-    /// test graph - an options module whose `path` is it - and an empty one
-    /// for a products' graph.
+    /// test graph - an options module whose `path` is it - and the products'
+    /// copy, built into each program, for a products' graph
+    /// (engine_build.ProductStartup; GitHub #211).
     startup_data: *std.Build.Module,
     optimize: std.builtin.OptimizeMode,
     build_options: *std.Build.Step.Options,
@@ -2873,15 +2874,21 @@ pub fn build(b: *std.Build) void {
     // ("startup_data": browser process.zig), so every test harness's Browser
     // starts from the snapshot of the build graph it was built in - never a
     // working directory's, which on 2026-12-03 was another tree's in a shared
-    // pool mirror (GitHub #105). The products' graphs take none: a product
-    // passes the snapshot beside its own executable.
+    // pool mirror (GitHub #105). The products' graphs take the products'
+    // copy, built into each program (`engine_startup_products`, GitHub #211):
+    // a copied or moved binary starts with it.
     const engine_startup_tests = engine.startupTestOptions(b);
     const engine_startup_test_module: ?*std.Build.Module = if (engine_startup_tests) |startup_tests| startup_tests.createModule() else null;
     const no_startup_data = b.addOptions().createModule();
     const tests_startup_data = engine_startup_test_module orelse no_startup_data;
+    // The startup data every product carries: one module for every products
+    // graph, which the engine adapter fills where it makes the rest of its
+    // startup data (`addStartupData`, below) - the file its generator wrote
+    // for the build's target, or why there is none.
+    const engine_startup_products = engine.startupProducts(b);
 
     const module_config: ModuleConfig = .{
-        .startup_data = if (target_platform == platform_build.tests_platform) tests_startup_data else no_startup_data,
+        .startup_data = if (target_platform == platform_build.tests_platform) tests_startup_data else engine_startup_products.module,
         .optimize = optimize,
         .build_options = build_options,
         .dom_options = dom_options,
@@ -5104,18 +5111,20 @@ pub fn build(b: *std.Build) void {
     // THE ENGINE'S STARTUP DATA (must be defined before REPL and WPT runner)
     // ========================================================================
 
-    // What a program that runs the engine reads beside itself when it starts
-    // - the adapter's programs and steps make it (its build file's
-    // `addStartupData`) - and this build's copy for its tests. The install
-    // every engine-running program below waits for; null when the engine
-    // has none. Its programs share the test executables' modules, so they
+    // What a program that runs the engine starts from - the adapter's
+    // programs and steps make it (its build file's `addStartupData`) and
+    // build it into every product (`engine_startup_products`), so no program
+    // below waits for an install of it or reads a file beside itself - and
+    // this build's copy for its tests. The install is the `snapshot` step's
+    // (a file a host may pass explicitly); null when the engine has none.
+    // Its programs share the test executables' modules, so they
     // link the engine as the tests do, and under -Dsanitize-thread run with
     // the tests' suppressions (useTsanSuppressions). `engine_startup_inputs`
     // collects every file of it a program reads when it starts, which each
     // Run step of such a program declares as an input (`declareStartupInputs`,
     // at the end of this function; GitHub #105).
     var engine_startup_inputs: std.ArrayList(std.Build.LazyPath) = .empty;
-    const engine_startup_install: ?*std.Build.Step = if (engine_startup_tests) |startup_tests| engine.addStartupData(b, .{
+    _ = if (engine_startup_tests) |startup_tests| engine.addStartupData(b, .{
         .modules = &.{
             .{ .name = "runtime", .module = runtime_mod },
             .{ .name = engine.facts.module_name, .module = engine_impl_mod },
@@ -5124,6 +5133,7 @@ pub fn build(b: *std.Build) void {
         },
         .link = tests_engine_link,
         .test_options = startup_tests,
+        .products = engine_startup_products,
         .inputs = &engine_startup_inputs,
         .prepare_run = if (sanitize_thread_option) &useTsanSuppressions else null,
         .run_environment = if (sanitize_thread_option) &tsan_suppressions_environment else &.{},
@@ -5168,12 +5178,12 @@ pub fn build(b: *std.Build) void {
     engine.link(b, crane_exe.root_module, .{});
     platform_build.linkArtifact(crane_exe.root_module, target);
 
-    // The engine's startup data beside it, written by the engine adapter's
-    // generator for this target (its `addStartupData`: built for the target
-    // and run here, natively or under the OS's emulator); none for a target
-    // this machine's OS cannot run, which starts its engine without it.
+    // The engine's startup data is inside it: the browser module's, written
+    // by the engine adapter's generator for this target (its
+    // `addStartupData`: built for the target and run here, natively or under
+    // the OS's emulator); none for a target this machine's OS cannot run,
+    // which starts its engine without it and says why.
     const install_crane_exe = b.addInstallArtifact(crane_exe, .{});
-    if (engine_startup_install) |startup_install| install_crane_exe.step.dependOn(startup_install);
     // Its debug information beside it, as its OS keeps it, so the crash
     // banner's trace names source lines on a machine that did not build it.
     platform_build.installDebugInfo(b, crane_exe, install_crane_exe);
@@ -5220,7 +5230,6 @@ pub fn build(b: *std.Build) void {
     platform_build.linkArtifact(crane_release_exe.root_module, target);
 
     const install_crane_release = b.addInstallArtifact(crane_release_exe, .{});
-    if (engine_startup_install) |startup_install| install_crane_release.step.dependOn(startup_install);
     platform_build.installDebugInfo(b, crane_release_exe, install_crane_release);
 
     const crane_release_step = b.step("crane-release", "Build Crane release CLI (ReleaseSafe, debug symbols preserved, static libs, CDP+MCP enabled)");
@@ -5382,12 +5391,12 @@ pub fn build(b: *std.Build) void {
     // The engine: its adapter's sources, its archives and their C++ runtime.
     engine.link(b, repl_exe.root_module, .{});
 
-    // The snapshot the console's Browser starts from (zig-out/bin/
-    // whatwg_snapshot.bin, read beside the binary when it RUNS): its install
-    // waits for the generator, its compile does not, so the console's
-    // compile and the generator's build and run go side by side.
+    // The snapshot the console's Browser starts from is inside it (the
+    // browser module's startup data, GitHub #211), so its compile waits for
+    // the generator's build and run: 2-3 min on the Macs, 30-60 s on server1,
+    // which went side by side with the console's compile while the console
+    // read a file beside itself (the integrator's [ruling snap1-1]).
     const install_repl = b.addInstallArtifact(repl_exe, .{});
-    if (engine_startup_install) |startup_install| install_repl.step.dependOn(startup_install);
     b.getInstallStep().dependOn(&install_repl.step);
     // A release console names its build beside itself (zig-out/bin/
     // repl.modes, build_mode.zig `writeModesFile`): its modes and the CPU
@@ -5552,19 +5561,6 @@ pub fn build(b: *std.Build) void {
         // `Images:` line names and crash_handler_test.zig reads back from the
         // file. The install step is never run: nothing installs a fixture.
         platform_build.installDebugInfo(b, crash_fixture_exe, b.addInstallArtifact(crash_fixture_exe, .{}));
-        // The channel fixture: crane_channel's snapshot lookup in a binary of
-        // its own, which crane_cli_test.zig runs through a symlink.
-        const channel_fixture_exe = b.addExecutable(.{
-            .name = "cli_channel_fixture",
-            .root_module = b.createModule(.{
-                .root_source_file = b.path("tests/cli/channel_fixture.zig"),
-                .target = target,
-                .optimize = optimize,
-                .imports = &.{
-                    .{ .name = "crane_channel", .module = cli_channel },
-                },
-            }),
-        });
         // The report fixture (lane cli3): the crash handler, the crash log
         // and the opt-in reporter wired as the front ends wire them, on the
         // testing platform, whose host requests reach loopback servers only.
@@ -5600,7 +5596,6 @@ pub fn build(b: *std.Build) void {
         const cli_fixtures_options = b.addOptions();
         cli_fixtures_options.addOptionPath("crash_fixture", crash_fixture_exe.getEmittedBin());
         cli_fixtures_options.addOptionPath("report_fixture", report_fixture_exe.getEmittedBin());
-        cli_fixtures_options.addOptionPath("channel_fixture", channel_fixture_exe.getEmittedBin());
         const cli_test_imports = [_]std.Build.Module.Import{
             .{ .name = "crane", .module = crane_cli_test_mod },
             .{ .name = "browser", .module = testing_graph.browser },
@@ -5688,7 +5683,6 @@ pub fn build(b: *std.Build) void {
     // sanitizer (the shared graph's: -Doptimize's mode; see addWptRunner).
     if (gc_bench_modes.sanitize_c) |sanitizer| gc_bench_exe.root_module.sanitize_c = sanitizer;
     if (shared_c.compilesFull()) gc_bench_exe.bundle_ubsan_rt = true;
-    if (engine_startup_install) |startup_install| gc_bench_exe.step.dependOn(startup_install);
 
     b.installArtifact(gc_bench_exe);
 
@@ -5856,7 +5850,6 @@ pub fn build(b: *std.Build) void {
     const wpt_runner_exe = addWptRunner(b, .production, production_build, production_graph, production_c, .{
         .target = target,
         .poisoning = poisoning_module,
-        .engine_startup = engine_startup_install,
         .wpt_debug = wpt_debug,
         .check_target = check_target_step,
         .engine = &engine,
@@ -5877,7 +5870,6 @@ pub fn build(b: *std.Build) void {
     const bug_finding_runner = addWptRunner(b, .bug_finding, bug_finding_build, bug_finding_graph, bug_finding_c, .{
         .target = target,
         .poisoning = poisoning_module,
-        .engine_startup = engine_startup_install,
         .wpt_debug = wpt_debug,
         .check_target = check_target_step,
         .engine = &engine,
@@ -8114,9 +8106,6 @@ const WptRunnerContext = struct {
     target: std.Build.ResolvedTarget,
     /// runner_allocator.zig's poisoning front (tests/test_runner/poisoning.zig).
     poisoning: *std.Build.Module,
-    /// The install of the engine's startup data, which the runner reads
-    /// beside itself (`Engine.addStartupData`); null when it has none.
-    engine_startup: ?*std.Build.Step,
     /// -Dwpt-debug.
     wpt_debug: bool,
     check_target: *std.Build.Step,
@@ -8206,8 +8195,6 @@ fn addWptRunner(b: *std.Build, which: runner_build_mode.RunnerBuild, config: run
     // libraries are `.trap`, which calls no handler, so it links no runtime -
     // as the release console links none (build_mode.zig needsUbsanRuntimeFor).
     if (c_libraries.compilesFull()) exe.bundle_ubsan_rt = true;
-    // The runner reads the engine's startup data beside it.
-    if (ctx.engine_startup) |startup_install| exe.step.dependOn(startup_install);
     const install = b.addInstallArtifact(exe, .{});
     b.getInstallStep().dependOn(&install.step);
 

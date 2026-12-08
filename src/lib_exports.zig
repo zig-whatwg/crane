@@ -240,8 +240,9 @@ pub export fn whatwg_browser_evaluate(
 /// deterministic and drop hash-flooding protection.)
 pub export fn whatwg_runtime_init() callconv(.c) void {
     // crane.Process: the engine and every hook, once (docs/instances.md),
-    // with no snapshot - this entry point takes no path, and none is
-    // searched for (browser process.zig): crane_process_init takes one.
+    // from the snapshot built into the library (browser process.zig
+    // `own_snapshot`, GitHub #211) - this entry point takes no path, and none
+    // is searched for: crane_process_init takes an override.
     browser.Process.ensureStarted(.{}) catch {};
 }
 

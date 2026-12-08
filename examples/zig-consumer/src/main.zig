@@ -7,7 +7,8 @@ pub const std_options: std.Options = .{
 };
 
 pub fn main(init: std.process.Init) !void {
-    var rt = try crane.initRuntime(.{ .snapshot_path = "" });
+    // No snapshot_path: the snapshot built into Crane.
+    var rt = try crane.initRuntime(.{});
     defer rt.deinit();
 
     const allocator = std.heap.c_allocator;

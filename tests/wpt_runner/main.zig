@@ -839,20 +839,11 @@ pub fn executeTests(
 
     // The process first (crane.Process): the engine and every hook, once,
     // before any Browser. It ends after the browser (defers run in reverse).
-    // Its snapshot is the one beside this binary, as Crane's own browser
-    // starts from (tools/repl.zig, main) - zig-out/bin/whatwg_snapshot.bin
-    // for a built or frozen runner. With none there the path stays null, so
-    // the process starts without a snapshot and warns: it searches nowhere
-    // else (browser process.zig, GitHub #105).
-    const exe_dir = std.process.executableDirPathAlloc(host.io(), allocator) catch null;
-    defer if (exe_dir) |dir| allocator.free(dir);
-    const snapshot = if (exe_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "whatwg_snapshot.bin" }) else null;
-    defer if (snapshot) |path| allocator.free(path);
-    const has_snapshot = if (snapshot) |path| blk: {
-        host.cwd().access(host.io(), path, .{}) catch break :blk false;
-        break :blk true;
-    } else false;
-    var process = try @import("browser").Process.init(.{ .snapshot_path = if (has_snapshot) snapshot else null });
+    // Its snapshot is the one built into this binary, as Crane's own browser
+    // starts from (tools/repl.zig, main; browser process.zig `own_snapshot`,
+    // GitHub #211): a frozen or moved runner carries it, and nothing is
+    // searched for beside it or in the working directory (GitHub #105).
+    var process = try @import("browser").Process.init(.{});
     defer process.deinit();
 
     // Create BrowserAdapter for tests. Following Chromium's approach:
