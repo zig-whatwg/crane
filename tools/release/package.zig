@@ -86,6 +86,25 @@ pub fn assetName(a: Allocator, asset: Asset, tag: []const u8, target: []const u8
     };
 }
 
+/// Where a nightly run keeps its assets on the release host (under
+/// ~/crane-release-assets): TODO(infra2) red stub - a dry run's are the
+/// nightly's own.
+pub const LocalDirs = struct {
+    cli: []const u8,
+    lib: []const u8,
+    symbols: []const u8,
+    replaced: []const []const u8 = &.{},
+};
+
+pub fn localDirs(a: Allocator, assets: []const u8, tag: []const u8, lib_tag: []const u8, dry_run: bool) Allocator.Error!LocalDirs {
+    _ = dry_run;
+    return .{
+        .cli = try std.fs.path.join(a, &.{ assets, "builds", tag }),
+        .lib = try std.fs.path.join(a, &.{ assets, "builds", lib_tag }),
+        .symbols = try std.fs.path.join(a, &.{ assets, "symbols", tag }),
+    };
+}
+
 /// The top-level directory inside an asset: the symbols asset unpacks into
 /// the CLI's directory, beside the program.
 pub fn topDirectory(a: Allocator, asset: Asset, tag: []const u8, target: []const u8) Allocator.Error![]const u8 {
