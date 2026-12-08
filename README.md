@@ -233,7 +233,7 @@ When it is on, a crash still writes its entry to the crash log first. Then a sep
 - how Crane was started (the CLI, the console, MCP or CDP), the kind of thread that crashed (such as the browser's or the network's, never its own name), and how long Crane had run and how many tabs were open, each as a coarse range (such as "under an hour", "2-4 tabs");
 - the hour it happened.
 
-It never holds your command line, environment variables, URLs, page content, cookies or storage, memory, absolute addresses, the process id, the exact time, your machine's name, the names of the libraries on your machine, or any identifier of you or your machine. The crash log on your disk is not filtered: only what leaves the machine is. A build made without a crash-report address (`-Dcrash-report-dsn`, given only to the published builds) never sends, and `crane crash-reports status` says so.
+It never holds your command line, environment variables, URLs, page content, cookies or storage, memory, absolute addresses, the process id, the exact time, your machine's name, the names of the libraries on your machine, any identifier of you or your machine, or where you are: the report carries an empty location, so the crash service does not look one up from the network address it sees the report arrive from. The crash log on your disk is not filtered: only what leaves the machine is. A build made without a crash-report address (`-Dcrash-report-dsn`, given only to the published builds) never sends, and `crane crash-reports status` says so.
 
 ### Playwright and Puppeteer
 

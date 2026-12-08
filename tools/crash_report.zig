@@ -853,6 +853,13 @@ const JsonEvent = struct {
     level: []const u8 = "fatal",
     release: []const u8,
     environment: []const u8,
+    /// No location: Sentry's Relay fills `user.geo` from the connection's
+    /// address whenever the event has none (relay-event-normalization
+    /// `normalize_user_geoinfo`, given the raw client IP whatever the
+    /// project's IP settings say) and skips that lookup for a geo the event
+    /// already has. An empty one is stored as nothing. No `ip_address`
+    /// either, and never "{{auto}}", which asks Sentry to take the sender's.
+    user: struct { geo: struct {} = .{} } = .{},
     tags: struct {
         channel: []const u8,
         binary: []const u8,
