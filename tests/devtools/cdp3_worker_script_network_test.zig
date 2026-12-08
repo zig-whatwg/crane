@@ -29,11 +29,23 @@ const Fixture = fixture.Fixture;
 const LeakChecked = fixture.LeakChecked;
 const Parsed = std.json.Parsed(std.json.Value);
 
-/// The target id of the worker of type `kind` whose URL ends with `suffix`,
-/// from its Target.targetCreated on the browser session, into `buffer`.
-fn targetIdOf(fx: *Fixture, kind: []const u8, suffix: []const u8, buffer: *[32]u8) ![]const u8 {
+/// The target id of the shared worker whose URL ends with `suffix`, from its
+/// Target.targetCreated on the browser session, into `buffer`.
+fn sharedTargetIdOf(fx: *Fixture, suffix: []const u8, buffer: *[32]u8) ![]const u8 {
+    return targetIdFrom(fx, "Target.targetCreated", "", "shared_worker", suffix, buffer);
+}
+
+/// The target id of the page's dedicated worker whose URL ends with
+/// `suffix`, from its Target.attachedToTarget on the page's session (the
+/// page auto-attaches its workers: a dedicated worker is no target the
+/// browser session discovers), into `buffer`.
+fn dedicatedTargetIdOf(fx: *Fixture, suffix: []const u8, buffer: *[32]u8) ![]const u8 {
+    return targetIdFrom(fx, "Target.attachedToTarget", fx.page_session, "worker", suffix, buffer);
+}
+
+fn targetIdFrom(fx: *Fixture, method: []const u8, session: []const u8, kind: []const u8, suffix: []const u8, buffer: *[32]u8) ![]const u8 {
     while (true) {
-        const created = try fx.awaitEvent("Target.targetCreated", "", kind);
+        const created = try fx.awaitEvent(method, session, kind);
         defer created.deinit();
         if (!std.mem.endsWith(u8, cdp.stringAt(created.value, "params.targetInfo.url") orelse "", suffix)) continue;
         const id = cdp.stringAt(created.value, "params.targetInfo.targetId").?;
@@ -101,7 +113,7 @@ test "a shared worker's main script: its creating page's session gets requestWil
     try fx.ok("Network.enable", "{}", fx.page_session);
     fx.allocator.free(try fx.evaluate("window.log = []; window.sh = new SharedWorker('/shared.js'); sh.port.onmessage = (e) => log.push(e.data); sh.port.start(); 0"));
     var id_buffer: [32]u8 = undefined;
-    const target_id = try targetIdOf(&fx, "shared_worker", "/shared.js", &id_buffer);
+    const target_id = try sharedTargetIdOf(&fx, "/shared.js", &id_buffer);
     try fx.expectLog(1, "connected");
     const methods = try networkEventsFor(&fx, fx.page_session, target_id);
     defer fx.allocator.free(methods);
@@ -112,12 +124,12 @@ test "a shared worker's main script: its creating page's session gets requestWil
 test "a dedicated worker's main script: the page's session gets the same three events under the worker's target id, and nothing else" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
-    var fx = try Fixture.open(gpa.allocator(), .{});
+    var fx = try Fixture.open(gpa.allocator(), .{ .page_auto_attach = false });
     defer fx.close();
     try fx.ok("Network.enable", "{}", fx.page_session);
     fx.allocator.free(try fx.evaluate("window.log = []; window.w = new Worker('/dw.js'); w.onmessage = (e) => log.push(e.data); 0"));
     var id_buffer: [32]u8 = undefined;
-    const target_id = try targetIdOf(&fx, "worker", "/dw.js", &id_buffer);
+    const target_id = try dedicatedTargetIdOf(&fx, "/dw.js", &id_buffer);
     try fx.expectLog(1, "started");
     const methods = try networkEventsFor(&fx, fx.page_session, target_id);
     defer fx.allocator.free(methods);
@@ -133,7 +145,7 @@ test "a worker script the server answers 404: the page's session gets the same t
     try fx.ok("Network.enable", "{}", fx.page_session);
     fx.allocator.free(try fx.evaluate("window.log = []; window.bad = new SharedWorker('/missing.js'); bad.onerror = () => log.push('error'); 0"));
     var id_buffer: [32]u8 = undefined;
-    const target_id = try targetIdOf(&fx, "shared_worker", "/missing.js", &id_buffer);
+    const target_id = try sharedTargetIdOf(&fx, "/missing.js", &id_buffer);
     try fx.expectLog(1, "error");
     const methods = try networkEventsFor(&fx, fx.page_session, target_id);
     defer fx.allocator.free(methods);
@@ -182,17 +194,17 @@ test "a page whose shared worker's script is never answered still reaches networ
 test "a page session's Fetch hold of its dedicated worker's script names it by the worker's target id (networkId), as its Network events do" {
     var gpa: LeakChecked = .init;
     defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
-    var fx = try Fixture.open(gpa.allocator(), .{});
+    var fx = try Fixture.open(gpa.allocator(), .{ .page_auto_attach = false });
     defer fx.close();
     try fx.ok("Network.enable", "{}", fx.page_session);
     try fx.ok("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*dw.js*\"}]}", fx.page_session);
     fx.allocator.free(try fx.evaluate("window.log = []; window.w = new Worker('/dw.js'); w.onmessage = (e) => log.push(e.data); 0"));
     const paused = try fx.awaitEvent("Fetch.requestPaused", fx.page_session, null);
     defer paused.deinit();
-    var id_buffer: [32]u8 = undefined;
-    const target_id = try targetIdOf(&fx, "worker", "/dw.js", &id_buffer);
-    try testing.expectEqualStrings(target_id, cdp.stringAt(paused.value, "params.networkId").?);
     var params_buffer: [128]u8 = undefined;
     try fx.ok("Fetch.continueRequest", try std.fmt.bufPrint(&params_buffer, "{{\"requestId\":\"{s}\"}}", .{cdp.stringAt(paused.value, "params.requestId").?}), fx.page_session);
     try fx.expectLog(1, "started");
+    var id_buffer: [32]u8 = undefined;
+    const target_id = try dedicatedTargetIdOf(&fx, "/dw.js", &id_buffer);
+    try testing.expectEqualStrings(target_id, cdp.stringAt(paused.value, "params.networkId").?);
 }
