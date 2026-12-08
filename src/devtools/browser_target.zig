@@ -31,6 +31,12 @@ pub const Handlers = struct {
     pub const Security = SecurityDomain;
     pub const Runtime = RuntimeDomain;
     pub const Memory = @import("domains/memory.zig");
+    /// The browser session's Fetch (lane cdp2 F3c2c): a worker's requests
+    /// held on the browser target (domains/fetch.zig BrowserHandlers). A
+    /// page or tab session's Fetch commands do not come here: only the
+    /// browser session's - and every session's Target and Browser commands -
+    /// are this set's (server.zig `devtools_side`).
+    pub const Fetch = @import("domains/fetch.zig").BrowserHandlers.Fetch;
 };
 
 fn serverOf(session: *Session) *Server {
