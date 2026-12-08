@@ -5570,8 +5570,8 @@ pub fn build(b: *std.Build) void {
         // testing platform, whose host requests reach loopback servers only.
         // ReleaseSafe, as the crash fixture and the shipped programs are:
         // the build ID a report's debug_meta names is written by the linker
-        // an optimized build uses (Zig's own ELF linker, a Debug build's on
-        // Linux, writes none).
+        // an optimized build uses (the linker a Debug build uses on some
+        // platforms writes none: tools/crash_report.zig parseSections).
         const report_fixture_handler_mod = b.createModule(.{
             .root_source_file = b.path("tools/crash_handler.zig"),
             .target = target,
