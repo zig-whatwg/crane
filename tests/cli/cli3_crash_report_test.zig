@@ -842,3 +842,11 @@ test "crash report (270): two reporters at once send each pending entry once, an
     while (keys.next()) |key| try testing.expectEqual(@as(usize, 1), std.mem.count(u8, sent, key));
     try testing.expectEqual(@as(usize, 3), std.mem.count(u8, sent, "\n"));
 }
+
+test "crash report (270): the CLI takes --smoke-crash=merged-checks, a crash in several merged safety checks of one function" {
+    var bad: []const u8 = "";
+    const options = try crane.browser_cli.parse(.crane, &.{"--smoke-crash=merged-checks"}, &bad);
+    try testing.expect(options.smoke_crash_merged);
+    try testing.expect(!options.smoke_crash);
+    try testing.expect(!(try crane.browser_cli.parse(.crane, &.{"--smoke-crash"}, &bad)).smoke_crash_merged);
+}

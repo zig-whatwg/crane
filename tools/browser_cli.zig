@@ -166,6 +166,11 @@ pub const Options = struct {
     /// `--smoke-crash`: an intentional panic, to see the crash banner and
     /// the crash log's entry. Both front ends keep a crash log (lane cli2).
     smoke_crash: bool = false,
+    /// `--smoke-crash=merged-checks` (queue 270): a crash in Zig's own
+    /// safety checks, several in one function, which ReleaseSafe merges into
+    /// one panic call - what `crane_release panic-sites` takes apart, shown
+    /// end to end through a crash report.
+    smoke_crash_merged: bool = false,
     /// `--send-crash-report`: this process is the crash reporter (GitHub
     /// #129) - it sends the pending crash-log entries and exits. Started by
     /// the crash handler, or by a start that finds entries still pending;
