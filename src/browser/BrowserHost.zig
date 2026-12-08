@@ -604,6 +604,11 @@ pub const BrowserHost = struct {
             return;
         };
         self.sink = loop.taskSink().retain();
+        // This thread's goal (`goalMet`: readiness waits, the stop command)
+        // moves only with the loop's tasks and posts: an idle turn sleeps to
+        // the loop's next wake-up (EventLoop.sleeps_when_idle, GH #138;
+        // temporary until every loop does, queue 300 / GH #201).
+        loop.sleeps_when_idle = true;
         // Aborts may reach the agent from now on, until it is retired below.
         if (b.agent) |agent| self.script_abort.publish(agent);
         self.scope = b.scope;

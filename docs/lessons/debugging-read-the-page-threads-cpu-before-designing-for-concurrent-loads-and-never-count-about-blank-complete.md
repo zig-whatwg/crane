@@ -1,0 +1,12 @@
+# Debugging: Read the page thread's CPU before designing for concurrent loads, and never count about:blank's "complete" as a load
+
+**Date**: 2026-12-08
+**Lesson**: Before deciding why concurrent page loads are slow, sample each thread of the browser (per-thread CPU over the run, `sample(1)` of the hot thread); and a load harness that polls `document.readyState` must not count the "complete" of the tab's initial about:blank as a load.
+
+**Why**: "Five pages at once take 3-5x longer" has several causes that look alike from outside - one thread doing all the work, a lock, a per-context cost, the network thread, the devtools thread blocked in a command. Only a per-thread reading tells them apart. And a new tab answers `readyState === "complete"` from its initial about:blank until its navigation commits; a harness that reads that as a load reports pages that never navigated as fast successes, exactly when the browser is most loaded.
+
+**What Happened**: GH #208 (lane conc1, 2026-12-08). An external CDP harness showed 5 concurrent loads in one context at a 4.7-8.8 s median against 1.5 s alone. A sampler over the process (ps -M per thread every second) and `sample` of the busy thread showed the cause in one run: the Browser thread was 79-87% busy for the whole c=5 run and every sample was running, never waiting - style recalculation 63-72%, JavaScript 16-26% - so five loads shared one core; with a context (a Browser thread) per page the median returned to the single-page figure. The same harness counted rows with an empty title and no Page.loadEventFired as loads: they were tabs still on about:blank. Its "cold-parallel timeouts" did not reproduce on two other hosts with the same binary; `--net` (Network.enable, the requests still open at the timeout) named the pages that do fail - a load event held by an ad image that never ends - which no concurrency change would have fixed.
+
+**Fix**: `perf_bench load` (tools/perf_bench/load.zig) counts a page loaded only on its own session's Page.loadEventFired or a "complete" readyState on a URL that is not about:blank, records each step's time, the process tree's CPU and footprint each second, and with `--net` the open requests of a page that never loaded. Pair it with a per-thread view (ps -M, `sample`) before choosing a design.
+
+**Takeaway**: **A concurrency slowdown is one busy thread until a per-thread sample says otherwise - and a readiness poll that accepts about:blank measures nothing.**

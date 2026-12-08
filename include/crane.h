@@ -12,6 +12,17 @@
  * A tab id is the tab's top-level traversable's navigable id (WebDriver
  * BiDi's browsing context id): process-unique, kept for the tab's life.
  *
+ * Linking (GitHub #116): a libcrane release ships lib/libcrane.a as ONE
+ * self-contained static library - Crane, its JavaScript engine, the
+ * engine's C++ runtime and the C libraries Crane uses - and
+ * lib/crane-link.txt, the system libraries and frameworks to link beside it:
+ *
+ *   cc app.c -I<dir>/include <dir>/lib/libcrane.a $(cat <dir>/lib/crane-link.txt)
+ *
+ * <dir>/lib/whatwg_snapshot.bin is the engine's startup snapshot for
+ * crane_process_options_t.snapshot_path. examples/c-consumer/main.c is the
+ * program the nightly links and runs against every library it publishes.
+ *
  * Copyright (c) Crane contributors. MIT License.
  */
 #ifndef CRANE_H

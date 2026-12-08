@@ -1,0 +1,280 @@
+//! An idle Browser's thread sleeps (GH #138, lane tabclose1).
+//!
+//! The report: after every tab of an MCP session was closed, the process kept
+//! eight `crane-browser` threads (one per browser context) and used 9.6% CPU
+//! doing nothing. Measured on the release console (main c34e17d7d): every idle
+//! window loop turned every millisecond - native_timer.zig's max_block_ms
+//! capped the turn's wait (event_loop.zig step 4) - and each idle turn ran the
+//! heap's decommitAged over all four partitions. A Browser with no tab, or
+//! with one idle about:blank tab, cost about 2.5% of a core for as long as it
+//! lived. Chromium's renderer main thread sleeps until its next delayed task
+//! (base/message_loop/message_pump_default.cc, MessagePumpDefault::Run:
+//! event_.TimedWait(next_work_info.remaining_delay()), or event_.Wait() with
+//! none), and Crane's own worker loop already waits that way
+//! (src/html/worker_event_loop.zig `waitBound`).
+//!
+//! The first two tests are the bug: a sleeping loop turns a handful of times
+//! a second, not a thousand. The rest pin what a sleeping loop must still do
+//! by itself: fire a timer on time, run a command posted from another thread
+//! at once, and give the heap's empty spans back once they have aged.
+
+const std = @import("std");
+const testing = std.testing;
+const platform = @import("platform");
+const browser_mod = @import("browser");
+const Browser = browser_mod.Browser;
+const BrowserHost = browser_mod.BrowserHost;
+
+const LeakChecked = @import("root").poisoning.DebugAllocator(.{ .thread_safe = true, .stack_trace_frames = 0 });
+
+/// The most turns a sleeping loop may run in a second: its own wake-ups
+/// (an engine task, the heap's decommit when it comes due, the idle memory
+/// release) and the two commands that read the count. A loop that turns
+/// every millisecond runs about a thousand.
+const sleeping_turns_per_second = 20;
+
+fn realMs() i64 {
+    return @intCast(@divTrunc(platform.monotonicNow().ns, std.time.ns_per_ms));
+}
+
+fn sleepMs(ms: u64) void {
+    std.Io.sleep(std.testing.io, .fromMilliseconds(@intCast(ms)), .awake) catch {};
+}
+
+/// The Browser's loop's turn count, read on its thread.
+fn turnsOf(host: *BrowserHost) !u64 {
+    const Read = struct {
+        turns: u64 = 0,
+        fn run(context: ?*anyopaque, b: *Browser) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.turns = if (b.event_loop) |loop| loop.turns else 0;
+        }
+    };
+    var read: Read = .{};
+    try host.call(&read, Read.run);
+    return read.turns;
+}
+
+/// The turns the loop runs while nothing is asked of it for `ms`.
+fn turnsWhileIdle(host: *BrowserHost, ms: u64) !u64 {
+    const before = try turnsOf(host);
+    sleepMs(ms);
+    return (try turnsOf(host)) - before;
+}
+
+/// The host's first page's tab id.
+fn firstTab(host: *BrowserHost) !Browser.TabId {
+    const Read = struct {
+        id: ?Browser.TabId = null,
+        fn run(context: ?*anyopaque, b: *Browser) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.id = b.hostTraversableId();
+        }
+    };
+    var read: Read = .{};
+    try host.call(&read, Read.run);
+    return read.id orelse error.NoFirstPage;
+}
+
+test "a Browser whose every tab closed sleeps: a handful of loop turns a second, not one a millisecond" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const host = try BrowserHost.start(allocator, .{});
+    defer host.stop();
+
+    // A tab that worked, then closed - and the Browser's first page with it:
+    // the Browser of a CDP browser context whose tabs were all closed.
+    const tab = try host.createTab(.{});
+    allocator.free(try host.navigate(allocator, tab, "data:text/html,<title>t</title><script>setTimeout(() => {}, 1)</script>", .{ .wait = .complete, .timeout_ms = 10_000 }));
+    try host.closeTab(tab, .{});
+    try host.closeTab(try firstTab(host), .{});
+    const tabs = try host.listTabs(allocator);
+    defer Browser.freeTabs(allocator, tabs);
+    try testing.expectEqual(@as(usize, 0), tabs.len);
+
+    // Past the idle delay (200 ms) and the heap's span age (200 ms): what
+    // an idle stretch does once is done.
+    sleepMs(600);
+    const turns = try turnsWhileIdle(host, 1_000);
+    if (turns > sleeping_turns_per_second) std.debug.print("a tab-less Browser's loop turned {d} times in 1 s\n", .{turns});
+    try testing.expect(turns <= sleeping_turns_per_second);
+}
+
+test "a Browser with one idle about:blank tab sleeps too" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const host = try BrowserHost.start(allocator, .{});
+    defer host.stop();
+
+    sleepMs(600);
+    const turns = try turnsWhileIdle(host, 1_000);
+    if (turns > sleeping_turns_per_second) std.debug.print("an idle Browser's loop turned {d} times in 1 s\n", .{turns});
+    try testing.expect(turns <= sleeping_turns_per_second);
+}
+
+test "a timer armed in a sleeping Browser fires on time" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const host = try BrowserHost.start(allocator, .{});
+    defer host.stop();
+    const tab = try firstTab(host);
+    sleepMs(600);
+
+    // The page measures the timer's lateness itself: from setTimeout to its
+    // callback on the page's own clock, less the 300 ms asked for.
+    const result = try host.evaluate(allocator, tab, "new Promise((resolve) => { const t0 = performance.now(); setTimeout(() => resolve(Math.round(performance.now() - t0 - 300)), 300); })", .{ .await_promise = true }, 10_000);
+    defer result.deinit(allocator);
+    try testing.expect(result.kind == .success);
+    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, result.json, .{});
+    defer parsed.deinit();
+    const late_ms = parsed.value.object.get("value").?.integer;
+    if (late_ms > 50) std.debug.print("a 300 ms timer fired {d} ms late\n", .{late_ms});
+    try testing.expect(late_ms >= 0);
+    // A loaded host may run it late; a loop that sleeps past it would be
+    // late by its whole wait, which has no bound.
+    try testing.expect(late_ms <= 250);
+}
+
+test "a command posted to a sleeping Browser runs at once" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const host = try BrowserHost.start(allocator, .{});
+    defer host.stop();
+    sleepMs(1_000);
+    const started = realMs();
+    _ = try turnsOf(host);
+    const waited = realMs() - started;
+    if (waited > 50) std.debug.print("a command waited {d} ms for a sleeping Browser\n", .{waited});
+    try testing.expect(waited <= 250);
+}
+
+test "a sleeping Browser still gives back the heap spans a task emptied" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const host = try BrowserHost.start(allocator, .{});
+    defer host.stop();
+
+    // A command (a task of the loop) makes and frees 50,000 State-sized
+    // blocks; the loop then has nothing to do.
+    const Churn = struct {
+        decommitted: usize = 0,
+        committed: usize = 0,
+        grew: bool = false,
+        fn run(context: ?*anyopaque, b: *Browser) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            const engine = b.scope.existingHeapEngine() orelse return;
+            const start = engine.stats().objects;
+            self.decommitted = start.spans_decommitted;
+            self.committed = start.committed_span_bytes;
+            var blocks: [50_000]?[*]u8 = @splat(null);
+            for (&blocks) |*block| block.* = b.scope.arena.createRaw(112, 8) catch null;
+            self.grew = engine.stats().objects.committed_span_bytes >= start.committed_span_bytes + 1024 * 1024;
+            for (blocks) |block| if (block) |p| b.scope.arena.destroyRaw(p, 112, 8);
+        }
+    };
+    var churn: Churn = .{};
+    try host.call(&churn, Churn.run);
+    try testing.expect(churn.grew);
+
+    // Nothing asks anything of the loop for 1.5 s: past its idle delay
+    // (200 ms) and the spans' age (200 ms), it gives them back by itself.
+    sleepMs(1_500);
+    const Read = struct {
+        decommitted: usize = 0,
+        committed: usize = 0,
+        fn run(context: ?*anyopaque, b: *Browser) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            const engine = b.scope.existingHeapEngine() orelse return;
+            self.decommitted = engine.stats().objects.spans_decommitted;
+            self.committed = engine.stats().objects.committed_span_bytes;
+        }
+    };
+    var read: Read = .{};
+    try host.call(&read, Read.run);
+    try testing.expect(read.decommitted > churn.decommitted);
+    // Back to within a span (at most 64 KiB, on any host) of the start.
+    try testing.expect(read.committed <= churn.committed + 64 * 1024);
+}
+
+test "a bare notify that lands between the turn's look and its wait ends the wait at once" {
+    // The network's news of a fetch (event_loop wireFetches) and the
+    // engine's tasks (V8's foreground runner) reach a sleeping loop as a
+    // bare TaskSink.notify - no task in the inbox for the look to find. One
+    // that lands after the turn looked, before it waits, must end that
+    // wait: with no millisecond cap on the wait any more, a lost one leaves
+    // the loop asleep until its next deadline. The loop's seam
+    // (EventLoop.before_wait) puts the notify exactly there, on the loop's
+    // own thread: no timing decides the order.
+    const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    const loop = browser.event_loop orelse return error.NoEventLoop;
+    // Driven as BrowserHost drives its loop: an idle turn sleeps.
+    loop.sleeps_when_idle = true;
+
+    const Land = struct {
+        loop: @TypeOf(loop),
+        /// The wait the turn was about to make when the notify landed.
+        landed_before_ns: ?u64 = null,
+        landed_at_ns: i64 = 0,
+        fn run(context: *anyopaque, wait_ns: u64) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            // Only a wait of a second or more proves anything: a nearer
+            // deadline would end it anyway.
+            if (self.landed_before_ns != null or wait_ns < std.time.ns_per_s) return;
+            self.landed_before_ns = wait_ns;
+            self.landed_at_ns = @intCast(platform.monotonicNow().ns);
+            self.loop.sink.notify();
+        }
+    };
+    var land: Land = .{ .loop = loop };
+    loop.before_wait = .{ .context = &land, .run = Land.run };
+    defer loop.before_wait = null;
+
+    // Turns until one is about to sleep a second or more - once the page's
+    // start and the idle stretch's release and decommit are behind it.
+    const deadline = realMs() + 15_000;
+    while (land.landed_before_ns == null and realMs() < deadline) _ = loop.runOnceBlocking(2_000);
+    const wait_ns = land.landed_before_ns orelse return error.NeverAboutToSleep;
+    const woke_after_ms = @divTrunc(@as(i64, @intCast(platform.monotonicNow().ns)) - land.landed_at_ns, std.time.ns_per_ms);
+    if (woke_after_ms > 100) std.debug.print("a notify before a {d} ms wait ended it after {d} ms\n", .{ wait_ns / std.time.ns_per_ms, woke_after_ms });
+    try testing.expect(woke_after_ms <= 250);
+}
+
+test "a loop turned for a goal that changes between turns, with no task, still turns: the console's two looks" {
+    // The console (tools/repl.zig) turns its own Browser's loop with
+    // spinEventLoopUntil, and its goal changes between turns with no task to
+    // say so: after an input it ran itself it waits for two looks, and its
+    // deadlines are read there. Only a host's loop, whose goal moves with its
+    // tasks and posts (BrowserHost: readiness waits, the stop command),
+    // sleeps to its next wake-up; this one turns as it always did, at most a
+    // millisecond a turn (GH #138: tests-repl live_page_test's .newtab test
+    // waited out its 20 s load deadline once every loop slept).
+    const browser = try Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    const loop = browser.event_loop orelse return error.NoEventLoop;
+    // The idle stretch's release and decommit behind it: nothing of its own
+    // is left to wake the loop.
+    const settled_at = realMs() + 1_500;
+    while (realMs() < settled_at) _ = loop.runOnceBlocking(100);
+
+    const Looks = struct {
+        polls: u32 = 0,
+        fn met(context: *anyopaque) bool {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.polls += 1;
+            return self.polls >= 3;
+        }
+    };
+    var looks: Looks = .{};
+    const started = realMs();
+    _ = try browser.spinEventLoopUntil(.{ .context = &looks, .met = Looks.met }, 5_000);
+    const took = realMs() - started;
+    if (took > 100) std.debug.print("a goal met at its third look took {d} ms of turns\n", .{took});
+    try testing.expect(looks.polls >= 3);
+    try testing.expect(took <= 250);
+}
