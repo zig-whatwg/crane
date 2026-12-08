@@ -276,22 +276,25 @@ pub const IDBDatabase = struct {
     /// when `scope` is null. A readwrite transaction's rollback snapshot
     /// copies only its scope: another store's records may be another
     /// transaction's - on another thread - while this one runs.
+    /// The copy is the schema's (`schemaAllocator`): a versionchange
+    /// transaction's abort swaps it in for the live one.
     pub fn cloneSchemaOf(self: *Self, scope: ?[]const []const u8) !Schema {
-        var copy = Schema.init(self.allocator);
-        errdefer deinitSchema(&copy, self.allocator);
+        const allocator = self.schemaAllocator();
+        var copy = Schema.init(allocator);
+        errdefer deinitSchema(&copy, allocator);
         if (scope) |names| {
             for (names) |name| {
                 const metadata = self.schema().getPtr(name) orelse continue;
-                var cloned = try metadata.clone(self.allocator);
-                errdefer cloned.deinit(self.allocator);
+                var cloned = try metadata.clone(allocator);
+                errdefer cloned.deinit(allocator);
                 try copy.put(cloned.name, cloned);
             }
             return copy;
         }
         var iterator = self.schema().valueIterator();
         while (iterator.next()) |metadata| {
-            var cloned = try metadata.clone(self.allocator);
-            errdefer cloned.deinit(self.allocator);
+            var cloned = try metadata.clone(allocator);
+            errdefer cloned.deinit(allocator);
             try copy.put(cloned.name, cloned);
         }
         return copy;
@@ -327,6 +330,18 @@ pub const IDBDatabase = struct {
 
     pub fn schema(self: *Self) *std.StringHashMap(ObjectStoreMetadata) {
         return if (self.backing) |database| database.schema() else &self.object_stores;
+    }
+
+    /// What every definition in `schema()` is made and freed with - each
+    /// object store's and index's, a rollback snapshot of them: the durable
+    /// database's allocator (its server's) for a connection, this
+    /// database's own for a standalone one. A connection's own `allocator`
+    /// is its realm's, and the schema is shared by every connection and
+    /// outlives each (lane conc1 B1a; tmp/plans/conc1-design.md, appendix
+    /// B1): a definition a connection made with its own allocator would be
+    /// freed with another's, or with it after its Browser ended.
+    pub fn schemaAllocator(self: *const Self) std.mem.Allocator {
+        return if (self.backing) |database| database.allocator else self.allocator;
     }
 
     pub fn transactionQueue(self: *Self) *std.ArrayListUnmanaged(*IDBTransaction) {
@@ -501,23 +516,26 @@ pub const IDBDatabase = struct {
 
         try txn.ensureRollbackSnapshot();
 
-        // Steps 9-10: create the object store and its handle.
-        const name_copy = try self.allocator.dupe(u8, name);
-        errdefer self.allocator.free(name_copy);
+        // Steps 9-10: create the object store and its handle. The
+        // definition is the schema's (`schemaAllocator`); the visible name
+        // and the handle are this connection's.
+        const definitions = self.schemaAllocator();
+        const name_copy = try definitions.dupe(u8, name);
+        errdefer definitions.free(name_copy);
         const visible_name = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(visible_name);
         try self.connection_names.ensureUnusedCapacity(self.allocator, 1);
 
         var key_path_copy: ?[]const u8 = null;
         if (options.key_path) |kp| {
-            key_path_copy = try self.allocator.dupe(u8, kp);
+            key_path_copy = try definitions.dupe(u8, kp);
         }
-        errdefer if (key_path_copy) |kp| self.allocator.free(kp);
-        const compound = if (options.compound_key_path) |paths| try key_path_mod.copyPathList(self.allocator, paths) else null;
-        errdefer if (compound) |paths| key_path_mod.freePathList(self.allocator, paths);
+        errdefer if (key_path_copy) |kp| definitions.free(kp);
+        const compound = if (options.compound_key_path) |paths| try key_path_mod.copyPathList(definitions, paths) else null;
+        errdefer if (compound) |paths| key_path_mod.freePathList(definitions, paths);
 
-        const data = try self.allocator.create(RecordData);
-        data.* = .{ .allocator = self.allocator, .definition_id = self.allocateStoreId() };
+        const data = try definitions.create(RecordData);
+        data.* = .{ .allocator = definitions, .definition_id = self.allocateStoreId() };
         errdefer data.release();
         const metadata = ObjectStoreMetadata{
             .record_data = data,
@@ -586,7 +604,8 @@ pub const IDBDatabase = struct {
             txn.retired_stores.appendAssumeCapacity(entry.value);
         }
         if (self.connection_names.fetchRemove(name)) |entry| self.allocator.free(entry.key);
-        metadata.deinit(self.allocator);
+        // The definition was the schema's, whichever connection made it.
+        metadata.deinit(self.schemaAllocator());
     }
 
     /// Close the database connection

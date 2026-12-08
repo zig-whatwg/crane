@@ -179,17 +179,19 @@ pub const BlobURLStore = struct {
         return self.createObjectURLWithOrigin(blob, storage_key, null, environment);
     }
 
-    /// `createObjectURLWithOrigin`, the URL made with `allocator` - the
-    /// caller's, which frees it (URL.createObjectURL's binding frees its
-    /// result with its realm's allocator). TODO(conc1 B1a): not yet.
-    pub fn createObjectURLIn(self: *BlobURLStore, allocator: std.mem.Allocator, blob: *BlobData, storage_key: []const u8, origin_nonce: ?u128, environment: ?*const anyopaque) ![]u8 {
-        _ = allocator;
-        return self.createObjectURLWithOrigin(blob, storage_key, origin_nonce, environment);
+    /// The settings object's opaque origin crosses threads only as a value.
+    /// The existing native API keeps its unknown-identity default. The URL
+    /// is made with the store's allocator (`createObjectURLIn`).
+    pub fn createObjectURLWithOrigin(self: *BlobURLStore, blob: *BlobData, storage_key: []const u8, origin_nonce: ?u128, environment: ?*const anyopaque) ![]u8 {
+        return self.createObjectURLIn(self.allocator, blob, storage_key, origin_nonce, environment);
     }
 
-    /// The settings object's opaque origin crosses threads only as a value.
-    /// The existing native API keeps its unknown-identity default.
-    pub fn createObjectURLWithOrigin(self: *BlobURLStore, blob: *BlobData, storage_key: []const u8, origin_nonce: ?u128, environment: ?*const anyopaque) ![]u8 {
+    /// `createObjectURLWithOrigin`, the URL made with `allocator`: the
+    /// caller's, which frees it - URL.createObjectURL's binding frees its
+    /// result with its realm's allocator, which is not the store's once the
+    /// store outlives one Browser (tmp/plans/conc1-design.md, the Profile).
+    /// The entry the store keeps is made with its own.
+    pub fn createObjectURLIn(self: *BlobURLStore, allocator: std.mem.Allocator, blob: *BlobData, storage_key: []const u8, origin_nonce: ?u128, environment: ?*const anyopaque) ![]u8 {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
         const origin = originOfKey(storage_key);
@@ -198,9 +200,9 @@ pub const BlobURLStore = struct {
         const uuid = try self.generateUUID();
         errdefer self.allocator.free(uuid);
 
-        // Create the full URL
-        const url = try std.fmt.allocPrint(self.allocator, "blob:{s}/{s}", .{ origin, uuid });
-        errdefer self.allocator.free(url);
+        // Create the full URL: the caller's.
+        const url = try std.fmt.allocPrint(allocator, "blob:{s}/{s}", .{ origin, uuid });
+        errdefer allocator.free(url);
 
         const captured = try CapturedEntry.create(self.allocator, storage_key, origin_nonce, blob, .{
             .retain = &retainPayload,

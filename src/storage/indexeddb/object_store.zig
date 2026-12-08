@@ -258,8 +258,11 @@ pub const IDBObjectStore = struct {
         if (schema.contains(name)) return IDBError.ConstraintError;
         try self.transaction.ensureRollbackSnapshot();
         try self.preserveSchemaForRollback();
-        const definition_name = try self.allocator.dupe(u8, name);
-        errdefer self.allocator.free(definition_name);
+        // The definition's name is the schema's; the handle's and the
+        // visible one are this connection's.
+        const definitions = self.transaction.db.schemaAllocator();
+        const definition_name = try definitions.dupe(u8, name);
+        errdefer definitions.free(definition_name);
         const handle_name = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(handle_name);
         const visible_name = try self.allocator.dupe(u8, name);
@@ -271,7 +274,7 @@ pub const IDBObjectStore = struct {
         const cached = self.transaction.object_stores.fetchRemove(self.name);
         if (connection_names.fetchRemove(self.name)) |entry| self.allocator.free(entry.key);
         connection_names.putAssumeCapacity(visible_name, {});
-        self.allocator.free(definition.value.name);
+        definitions.free(definition.value.name);
         definition.value.name = definition_name;
         schema.putAssumeCapacity(definition_name, definition.value);
         if (self.owned_name) |old| self.allocator.free(old);
@@ -967,7 +970,11 @@ pub const IDBObjectStore = struct {
         try self.preserveSchemaForRollback();
         const visible_name = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(visible_name);
-        const data = try @import("index.zig").IndexData.createWithKeyPath(self.allocator, name, path, options.unique, options.multi_entry);
+        // The definition is its store's (RecordData's allocator: the
+        // schema's, which every connection shares); a standalone handle's
+        // is its own.
+        const definitions = if (self.record_data) |records| records.allocator else self.allocator;
+        const data = try @import("index.zig").IndexData.createWithKeyPath(definitions, name, path, options.unique, options.multi_entry);
         errdefer data.release();
         const idx = try self.allocator.create(IDBIndex);
         errdefer self.allocator.destroy(idx);
@@ -977,7 +984,7 @@ pub const IDBObjectStore = struct {
         try self.indexes.ensureUnusedCapacity(1);
         try self.index_names_view.ensureUnusedCapacity(self.allocator, 1);
         if (self.record_data) |records| {
-            try records.indexes.ensureUnusedCapacity(self.allocator, 1);
+            try records.indexes.ensureUnusedCapacity(records.allocator, 1);
             data.definition_id = records.next_index_id;
             records.next_index_id += 1;
             records.indexes.putAssumeCapacity(data.name, data);
