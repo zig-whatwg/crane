@@ -665,7 +665,14 @@ fn uploadSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const 
         const asset = try std.fmt.allocPrint(a, "{s}/{s}.tar.gz", .{ dir, try package.assetName(a, .symbols, tag, t.name) });
         try c.exec(null, &.{ "tar", "-xzf", asset, "-C", unpacked });
         const name = Channel.nightly.binaryName();
-        const file = try std.fmt.allocPrint(a, "{s}/{s}/bin/{s}{s}", .{ unpacked, try package.topDirectory(a, .symbols, tag, t.name), name, if (t.builder == .macos) ".dSYM" else ".debug" });
+        // The debug file itself: sentry-cli's `check` reads a file, not a
+        // bundle (12-07 dry run #3: the .dSYM directory failed the check),
+        // and `upload` takes the file as well.
+        const top = try package.topDirectory(a, .symbols, tag, t.name);
+        const file = switch (t.builder) {
+            .macos => try std.fmt.allocPrint(a, "{s}/{s}/bin/{s}.dSYM/Contents/Resources/DWARF/{s}", .{ unpacked, top, name, name }),
+            .linux => try std.fmt.allocPrint(a, "{s}/{s}/bin/{s}.debug", .{ unpacked, top, name }),
+        };
         const report = try c.capture(null, try sentry.checkArgv(a, cli, file));
         c.log.line("symbols: {s}: {s}", .{ t.name, report[0..@min(report.len, 400)] });
         try files.append(a, file);
