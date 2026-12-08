@@ -448,7 +448,8 @@ fn undefineConfigHeaderValue(module: *std.Build.Module, include_path: []const u8
 
 /// nghttp2 - the HTTP/2 library libcurl speaks HTTP/2 through - compiled from
 /// Crane's fork at the commit build.zig.zon pins (`nghttp2`: zig-whatwg/nghttp2
-/// crane/1.70.0, 1.70.0 plus nghttp2_option_set_send_rfc7540_priorities),
+/// crane/1.70.0, 1.70.0 plus nghttp2_option_set_send_rfc7540_priorities and the
+/// decoder's table-size limit raised at submission),
 /// never a system library. Only lib/ is built, as upstream's --enable-lib-only
 /// does: lib/CMakeLists.txt's NGHTTP2_SOURCES and definitions; nghttp2ver.h is
 /// configured from its .in, as a git tree has no generated one.

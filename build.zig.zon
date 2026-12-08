@@ -101,12 +101,14 @@
         // fork, zig-whatwg/nghttp2 branch crane/1.70.0: nghttp2 1.70.0 (tag
         // v1.70.0) with nghttp2_option_set_send_rfc7540_priorities - a
         // request's HEADERS frame carries its priority fields again, as
-        // Chrome's do (queue 248-H2; written for upstream nghttp2). Compiled
+        // Chrome's do - and the HPACK decoder's limit raised when a larger
+        // SETTINGS_HEADER_TABLE_SIZE is sent, not at its ACK, as Chrome's is
+        // (queue 248-H2; both written for upstream nghttp2). Compiled
         // by kit/curl's curl_build.zig (buildNghttp2, lib/ only). Never a
         // system library.
         .nghttp2 = .{
-            .url = "git+https://github.com/zig-whatwg/nghttp2#f170e6778baaec6522e2680369f410815d097c16",
-            .hash = "N-V-__8AAMxYWQC-4bnlAWgpepBUIP7Zs6Qacbtz1fzCnlGp",
+            .url = "git+https://github.com/zig-whatwg/nghttp2#c62429a6f83c576c5ff46d31ec69dea6ecb7d214",
+            .hash = "N-V-__8AAOFqWQAdv4MfVRJMjWlFR8mBKl15fT42wMqOhCyH",
             .lazy = true,
         },
         // SQLite - kit/sqlite's storage engine, compiled in by
