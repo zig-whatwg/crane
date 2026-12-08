@@ -161,7 +161,7 @@ fn assetMembers(a: std.mem.Allocator, io: Io, dir: Io.Dir, asset: package.Asset,
     return members(a, io, out);
 }
 
-test "the CLI asset holds the program, its snapshot, the notices and BUILD_INFO - no library, no debug information (queue 268)" {
+test "the CLI asset holds the program, the notices and BUILD_INFO - no snapshot file (it is built into the program, #211), no library, no debug information (queue 268)" {
     const io = testing.io;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -173,8 +173,12 @@ test "the CLI asset holds the program, its snapshot, the notices and BUILD_INFO 
         const names = try assetMembers(a, io, tmp.dir, .cli, channel, debug);
         const binary = try std.fmt.allocPrint(a, "bin/{s}", .{channel.binaryName()});
         try testing.expect(contains(names, binary));
-        for ([_][]const u8{ "bin/whatwg_snapshot.bin", "LICENSE", "THIRD_PARTY_NOTICES.md", "BUILD_INFO.txt" }) |n| try testing.expect(contains(names, n));
+        for ([_][]const u8{ "LICENSE", "THIRD_PARTY_NOTICES.md", "BUILD_INFO.txt" }) |n| try testing.expect(contains(names, n));
         for (names) |n| {
+            // The engine's startup snapshot is inside the program (GitHub
+            // #211): a snapshot file a build left in zig-out/bin is not
+            // shipped beside it.
+            try testing.expect(!std.mem.endsWith(u8, n, ".bin"));
             try testing.expect(!std.mem.startsWith(u8, n, "lib/"));
             try testing.expect(!std.mem.startsWith(u8, n, "include/"));
             try testing.expect(std.mem.indexOf(u8, n, ".dSYM") == null);
@@ -209,7 +213,7 @@ test "the symbols asset holds only the debug information, beside where the progr
     try testing.expectEqualStrings("crane-nightly-2026-12-08-linux-x86_64-symbols", try package.assetName(a, .symbols, "nightly-2026-12-08", "linux-x86_64"));
 }
 
-test "the library asset: the self-contained archive, its link line, the snapshot, the header and the notices (queue 268, #116)" {
+test "the library asset: the self-contained archive, its link line, the header and the notices - no snapshot file, it is built into the archive (queue 268, #116, #211)" {
     const io = testing.io;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -218,8 +222,12 @@ test "the library asset: the self-contained archive, its link line, the snapshot
     defer tmp.cleanup();
     try fakeBuild(io, tmp.dir, .nightly);
     const names = try assetMembers(a, io, tmp.dir, .lib, .nightly, .dsym);
-    for ([_][]const u8{ "lib/libcrane.a", "lib/crane-link.txt", "lib/whatwg_snapshot.bin", "include/crane.h", "LICENSE", "THIRD_PARTY_NOTICES.md", "BUILD_INFO.txt" }) |n| try testing.expect(contains(names, n));
-    for (names) |n| try testing.expect(!std.mem.startsWith(u8, n, "bin/"));
+    for ([_][]const u8{ "lib/libcrane.a", "lib/crane-link.txt", "include/crane.h", "LICENSE", "THIRD_PARTY_NOTICES.md", "BUILD_INFO.txt" }) |n| try testing.expect(contains(names, n));
+    for (names) |n| {
+        try testing.expect(!std.mem.startsWith(u8, n, "bin/"));
+        // libcrane.a carries the startup snapshot (GitHub #211).
+        try testing.expect(!std.mem.endsWith(u8, n, ".bin"));
+    }
     try testing.expectEqualStrings("libcrane-nightly-2026-12-08-linux-x86_64", try package.assetName(a, .lib, "nightly-2026-12-08", "linux-x86_64"));
     try testing.expectEqualStrings("libcrane-nightly-2026-12-08-linux-x86_64", try package.topDirectory(a, .lib, "nightly-2026-12-08", "linux-x86_64"));
 }
