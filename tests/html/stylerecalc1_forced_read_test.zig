@@ -992,6 +992,29 @@ test "a descendant set reaches its subjects by id, attribute name, local name an
     try helpers.onFreshThread(subjectKindsReachTheirElements);
 }
 
+/// Class lists split on every ASCII whitespace byte (Infra's "split on ASCII
+/// whitespace"): the changed element's old and new lists, and each
+/// descendant's list the walk reads.
+fn classListsSplitOnAsciiWhitespace() !void {
+    const page = try openHasCards(".zone8 .lead { color: rgb(82, 83, 84); }", "");
+    defer page.close();
+    try page.run("$('title12').setAttribute('class', '\\ttitle\\f lead\\r\\n');");
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    try expectResolutions(page, "class zone8 among tabs and form feeds", "$('section').setAttribute('class', '\\nsection\\tzone8\\f'); $('card20').clientHeight;", 2, 10);
+    try page.run(
+        \\if (getComputedStyle($('title12')).color !== 'rgb(82, 83, 84)') throw new Error('title12: ' + getComputedStyle($('title12')).color);
+        \\if (getComputedStyle($('title13')).color === 'rgb(82, 83, 84)') throw new Error('title13 matched');
+    );
+    try expectResolutions(page, "class zone8 removed", "$('section').setAttribute('class', 'section\\r'); $('card20').clientHeight;", 2, 10);
+    try page.run(
+        \\if (getComputedStyle($('title12')).color !== 'rgb(10, 20, 30)') throw new Error('title12 after: ' + getComputedStyle($('title12')).color);
+    );
+}
+
+test "class lists split on tabs, newlines, form feeds and carriage returns, on the changed element and on each descendant a set's walk reads" {
+    try helpers.onFreshThread(classListsSplitOnAsciiWhitespace);
+}
+
 fn unchangedValuesReachNoStyle() !void {
     const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
     defer page.close();
