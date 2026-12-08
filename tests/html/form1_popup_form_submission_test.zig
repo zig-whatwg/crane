@@ -298,7 +298,7 @@ fn sameFrameSubmissions() !void {
         \\<iframe id=c name=c srcdoc="x"></iframe>
     );
     defer browser.deinit();
-    try until(browser, "['a', 'b', 'c'].every(id => { const d = document.getElementById(id).contentDocument; return !!d && d.readyState === 'complete'; }) && document.getElementById('a').contentDocument.forms.length === 1");
+    try until(browser, "['a', 'b', 'c'].every(id => { const d = document.getElementById(id).contentDocument; return !!d && d.URL === 'about:srcdoc' && d.readyState === 'complete'; }) && document.getElementById('a').contentDocument.forms.length === 1");
     try run(browser,
         \\globalThis.loads = { a: 0, b: 0, c: 0 };
         \\for (const id of ['a', 'b', 'c']) document.getElementById(id).addEventListener('load', () => loads[id]++);
@@ -382,7 +382,9 @@ fn stopLoadingCancelsPlansAimedAtItsTree() !void {
         \\<iframe id=c name=c srcdoc="x"></iframe>
     );
     defer browser.deinit();
-    try until(browser, "(() => { const d = document.getElementById('c').contentDocument; return !!d && d.readyState === 'complete'; })()");
+    // The srcdoc document, not the initial about:blank: window.stop() would
+    // cancel a srcdoc load still in flight.
+    try until(browser, "(() => { const d = document.getElementById('c').contentDocument; return !!d && d.URL === 'about:srcdoc' && d.readyState === 'complete'; })()");
     // In one task: a plan aimed at the child frame, one aimed at a new popup,
     // then window.stop(). Blink's FrameLoader::StopAllLoaders and Gecko's
     // nsDocShell::StopInternal cancel the plans aimed at the stopped frame
