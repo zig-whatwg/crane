@@ -1170,22 +1170,36 @@ test "a non-subject :has() anchor's descendants are walked once between style up
 fn styleAttributeReparsesItsText() !void {
     const page = try openHasCards("", "");
     defer page.close();
-    try page.run(
-        \\globalThis.base = document.createElement('base');
-        \\base.href = 'https://example.com/one/';
-        \\document.head.append(base);
-        \\globalThis.el = document.createElement('div');
-        \\el.setAttribute('style', 'background-image: url(./a.png);');
-        \\$('card4').append(el);
-        \\if (!getComputedStyle(el).backgroundImage.includes('/one/a.png')) throw new Error('first: ' + getComputedStyle(el).backgroundImage);
-        \\base.href = 'https://example.com/two/';
-        \\el.style.setProperty('background-image', 'url(./a.png)');
-        \\if (el.getAttribute('style') !== 'background-image: url(./a.png);') throw new Error('text: ' + el.getAttribute('style'));
-        \\if (!getComputedStyle(el).backgroundImage.includes('/two/a.png')) throw new Error('after setProperty: ' + getComputedStyle(el).backgroundImage);
-        \\base.href = 'https://example.com/three/';
-        \\el.setAttribute('style', el.getAttribute('style'));
-        \\if (!getComputedStyle(el).backgroundImage.includes('/three/a.png')) throw new Error('after setAttribute: ' + getComputedStyle(el).backgroundImage);
+    // As the WPT file: an unrelated CSSOM change first, so the attribute
+    // holds the block's serialization; then, after each base URL change,
+    // a change that leaves that text as it was.
+    const got = try page.evaluate(
+        \\(() => {
+        \\  const base = document.createElement('base');
+        \\  base.href = 'https://example.com/one/';
+        \\  document.head.append(base);
+        \\  const el = document.createElement('div');
+        \\  el.setAttribute('style', 'background-image: url(./a.png);');
+        \\  $('card4').append(el);
+        \\  const image = () => getComputedStyle(el).backgroundImage;
+        \\  const out = [image()];
+        \\  el.style.setProperty('background-color', 'green');
+        \\  const text = el.getAttribute('style');
+        \\  base.href = 'https://example.com/two/';
+        \\  out.push(image());
+        \\  el.style.setProperty('background-image', 'url(./a.png)');
+        \\  out.push(el.getAttribute('style') === text ? 'same text' : 'text ' + el.getAttribute('style'));
+        \\  out.push(image());
+        \\  base.href = 'https://example.com/three/';
+        \\  el.setAttribute('style', el.getAttribute('style'));
+        \\  out.push(image());
+        \\  return out.join(' | ');
+        \\})()
     );
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings(
+        \\url("https://example.com/one/a.png") | url("https://example.com/one/a.png") | same text | url("https://example.com/two/a.png") | url("https://example.com/three/a.png")
+    , got);
 }
 
 test "the style attribute set to its own text, or a CSSOM change that serializes to it, is parsed again against the base URL in force" {
