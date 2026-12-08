@@ -41,10 +41,10 @@ const middle_half_stroke = 0.75;
 
 const rows = 12;
 const cols = 22;
-const top = 1.2;
-const bottom = 31.25;
-const left = 2.25;
-const row_height: f64 = (bottom - top) / rows;
+const top: f64 = 1.2;
+const bottom: f64 = 31.25;
+const left: f64 = 2.25;
+const row_height: f64 = (bottom - top) / @as(f64, rows);
 const col_width: f64 = row_height / 2;
 
 const wordmark = "C R A N E";
