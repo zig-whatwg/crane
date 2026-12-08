@@ -27,8 +27,10 @@
 //!          [--label=<lane>] [--stop-file=<f> ...] [--dry-run]
 //!
 //! A frozen dir holds the runners of one tree: wpt_runner,
-//! wpt_runner_bug_finding, wpt_build_compare and whatwg_snapshot.bin with a
-//! SHA256SUMS over them (in <dir>/zig-out/bin or in <dir> itself), and
+//! wpt_runner_bug_finding and wpt_build_compare with a SHA256SUMS over them
+//! (in <dir>/zig-out/bin or in <dir> itself) - and over the snapshot file a
+//! runner from before GitHub #211 read beside itself; a later one carries its
+//! snapshot inside - and
 //! worklist.txt, wpt_build_differences.txt and BUILD_INFO (naming its
 //! commit) in <dir> - and, for the side the bug-finding runner runs (the
 //! tip), that tree's wpt_handle_leaks_baseline.txt, which its handle gate
@@ -429,11 +431,12 @@ fn sign(d: i64) []const u8 {
 // ---------------------------------------------------------------------------
 // Frozen dirs.
 
-/// What a frozen dir's SHA256SUMS must cover: the production runner and its
-/// snapshot always; the bug-finding runner and wpt_build_compare when the
-/// A/B runs its `bug` step.
-pub const runner_files = [_][]const u8{ "wpt_runner", "whatwg_snapshot.bin" };
-pub const bug_files = [_][]const u8{ "wpt_runner", "whatwg_snapshot.bin", "wpt_runner_bug_finding", "wpt_build_compare" };
+/// What a frozen dir's SHA256SUMS must cover: the production runner always;
+/// the bug-finding runner and wpt_build_compare when the A/B runs its `bug`
+/// step. Every other file it lists is checked too (window_common
+/// sumsProblem): the snapshot file beside a runner from before GitHub #211.
+pub const runner_files = [_][]const u8{"wpt_runner"};
+pub const bug_files = [_][]const u8{ "wpt_runner", "wpt_runner_bug_finding", "wpt_build_compare" };
 
 pub const Frozen = struct {
     dir: []const u8,

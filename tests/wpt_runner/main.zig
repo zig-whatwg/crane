@@ -2172,10 +2172,11 @@ const Shard = struct {
     /// shard and the output needs no disambiguating.
     label: ?[]const u8,
     /// The child's working directory, or null for this process's own. A
-    /// runner finds its snapshot from its working directory
-    /// (browser.Process, zig-out/bin/whatwg_snapshot.bin first), so a repeat
-    /// series' other runner runs from its own root (repeat.runnerRoot), with
-    /// every path it is given absolute.
+    /// repeat series' other runner runs from its own root
+    /// (repeat.runnerRoot), with every path it is given absolute, so nothing
+    /// it reads by a relative path is the supervisor's (a runner once found
+    /// its snapshot from its working directory; it carries it since GitHub
+    /// #211).
     cwd: ?[]const u8 = null,
 };
 
