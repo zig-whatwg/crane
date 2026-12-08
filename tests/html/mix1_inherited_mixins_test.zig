@@ -24,12 +24,17 @@ fn expectEval(page: helpers.Page, source: []const u8, expected: []const u8) !voi
 }
 
 test "includers of inherited mixins alias the exact same delegate function" {
-    // WebGLRenderingContextBase
-    try testing.expectEqual(interfaces.WebGLRenderingContext.call_clear, interfaces.WebGL2RenderingContext.call_clear);
-    try testing.expectEqual(interfaces.WebGLRenderingContext.get_canvas, interfaces.WebGL2RenderingContext.get_canvas);
-    // CanvasPath
-    try testing.expectEqual(interfaces.CanvasRenderingContext2D.call_moveTo, interfaces.Path2D.call_moveTo);
-    try testing.expectEqual(interfaces.CanvasRenderingContext2D.call_arc, interfaces.OffscreenCanvasRenderingContext2D.call_arc);
+    // WebGLRenderingContextBase (members it implements: GH #216 hides its
+    // NotImplemented stubs, whose delegates then refuse to compile).
+    try testing.expectEqual(interfaces.WebGLRenderingContext.call_getContextAttributes, interfaces.WebGL2RenderingContext.call_getContextAttributes);
+    try testing.expectEqual(interfaces.WebGLRenderingContext.call_getSupportedExtensions, interfaces.WebGL2RenderingContext.call_getSupportedExtensions);
+    // CanvasPath: every member is a NotImplemented stub, hidden (GH #216),
+    // so the includers' aliases are compared by type and by their shared
+    // `implemented` answer - taking a hidden delegate's value would compile it.
+    try expectHiddenAlias(interfaces.CanvasRenderingContext2D, interfaces.Path2D, "call_moveTo");
+    try expectHiddenAlias(interfaces.CanvasRenderingContext2D, interfaces.OffscreenCanvasRenderingContext2D, "call_arc");
+    // CanvasState, the 2D contexts' other shared mixin, which is implemented.
+    try testing.expectEqual(interfaces.CanvasRenderingContext2D.call_save, interfaces.OffscreenCanvasRenderingContext2D.call_save);
     // PaintTimingMixin
     try testing.expectEqual(interfaces.LargestContentfulPaint.get_paintTime, interfaces.PerformancePaintTiming.get_paintTime);
     // AbstractWorker
@@ -73,7 +78,17 @@ test "includers of inherited mixins alias the exact same delegate function" {
     try testing.expectEqual(interfaces.Element.get_assignedSlot, interfaces.Text.get_assignedSlot);
     try testing.expectEqual(interfaces.Element.call_getBoxQuads, interfaces.Text.call_getBoxQuads);
     try testing.expectEqual(interfaces.Element.call_getBoxQuads, interfaces.Document.call_getBoxQuads);
-    try testing.expectEqual(interfaces.Element.call_ariaNotify, interfaces.Document.call_ariaNotify);
+    // ARIANotifyMixin's only member is a NotImplemented stub, hidden (GH #216).
+    try expectHiddenAlias(interfaces.Element, interfaces.Document, "call_ariaNotify");
+}
+
+/// Two includers of a mixin share a member that GH #216 hides (its impl
+/// function is a NotImplemented stub): one delegate type, and one
+/// `implemented` answer - false - for both.
+fn expectHiddenAlias(comptime A: type, comptime B: type, comptime function: []const u8) !void {
+    try testing.expect(@TypeOf(@field(A, function)) == @TypeOf(@field(B, function)));
+    try testing.expect(!@field(A.implemented, function));
+    try testing.expect(!@field(B.implemented, function));
 }
 
 fn bodyAndStreamsMixins() !void {
