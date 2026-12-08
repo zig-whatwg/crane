@@ -512,7 +512,10 @@ fn bypassCache(context: *anyopaque, request: *const InternalRequest) bool {
 const PageExtraInfo = struct {
     allocator: Allocator,
     network: *fetch.network.NetworkContext,
+    /// The page's tab - 0 for a shared worker, whose page is its creator's
+    /// frame's (`frame`), found when the task runs.
     tab: u64,
+    frame: u64,
     method: []const u8,
     /// OWNED.
     params: []u8,
@@ -523,7 +526,7 @@ const PageExtraInfo = struct {
         const network = request.network orelse return allocator.free(params);
         const link = relay.link orelse return allocator.free(params);
         const self = allocator.create(PageExtraInfo) catch return allocator.free(params);
-        self.* = .{ .allocator = allocator, .network = network, .tab = relay.tab, .method = method, .params = params };
+        self.* = .{ .allocator = allocator, .network = network, .tab = relay.tab, .frame = relay.frame, .method = method, .params = params };
         // A closed owner loop drops it (TaskSink.post).
         _ = link.owner_sink.post(.{ .run = run, .drop = drop, .data = self, .source = .internal });
     }
@@ -533,7 +536,17 @@ const PageExtraInfo = struct {
         defer drop(data);
         const o = self.network.observerHere() orelse return;
         const side = fetch_observer.sideOf(o.context) orelse return;
-        fetch_observer.emitToTab(side, self.tab, self.method, self.params);
+        const tab = if (self.tab != 0) self.tab else tabOfFrame(side, self.frame) orelse return;
+        fetch_observer.emitToTab(side, tab, self.method, self.params);
+    }
+
+    /// The tab of navigable `frame` of the side's Browser, while it stands.
+    fn tabOfFrame(side: *@import("browser_side.zig").BrowserSide, frame: u64) ?u64 {
+        const browser = side.browser orelse return null;
+        const navigables = @import("dom").browser_state.existingNavigablesIn(browser.scope) orelse return null;
+        const bc = navigables.byId(frame) orelse return null;
+        if (bc.is_closed) return null;
+        return bc.getTop().id;
     }
 
     fn drop(data: ?*anyopaque) void {
