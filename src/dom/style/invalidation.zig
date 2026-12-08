@@ -742,9 +742,9 @@ fn changeOf(features: *const Features, which: Modelled, local_name: []const u8, 
         .class => {
             const before = old orelse "";
             const after = new orelse "";
-            var added = std.mem.tokenizeAny(u8, after, ascii_whitespace);
+            var added: Tokens = .of(after);
             while (added.next()) |name| if (!hasToken(before, name)) change.add(features, .class, name);
-            var removed = std.mem.tokenizeAny(u8, before, ascii_whitespace);
+            var removed: Tokens = .of(before);
             while (removed.next()) |name| if (!hasToken(after, name)) change.add(features, .class, name);
         },
         // The old id and the new (Blink's IdChangedForElement).
@@ -788,10 +788,38 @@ const Change = struct {
     }
 };
 
-const ascii_whitespace = " \t\n\x0c\r";
+/// The tokens of `list` split on ASCII whitespace (Infra's "split on ASCII
+/// whitespace", which a class attribute's set is parsed by): what
+/// std.mem.tokenizeAny over the five whitespace bytes yields, each byte
+/// tested by one switch rather than a search of the delimiters - the walks
+/// split every class attribute they pass.
+const Tokens = struct {
+    list: []const u8,
+    at: usize = 0,
+
+    fn of(list: []const u8) Tokens {
+        return .{ .list = list };
+    }
+
+    fn next(self: *Tokens) ?[]const u8 {
+        var i = self.at;
+        while (i < self.list.len and isAsciiWhitespace(self.list[i])) i += 1;
+        const start = i;
+        while (i < self.list.len and !isAsciiWhitespace(self.list[i])) i += 1;
+        self.at = i;
+        return if (i == start) null else self.list[start..i];
+    }
+};
+
+fn isAsciiWhitespace(byte: u8) bool {
+    return switch (byte) {
+        ' ', '\t', '\n', 0x0c, '\r' => true,
+        else => false,
+    };
+}
 
 fn hasToken(list: []const u8, token: []const u8) bool {
-    var it = std.mem.tokenizeAny(u8, list, ascii_whitespace);
+    var it: Tokens = .of(list);
     while (it.next()) |candidate| if (std.mem.eql(u8, candidate, token)) return true;
     return false;
 }
@@ -1100,13 +1128,13 @@ const Probe = struct {
     }
 
     /// Whether `node` carries a key of the sets - or may: an element with no
-    /// data to read, or a name too long to key, reads as carrying one.
+    /// data to read reads as carrying one.
     fn carriedBy(self: *const Probe, node: *NodeBase) bool {
         const element = node.registeredInstance() orelse return true;
         const data = element_data.of(element) orelse return true;
         if (self.kinds.tag and self.has(.tag, data.localName())) return true;
         if (self.kinds.class) {
-            var classes = std.mem.tokenizeAny(u8, data.classValue(), ascii_whitespace);
+            var classes: Tokens = .of(data.classValue());
             while (classes.next()) |class| if (self.has(.class, class)) return true;
         }
         if (self.kinds.id) {
@@ -1124,11 +1152,13 @@ const Probe = struct {
     }
 
     /// Whether `kind`:`name` is a key of the sets: ASCII case-insensitively,
-    /// as the keys are lowercased (`keyOf`).
+    /// as the keys are lowercased (`keyOf`). The one key is compared with no
+    /// key built - its kind, its length, then its bytes; a name too long to
+    /// key is no key of hashed sets either, but reads as one there.
     fn has(self: *const Probe, kind: Kind, name: []const u8) bool {
+        if (self.single) |single| return single[0] == @backingInt(kind) and single.len - 2 == name.len and std.ascii.eqlIgnoreCase(single[2..], name);
         var buffer: [key_capacity]u8 = undefined;
         const key = keyOf(&buffer, kind, name) orelse return true;
-        if (self.single) |single| return std.mem.eql(u8, single, key);
         for (self.sets) |set| if (set.keys.contains(key)) return true;
         return false;
     }
@@ -1455,7 +1485,7 @@ fn elementHasArgumentNames(features: *const Features, node: *NodeBase) bool {
         if (attribute.namespace_uri != null) continue;
         if (features.lookup(.attribute, attribute.local_name).in_has) return true;
         if (std.mem.eql(u8, attribute.local_name, "class")) {
-            var classes = std.mem.tokenizeAny(u8, attribute.value, ascii_whitespace);
+            var classes: Tokens = .of(attribute.value);
             while (classes.next()) |class| if (features.lookup(.class, class).in_has) return true;
         } else if (std.mem.eql(u8, attribute.local_name, "id")) {
             if (attribute.value.len != 0 and features.lookup(.id, attribute.value).in_has) return true;
