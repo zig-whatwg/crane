@@ -62,7 +62,7 @@ pub const SpeechRecognitionResultList = struct {
         /// the function that runs each. The binding installs indexed and named
         /// property handlers from this table (webidl.SpecialOperations).
         pub const special_operations: webidl.SpecialOperations = .{
-            .indexed_getter = .{ .function = "call_item" },
+            .indexed_getter = .{ .function = "call_item", .implemented = false },
         };
     };
 

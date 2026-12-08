@@ -67,7 +67,7 @@ pub const HTMLAllCollection = struct {
         /// property handlers from this table (webidl.SpecialOperations).
         pub const special_operations: webidl.SpecialOperations = .{
             .indexed_getter = .{ .function = "call_getter", .implemented = @hasDecl(HTMLAllCollectionImpl, "call_getter") },
-            .named_getter = .{ .function = "call_namedItem" },
+            .named_getter = .{ .function = "call_namedItem", .implemented = false },
             .supported_property_name = .{ .function = "isSupportedPropertyName", .implemented = @hasDecl(HTMLAllCollectionImpl, "isSupportedPropertyName") },
             .legacy_unenumerable_named_properties = true,
         };
