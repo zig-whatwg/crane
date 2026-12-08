@@ -1086,6 +1086,22 @@ pub const Item = struct {
     /// zig build test: the tests each suite ran (`suiteCounts`), for the
     /// per-suite floor (queue 284).
     suites: []const SuiteCount = &.{},
+    /// zig build test / test-browser: the tests the launcher classified
+    /// FLAKY, when they are the run's only failures (GitHub #210,
+    /// `flakyVerdicts`). Such an item has no `problem`: it counts only when
+    /// `check` finds a `flaky` ruling for each of them.
+    flaky: []const Flaky = &.{},
+};
+
+/// A test the launcher classified FLAKY (GitHub #210): its suite (the
+/// `test_launcher: <suite>: seed ...` batch line above it in its step's
+/// block) and its name as the build runner's `error: '<name>' failed:` line
+/// and the launcher's `FLAKY <name> (...)` verdict print it.
+pub const Flaky = struct {
+    suite: []const u8,
+    name: []const u8,
+    /// The verdict line, `<file>:<n>: <line>`.
+    shown: []const u8,
 };
 
 /// One test_launcher suite of a `zig build test` run: its name and how many
@@ -1842,7 +1858,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands" };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky };
 
 pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
 
@@ -1870,6 +1886,10 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: evidence-stands wants <id>\\tevidence-stands\\t<path>\\t<the evidence's tree>\\t<why main's change cannot affect it>", .{n}));
             continue;
         }
+        if (kind == .flaky and FlakyKey.parse(key) == null) {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: flaky wants <id>\\tflaky\\t<suite>\\t<the test's name as FLAKY prints it>\\t#<the issue that owns the flake>\\t<the main commit it was seen at>", .{n}));
+            continue;
+        }
         try out.append(arena, .{ .id = id, .kind = kind, .key = key, .line_no = n });
     }
     return out.items;
@@ -1893,6 +1913,46 @@ pub const EvidenceStands = struct {
         const reason = mem.trim(u8, it.rest(), " ");
         if (path.len == 0 or tree.len == 0 or reason.len == 0) return null;
         return .{ .path = path, .tree = tree, .reason = reason };
+    }
+};
+
+/// A `flaky` ruling's key (GitHub #210): a known launcher FLAKY in a native
+/// test run, owned by an open issue -
+/// `<suite>\t<test name>\t#<issue>\t<main commit>`: the suite and the test's
+/// exact name as the launcher prints them, the issue that owns the flake,
+/// and a commit of main's at which the flake was seen.
+pub const FlakyKey = struct {
+    suite: []const u8,
+    name: []const u8,
+    issue: u32,
+    commit: []const u8,
+
+    pub fn parse(key: []const u8) ?FlakyKey {
+        _ = key;
+        return null; // TODO(#210): red stub
+    }
+};
+
+/// The files of a test (GitHub #210): every path of `tree` whose name is
+/// the file part of the test's name.
+pub fn testFiles(arena: Allocator, name: []const u8, tree: []const []const u8) ![]const []const u8 {
+    _ = arena;
+    _ = name;
+    _ = tree;
+    return &.{}; // TODO(#210): red stub
+}
+
+/// A GitHub issue's state, behind a seam the tests replace (GitHub #210):
+/// a `flaky` ruling counts only while the issue that owns the flake is open.
+pub const IssueState = enum { open, closed };
+
+pub const Issues = struct {
+    ctx: *anyopaque,
+    /// The issue's state, or null when it cannot be read.
+    stateFn: *const fn (ctx: *anyopaque, arena: Allocator, number: u32) anyerror!?IssueState,
+
+    pub fn state(i: Issues, arena: Allocator, number: u32) !?IssueState {
+        return i.stateFn(i.ctx, arena, number);
     }
 };
 
@@ -1993,6 +2053,9 @@ pub const Options = struct {
     /// evidence/`): the per-suite floor's references (queue 284). Default:
     /// the main checkout's wpt-results/lanes.
     floor_root: ?[]const u8 = null,
+    /// Where a `flaky` ruling's issue state is read (GitHub #210); null: it
+    /// cannot be, and every `flaky` ruling is refused.
+    issues: ?Issues = null,
 };
 
 /// What a run of the check found, in the order it prints.
@@ -4530,4 +4593,215 @@ test "the check: a test run must hold every suite the newest reference run held 
     const r5 = try check(ar, g.git(), opts, ev5, held_text, "src/dom/**\twhy\n");
     try testing.expectEqual(@as(u32, 0), r5.problems);
     try testing.expect(reportHas(&r5, "NOTE per-suite floor", "no reference"));
+}
+
+// ---------------------------------------------------------------------------
+// GitHub #210: a known launcher FLAKY, owned by an open issue, in a native
+// test run.
+
+const flaky_name = "cdpt2_target_lifecycle_test.test.G7: a closing tab's page target goes first - its session's detach on the tab session, its targetDestroyed - then the tab session's detach on the browser session";
+
+/// A `zig build test` whose one failure is a FLAKY: the shape of a real
+/// gate's log (2026-12-07, the crash GitHub #199 owns), its trace cut short.
+fn flakyTestBody(comptime batch_counts: []const u8, comptime verdict: []const u8, comptime extra: []const u8, comptime summary: []const u8) []const u8 {
+    return "test_launcher: tests-dom: seed 0x1, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "test\n" ++
+        "+- test tests-devtools 480 pass, 1 skip, 1 fail (482 total)\n" ++
+        "test_launcher: tests-devtools: seed 0xc4ecad659660f388, batch 10: " ++ batch_counts ++ "; wall 41.5 s, child CPU 85.0 s, 53 processes, peak child RSS 652 MB\n" ++
+        "  replay: test_launcher /x/tests-devtools --seed=0xc4ecad659660f388 --batch=10\n" ++
+        "error: '" ++ flaky_name ++ "' failed:\n" ++
+        "       " ++ verdict ++ " " ++ flaky_name ++ " (first run: crash, batch 42 position 4, seed 0xc4ecad659660f388; alone: pass pass; after the tests before it in its process (from position 0): pass)\n" ++
+        "       launcher: test process terminated with signal ABRT\n" ++
+        "       /x/src/devtools/browser_target.zig:690:42: 0x7fcc22b in run (root.zig)\n" ++
+        "               defer task.side.allocator.destroy(task);\n" ++
+        "failed command: cd . && /x/test_launcher /x/tests-devtools --name=tests-devtools --batch=10 --launch-seed=random --timeout=300\n" ++
+        extra ++
+        "global state: 219 variables, none above the baseline (214).\n" ++
+        "  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0\n" ++
+        "engine boundary: 0 references in 0 files, none above the baseline.\n" ++
+        summary ++ "\n";
+}
+
+const flaky_counts = "PASS 480 SKIP 1 FAIL 0 ORDER-DEPENDENT 0 FLAKY 1 NOT-RUN 0 LAUNCHER-ERROR 0";
+const flaky_summary = "Build Summary: 1217/1219 steps succeeded (1 failed); 19113/19150 tests passed (36 skipped, 1 failed)";
+const flaky_body = flakyTestBody(flaky_counts, "FLAKY", "", flaky_summary);
+
+fn flakyItems(ar: Allocator, comptime body: []const u8) ![]const Item {
+    return nativeItems(ar, "gate-linux.log", parseRemoteLog(remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -j2 -Dlaunch-seed=random --summary line;", body, "0")).?);
+}
+
+test "a FLAKY verdict, the run's only failure: the item names the test and its suite and has no problem of its own (#210)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const items = try flakyItems(ar, flaky_body);
+    try testing.expectEqual(@as(usize, 1), items.len);
+    try testing.expectEqual(NativeKind.test_all, items[0].kind);
+    if (items[0].problem) |p| std.debug.print("problem: {s}\n", .{p});
+    try testing.expect(items[0].problem == null);
+    try testing.expectEqual(@as(usize, 1), items[0].flaky.len);
+    try testing.expectEqualStrings("tests-devtools", items[0].flaky[0].suite);
+    try testing.expectEqualStrings(flaky_name, items[0].flaky[0].name);
+    try testing.expect(mem.startsWith(u8, items[0].flaky[0].shown, "gate-linux.log:"));
+    try testing.expect(mem.indexOf(u8, items[0].flaky[0].shown, "FLAKY cdpt2_target_lifecycle_test.test.G7") != null);
+    // A run with a FLAKY is never a per-suite floor reference.
+    const floor = try floorItems(ar, &.{.{ .path = "other/evidence/gate-linux.log", .text = remoteLog("tree " ++ sha_a ++ " clean", "linux", "zig build test -j2 -Dlaunch-seed=random --summary line;", flaky_body, "0") }});
+    try testing.expectEqual(@as(usize, 0), floor.len);
+}
+
+test "a failure that is not only FLAKY verdicts stays a problem, whatever else is FLAKY (#210)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    // The same test, FAIL: a ruling for a flake can never clear it.
+    const fail = try flakyItems(ar, flakyTestBody("PASS 480 SKIP 1 FAIL 1 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0", "FAIL", "", flaky_summary));
+    try testing.expect(fail[0].problem != null);
+    try testing.expectEqual(@as(usize, 0), fail[0].flaky.len);
+    // ORDER-DEPENDENT: neither.
+    const order = try flakyItems(ar, flakyTestBody("PASS 480 SKIP 1 FAIL 0 ORDER-DEPENDENT 1 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0", "ORDER-DEPENDENT", "", flaky_summary));
+    try testing.expect(order[0].problem != null);
+    try testing.expectEqual(@as(usize, 0), order[0].flaky.len);
+    // A FLAKY beside a FAIL in another suite: the run is a failure.
+    const both = try flakyItems(ar, flakyTestBody(flaky_counts, "FLAKY", "test\n+- test tests-css 9 pass, 1 fail (10 total)\n" ++
+        "test_launcher: tests-css: seed 0x2, batch 10: PASS 9 SKIP 0 FAIL 1 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s\n" ++
+        "error: 'values.test.a' failed:\n       FAIL values.test.a (first run: fail; alone: fail fail)\n", "Build Summary: 1216/1219 steps succeeded (2 failed); 19112/19150 tests passed (36 skipped, 2 failed)"));
+    try testing.expect(both[0].problem != null);
+    try testing.expectEqual(@as(usize, 0), both[0].flaky.len);
+    // A summary that counts more failures than the FLAKY verdicts account for.
+    const more = try flakyItems(ar, flakyTestBody(flaky_counts, "FLAKY", "", "Build Summary: 1216/1219 steps succeeded (2 failed); 19112/19150 tests passed (36 skipped, 2 failed)"));
+    try testing.expect(more[0].problem != null);
+    try testing.expectEqual(@as(usize, 0), more[0].flaky.len);
+    // A crash or a timeout in the summary is never a flake's.
+    const crashed = try flakyItems(ar, flakyTestBody(flaky_counts, "FLAKY", "", "Build Summary: 1217/1219 steps succeeded (1 failed); 19113/19150 tests passed (36 skipped, 1 failed, 1 crashed)"));
+    try testing.expect(crashed[0].problem != null);
+    try testing.expectEqual(@as(usize, 0), crashed[0].flaky.len);
+}
+
+test "rulings: a `flaky` line names the suite, the test, the owning issue and a commit of main's (#210)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const k = FlakyKey.parse("tests-devtools\t" ++ flaky_name ++ "\t#199\t2965c360c").?;
+    try testing.expectEqualStrings("tests-devtools", k.suite);
+    try testing.expectEqualStrings(flaky_name, k.name);
+    try testing.expectEqual(@as(u32, 199), k.issue);
+    try testing.expectEqualStrings("2965c360c", k.commit);
+    try testing.expect(FlakyKey.parse("tests-devtools\tx.test.a\t199\t" ++ sha_m) != null);
+    var bad: std.ArrayList([]const u8) = .empty;
+    const r = try parseRulings(ar, "x-1\tflaky\ttests-devtools\tx.test.a\t#199\t2965c360c\n" ++
+        "x-2\tflaky\ttests-devtools\tx.test.a\t#199\n" ++ // no commit
+        "x-3\tflaky\ttests-devtools\tx.test.a\t#none\t2965c360c\n" ++ // no issue number
+        "x-4\tflaky\ttests-devtools\tx.test.a\t#199\tmain\n" ++ // a name, not a commit
+        "x-5\tflaky\t\tx.test.a\t#199\t2965c360c\n", &bad); // no suite
+    try testing.expectEqual(@as(usize, 1), r.len);
+    try testing.expectEqual(RulingKind.flaky, r[0].kind);
+    try testing.expectEqual(@as(usize, 4), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:2: flaky wants") != null);
+}
+
+/// Issue states a test gives.
+const FakeIssues = struct {
+    open: []const u32 = &.{},
+    closed: []const u32 = &.{},
+
+    fn issues(self: *FakeIssues) Issues {
+        return .{ .ctx = self, .stateFn = stateImpl };
+    }
+    fn stateImpl(ctx: *anyopaque, arena: Allocator, number: u32) anyerror!?IssueState {
+        _ = arena;
+        const self: *FakeIssues = @ptrCast(@alignCast(ctx));
+        if (mem.indexOfScalar(u32, self.open, number) != null) return .open;
+        if (mem.indexOfScalar(u32, self.closed, number) != null) return .closed;
+        return null;
+    }
+};
+
+/// The standard evidence, with the Linux gate's `zig build test` failing on
+/// one FLAKY.
+fn flakyEvidence(ar: Allocator, rulings: []const u8) !Evidence {
+    const t = "tree " ++ sha_a ++ " clean";
+    const rest = "Build Summary: 97/97 steps succeeded\nBuild Summary: 9/9 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 21 processes\nBuild Summary: 60/60 steps succeeded\ntest_launcher: tests-dom: verify: 4 of 4 tests PASS, 0 FAIL; 1 processes\nBuild Summary: 62/62 steps succeeded\n";
+    const cmd = "zig build test -Dlaunch-seed=random --summary line; zig build test-browser --summary line; zig build wpt-runner --summary line; zig build test-verify -Dverify-files=tests/dom/a_test.zig --summary line; zig build test-verify -Dverify-files=tests/dom/a_test.zig -Dsanitize-thread --summary line;";
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, sha_a)) |f| {
+        if (mem.eql(u8, f.path, "gate-linux.log")) continue;
+        try all.append(ar, f);
+    }
+    try all.append(ar, .{ .path = "gate-linux.log", .text = remoteLog(t, "linux", cmd, flaky_body ++ rest, "0") });
+    try all.append(ar, .{ .path = "rulings.txt", .text = try std.fmt.allocPrint(ar, "{s}{s}", .{ rulings_text, rulings }) });
+    return readEvidence(ar, all.items);
+}
+
+test "the check: a FLAKY clears only by a `flaky` ruling of main's whose issue is open, whose commit is main's, and whose test the branch leaves alone (#210)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "ls-tree -r --name-only -z " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00tests/devtools/cdpt2_target_lifecycle_test.zig\x00src/css/m.zig\x00");
+    var fi: FakeIssues = .{ .open = &.{199}, .closed = &.{50} };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .issues = fi.issues() };
+    const ruling = "lane1-5\tflaky\ttests-devtools\t" ++ flaky_name ++ "\t#199\t" ++ sha_m[0..10] ++ "\n";
+    const held5 = held_text ++ "- 1:21 PM ET main: [ruling lane1-5] flaky: devtools G7, the known #199 crash, present at main\n";
+
+    // 1. No ruling: the Linux test gate is missing, and says what it needs.
+    const r1 = try check(ar, g.git(), opts, try flakyEvidence(ar, ""), held5, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "FLAKY " ++ flaky_name[0..40]));
+    try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "no `flaky` ruling"));
+    try testing.expect(reportHas(&r1, "OK zig build test on macos", ""));
+
+    // 2. main's ruling: the gate counts, and the report names the test, the
+    // issue and the commit.
+    const r2 = try check(ar, g.git(), opts, try flakyEvidence(ar, ruling), held5, "src/dom/**\twhy\n");
+    for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK zig build test on linux", ""));
+    try testing.expect(reportHas(&r2, "OK   FLAKY tests-devtools " ++ flaky_name[0..40], "[ruling lane1-5]: issue #199 open; seen at main 1111111111; tests/devtools/cdpt2_target_lifecycle_test.zig unchanged by the branch"));
+
+    // 3. The owning issue is closed: the flake is no longer known.
+    const closed_line = "lane1-5\tflaky\ttests-devtools\t" ++ flaky_name ++ "\t#50\t" ++ sha_m[0..10] ++ "\n";
+    const r3 = try check(ar, g.git(), opts, try flakyEvidence(ar, closed_line), held5, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "issue #50 is closed"));
+
+    // 4. The commit is not main's (a lane commit): refused.
+    const lane_line = "lane1-5\tflaky\ttests-devtools\t" ++ flaky_name ++ "\t#199\t" ++ sha_a[0..10] ++ "\n";
+    const r4 = try check(ar, g.git(), opts, try flakyEvidence(ar, lane_line), held5, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r4, "MISSING zig build test on linux", "aaaaaaaaaa is not a commit of main's"));
+
+    // 5. The issue's state cannot be read: refused.
+    var none: FakeIssues = .{};
+    const r5 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .issues = none.issues() }, try flakyEvidence(ar, ruling), held5, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r5, "MISSING zig build test on linux", "the state of issue #199 cannot be read"));
+    const r5b = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, try flakyEvidence(ar, ruling), held5, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r5b, "MISSING zig build test on linux", "the state of issue #199 cannot be read"));
+
+    // 6. The lane's own line with no ruling of main's behind it.
+    const r6 = try check(ar, g.git(), opts, try flakyEvidence(ar, ruling), held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r6, "MISSING zig build test on linux", "no `[ruling lane1-5]` line from main or the user"));
+
+    // 7. A ruling for another test of the suite clears nothing.
+    const other_line = "lane1-5\tflaky\ttests-devtools\tcdpt2_target_lifecycle_test.test.G8\t#199\t" ++ sha_m[0..10] ++ "\n";
+    const r7 = try check(ar, g.git(), opts, try flakyEvidence(ar, other_line), held5, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r7, "MISSING zig build test on linux", "no `flaky` ruling"));
+
+    // 8. The branch changes the test's file: the flake may be the branch's.
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00tests/devtools/cdpt2_target_lifecycle_test.zig\x00docs/lessons/l.md\x00");
+    const r8 = try check(ar, g.git(), opts, try flakyEvidence(ar, ruling), held5, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r8, "MISSING zig build test on linux", "the branch changes tests/devtools/cdpt2_target_lifecycle_test.zig"));
+}
+
+test "a test's files: every path whose name is the file part of the test's name (#210)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    const tree = [_][]const u8{ "tests/devtools/cdpt2_target_lifecycle_test.zig", "src/dom/node.zig", "src/html/node.zig", "src/dom/nodes.zig", "tools/x.zig" };
+    const one = try testFiles(ar, flaky_name, &tree);
+    try testing.expectEqual(@as(usize, 1), one.len);
+    try testing.expectEqualStrings("tests/devtools/cdpt2_target_lifecycle_test.zig", one[0]);
+    // A test in a module's file: the last part before `.test.`, wherever it is.
+    const two = try testFiles(ar, "dom.node.test.append: a.test.b", &tree);
+    try testing.expectEqual(@as(usize, 2), two.len);
+    // No file part, or no such file: none (and the ruling is refused).
+    try testing.expectEqual(@as(usize, 0), (try testFiles(ar, "test.top level", &tree)).len);
+    try testing.expectEqual(@as(usize, 0), (try testFiles(ar, "gone_test.test.a", &tree)).len);
 }
