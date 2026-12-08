@@ -674,7 +674,8 @@ fn fontTextParent() !void {
     const assigned_node = dom.instance_bridge.getNodeBase(assigned_instance) orelse return error.NoText;
     {
         // Held while read, released before script runs again.
-        const assigned_style = (try dom.style.engine.fontStyleForText(assigned_node)) orelse return error.NoAssignedStyle;
+        // null: no rendering step's shared answers - a fresh walk.
+        const assigned_style = (try dom.style.engine.fontStyleForText(null, assigned_node)) orelse return error.NoAssignedStyle;
         defer assigned_style.release();
         try std.testing.expectEqual(@as(f64, 700), assigned_style.style.get(.font_weight).number);
     }
@@ -694,7 +695,7 @@ fn fontTextParent() !void {
 /// Whether `node`'s text has a font style (dom.style.engine.fontStyleForText),
 /// the hold released at once.
 fn selectsFontStyle(node: *dom.NodeBase) !bool {
-    const held = (try dom.style.engine.fontStyleForText(node)) orelse return false;
+    const held = (try dom.style.engine.fontStyleForText(null, node)) orelse return false;
     defer held.release();
     return true;
 }
