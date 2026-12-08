@@ -98,6 +98,22 @@ fn holdStderr(held: *std.atomic.Value(bool)) void {
     while (true) std.Options.debug_io.sleep(.fromSeconds(60), .awake) catch {};
 }
 
+/// Name the calling thread (what the platform's spawnThread does for a
+/// thread of Crane's: crane-browser, crane-network, ...).
+fn nameThisThread(name: [:0]const u8) void {
+    if (comptime builtin.os.tag.isDarwin()) {
+        _ = std.c.pthread_setname_np(name.ptr);
+    } else {
+        _ = std.c.pthread_setname_np(std.c.pthread_self(), name.ptr);
+    }
+}
+
+/// A panic on a thread named as the network's scheduler names its own.
+fn panicOnNetworkThread() void {
+    nameThisThread("crane-network");
+    triggerPanic();
+}
+
 noinline fn triggerNullRead() noreturn {
     const p: *allowzero volatile u8 = @ptrFromInt(0x10);
     _ = p.*;
@@ -140,6 +156,29 @@ pub fn main(init: std.process.Init) !void {
         triggerPanic();
     } else if (std.mem.eql(u8, args[1], "panic")) {
         triggerPanic();
+    } else if (std.mem.eql(u8, args[1], "image-table-cost")) {
+        // Queue 268a's start cost: the module table installSignalHandlers
+        // records, timed over many runs (not a test: a measurement's probe).
+        const runs: u64 = 2000;
+        var t0: std.c.timespec = undefined;
+        var t1: std.c.timespec = undefined;
+        _ = std.c.clock_gettime(.MONOTONIC, &t0);
+        for (0..runs) |_| crash_handler.recordImages();
+        _ = std.c.clock_gettime(.MONOTONIC, &t1);
+        const ns: u64 = @intCast((t1.sec - t0.sec) * std.time.ns_per_s + (t1.nsec - t0.nsec));
+        const images = crash_handler.loadedImages().len;
+        var buf: [256]u8 = undefined;
+        const line = std.fmt.bufPrint(&buf, "image table: {d} images, {d} ns per recording ({d} ns per image), {d} runs\n", .{ images, ns / runs, ns / runs / @max(images, 1), runs }) catch "";
+        _ = std.c.write(1, line.ptr, line.len);
+    } else if (std.mem.eql(u8, args[1], "panic-context")) {
+        // The Context line (queue 270): the CLI, three tabs open.
+        crash_handler.setEntry(.cli);
+        for (0..3) |_| crash_handler.tabOpened();
+        triggerPanic();
+    } else if (std.mem.eql(u8, args[1], "panic-network-thread")) {
+        crash_handler.setEntry(.cli);
+        const thread = std.Thread.spawn(.{}, panicOnNetworkThread, .{}) catch @panic("thread");
+        thread.join();
     } else if (std.mem.eql(u8, args[1], "abort")) {
         triggerAbort();
     } else if (std.mem.eql(u8, args[1], "trap")) {

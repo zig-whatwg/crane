@@ -79,13 +79,23 @@ pub const dynamic_js = "export const d = 'D';";
 
 /// A shared worker: each connection hears `connected`, then its messages are
 /// fetched as URLs - but `busy|<ms>`, which runs that long (saying so as it
-/// starts and ends).
+/// starts and ends), `import|<url>`, which runs importScripts (`imported yes`
+/// once /import.js ran), and `sync|<url>`, which sends a synchronous XHR
+/// (`status <n> <body>`).
 pub const shared_js =
     \\onconnect = (e) => {
     \\  const port = e.ports[0];
     \\  port.postMessage('connected');
     \\  port.onmessage = async (m) => {
     \\    const [op, arg] = String(m.data).split('|');
+    \\    if (op === 'import') {
+    \\      try { importScripts(arg); port.postMessage('imported ' + (self.imported ? 'yes' : 'no')); } catch (x) { port.postMessage('ERR ' + x.name); }
+    \\      return;
+    \\    }
+    \\    if (op === 'sync') {
+    \\      try { const x = new XMLHttpRequest(); x.open('GET', arg, false); x.send(); port.postMessage('status ' + x.status + ' ' + x.responseText); } catch (x) { port.postMessage('ERR ' + x.name); }
+    \\      return;
+    \\    }
     \\    if (op === 'busy') {
     \\      port.postMessage('busy start');
     \\      const end = Date.now() + Number(arg);

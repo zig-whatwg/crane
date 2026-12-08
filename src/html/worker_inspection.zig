@@ -67,8 +67,10 @@ pub const Opening = struct {
     /// and service workers.
     tab: u64,
     /// A dedicated worker's frame: the navigable of the Window that made the
-    /// first worker of its chain (Chrome's parentFrameId). 0 for shared and
-    /// service workers.
+    /// first worker of its chain (Chrome's parentFrameId). A shared worker's:
+    /// the navigable of the Window that made it, which only its script's held
+    /// request names (Chrome's WorkerScriptFetcher fetches it for that frame).
+    /// 0 for service workers.
     frame: u64 = 0,
     /// A nested dedicated worker's owner worker's relay id (`Relay.id`); 0
     /// when its owner is a Window, or none had a relay.

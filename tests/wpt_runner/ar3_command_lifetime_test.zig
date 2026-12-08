@@ -4,6 +4,7 @@ const std = @import("std");
 const browser_mod = @import("browser");
 const engine = @import("engine");
 const driver_mod = @import("test_driver.zig");
+const html_full = @import("html_full");
 const testing = std.testing;
 const Finish = enum { resolve, reject, cancel, destroy };
 
@@ -355,4 +356,88 @@ test "removed frames leave no native context (the control: no click)" {
 
 test "Element Click on a frame's button leaves no native context once the frame is removed: scrollIntoView's promise is released" {
     try onOwnThread(.click_in_frame);
+}
+
+// ----------------------------------------------------------------------------
+// Lane gate1 (GitHub #205): set_permission takes the clipboard permissions
+// ----------------------------------------------------------------------------
+
+/// Permissions B.1.1 "Set Permission" converts the descriptor to its name's
+/// permission descriptor type (step 4); which names a remote end has one for
+/// is its own: ChromeDriver hands the descriptor to CDP Browser.setPermission,
+/// whose PermissionDescriptorToPermissionType (Chrome 157.0.8103.78,
+/// content/browser/devtools/protocol/browser_handler.cc) takes clipboard-read
+/// (CLIPBOARD_READ_WRITE) and clipboard-write (CLIPBOARD_SANITIZED_WRITE).
+/// The runner refused both, as permissions.query does, so
+/// clipboard-apis/permissions/readText-granted.https.html's
+/// tryGrantReadPermission() left "prompt" in place and its read of an empty
+/// clipboard was refused: the 0.1 gate's one hard blocker. The steps are the
+/// file's: grant clipboard-read, then the user's click, then readText().
+fn clipboardPermissionIsSettable() !void {
+    const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
+    defer browser.deinit();
+    try browser.navigate("about:blank", .window);
+    const page = browser.current_context orelse return error.NoPage;
+    // A secure origin: navigator.clipboard exists, and the override has a
+    // permission key (the top-level origin).
+    try page.loadHTML("<!doctype html><body>Body needed for test_driver.click()</body>", .{ .base_url = "https://web-platform.test:8443/clipboard-apis/permissions/readText-granted.https.html" });
+    const driver = try driver_mod.TestDriver.create(testing.allocator);
+    defer driver.destroy();
+    driver.defineNatives(browser.getRealm() orelse return error.NoRealm);
+    defer driver_mod.TestDriver.resetPermissions(browser.scope);
+    defer driver.endTest();
+
+    // tryGrantReadPermission().
+    try page.runScript(
+        \\globalThis.result = 'pending';
+        \\__crane_test_driver_set_permission({ descriptor: { name: 'clipboard-read' }, state: 'granted' })
+        \\  .then(() => { result = 'set'; }, error => { result = 'rejected:' + String(error); });
+    );
+    try runUntilSettled(browser);
+    try page.runScript("if (result !== 'set') throw new Error('set_permission refused clipboard-read: ' + result);");
+
+    // waitForUserActivation(): the click's activation, then readText() of
+    // the empty clipboard, which only the granted permission lets through.
+    html_full.user_activation.notifyActivation(page.document_instance orelse return error.NoDocument);
+    try page.runScript(
+        \\result = 'pending';
+        \\navigator.clipboard.readText()
+        \\  .then(text => { result = 'fulfilled:[' + text + ']'; }, error => { result = 'rejected:' + error.name; });
+    );
+    try runUntilSettled(browser);
+    try page.runScript("if (result !== 'fulfilled:[]') throw new Error('a granted clipboard-read did not read the empty clipboard: ' + result);");
+
+    // tryGrantWritePermission(): accepted too.
+    try page.runScript(
+        \\result = 'pending';
+        \\__crane_test_driver_set_permission({ descriptor: { name: 'clipboard-write' }, state: 'granted' })
+        \\  .then(() => { result = 'set'; }, error => { result = 'rejected:' + String(error); });
+    );
+    try runUntilSettled(browser);
+    try page.runScript("if (result !== 'set') throw new Error('set_permission refused clipboard-write: ' + result);");
+
+    // permissions.query keeps refusing the clipboard names (Firefox and
+    // Safari; [ruling clip1-1] R3).
+    try page.runScript(
+        \\result = 'pending';
+        \\navigator.permissions.query({ name: 'clipboard-read' })
+        \\  .then(status => { result = 'fulfilled:' + status.state; }, error => { result = 'rejected:' + error.name; });
+    );
+    try runUntilSettled(browser);
+    try page.runScript("if (result !== 'rejected:TypeError') throw new Error('permissions.query answered clipboard-read: ' + result);");
+}
+
+test "set_permission grants clipboard-read, and readText of an empty clipboard then resolves the empty string" {
+    const Run = struct {
+        failure: ?anyerror = null,
+        fn run(self: *@This()) void {
+            clipboardPermissionIsSettable() catch |err| {
+                self.failure = err;
+            };
+        }
+    };
+    var run: Run = .{};
+    const thread = try std.Thread.spawn(.{}, Run.run, .{&run});
+    thread.join();
+    if (run.failure) |err| return err;
 }

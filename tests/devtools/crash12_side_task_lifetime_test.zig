@@ -33,6 +33,7 @@ const browser_mod = @import("browser");
 const devtools = @import("devtools");
 const platform = @import("platform");
 const cdp = @import("cdp_client.zig");
+const site_mod = @import("cdpt2_site.zig");
 
 const BrowserHost = browser_mod.BrowserHost;
 const Browser = browser_mod.Browser;
@@ -613,4 +614,154 @@ test "a side's install posted while the CPU throttle's debt holds the Browser, o
     Browser.freeTabs(allocator, after);
     // Nothing listened: no tab of the Browser was reported.
     try testing.expectEqual(@as(usize, 0), sink.posted);
+}
+
+// ============================================================================
+// The Fetch interception's tasks (GH #199's last path, lane cdp3)
+// ============================================================================
+
+/// A Browser on its first tab showing a page of a loopback site, a server on
+/// it, a client attached to that page with Fetch enabled as `fetch_enable`
+/// says, and the page's fetch() of the site's /data.json held
+/// (Fetch.requestPaused): `window.answer` is its text.
+const HeldFetch = struct {
+    allocator: std.mem.Allocator,
+    site: *site_mod.Site,
+    host: *BrowserHost,
+    server: ?*devtools.Server,
+    client: ?*cdp.Client,
+    tab: Browser.TabId,
+    page_id: []u8,
+    session: []u8,
+    request_id: []u8,
+
+    fn start(allocator: std.mem.Allocator, fetch_enable: []const u8) !HeldFetch {
+        const site = try site_mod.Site.start(allocator);
+        errdefer site.stop();
+        const host = try BrowserHost.start(allocator, .{});
+        errdefer host.stop();
+        const tabs = try host.listTabs(allocator);
+        defer Browser.freeTabs(allocator, tabs);
+        if (tabs.len == 0) return error.NoTab;
+        const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host });
+        errdefer server.stop();
+        const client = try connectBrowser(allocator, server);
+        errdefer client.close();
+        const page_id = try firstTargetOf(allocator, client, "page");
+        errdefer allocator.free(page_id);
+        var buffer: [256]u8 = undefined;
+        const attached = try client.call("Target.attachToTarget", try std.fmt.bufPrint(&buffer, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{page_id}), "");
+        defer attached.deinit();
+        const session = try allocator.dupe(u8, cdp.stringAt(attached.value, "result.sessionId") orelse return error.NotAttached);
+        errdefer allocator.free(session);
+        // A document of the site's origin, so its fetch of /data.json is
+        // same-origin (the site answers any other path with a text/plain
+        // 404, a document all the same).
+        var url_buffer: [96]u8 = undefined;
+        try expectNoError(try client.call("Page.navigate", try std.fmt.bufPrint(&buffer, "{{\"url\":\"{s}\"}}", .{try site.url(&url_buffer, "/page")}), session));
+        try expectNoError(try client.call("Fetch.enable", fetch_enable, session));
+        try expectNoError(try client.call("Runtime.evaluate", try std.fmt.bufPrint(&buffer, "{{\"expression\":\"window.answer = fetch('{s}').then(r => r.text()); 0\"}}", .{try site.url(&url_buffer, "/data.json")}), session));
+        const paused = try client.waitEvent("Fetch.requestPaused");
+        defer paused.deinit();
+        const request_id = try allocator.dupe(u8, cdp.stringAt(paused.value, "params.requestId").?);
+        return .{ .allocator = allocator, .site = site, .host = host, .server = server, .client = client, .tab = tabs[0].id, .page_id = page_id, .session = session, .request_id = request_id };
+    }
+
+    /// The server stops (inside the throttle's pause, its uninstall a session
+    /// message the pause runs; the server lets go of the side), then the
+    /// debt ends and the tasks posted before the uninstall run.
+    fn stopServerThenRunQueued(self: *HeldFetch) !void {
+        self.server.?.stop();
+        self.server = null;
+        self.client.?.close();
+        self.client = null;
+        self.host.pause.?.interruptThrottle();
+        const after = try self.host.listTabs(self.allocator);
+        Browser.freeTabs(self.allocator, after);
+    }
+
+    /// `window.answer`, settled: the RemoteValue's JSON, OWNED.
+    fn answer(self: *HeldFetch) ![]u8 {
+        const result = try self.host.evaluate(self.allocator, self.tab, "window.answer", .{ .await_promise = true }, 10_000);
+        return result.json;
+    }
+
+    fn deinit(self: *HeldFetch) void {
+        if (self.client) |c| c.close();
+        if (self.server) |s| s.stop();
+        self.allocator.free(self.request_id);
+        self.allocator.free(self.session);
+        self.allocator.free(self.page_id);
+        self.host.stop();
+        self.site.stop();
+    }
+
+    fn decisionParams(self: *const HeldFetch, buffer: []u8, extra: []const u8) ![]const u8 {
+        return std.fmt.bufPrint(buffer, "{{\"requestId\":\"{s}\"{s}}}", .{ self.request_id, extra });
+    }
+};
+
+test "Fetch.continueRequest on a page's held fetch while the CPU throttle's debt holds the Browser, then the server's stop: the decision's task runs after the server let go of the context, reads none of it freed, and the fetch goes on" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var held = try HeldFetch.start(gpa.allocator(), "{\"patterns\":[{\"urlPattern\":\"*data.json\"}]}");
+    defer held.deinit();
+    try HostThrottle.start(held.host);
+    // Answered on the DevTools thread; its decision's task waits out the
+    // debt behind the pause, which runs the uninstall first.
+    var buffer: [256]u8 = undefined;
+    try expectNoError(try held.client.?.call("Fetch.continueRequest", try held.decisionParams(&buffer, ""), held.session));
+    try held.stopServerThenRunQueued();
+    const answer = try held.answer();
+    defer gpa.allocator().free(answer);
+    try testing.expect(std.mem.indexOf(u8, answer, "network") != null);
+}
+
+test "Fetch.getResponseBody on a page's held response while the CPU throttle's debt holds the Browser, then the server's stop: the read's task runs after the server let go of the context, reads none of it freed, and the response goes on" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var held = try HeldFetch.start(gpa.allocator(), "{\"patterns\":[{\"urlPattern\":\"*data.json\",\"requestStage\":\"Response\"}]}");
+    defer held.deinit();
+    try HostThrottle.start(held.host);
+    // Answered from the Browser thread once its task runs: not waited for.
+    var buffer: [256]u8 = undefined;
+    try held.client.?.sendText(try std.fmt.bufPrint(&buffer, "{{\"id\":900001,\"method\":\"Fetch.getResponseBody\",\"params\":{{\"requestId\":\"{s}\"}},\"sessionId\":\"{s}\"}}", .{ held.request_id, held.session }));
+    // The DevTools thread reads a connection's messages in order: once this
+    // is answered, the read's task is posted (behind the debt).
+    try expectNoError(try held.client.?.call("Browser.getVersion", "{}", ""));
+    try held.stopServerThenRunQueued();
+    const answer = try held.answer();
+    defer gpa.allocator().free(answer);
+    try testing.expect(std.mem.indexOf(u8, answer, "network") != null);
+}
+
+test "Fetch.fulfillRequest on a page's held fetch while the CPU throttle's debt holds the Browser, then the server's stop: the fulfillment the client was answered ok for is the fetch's answer" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var held = try HeldFetch.start(gpa.allocator(), "{\"patterns\":[{\"urlPattern\":\"*data.json\"}]}");
+    defer held.deinit();
+    try HostThrottle.start(held.host);
+    var buffer: [512]u8 = undefined;
+    // body: base64("held")
+    try expectNoError(try held.client.?.call("Fetch.fulfillRequest", try held.decisionParams(&buffer, ",\"responseCode\":200,\"responseHeaders\":[{\"name\":\"Content-Type\",\"value\":\"text/plain\"}],\"body\":\"aGVsZA==\""), held.session));
+    try held.stopServerThenRunQueued();
+    const answer = try held.answer();
+    defer gpa.allocator().free(answer);
+    try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"held\"}", answer);
+}
+
+test "a page's held fetch whose tab's close is queued inside the CPU throttle's pause ahead of Fetch.continueRequest's task, then the server's stop: the close destroys the fetch after the uninstall, and the decision touches neither the freed context nor the freed fetch" {
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    var held = try HeldFetch.start(gpa.allocator(), "{\"patterns\":[{\"urlPattern\":\"*data.json\"}]}");
+    defer held.deinit();
+    try HostThrottle.start(held.host);
+    var buffer: [256]u8 = undefined;
+    // The close (an ordinary task) first, then the decision's task.
+    try expectNoError(try held.client.?.call("Target.closeTarget", try std.fmt.bufPrint(&buffer, "{{\"targetId\":\"{s}\"}}", .{held.page_id}), ""));
+    try expectNoError(try held.client.?.call("Fetch.continueRequest", try held.decisionParams(&buffer, ""), held.session));
+    try held.stopServerThenRunQueued();
+    const after = try held.host.listTabs(gpa.allocator());
+    defer Browser.freeTabs(gpa.allocator(), after);
+    for (after) |t| try testing.expect(t.id != held.tab);
 }

@@ -23,6 +23,11 @@
 //! importScripts, as Chrome's FetchHandler, browser-side for every target,
 //! does. A dedicated worker's session has no Fetch domain (its worker
 //! answers "'Fetch.x' wasn't found": ruling cdpworker1-9, amended).
+//!
+//! On the browser session every Fetch command runs on the devtools thread too
+//! (`BrowserHandlers`, lane cdp2 F3c2c): its patterns go in the server's one
+//! list (fetch_interception.BrowserFetch), which takes the requests of the
+//! workers made while it is enabled, after their own targets' sessions.
 
 const std = @import("std");
 const fetch = @import("fetch");
@@ -34,6 +39,7 @@ const dispatch = @import("../dispatch.zig");
 const worker_fetch_observer = @import("../worker_fetch_observer.zig");
 const WorkerSession = @import("../worker_session.zig").WorkerSession;
 const BrowserSide = @import("../browser_side.zig").BrowserSide;
+const Server = @import("../server.zig").Server;
 const Reply = dispatch.Reply;
 
 const F = protocol.Fetch;
@@ -124,14 +130,17 @@ fn endFetch(session: *PageSession) void {
     session.fetch_enabled.store(false, .release);
 }
 
-/// Who holds a session's requests: a page (its Browser's table) or a shared
-/// or service worker (its relay's holds).
+/// Who holds a session's requests: a page (its Browser's table, and its
+/// dedicated workers' relays), a shared or service worker (its relay's
+/// holds), or the browser target (the relays of every context: F3c2c).
 const Holder = union(enum) {
     page: struct { side: *BrowserSide, page: *PageSession },
     worker: *WorkerSession,
+    browser: *targets.Session,
 
     fn of(session: *targets.Session) ?Holder {
         if (session.worker) |half| return .{ .worker = half };
+        if (session.kind == .browser) return .{ .browser = session };
         const page = session.page orelse return null;
         const target = session.target orelse return null;
         return .{ .page = .{ .side = target.context.side, .page = page } };
@@ -141,6 +150,11 @@ const Holder = union(enum) {
         return switch (self) {
             .page => |p| fetch_interception.decide(p.side, p.page, id, decision, intercept_response),
             .worker => |w| worker_fetch_observer.decide(w, id, decision, intercept_response),
+            .browser => |b| {
+                const server = serverOf(b);
+                const doors = server.contextDoors(b.arena.?) catch return fetch_interception.fail(.internal_error, "Out of memory");
+                return fetch_interception.decideBrowser(server.browser_fetch, doors, b, id, decision, intercept_response);
+            },
         };
     }
 
@@ -148,9 +162,18 @@ const Holder = union(enum) {
         switch (self) {
             .page => |p| fetch_interception.getResponseBody(p.side, p.page, id, reply),
             .worker => |w| worker_fetch_observer.getResponseBody(w, id, reply),
+            .browser => |b| {
+                const server = serverOf(b);
+                const doors = server.contextDoors(b.arena.?) catch return reply.fail(.internal_error, "Out of memory");
+                fetch_interception.browserResponseBody(server.browser_fetch, doors, b, id, reply);
+            },
         }
     }
 };
+
+fn serverOf(session: *targets.Session) *Server {
+    return @ptrCast(@alignCast(session.server));
+}
 
 /// The commands the devtools thread answers, on the target's session: a
 /// page's (its `page` is the holder its Browser's table names) or a shared
@@ -335,6 +358,76 @@ pub const WorkerHandlers = struct {
         pub const continueResponse = DevtoolsThread.continueResponse;
         pub const continueWithAuth = DevtoolsThread.continueWithAuth;
         pub const getResponseBody = DevtoolsThread.getResponseBody;
+    };
+};
+
+/// Fetch on the browser target (lane cdp2 F3c2c, queue 202; [ruling
+/// cdp2-9]): every command on the devtools thread. Its patterns go in the
+/// server's one list (fetch_interception.BrowserFetch), which a worker's
+/// thread reads as it holds a request; Chrome's browser session takes the
+/// requests of the workers made while it is enabled, after their own
+/// targets' sessions (devtools_instrumentation.cc
+/// WillCreateURLLoaderFactoryParams::Run; probes tmp/probes/cdp2/probe9*.mjs).
+/// Pages on the browser session are queue 288 (F3c2d).
+pub const BrowserHandlers = struct {
+    pub const Fetch = struct {
+        /// A tab session shares the browser target's handler set
+        /// (server.zig `devtools_side`) but has no Fetch domain: dispatch's
+        /// own answer for a command it does not know.
+        fn browserOnly(session: *targets.Session, comptime method: []const u8) !void {
+            if (session.kind != .browser) return session.failWithCode(.method_not_found, "'" ++ method ++ "' wasn't found");
+        }
+
+        pub fn enable(session: *targets.Session, params: F.enable.Params) !F.enable.Result {
+            try browserOnly(session, F.enable.method);
+            if (emptyWithAuth(params)) return session.failWithCode(.invalid_params, empty_with_auth);
+            const server = serverOf(session);
+            const patterns = try parsePatterns(server.allocator, params.patterns);
+            // Taken whatever happens.
+            fetch_interception.enableBrowser(server.browser_fetch, session, session.link, server.allocator, patterns, params.handleAuthRequests orelse false);
+            return .{};
+        }
+
+        /// Fetch.disable: what the session holds goes on as it was (the
+        /// interceptor's Detach), and an enable after it reaches only the
+        /// workers made after that (Chrome's factory rule: probe9c step 10).
+        pub fn disable(session: *targets.Session, _: F.disable.Params) !F.disable.Result {
+            try browserOnly(session, F.disable.method);
+            const server = serverOf(session);
+            const doors = try server.contextDoors(session.arena.?);
+            fetch_interception.disableBrowser(server.browser_fetch, doors, session);
+            return .{};
+        }
+
+        pub fn continueRequest(session: *targets.Session, params: F.continueRequest.Params) !F.continueRequest.Result {
+            try browserOnly(session, F.continueRequest.method);
+            return DevtoolsThread.continueRequest(session, params);
+        }
+
+        pub fn fulfillRequest(session: *targets.Session, params: F.fulfillRequest.Params) !F.fulfillRequest.Result {
+            try browserOnly(session, F.fulfillRequest.method);
+            return DevtoolsThread.fulfillRequest(session, params);
+        }
+
+        pub fn failRequest(session: *targets.Session, params: F.failRequest.Params) !F.failRequest.Result {
+            try browserOnly(session, F.failRequest.method);
+            return DevtoolsThread.failRequest(session, params);
+        }
+
+        pub fn continueResponse(session: *targets.Session, params: F.continueResponse.Params) !F.continueResponse.Result {
+            try browserOnly(session, F.continueResponse.method);
+            return DevtoolsThread.continueResponse(session, params);
+        }
+
+        pub fn continueWithAuth(session: *targets.Session, params: F.continueWithAuth.Params) !F.continueWithAuth.Result {
+            try browserOnly(session, F.continueWithAuth.method);
+            return DevtoolsThread.continueWithAuth(session, params);
+        }
+
+        pub fn getResponseBody(session: *targets.Session, params: F.getResponseBody.Params, reply: Reply(F.getResponseBody)) !void {
+            try browserOnly(session, F.getResponseBody.method);
+            return DevtoolsThread.getResponseBody(session, params, reply);
+        }
     };
 };
 
