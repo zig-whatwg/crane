@@ -850,3 +850,22 @@ test "crash report (270): the CLI takes --smoke-crash=merged-checks, a crash in 
     try testing.expect(!options.smoke_crash);
     try testing.expect(!(try crane.browser_cli.parse(.crane, &.{"--smoke-crash"}, &bad)).smoke_crash_merged);
 }
+
+test "crash report (268a): when Crane's own module has no build ID, nothing could symbolize its offsets: the frames are sent the old way" {
+    // A build without a build ID (Zig's own ELF linker, a Debug build on
+    // Linux, writes none): its module offsets name no debug file.
+    var prepared = try report.prepare(testing.allocator,
+        \\2026-12-08T07:00:36Z pid=1 crane 0.1.0 (abc1234) Debug linux-x86_64 panic: integer overflow
+        \\Images:
+        \\  0 elf x86_64 - 0x12fa380 crane
+        \\  1 elf x86_64 9851d79b1f32e900a27f8d0a68e29d750303f0c6 0x220d90 system
+        \\Frames:
+        \\  0 0x49d16a
+        \\  1 0x2a600
+        \\/home/u/crane/src/dom/node.zig:10:5: 0x149d16a in remove (crane)
+        \\???:?:?: 0x74d13002a600 in ??? (/usr/lib/x86_64-linux-gnu/libc.so.6)
+    , sentry_dsn, "release", "crane/0.1.0");
+    defer prepared.deinit(testing.allocator);
+    try expectPresent(prepared.body, &.{ "\"function\":\"remove\"", "\"filename\":\"src/dom/node.zig\"", "\"in_app\":true" });
+    try expectAbsent(prepared.body, &.{ "\"debug_meta\"", "\"addr_mode\"", "/home/u", "0x149d16a", "libc.so" });
+}
