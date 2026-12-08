@@ -4,16 +4,29 @@
 #   curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash
 #
 # It installs the newest Crane nightly - or the one --version names - built
-# for this machine, as `crane-nightly`, beside any release `crane`, which it
-# never touches: the archive, checked against the nightly's SHA256SUMS.txt,
-# in ~/.crane/nightly/<tag>/ (CRANE_INSTALL_DIR), a `current` link to it, and
-# a `crane-nightly` link in ~/.local/bin (--bin-dir). The nightly before it
-# stays installed until the next one (--rollback).
+# for this machine, in ~/.crane/nightly/<tag>/ (CRANE_INSTALL_DIR) with a
+# `current` link to it. A nightly has three parts, each checked against its
+# release's SHA256SUMS.txt:
+#   - the program, bin/crane-nightly, linked as `crane-nightly` in
+#     ~/.local/bin (--bin-dir) beside any release `crane`, which it never
+#     touches;
+#   - the C library (the nightly's libcrane-<tag> release): lib/libcrane.a,
+#     include/crane.h, lib/crane-link.txt and lib/pkgconfig/crane.pc, which
+#     this script writes from crane-link.txt;
+#   - the program's debug symbols, beside it in bin/, where a crash's
+#     backtrace finds them (a macOS dSYM, a Linux .debug file).
+# The nightly before it stays installed until the next one (--rollback).
+#
+# On a terminal that can draw it, a menu chooses the parts and whether to
+# send crash reports. Flags choose instead and skip the menu - for CI,
+# Docker and plain terminals (GitHub #215). With no option and no terminal
+# for the menu it installs nothing and prints the flags to use.
 #
 # Why shell: it runs on a machine with nothing of Crane on it yet, and needs
-# only sh, curl, tar, uname and a SHA-256 tool (sha256sum or shasum). Crane's
-# tools are Zig; this is not one the build runs, and
-# tests/release/install_test.zig runs it against fixture releases.
+# only sh, curl, tar, uname and a SHA-256 tool (sha256sum or shasum); the
+# menu needs stty and a terminal. Crane's tools are Zig; this is not one the
+# build runs, and tests/release/install_test.zig runs it against fixture
+# releases, the menu on a pseudo-terminal.
 #
 # Test only: CRANE_INSTALL_API, CRANE_INSTALL_FEED and CRANE_INSTALL_BASE
 # replace GitHub's releases API, its releases feed and its download URL.
@@ -25,27 +38,43 @@ api=${CRANE_INSTALL_API:-https://api.github.com/repos/$repo/releases?per_page=10
 feed=${CRANE_INSTALL_FEED:-https://github.com/$repo/releases.atom}
 base=${CRANE_INSTALL_BASE:-https://github.com/$repo/releases/download}
 from_source=https://github.com/$repo#building-from-source
+one_liner="curl -fsSL https://raw.githubusercontent.com/$repo/main/install | bash"
 
 usage() {
 	cat <<EOF
-Install a Crane nightly as crane-nightly, beside any release crane.
+Install a Crane nightly - its program, crane-nightly (beside any release
+crane), its C library and its debug symbols - in ~/.crane/nightly.
 
-  curl -fsSL https://raw.githubusercontent.com/$repo/main/install | bash
-  curl -fsSL https://raw.githubusercontent.com/$repo/main/install | bash -s -- [options]
+  $one_liner
+  $one_liner -s -- [options]
+
+On a terminal, with no option, a menu chooses what to install. These
+choose instead and skip the menu (CI, Docker, a plain terminal):
+
+  --components=<list>
+                    any of these, comma-separated:
+                      cli      the crane-nightly program
+                      lib      the C library: lib/libcrane.a, include/crane.h,
+                               lib/crane-link.txt and lib/pkgconfig/crane.pc
+                      symbols  the program's debug symbols, so that a crash
+                               names its source lines
+  --cli, --lib, --symbols
+                    the same, one at a time (they combine)
+  --crash-reports=on|off
+                    send crash reports to the Crane developers, or not, without
+                    being asked (otherwise asked once; the default is off)
+
+With other options and none of these, the program is installed.
 
 Options:
   --version <tag>   install this nightly (nightly-YYYY-MM-DD) instead of the newest
   --bin-dir <dir>   where to link crane-nightly (default: ~/.local/bin; also CRANE_BIN_DIR)
   --modify-path     add the bin directory to PATH in your shell's startup file
                     (without it, the line to add is printed instead)
-  --crash-reports=on|off
-                    send crash reports to the Crane developers, or not, without
-                    being asked (otherwise asked once, on a terminal; the default
-                    is off)
-  --list            list the installed nightlies
+  --list            list the installed nightlies and what each holds
   --rollback        switch back to the nightly installed before the current one
-  --uninstall       remove the installed nightlies and the crane-nightly link
-                    (a release's crane is never touched)
+  --uninstall       remove the installed nightlies, every part of them, and the
+                    crane-nightly link (a release's crane is never touched)
   --help            show this
 
 Environment:
@@ -100,37 +129,96 @@ version=""
 action=install
 modify_path=0
 crash_reports=""
+# The parts to install, and how they were chosen: `options` is any install
+# option at all, `chosen` one that says which parts (the menu's own
+# choices: the parts and crash reports).
+want_cli=0
+want_lib=0
+want_symbols=0
+options=0
+chosen=0
+
+# --components' list: cli, lib, symbols, comma-separated.
+choose() {
+	[ -n "$1" ] || die "--components needs a list: cli, lib, symbols"
+	old_ifs=$IFS
+	IFS=,
+	set -f
+	for part in $1; do
+		case $part in
+		cli) want_cli=1 ;;
+		lib) want_lib=1 ;;
+		symbols) want_symbols=1 ;;
+		*) die "--components: $part is not a part to install (cli, lib, symbols)" ;;
+		esac
+	done
+	set +f
+	IFS=$old_ifs
+	chosen=1
+}
+
 while [ $# -gt 0 ]; do
 	case $1 in
+	--components)
+		[ $# -ge 2 ] || die "--components needs a list: cli, lib, symbols"
+		choose "$2"
+		shift 2
+		;;
+	--components=*)
+		choose "${1#--components=}"
+		shift
+		;;
+	--cli)
+		want_cli=1
+		chosen=1
+		shift
+		;;
+	--lib)
+		want_lib=1
+		chosen=1
+		shift
+		;;
+	--symbols)
+		want_symbols=1
+		chosen=1
+		shift
+		;;
 	--version)
 		[ $# -ge 2 ] || die "--version needs a nightly-YYYY-MM-DD tag"
 		version=$2
+		options=1
 		shift 2
 		;;
 	--version=*)
 		version=${1#--version=}
+		options=1
 		shift
 		;;
 	--bin-dir)
 		[ $# -ge 2 ] || die "--bin-dir needs a directory"
 		bin_dir=$2
+		options=1
 		shift 2
 		;;
 	--bin-dir=*)
 		bin_dir=${1#--bin-dir=}
+		options=1
 		shift
 		;;
 	--modify-path)
 		modify_path=1
+		options=1
 		shift
 		;;
 	--crash-reports)
 		[ $# -ge 2 ] || die "--crash-reports needs on or off"
 		crash_reports=$2
+		chosen=1
 		shift 2
 		;;
 	--crash-reports=*)
 		crash_reports=${1#--crash-reports=}
+		chosen=1
 		shift
 		;;
 	--list)
@@ -152,6 +240,7 @@ while [ $# -gt 0 ]; do
 	*) die "unknown option: $1 (see --help)" ;;
 	esac
 done
+[ $chosen = 0 ] || options=1
 bin_dir=$(absolute "$bin_dir")
 link=$bin_dir/crane-nightly
 case $crash_reports in
@@ -183,7 +272,28 @@ switch_link() {
 	}
 }
 
-# The installed nightlies, current and previous marked.
+# The program in a nightly's directory: bin/crane-nightly, or bin/crane in
+# an archive made before the nightly's binary was renamed; nothing when the
+# program is not installed there.
+program_in() {
+	if [ -x "$1/bin/crane-nightly" ]; then
+		say crane-nightly
+	elif [ -x "$1/bin/crane" ]; then
+		say crane
+	fi
+}
+
+# What a nightly's directory holds, for people: "program, library, debug
+# symbols", or "nothing".
+parts_of() {
+	parts=""
+	if [ -n "$(program_in "$1")" ]; then parts=program; fi
+	if [ -f "$1/lib/libcrane.a" ]; then parts="${parts:+$parts, }library"; fi
+	if [ -e "$1/bin/crane-nightly.dSYM" ] || [ -e "$1/bin/crane-nightly.debug" ]; then parts="${parts:+$parts, }debug symbols"; fi
+	say "${parts:-nothing}"
+}
+
+# The installed nightlies, current and previous marked, and what each holds.
 list_installed() {
 	current=$(target_of "$install_dir/current")
 	previous=$(target_of "$install_dir/previous")
@@ -193,19 +303,20 @@ list_installed() {
 		found=1
 		tag=${dir##*/}
 		if [ "$tag" = "$current" ]; then
-			say "$tag (current)"
+			say "$tag (current): $(parts_of "$dir")"
 		elif [ "$tag" = "$previous" ]; then
-			say "$tag (previous)"
+			say "$tag (previous): $(parts_of "$dir")"
 		else
-			say "$tag"
+			say "$tag: $(parts_of "$dir")"
 		fi
 	done
 	[ $found = 1 ] || say "no crane-nightly installed in $install_dir"
 }
 
-# Only what this script made: the nightlies, the current and previous
-# links, a leftover staging directory, then the directory if that empties
-# it; the crane-nightly link only if it points into the install directory.
+# Only what this script made: the nightlies (every part of each), the
+# current and previous links, a leftover staging directory, then the
+# directory if that empties it; the crane-nightly link only if it points
+# into the install directory.
 uninstall() {
 	if [ -L "$link" ]; then
 		case $(readlink "$link") in
@@ -228,23 +339,37 @@ uninstall() {
 	if [ -z "${CRANE_INSTALL_DIR:-}" ]; then rmdir "$HOME/.crane" 2>/dev/null || true; fi
 }
 
-# crane-nightly in the bin directory, to the current nightly's binary: the
-# archive's bin/crane-nightly, or bin/crane in an archive made before the
-# nightly's binary was renamed.
+# crane-nightly in the bin directory, to the current nightly's program.
+# When the current nightly has no program, a crane-nightly link into the
+# install directory would point at nothing: it is removed, and the line
+# says how to get the program back. `linked` says which.
+linked=0
 link_binary() {
 	if [ -e "$link" ] && [ ! -L "$link" ]; then
 		die "$link exists and is not a link: not replacing it"
 	fi
-	if [ -x "$install_dir/current/bin/crane-nightly" ]; then
-		exe=crane-nightly
-	elif [ -x "$install_dir/current/bin/crane" ]; then
-		exe=crane
-	else
-		die "$install_dir/current/bin holds no crane-nightly"
+	now=$(target_of "$install_dir/current")
+	exe=$(program_in "$install_dir/current")
+	if [ -z "$exe" ]; then
+		linked=0
+		[ -L "$link" ] || return 0
+		case $(readlink "$link") in
+		"$install_dir"/*) ;;
+		*) return 0 ;;
+		esac
+		rm -f "$link"
+		before=$(target_of "$install_dir/previous")
+		if [ -n "$before" ] && [ -n "$(program_in "$install_dir/$before")" ]; then
+			say "removed $link: $now has no program (--cli installs it; --rollback returns to $before)"
+		else
+			say "removed $link: $now has no program (--cli installs it)"
+		fi
+		return 0
 	fi
 	mkdir -p "$bin_dir"
 	switch_link "$install_dir/current/bin/$exe" "$link"
 	say "linked $link -> $install_dir/current/bin/$exe"
+	linked=1
 }
 
 # The startup file of the person's shell, and the line that puts the bin
@@ -284,6 +409,25 @@ check_path() {
 	fi
 }
 
+# The line that lets pkg-config find the current nightly's library.
+pkg_config_line() {
+	case ${SHELL##*/} in
+	fish) say "set -gx PKG_CONFIG_PATH \"$install_dir/current/lib/pkgconfig\" \$PKG_CONFIG_PATH" ;;
+	*) say "export PKG_CONFIG_PATH=\"$install_dir/current/lib/pkgconfig:\$PKG_CONFIG_PATH\"" ;;
+	esac
+}
+
+# Where the current nightly's library is, and how a C program builds
+# against it.
+library_note() {
+	now=$install_dir/current
+	say "the library: $now/lib/libcrane.a, its header $now/include/crane.h"
+	say "  the engine's startup snapshot (crane_process_options_t.snapshot_path): $now/lib/whatwg_snapshot.bin"
+	say "  pkg-config finds it as crane with this line in your shell's startup file:"
+	say "  $(pkg_config_line)"
+	say "  then: cc app.c \$(pkg-config --cflags --libs crane) -o app"
+}
+
 case $action in
 list)
 	list_installed
@@ -301,7 +445,7 @@ rollback)
 	current=$(target_of "$install_dir/current")
 	switch_link "$previous" "$install_dir/current"
 	if [ -n "$current" ]; then switch_link "$current" "$install_dir/previous"; fi
-	say "crane-nightly is $previous again (was $current)"
+	say "$previous is current again (was $current): $(parts_of "$install_dir/$previous")"
 	link_binary
 	exit 0
 	;;
@@ -331,6 +475,94 @@ if [ $target_os = macos ] && [ $target_arch = x86_64 ] && [ "$(sysctl -n sysctl.
 fi
 target=$target_os-$target_arch
 
+# A whole number, or 0.
+number() {
+	case $1 in
+	'' | *[!0-9]*) say 0 ;;
+	*) say "$1" ;;
+	esac
+}
+
+# Why this terminal cannot draw the menu, printed, or false when it can:
+# CI is set (a CI job's log is no terminal, whatever it says), TERM is
+# unset or dumb, /dev/tty does not open (under `curl ... | bash` stdin is
+# the script, so the menu reads and draws on /dev/tty), stty cannot read
+# it, or the window is under 60x20 (stty size, then tput).
+why_no_menu() {
+	if [ -n "${CI:-}" ]; then
+		say "CI is set"
+		return 0
+	fi
+	case ${TERM:-} in
+	'')
+		say "TERM is not set"
+		return 0
+		;;
+	dumb)
+		say "TERM is dumb"
+		return 0
+		;;
+	esac
+	if ! (: </dev/tty >/dev/tty) 2>/dev/null; then
+		say "/dev/tty does not open"
+		return 0
+	fi
+	if ! stty -g </dev/tty >/dev/null 2>&1; then
+		say "stty cannot read the terminal"
+		return 0
+	fi
+	size=$(stty size </dev/tty 2>/dev/null) || size=""
+	rows=$(number "${size% *}")
+	cols=$(number "${size#* }")
+	if [ "$rows" = 0 ] || [ "$cols" = 0 ]; then
+		rows=$(number "$(tput lines 2>/dev/null || true)")
+		cols=$(number "$(tput cols 2>/dev/null || true)")
+	fi
+	if [ "$cols" -lt 60 ] || [ "$rows" -lt 20 ]; then
+		say "this terminal is ${cols}x${rows}, and the menu needs 60x20"
+		return 0
+	fi
+	return 1
+}
+
+# No option and no terminal for the menu: the flags to use instead, with
+# examples; nothing is installed.
+flags_instead() {
+	cat >&2 <<EOF
+install: no menu here ($1). Choose what to install with flags:
+
+  --cli                  the crane-nightly program
+  --lib                  the C library: libcrane.a, crane.h and a pkg-config file
+  --symbols              the program's debug symbols
+  --components=cli,lib,symbols
+                         any of them at once
+  --crash-reports=on|off send crash reports to the Crane developers, or not
+                         (the default is off)
+
+For example:
+  $one_liner -s -- --cli
+  $one_liner -s -- --components=cli,lib,symbols --crash-reports=off
+
+--help lists every option. Nothing was installed.
+EOF
+	exit 2
+}
+
+# The menu, or the flags: with no option at all, the menu where the
+# terminal can draw it and the flags printed where it cannot; with options
+# that choose no parts (--version, --bin-dir, --modify-path), the menu
+# where it can be drawn and the program where it cannot; with options that
+# choose (--components, --cli, --lib, --symbols, --crash-reports), never
+# the menu ([ruling inst1-1]).
+menu=0
+if [ $options = 0 ]; then
+	if why=$(why_no_menu); then flags_instead "$why"; fi
+	menu=1
+elif [ $chosen = 0 ] && ! why_no_menu >/dev/null; then
+	menu=1
+fi
+if [ $menu = 0 ] && [ $want_cli$want_lib$want_symbols = 000 ]; then want_cli=1; fi
+
 command -v curl >/dev/null 2>&1 || die "curl is needed"
 command -v tar >/dev/null 2>&1 || die "tar is needed"
 if command -v sha256sum >/dev/null 2>&1; then
@@ -343,19 +575,32 @@ fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/crane-install.XXXXXX")
 stage=""
+# The terminal's settings while the menu has it (`stty -g`), to restore.
+tty_saved=""
+restore_terminal() {
+	[ -n "$tty_saved" ] || return 0
+	stty "$tty_saved" </dev/tty 2>/dev/null || true
+	printf '\033[0m\033[?25h\033[?1049l' >/dev/tty 2>/dev/null || true
+	tty_saved=""
+}
 cleanup() {
+	restore_terminal
 	rm -rf "$tmp"
 	if [ -n "$stage" ]; then rm -rf "$stage"; fi
 }
 trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Crash reports (GitHub #129): opt-in, asked once. --crash-reports=on|off
-# answers without asking. Otherwise, when a person is at a terminal -
-# stderr is one, and /dev/tty opens (under `curl ... | bash` stdin is the
-# script) - the question, answered on /dev/tty; with no terminal nothing is
-# asked, and the answer is no. The answer goes in the one settings file of
-# every channel, where crane reads it (platform.defaultConfigDirectory).
+# answers without asking. Otherwise the menu's row asks, or, with flags,
+# when a person is at a terminal - stderr is one, and /dev/tty opens (under
+# `curl ... | bash` stdin is the script) - the question, answered on
+# /dev/tty; with no terminal nothing is asked, and the answer is no. The
+# answer goes in the one settings file of every channel, where crane reads
+# it (platform.defaultConfigDirectory). A saved answer is named, never
+# asked again (queue 323).
 settings_dir() {
 	if [ $target_os = macos ]; then
 		printf '%s\n' "$HOME/Library/Application Support/Crane"
@@ -387,21 +632,35 @@ set_crash_reports() {
 	say "crash reports: $1 (crane-nightly crash-reports on|off changes it)"
 }
 
-ask_crash_reports() {
+# The menu's crash-report row: what it shows, and whether it was moved.
+crash_choice=""
+crash_moved=0
+
+settle_crash_reports() {
 	if [ -n "$crash_reports" ]; then
 		set_crash_reports "$crash_reports"
 		return 0
 	fi
-	[ -z "$(crash_reports_setting)" ] || return 0
-	[ -t 2 ] || return 0
-	(: </dev/tty) 2>/dev/null || return 0
-	printf 'Send crash reports to the Crane developers? [y/N] ' >&2
-	answer=""
-	read -r answer </dev/tty || answer=""
-	case $answer in
-	[yY] | [yY][eE][sS]) set_crash_reports on ;;
-	*) set_crash_reports off ;;
-	esac
+	saved=$(crash_reports_setting)
+	if [ $menu = 1 ] && [ $crash_moved = 1 ]; then
+		set_crash_reports "$crash_choice"
+	elif [ -n "$saved" ]; then
+		say "crash reports: $saved (your saved choice; crane-nightly crash-reports on|off changes it)"
+	elif [ $menu = 1 ]; then
+		# The row was shown and left as it was: that was the one time it is
+		# asked, and the answer is the default.
+		set_crash_reports off
+	elif [ -t 2 ] && (: </dev/tty) 2>/dev/null; then
+		printf 'Send crash reports to the Crane developers? [y/N] ' >&2
+		answer=""
+		read -r answer </dev/tty || answer=""
+		case $answer in
+		[yY] | [yY][eE][sS]) set_crash_reports on ;;
+		*) set_crash_reports off ;;
+		esac
+	else
+		say "crash reports: off (not asked: no terminal; --crash-reports=on|off sets it)"
+	fi
 }
 
 # The newest nightly-YYYY-MM-DD: GitHub's releases API (its "latest" skips
@@ -444,45 +703,334 @@ human_size() {
 	}'
 }
 
+# The SHA-256 SHA256SUMS.txt ($1) gives the asset $2, or nothing.
+sum_of() {
+	awk -v a="$2" '$2 == a || $2 == "*" a { print $1 }' "$1"
+}
+
 if [ -n "$version" ]; then tag=$version; else tag=$(newest); fi
-asset=crane-$tag-$target.tar.gz
+lib_tag=libcrane-$tag
+cli_asset=crane-$tag-$target.tar.gz
+symbols_asset=crane-$tag-$target-symbols.tar.gz
+lib_asset=libcrane-$tag-$target.tar.gz
 say "Crane $tag for $target"
 
+# The program and its symbols are the nightly's release; the library is a
+# release of its own, libcrane-<tag>, with its own SHA256SUMS.txt.
 curl -fsSL -o "$tmp/SHA256SUMS.txt" "$base/$tag/SHA256SUMS.txt" ||
 	die "$tag: no such nightly, or GitHub did not answer (https://github.com/$repo/releases/tag/$tag)"
-expected=$(awk -v a="$asset" '$2 == a || $2 == "*" a { print $1 }' "$tmp/SHA256SUMS.txt")
-[ -n "$expected" ] || unsupported " ($tag has no $target build)"
-# The archive is the one large download: named first, with its size when a
-# HEAD request gives it, so a quiet download is not taken for a hang.
-url=$base/$tag/$asset
-bytes=$(size_of "$url")
-case $bytes in
-'' | *[!0-9]*) say "Downloading $asset" ;;
-*) say "Downloading $asset ($(human_size "$bytes"))" ;;
-esac
-# On a terminal - stderr, which stays the terminal under `curl ... | bash`,
-# whose stdin is the script - curl's progress bar; elsewhere (CI, a log) as
-# quiet as the small fetches.
-if [ -t 2 ]; then
-	curl -fL --progress-bar -o "$tmp/$asset" "$url" || die "could not download $url"
-else
-	curl -fsSL -o "$tmp/$asset" "$url" || die "could not download $url"
+cli_sum=$(sum_of "$tmp/SHA256SUMS.txt" "$cli_asset")
+[ -n "$cli_sum" ] || unsupported " ($tag has no $target build)"
+symbols_sum=$(sum_of "$tmp/SHA256SUMS.txt" "$symbols_asset")
+lib_sum=""
+if [ $menu = 1 ] || [ $want_lib = 1 ]; then
+	if curl -fsSL -o "$tmp/lib-SHA256SUMS.txt" "$base/$lib_tag/SHA256SUMS.txt" 2>/dev/null; then
+		lib_sum=$(sum_of "$tmp/lib-SHA256SUMS.txt" "$lib_asset")
+	fi
 fi
-actual=$(sha256 "$tmp/$asset")
-[ "$actual" = "$expected" ] ||
-	die "$asset: its SHA-256 is $actual, not $expected as SHA256SUMS.txt says: refusing it"
+if [ $want_symbols = 1 ] && [ -z "$symbols_sum" ]; then
+	die "$tag has no debug symbols for $target: its release has no $symbols_asset (https://github.com/$repo/releases/tag/$tag; nightlies before 2026-12-08 have none)"
+fi
+if [ $want_lib = 1 ] && [ -z "$lib_sum" ]; then
+	die "$tag has no library for $target: no $lib_asset in the release $lib_tag (https://github.com/$repo/releases/tag/$lib_tag; nightlies before 2026-12-08 have none)"
+fi
 
-# Unpacked beside the nightlies, then renamed into place.
+# ---- The menu (GitHub #215) ----
+#
+# Drawn on /dev/tty, on the terminal's alternate screen with the cursor
+# hidden; keys read from /dev/tty one at a time (stty -icanon -echo; ISIG
+# stays on, so Ctrl-C is SIGINT and the trap restores the terminal). The
+# terminal's ink with bold and dim; the selected row in crane-www's link
+# blue, #8fb8f0 (256-colour 111), or reverse video where the terminal has
+# fewer colours or NO_COLOR is set.
+esc=$(printf '\033')
+bold="$esc[1m"
+dim="$esc[2m"
+plain="$esc[0m"
+cli_size=""
+lib_size=""
+symbols_size=""
+cursor=1
+notice=""
+
+# One row of the menu: its number, its box, its name, what it is, its size,
+# and whether it can be checked (anything but empty).
+menu_row() {
+	if [ "$1" = "$cursor" ]; then mark='>'; else mark=' '; fi
+	text=$(printf '%s %s %-14s %-24s %7s' "$mark" "$2" "$3" "$4" "$5")
+	if [ "$1" = "$cursor" ]; then
+		printf '\033[%d;%dH%s%s%s\033[K' "$row" "$col" "$select_on" "$text" "$plain"
+	elif [ -z "$6" ]; then
+		printf '\033[%d;%dH%s%s%s\033[K' "$row" "$col" "$dim" "$text" "$plain"
+	else
+		printf '\033[%d;%dH%s\033[K' "$row" "$col" "$text"
+	fi
+	row=$((row + 1))
+}
+
+box() {
+	if [ "$1" = 1 ]; then say '[x]'; else say '[ ]'; fi
+}
+
+part_row() { # number, wanted, its checksum, name, what, size
+	if [ -n "$3" ]; then
+		size=""
+		if [ -n "$6" ]; then size=$(human_size "$6"); fi
+		menu_row "$1" "$(box "$2")" "$4" "$5" "$size" yes
+	else
+		menu_row "$1" '[ ]' "$4" "not published" "" ""
+	fi
+}
+
+crash_text() {
+	if [ $crash_moved = 1 ]; then
+		say "$crash_choice"
+	elif [ -n "$crash_choice" ]; then
+		say "$crash_choice (saved)"
+	else
+		say "not set (off)"
+	fi
+}
+
+draw_menu() {
+	{
+		printf '\033[H\033[2J'
+		row=1
+		col=1
+		logo | while IFS= read -r line; do
+			case $line in
+			*"C R A N E") printf '%s%sC R A N E%s\n' "${line%C R A N E}" "$bold" "$plain" ;;
+			*) printf '%s\n' "$line" ;;
+			esac
+		done
+		row=$((row + $(logo | wc -l)))
+		printf '\033[%d;%dH%s%s%s for %s' "$row" "$col" "$dim" "$tag" "$plain" "$target"
+		row=$((row + 2))
+		part_row 1 "$want_cli" "$cli_sum" Program crane-nightly "$cli_size"
+		part_row 2 "$want_lib" "$lib_sum" Library "libcrane.a, crane.h" "$lib_size"
+		part_row 3 "$want_symbols" "$symbols_sum" "Debug symbols" "for crash backtraces" "$symbols_size"
+		if [ "$crash_choice" = on ]; then crash_box='[x]'; else crash_box='[ ]'; fi
+		menu_row 4 "$crash_box" "Crash reports" "$(crash_text)" "" yes
+		printf '\033[%d;%dH%s\033[K' "$row" "$col" "$notice"
+		row=$((row + 1))
+		printf '\033[%d;%dH%sarrows or j/k move, space checks, enter installs, q quits%s\033[K' "$row" "$col" "$dim" "$plain"
+	} >/dev/tty
+}
+
+# One key from the terminal, as $key: up, down, space, enter, quit or
+# other. An arrow is three bytes, ESC [ A (or ESC O A); ESC alone, q and
+# the end of input quit.
+read_byte() {
+	dd bs=1 count=1 2>/dev/null </dev/tty | od -An -tx1 | tr -d ' \n'
+}
+read_key() {
+	byte=$(read_byte)
+	case $byte in
+	1b)
+		stty min 0 time 1 </dev/tty
+		next=$(read_byte)
+		last=""
+		case $next in 5b | 4f) last=$(read_byte) ;; esac
+		stty min 1 time 0 </dev/tty
+		case $next$last in
+		'') key=quit ;;
+		5b41 | 4f41) key=up ;;
+		5b42 | 4f42) key=down ;;
+		*) key=other ;;
+		esac
+		;;
+	6b) key=up ;;
+	6a) key=down ;;
+	20) key=space ;;
+	0a | 0d) key=enter ;;
+	71 | 51 | 03 | '') key=quit ;;
+	*) key=other ;;
+	esac
+}
+
+toggle() {
+	case $cursor in
+	1) want_cli=$((1 - want_cli)) ;;
+	2)
+		if [ -n "$lib_sum" ]; then
+			want_lib=$((1 - want_lib))
+		else
+			notice="The library is not published for $tag ($target)."
+		fi
+		;;
+	3)
+		if [ -n "$symbols_sum" ]; then
+			want_symbols=$((1 - want_symbols))
+		else
+			notice="The debug symbols are not published for $tag ($target)."
+		fi
+		;;
+	4)
+		if [ "$crash_choice" = on ]; then crash_choice=off; else crash_choice=on; fi
+		crash_moved=1
+		;;
+	esac
+}
+
+choose_in_menu() {
+	# Checked to begin with: the program, and what the current nightly
+	# already holds, so a re-run upgrades everything installed.
+	want_cli=1
+	if [ -n "$lib_sum" ] && [ -f "$install_dir/current/lib/libcrane.a" ]; then want_lib=1; fi
+	if [ -n "$symbols_sum" ] && { [ -e "$install_dir/current/bin/crane-nightly.dSYM" ] || [ -e "$install_dir/current/bin/crane-nightly.debug" ]; }; then
+		want_symbols=1
+	fi
+	crash_choice=$(crash_reports_setting)
+	# Each part's size, asked at once.
+	size_of "$base/$tag/$cli_asset" >"$tmp/size.cli" &
+	if [ -n "$lib_sum" ]; then size_of "$base/$lib_tag/$lib_asset" >"$tmp/size.lib" & fi
+	if [ -n "$symbols_sum" ]; then size_of "$base/$tag/$symbols_asset" >"$tmp/size.symbols" & fi
+	wait
+	cli_size=$(number "$(cat "$tmp/size.cli" 2>/dev/null || true)")
+	lib_size=$(number "$(cat "$tmp/size.lib" 2>/dev/null || true)")
+	symbols_size=$(number "$(cat "$tmp/size.symbols" 2>/dev/null || true)")
+	[ "$cli_size" != 0 ] || cli_size=""
+	[ "$lib_size" != 0 ] || lib_size=""
+	[ "$symbols_size" != 0 ] || symbols_size=""
+
+	select_on="$esc[7m"
+	if [ -z "${NO_COLOR:-}" ]; then
+		colours=$(number "$(tput colors 2>/dev/null || true)")
+		case $TERM:${COLORTERM:-} in
+		*256color*:* | *:truecolor | *:24bit) colours=256 ;;
+		esac
+		if [ "$colours" -ge 256 ]; then select_on="$esc[38;5;111m"; fi
+	fi
+
+	tty_saved=$(stty -g </dev/tty)
+	stty -icanon -echo min 1 time 0 </dev/tty
+	printf '\033[?1049h\033[?25l' >/dev/tty
+	while :; do
+		draw_menu
+		notice=""
+		read_key
+		case $key in
+		up) if [ $cursor -gt 1 ]; then cursor=$((cursor - 1)); fi ;;
+		down) if [ $cursor -lt 4 ]; then cursor=$((cursor + 1)); fi ;;
+		space) toggle ;;
+		enter)
+			if [ $want_cli$want_lib$want_symbols != 000 ]; then break; fi
+			notice="Check the program, the library or the debug symbols first."
+			;;
+		quit)
+			restore_terminal
+			err "cancelled: nothing installed"
+			exit 1
+			;;
+		esac
+	done
+	restore_terminal
+}
+
+if [ $menu = 1 ]; then choose_in_menu; fi
+
+# Download the asset $1 from the release URL $2 and check it against the
+# SHA-256 $3; $4 is its size when the menu already asked. Each is named
+# first, with its size when a HEAD request gives it, so a quiet download is
+# not taken for a hang.
+fetch() {
+	asset=$1
+	url=$2/$1
+	bytes=${4:-}
+	[ -n "$bytes" ] || bytes=$(size_of "$url")
+	case $bytes in
+	'' | *[!0-9]*) say "Downloading $asset" ;;
+	*) say "Downloading $asset ($(human_size "$bytes"))" ;;
+	esac
+	# On a terminal - stderr, which stays the terminal under `curl ... |
+	# bash`, whose stdin is the script - curl's progress bar; elsewhere (CI,
+	# a log) as quiet as the small fetches.
+	if [ -t 2 ]; then
+		curl -fL --progress-bar -o "$tmp/$asset" "$url" || die "could not download $url"
+	else
+		curl -fsSL -o "$tmp/$asset" "$url" || die "could not download $url"
+	fi
+	actual=$(sha256 "$tmp/$asset")
+	[ "$actual" = "$3" ] ||
+		die "$asset: its SHA-256 is $actual, not $3 as SHA256SUMS.txt says: refusing it"
+}
+
+# Everything is downloaded and checked before anything is installed.
+if [ $want_cli = 1 ]; then fetch "$cli_asset" "$base/$tag" "$cli_sum" "$cli_size"; fi
+if [ $want_symbols = 1 ]; then fetch "$symbols_asset" "$base/$tag" "$symbols_sum" "$symbols_size"; fi
+if [ $want_lib = 1 ]; then fetch "$lib_asset" "$base/$lib_tag" "$lib_sum" "$lib_size"; fi
+
+# Unpacked beside the nightlies, each into a directory of its own.
 mkdir -p "$install_dir"
 stage=$install_dir/.staging-$$
 rm -rf "$stage"
 mkdir "$stage"
-tar -xzf "$tmp/$asset" -C "$stage"
-[ -d "$stage/crane-$tag-$target/bin" ] || die "$asset does not hold crane-$tag-$target/bin"
-rm -rf "${install_dir:?}/$tag"
-mv "$stage/crane-$tag-$target" "$install_dir/$tag"
+unpack() { # where, the asset, what it must hold
+	mkdir "$stage/$1"
+	tar -xzf "$tmp/$2" -C "$stage/$1"
+	[ -e "$stage/$1/$3" ] || die "$2 does not hold $3"
+}
+if [ $want_cli = 1 ]; then unpack cli "$cli_asset" "crane-$tag-$target/bin"; fi
+if [ $want_symbols = 1 ]; then unpack symbols "$symbols_asset" "crane-$tag-$target/bin"; fi
+if [ $want_lib = 1 ]; then unpack lib "$lib_asset" "libcrane-$tag-$target/lib/libcrane.a"; fi
+
+# Each part into the nightly's directory, replacing what it replaces and
+# keeping the rest: the library added to a nightly whose program is
+# installed joins it ([ruling inst1-1]). bin/, lib/ and include/ are
+# merged entry by entry; anything else is replaced whole.
+merge() { # from, into
+	mkdir -p "$2"
+	for entry in "$1"/*; do
+		[ -e "$entry" ] || continue
+		name=${entry##*/}
+		case $name in
+		bin | lib | include)
+			mkdir -p "$2/$name"
+			for part in "$entry"/*; do
+				[ -e "$part" ] || continue
+				rm -rf "${2:?}/$name/${part##*/}"
+				mv "$part" "$2/$name/"
+			done
+			;;
+		*)
+			rm -rf "${2:?}/$name"
+			mv "$entry" "$2/$name"
+			;;
+		esac
+	done
+}
+dest=$install_dir/$tag
+if [ $want_cli = 1 ]; then merge "$stage/cli/crane-$tag-$target" "$dest"; fi
+if [ $want_symbols = 1 ]; then merge "$stage/symbols/crane-$tag-$target" "$dest"; fi
+if [ $want_lib = 1 ]; then merge "$stage/lib/libcrane-$tag-$target" "$dest"; fi
 rm -rf "$stage"
 stage=""
+
+# lib/pkgconfig/crane.pc, from lib/crane-link.txt: the library's include
+# and link flags for `pkg-config --cflags --libs crane`, the system
+# libraries libcrane.a needs after it.
+if [ -f "$dest/lib/crane-link.txt" ]; then
+	set -f
+	# shellcheck disable=SC2046 # one word per flag, as crane-link.txt lists them
+	set -- $(cat "$dest/lib/crane-link.txt")
+	set +f
+	libs="-L\${libdir} -lcrane${*:+ $*}"
+	mkdir -p "$dest/lib/pkgconfig"
+	cat >"$dest/lib/pkgconfig/crane.pc" <<EOF
+# Crane's C library, $tag for $target. Written by Crane's installer from
+# lib/crane-link.txt, the system libraries libcrane.a needs beside it.
+prefix=$dest
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+
+Name: crane
+Description: Crane, a headless web engine, as a C library (libcrane, $tag)
+URL: https://github.com/$repo
+Version: $(printf '%s' "${tag#nightly-}" | tr - .)
+Cflags: -I\${includedir}
+Libs: $libs
+EOF
+fi
 
 # current -> this nightly; previous -> the one it replaces (kept, for
 # --rollback); every other nightly removed.
@@ -503,15 +1051,23 @@ for dir in "$install_dir"/nightly-*; do
 	*) rm -rf "$dir" ;;
 	esac
 done
-say "installed $tag in $install_dir/$tag"
+say "installed $tag in $dest: $(parts_of "$dest")"
 link_binary
-
-ask_crash_reports
-
-if version_line=$("$link" --version 2>&1); then
-	say "$version_line"
-else
-	err "$link --version failed: $version_line"
-	err "this build needs macOS 13 or newer, or Linux with glibc 2.31 or newer"
+if [ -e "$dest/bin/crane-nightly.dSYM" ]; then
+	say "debug symbols: $install_dir/current/bin/crane-nightly.dSYM, beside the program (a crash names its source lines)"
+elif [ -e "$dest/bin/crane-nightly.debug" ]; then
+	say "debug symbols: $install_dir/current/bin/crane-nightly.debug, beside the program (a crash names its source lines)"
 fi
-check_path
+
+settle_crash_reports
+
+if [ $linked = 1 ]; then
+	if version_line=$("$link" --version 2>&1); then
+		say "$version_line"
+	else
+		err "$link --version failed: $version_line"
+		err "this build needs macOS 13 or newer, or Linux with glibc 2.31 or newer"
+	fi
+	check_path
+fi
+if [ -f "$dest/lib/libcrane.a" ]; then library_note; fi

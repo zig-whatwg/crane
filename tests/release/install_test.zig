@@ -537,6 +537,35 @@ fn expectContains(haystack: []const u8, needle: []const u8) !void {
     }
 }
 
+/// The terminal's settings after the installer are those it had before
+/// (`stty -g`, field by field). One bit is not a setting: macOS's kernel
+/// sets PENDIN (lflag 0x20000000, sys/termios.h: "retype pending input
+/// (state)") whenever a terminal goes back to canonical mode, and clears it
+/// at the next read - BSD's ttioctl, TIOCSETA - so it is masked there.
+fn expectSameTerminal(r: TerminalRun) !void {
+    if (r.before.len == 0 or r.after.len == 0) {
+        std.debug.print("stty -g before: '{s}', after: '{s}'\n", .{ r.before, r.after });
+        return error.TerminalNotRecorded;
+    }
+    var before = std.mem.splitScalar(u8, r.before, ':');
+    var after = std.mem.splitScalar(u8, r.after, ':');
+    while (true) {
+        const b = before.next();
+        const a = after.next();
+        if (b == null and a == null) return;
+        if (b == null or a == null) return error.TerminalChanged;
+        if (std.mem.eql(u8, b.?, a.?)) continue;
+        if (builtin.os.tag.isDarwin() and std.mem.startsWith(u8, b.?, "lflag=") and std.mem.startsWith(u8, a.?, "lflag=")) {
+            const pendin: u64 = 0x20000000;
+            const lb = try std.fmt.parseInt(u64, b.?["lflag=".len..], 16);
+            const la = try std.fmt.parseInt(u64, a.?["lflag=".len..], 16);
+            if (lb & ~pendin == la & ~pendin) continue;
+        }
+        std.debug.print("stty -g before: {s}\nstty -g after:  {s}\n", .{ r.before, r.after });
+        return error.TerminalChanged;
+    }
+}
+
 const all_targets = [_][]const u8{ "linux-arm64", "linux-x86_64", "macos-arm64", "macos-x86_64" };
 
 test "install: the newest nightly for each OS and architecture, linked as crane-nightly; Rosetta takes arm64" {
@@ -975,7 +1004,8 @@ test "install: with no option and no terminal it installs nothing and prints the
     for ([_]How{ .file, .bash_stdin, .sh_stdin }) |how| {
         const r = try f.run(linux_x86, how, &.{}, &.{.{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }});
         try testing.expectEqual(@as(u8, 2), r.code);
-        try expectContains(r.stderr, "TERM is not set");
+        // Unset; bash, macOS's sh, sets an unset TERM to dumb.
+        if (std.mem.indexOf(u8, r.stderr, "TERM is not set") == null) try expectContains(r.stderr, "TERM is dumb");
         for (flag_words) |word| try expectContains(r.stderr, word);
         try expectNothingInstalled(f);
         // Nothing fetched either.
@@ -1003,7 +1033,7 @@ test "install: a terminal that cannot draw the menu (TERM=dumb, CI set, a window
         for (flag_words) |word| try expectContains(r.screen, word);
         try testing.expect(std.mem.indexOf(u8, r.screen, menu_ready) == null);
         try expectNothingInstalled(f);
-        try testing.expectEqualStrings(r.before, r.after);
+        try expectSameTerminal(r);
     }
     // No terminal at all (`docker run` without -t, ssh without one): a
     // session of its own has no /dev/tty. util-linux's setsid(1) makes one.
@@ -1247,7 +1277,7 @@ test "install: on a terminal with no option, the menu - the logo, the nightly, t
     const hidden = std.mem.lastIndexOf(u8, r.screen, "\x1b[?25l").?;
     try testing.expect(std.mem.indexOfPos(u8, r.screen, hidden, "\x1b[?25h") != null);
     try testing.expect(std.mem.indexOfPos(u8, r.screen, hidden, "\x1b[?1049l") != null);
-    try testing.expectEqualStrings(r.before, r.after);
+    try expectSameTerminal(r);
 }
 
 test "install: in the menu, Space and the arrow keys choose: the library without the program" {
@@ -1266,7 +1296,7 @@ test "install: in the menu, Space and the arrow keys choose: the library without
     try expectLibrary(f, nightly_dir);
     try testing.expect(!f.exists(nightly_dir ++ "/bin"));
     try testing.expect(!f.exists("home/.local/bin/crane-nightly"));
-    try testing.expectEqualStrings(r.before, r.after);
+    try expectSameTerminal(r);
 }
 
 test "install: in the menu j and k move too; q cancels with nothing installed (exit 1), the terminal restored" {
@@ -1283,7 +1313,7 @@ test "install: in the menu j and k move too; q cancels with nothing installed (e
     try testing.expectEqual(@as(u8, 1), r.code);
     try expectNothingInstalled(f);
     try testing.expectEqual(@as(?[]const u8, null), try readSettings(f, "Linux"));
-    try testing.expectEqualStrings(r.before, r.after);
+    try expectSameTerminal(r);
     const hidden = std.mem.lastIndexOf(u8, r.screen, "\x1b[?25l").?;
     try testing.expect(std.mem.indexOfPos(u8, r.screen, hidden, "\x1b[?25h") != null);
     try f.expectNoTemp();
@@ -1299,7 +1329,7 @@ test "install: Ctrl-C in the menu installs nothing and restores the terminal (st
     try testing.expectEqual(@as(u8, 130), r.code);
     try expectNothingInstalled(f);
     try testing.expect(r.before.len > 0);
-    try testing.expectEqualStrings(r.before, r.after);
+    try expectSameTerminal(r);
     const hidden = std.mem.lastIndexOf(u8, r.screen, "\x1b[?25l").?;
     try testing.expect(std.mem.indexOfPos(u8, r.screen, hidden, "\x1b[?25h") != null);
     try testing.expect(std.mem.indexOfPos(u8, r.screen, hidden, "\x1b[?1049l") != null);
