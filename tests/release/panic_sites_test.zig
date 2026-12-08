@@ -10,6 +10,25 @@ const std = @import("std");
 const testing = std.testing;
 const ps = @import("release_panic_sites");
 
+test "panic-sites: the command line - [--dry-run] <tag> <target> <offset>, the offset hex with or without 0x" {
+    // [ruling infra2-9]: the 12-08 dry run's `crane_release panic-sites --dry-run
+    // nightly-2026-12-08 linux-x86_64 0x4f5de3c` failed "linux-x86_64: unknown
+    // argument" - the tool's shared option loop took one positional only.
+    const dry = try ps.parseArgs(&.{ "--dry-run", "nightly-2026-12-08", "linux-x86_64", "0x4f5de3c" });
+    try testing.expect(dry.dry_run);
+    try testing.expectEqualStrings("nightly-2026-12-08", dry.tag);
+    try testing.expectEqualStrings("linux-x86_64", dry.target);
+    try testing.expectEqual(@as(u64, 0x4f5de3c), dry.offset);
+    const nightly = try ps.parseArgs(&.{ "nightly-2026-12-07", "macos-arm64", "14606c7" });
+    try testing.expect(!nightly.dry_run);
+    try testing.expectEqualStrings("macos-arm64", nightly.target);
+    try testing.expectEqual(@as(u64, 0x14606c7), nightly.offset);
+    try testing.expectError(error.Usage, ps.parseArgs(&.{ "--dry-run", "nightly-2026-12-08", "linux-x86_64" }));
+    try testing.expectError(error.Usage, ps.parseArgs(&.{ "a", "b", "c", "d" }));
+    try testing.expectError(error.Usage, ps.parseArgs(&.{ "--targets=x", "a", "b", "c" }));
+    try testing.expectError(error.Offset, ps.parseArgs(&.{ "nightly-2026-12-08", "linux-x86_64", "0xzz" }));
+}
+
 test "panic-sites: the module's load address from its program's headers - an ELF's lowest PT_LOAD, a Mach-O's __TEXT" {
     // ELF64: e_phoff 64, e_phentsize 56, e_phnum 2; a PT_NOTE, then a
     // PT_LOAD at 0x1000000 (the 12-07 linux-x86_64 nightly's).

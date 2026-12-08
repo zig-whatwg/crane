@@ -30,6 +30,15 @@ const mem = std.mem;
 /// The Zig issue this works around.
 pub const zig_issue = "https://codeberg.org/ziglang/zig/issues/37915";
 
+/// The command's arguments after `panic-sites`. TODO(infra2 B, red stub).
+pub const Args = struct { dry_run: bool, tag: []const u8, target: []const u8, offset: u64 };
+
+/// TODO(infra2 B, red stub): parses nothing yet.
+pub fn parseArgs(args: []const []const u8) error{ Usage, Offset }!Args {
+    _ = args;
+    return error.Usage;
+}
+
 /// The address a module's offsets count from, from its program file's
 /// headers: an ELF's lowest PT_LOAD vaddr, a 64-bit Mach-O's __TEXT vmaddr
 /// - where crash_handler.zig's module table starts the module, and what a
