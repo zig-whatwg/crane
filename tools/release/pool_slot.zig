@@ -61,6 +61,21 @@ pub const env_window = "CRANE_WQ_JID";
 pub const env_cache = "ZIG_LOCAL_CACHE_DIR";
 pub const env_run = "GITHUB_RUN_ID";
 
+/// The reserved CI slot, ~/crane-slots/ci (queue 282, GitHub #13): its
+/// number in `Attempt.took` and `Held.slot`. TODO(infra2 C, red stub).
+pub const ci_slot: u32 = 0;
+
+/// Whether `name` is a CI job's holder name (`ciName`). TODO(infra2 C, red stub).
+pub fn isCiName(name: []const u8) bool {
+    _ = name;
+    return false;
+}
+
+/// A slot's directory name and how logs name it. TODO(infra2 C, red stub).
+pub fn slotName(arena: Allocator, slot: u32) ![]const u8 {
+    return std.fmt.allocPrint(arena, "{d}", .{slot});
+}
+
 pub const Host = struct {
     /// The home whose ~/crane-slots, ~/crane-slotq and ~/crane-pool-closed
     /// are the pool's on this host.
