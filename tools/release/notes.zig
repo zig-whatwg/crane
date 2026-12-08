@@ -83,10 +83,20 @@ pub const Entry = struct {
     summary: []const u8,
 };
 
-/// NOTES.md, the GitHub release body. `built_at` is a time in ET.
+/// The GitHub repository the nightly publishes to (tools/release/main.zig
+/// publishes there; each release body links the other release in it).
+pub const repo_slug = "zig-whatwg/crane";
+
+/// A release's page.
+const release_url = "https://github.com/" ++ repo_slug ++ "/releases/tag/";
+
+/// NOTES.md, the GitHub release body. `built_at` is a time in ET. Its first
+/// line links the library's own release ([ruling infra2-12], 2026-12-08: a
+/// user looking for libcrane on this page found it named only in prose).
 pub fn releaseNotes(a: Allocator, tag: []const u8, short_sha: []const u8, full_sha: []const u8, entries: []const Entry, built_at: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
+    try out.print(a, "**Looking for `libcrane`?** The embeddable library is its own release: [libcrane-{s}](" ++ release_url ++ "libcrane-{s}) (one `.tar.gz` per platform, with `SHA256SUMS.txt`).\n\n", .{ tag, tag });
     try out.print(a, "Automated nightly build of `main` at `{s}` ({s}). Not a release: Crane 0.1 is not tagged yet.\n\nEach asset was built, checked and smoke-tested before it was published:\n\n", .{ short_sha, full_sha });
     for (entries) |e| try out.print(a, "- `{s}`: {s}\n", .{ e.asset, e.summary });
     try out.print(a, "\nBuilt at {s}. Verify with `sha256sum -c SHA256SUMS.txt` (macOS: `shasum -a 256 -c SHA256SUMS.txt`).\n", .{built_at});
@@ -132,10 +142,13 @@ pub const symbols_summary_dsym = "the program's debug information (crane-nightly
 pub const symbols_summary_debug = "the program's debug information (crane-nightly.debug, named by the program's .gnu_debuglink): unpack it over the program's directory for source lines in a crash trace; crash reports are symbolized by the server without it";
 
 /// NOTES.md of the library's own release (`libcrane-nightly-YYYY-MM-DD`,
-/// queue 268, GitHub #116). `built_at` is a time in ET.
+/// queue 268, GitHub #116). `built_at` is a time in ET. Its first line links
+/// back to the program's release ([ruling infra2-12]).
 pub fn libraryNotes(a: Allocator, tag: []const u8, short_sha: []const u8, full_sha: []const u8, entries: []const Entry, built_at: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
+    const program_tag = tag["libcrane-".len..];
+    try out.print(a, "**Looking for the `crane-nightly` program?** It is its own release: [{s}](" ++ release_url ++ "{s}).\n\n", .{ program_tag, program_tag });
     try out.print(a, "Automated nightly build of Crane's C ABI library from `main` at `{s}` ({s}). Not a release: Crane 0.1 is not tagged yet. The program (`crane-nightly`) is the `{s}` release.\n\n", .{ short_sha, full_sha, tag["libcrane-".len..] });
     try out.appendSlice(a, "Each archive holds `lib/libcrane.a` - one self-contained static library: Crane, its JavaScript engine, the engine's C++ runtime and the C libraries Crane uses, so nothing else of Crane's is linked; it keeps its debug information (DWARF), so it is large - `lib/crane-link.txt` (the system libraries and frameworks to link beside it), `lib/whatwg_snapshot.bin` (the engine's startup snapshot: pass its path as `snapshot_path`), `include/crane.h`, the notices and `BUILD_INFO.txt`.\n\nEach was built, linked into a C program that loads a page and printed `ran 42` before it was published:\n\n");
     for (entries) |e| try out.print(a, "- `{s}`: {s}\n", .{ e.asset, e.summary });

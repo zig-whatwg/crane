@@ -125,7 +125,7 @@ const window_common = @import("window_common");
 const nightly_hold = @import("release_nightly_hold");
 const Channel = @import("crane_channel").Channel;
 
-const repo_slug = "zig-whatwg/crane";
+const repo_slug = notes_text.repo_slug;
 const repo_url = "https://github.com/" ++ repo_slug ++ ".git";
 const engine_version = "15.7.112.43";
 
