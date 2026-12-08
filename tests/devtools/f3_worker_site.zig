@@ -79,13 +79,23 @@ pub const dynamic_js = "export const d = 'D';";
 
 /// A shared worker: each connection hears `connected`, then its messages are
 /// fetched as URLs - but `busy|<ms>`, which runs that long (saying so as it
-/// starts and ends).
+/// starts and ends), `import|<url>`, which runs importScripts (`imported yes`
+/// once /import.js ran), and `sync|<url>`, which sends a synchronous XHR
+/// (`status <n> <body>`).
 pub const shared_js =
     \\onconnect = (e) => {
     \\  const port = e.ports[0];
     \\  port.postMessage('connected');
     \\  port.onmessage = async (m) => {
     \\    const [op, arg] = String(m.data).split('|');
+    \\    if (op === 'import') {
+    \\      try { importScripts(arg); port.postMessage('imported ' + (self.imported ? 'yes' : 'no')); } catch (x) { port.postMessage('ERR ' + x.name); }
+    \\      return;
+    \\    }
+    \\    if (op === 'sync') {
+    \\      try { const x = new XMLHttpRequest(); x.open('GET', arg, false); x.send(); port.postMessage('status ' + x.status + ' ' + x.responseText); } catch (x) { port.postMessage('ERR ' + x.name); }
+    \\      return;
+    \\    }
     \\    if (op === 'busy') {
     \\      port.postMessage('busy start');
     \\      const end = Date.now() + Number(arg);
@@ -132,6 +142,9 @@ pub const service_import_js = "importScripts('/import.js');\n" ++ service_js;
 pub const import_js = "self.imported = true;";
 
 pub const page_html = "<!doctype html><title>f3</title><p>page";
+/// A page that starts a shared worker whose script is never answered
+/// (`/hang`) as it loads (lane cdp3 3a: its network idleness).
+pub const idle_html = "<!doctype html><title>idle</title><script>new SharedWorker('/hang?idle')</script>";
 pub const json_body = "{\"ok\":true}";
 
 pub const Request = struct {
@@ -284,6 +297,8 @@ pub const Site = struct {
         const Page = struct { status: u16 = 200, reason: []const u8 = "OK", content_type: []const u8 = "text/javascript", body: []const u8 };
         const page: Page = if (std.mem.eql(u8, path, "/page.html") or std.mem.eql(u8, path, "/other/page.html"))
             .{ .content_type = "text/html", .body = page_html }
+        else if (std.mem.eql(u8, path, "/idle.html"))
+            .{ .content_type = "text/html", .body = idle_html }
         else if (std.mem.eql(u8, path, "/dw.js"))
             .{ .body = dedicated_js }
         else if (std.mem.eql(u8, path, "/nested.js"))

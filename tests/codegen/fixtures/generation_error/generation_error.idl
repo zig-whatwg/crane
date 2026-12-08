@@ -1,0 +1,14 @@
+// Fixture for tests/codegen/pipeline_error_leak_test.zig: a model that
+// parses and merges, then fails while it is generated - a setlike's value
+// type may not be nullable (codegen/setlike.zig entriesType:
+// error.UnsupportedSetlikeValueType) - after the pipeline has copied the
+// interfaces' names.
+[Exposed=Window]
+interface Plain {
+  readonly attribute DOMString label;
+};
+
+[Exposed=Window]
+interface NullableSet {
+  setlike<DOMString?>;
+};

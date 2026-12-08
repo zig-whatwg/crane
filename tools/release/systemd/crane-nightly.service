@@ -13,10 +13,12 @@
 # 2026-12-05 its build slots waited 3.8 h behind lane windows, because a slot
 # waiter holds no place in a host's window queue. This unit's timeout then
 # killed it with nothing published, and nobody was told. So:
-# - the FIRST step holds the window queue of server1 and of the macOS host
-#   (`crane_release nightly-hold`: no new lane window drains or starts there;
-#   builds run as usual), before anything here can wait for a slot;
-# - `nightly` gives each queue back after its last build on that host;
+# - the FIRST step holds server1's window queue (`crane_release
+#   nightly-hold`: no new lane window drains or starts there; builds run as
+#   usual), before anything here can wait for a slot;
+# - `nightly` builds the macOS targets beside the Linux ones and holds the
+#   macOS host's queue from that phase's start (queue 261), and gives each
+#   queue back after its last build on that host;
 # - ExecStopPost runs after every end (success, a failed step, the timeout,
 #   a signal): it releases the holds and writes one line to server1's
 #   window-queue events, which the relay copies into held-files.md - a note

@@ -6,11 +6,13 @@
 //! lived in ~/crane-release-assets/bin on server1 (tools/AGENTS.md, "Tools
 //! are Zig").
 //!
-//!     crane_release nightly [--dry-run] [--targets=<t>,...]
+//!     crane_release nightly [--dry-run [--commit=<full sha>]] [--targets=<t>,...]
 //!     crane_release nightly-hold
 //!     crane_release nightly-end
 //!     crane_release build-target <target> --tag=<tag> --sha=<short> --out=<dir> [--repo=<dir>]
 //!     crane_release prune [--dry-run]
+//!     crane_release symbols-upload <nightly tag>
+//!     crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>
 //!     crane_release install-units [--dry-run]
 //!     crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
 //!     crane_release install-runner [--dry-run]
@@ -44,12 +46,14 @@
 //! is deleted whole; the macOS host's dist/ is emptied after each copy).
 //!
 //! The nightly holds its place (lane infra1, queue 238, [ruling infra1-1];
-//! tools/release/nightly_hold.zig). From the unit's first step,
-//! `nightly-hold`, the window queue of each host it builds on is HELD: no
-//! lane window drains or starts there, a drain in progress goes back to the
-//! head of its queue, and builds run as usual. `nightly` takes the holds
-//! again and gives each back when its last build on that host ends, and on
-//! every return. A slot wait past an hour raises an ALERT on its host's
+//! tools/release/nightly_hold.zig). A held window queue starts no lane
+//! window: a drain in progress goes back to the head of its queue, and
+//! builds run as usual. The unit's first step, `nightly-hold`, holds this
+//! host's queue; `nightly` builds the Mac targets beside the Linux ones
+//! (tools/release/phases.zig, queue 261: the 12-06 dry run held the macOS
+//! host 157 min for 80 min of Mac builds) and holds the macOS host's queue
+//! from the Mac phase's start; each queue goes back when the last build on
+//! that host ends, and on every return. A slot wait past an hour raises an ALERT on its host's
 //! window queue, naming why it waits. The unit's ExecStopPost,
 //! `nightly-end`, runs after every end systemd sees: it releases the holds
 //! and writes one line to server1's window-queue events, which the relay
@@ -106,19 +110,22 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const linkage = @import("release_linkage");
 const notes_text = @import("release_notes");
+const phases = @import("release_phases");
 const package = @import("release_package");
 const pool_slot = @import("release_pool_slot");
 const workflows = @import("release_workflows");
 const remote_shell = @import("release_remote");
 const retention = @import("release_retention");
+const sentry = @import("release_sentry");
 const scan = @import("release_scan");
+const panic_sites = @import("release_panic_sites");
 const smoke = @import("release_smoke");
 const targets = @import("release_targets");
 const window_common = @import("window_common");
 const nightly_hold = @import("release_nightly_hold");
 const Channel = @import("crane_channel").Channel;
 
-const repo_slug = "zig-whatwg/crane";
+const repo_slug = notes_text.repo_slug;
 const repo_url = "https://github.com/" ++ repo_slug ++ ".git";
 const engine_version = "15.7.112.43";
 
@@ -162,12 +169,17 @@ const Paths = struct {
 const Log = struct {
     io: Io,
     file: ?Io.File = null,
+    /// The nightly's Mac phase writes from a thread of its own
+    /// (tools/release/phases.zig): one line at a time.
+    mutex: Io.Mutex = .init,
 
     pub fn line(log: *Log, comptime fmt: []const u8, args: anytype) void {
         var stamp_buffer: [40]u8 = undefined;
         const stamp = window_common.easternTime(&stamp_buffer, nowSeconds(log.io), false);
         var buffer: [4096]u8 = undefined;
         const text = std.fmt.bufPrint(&buffer, "[{s}] " ++ fmt ++ "\n", .{stamp} ++ args) catch return;
+        log.mutex.lockUncancelable(log.io);
+        defer log.mutex.unlock(log.io);
         Io.File.stdout().writeStreamingAll(log.io, text) catch {};
         if (log.file) |f| f.writeStreamingAll(log.io, text) catch {};
     }
@@ -281,11 +293,13 @@ const SlotLog = struct {
 };
 
 const usage =
-    \\usage: crane_release nightly [--dry-run] [--targets=<target>,...]
+    \\usage: crane_release nightly [--dry-run [--commit=<full sha>]] [--targets=<target>,...]
     \\       crane_release nightly-hold
     \\       crane_release nightly-end
     \\       crane_release build-target <target> --tag=<tag> --sha=<short sha> --out=<dir> [--repo=<dir>]
     \\       crane_release prune [--dry-run]
+    \\       crane_release symbols-upload <nightly tag>
+    \\       crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>
     \\       crane_release install-units [--dry-run]
     \\       crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
     \\       crane_release install-runner [--dry-run]
@@ -331,6 +345,18 @@ pub fn main(init: std.process.Init) !u8 {
     if (std.mem.eql(u8, command, "slot-exec")) return slotExec(&c, args[2..]);
     if (std.mem.eql(u8, command, "ci-hook")) return ciHook(&c, if (args.len > 2) args[2] else "");
     if (std.mem.eql(u8, command, "scan")) return scanCommand(&c, args[2..]);
+    // Its own arguments: three positional ones, which the shared loop below
+    // refuses ([ruling infra2-9]).
+    if (std.mem.eql(u8, command, "panic-sites")) {
+        const parsed = panic_sites.parseArgs(args[2..]) catch |err| {
+            log.line("crane_release panic-sites: {s}", .{if (err == error.Offset) "the module offset is hex (0x optional)" else "usage: crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>"});
+            return 2;
+        };
+        return panicSites(&c, parsed.tag, parsed.target, parsed.offset, parsed.dry_run) catch |err| {
+            log.line("panic-sites: FAILED: {t}", .{err});
+            return 1;
+        };
+    }
     if (std.mem.eql(u8, command, "nightly-hold")) return nightlyHold(&c);
     if (std.mem.eql(u8, command, "nightly-end")) return nightlyEnd(&c);
     var target_list: ?[]const u8 = null;
@@ -341,6 +367,7 @@ pub fn main(init: std.process.Init) !u8 {
     var positional: ?[]const u8 = null;
     var source: ?[]const u8 = null;
     var engine: ?[]const u8 = null;
+    var commit: ?[]const u8 = null;
     for (args[2..]) |arg| {
         if (std.mem.eql(u8, arg, "--dry-run")) {
             c.dry_run = true;
@@ -358,6 +385,8 @@ pub fn main(init: std.process.Init) !u8 {
             source = arg["--source=".len..];
         } else if (std.mem.startsWith(u8, arg, "--engine=")) {
             engine = arg["--engine=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--commit=")) {
+            commit = arg["--commit=".len..];
         } else if (positional == null and !std.mem.startsWith(u8, arg, "-")) {
             positional = arg;
         } else {
@@ -366,7 +395,13 @@ pub fn main(init: std.process.Init) !u8 {
             return 2;
         }
     }
-    if (std.mem.eql(u8, command, "nightly")) return nightly(&c, target_list);
+    if (std.mem.eql(u8, command, "nightly")) {
+        const ref = phases.sourceRef(c.dry_run, commit) catch |err| {
+            log.line("crane_release: --commit=<full sha> builds that commit in a dry run only ({t})", .{err});
+            return 2;
+        };
+        return nightly(&c, target_list, ref);
+    }
     if (std.mem.eql(u8, command, "build-target")) {
         const t = targets.byName(positional orelse "") orelse {
             log.line("crane_release: build-target needs one of the targets", .{});
@@ -381,6 +416,16 @@ pub fn main(init: std.process.Init) !u8 {
             return 1;
         };
         return 0;
+    }
+    if (std.mem.eql(u8, command, "symbols-upload")) {
+        if (args.len < 3) {
+            log.line("usage: crane_release symbols-upload <nightly tag>", .{});
+            return 2;
+        }
+        return symbolsUpload(&c, args[2]) catch |err| {
+            log.line("symbols-upload: FAILED: {t}", .{err});
+            return 1;
+        };
     }
     if (std.mem.eql(u8, command, "prune")) {
         prune(&c) catch |err| {
@@ -419,7 +464,7 @@ pub fn main(init: std.process.Init) !u8 {
 }
 
 /// The nightly: see the file's comment.
-fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
+fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
     const io = c.io;
     try Io.Dir.cwd().createDirPath(io, c.paths.logs);
     try Io.Dir.cwd().createDirPath(io, c.paths.builds);
@@ -451,18 +496,11 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
         });
     } else try chosen.appendSlice(c.arena, &targets.all);
 
-    // The window queues of the hosts it builds on, held from here to its
-    // last build on each (the unit's nightly-hold took them already; this
-    // renews them, and covers a run by hand). A dry run builds for real, so
-    // it holds them too. Given back on every return.
-    var macos_left: usize = 0;
-    var linux_left: usize = 0;
-    for (chosen.items) |t| switch (t.builder) {
-        .linux => linux_left += 1,
-        .macos => macos_left += 1,
-    };
+    // The window queues of the hosts it builds on: this host's from the
+    // start (the unit's nightly-hold took it already), the macOS host's from
+    // the Mac phase's start (tools/release/phases.zig, queue 261); each
+    // given back after its last build there, and here on every return.
     var holds: Holds = .{};
-    holdQueues(c, tag, &holds, macos_left > 0);
     const ended_note = try std.fmt.allocPrint(c.arena, "{s}: the run ended", .{tag});
     defer releaseQueues(c, &holds, ended_note);
 
@@ -471,102 +509,406 @@ fn nightly(c: *Context, target_list: ?[]const u8) !u8 {
     if (Io.Dir.cwd().access(io, try std.fs.path.join(c.arena, &.{ c.paths.repo, ".git" }), .{})) |_| {} else |_| {
         try c.exec(null, &.{ "git", "clone", "--depth", "1", repo_url, c.paths.repo });
     }
-    try c.exec(c.paths.repo, &.{ "git", "fetch", "--depth", "1", "origin", "main" });
+    try c.exec(c.paths.repo, &.{ "git", "fetch", "--depth", "1", "origin", ref });
     try c.exec(c.paths.repo, &.{ "git", "reset", "--hard", "FETCH_HEAD" });
     const full_sha = try c.capture(c.paths.repo, &.{ "git", "rev-parse", "HEAD" });
+    if (!std.mem.eql(u8, ref, "main") and !std.mem.eql(u8, ref, full_sha)) {
+        c.log.line("crane_release: fetched {s}, not --commit={s}", .{ full_sha, ref });
+        return 1;
+    }
     const short_sha = try c.capture(c.paths.repo, &.{ "git", "rev-parse", "--short=9", "HEAD" });
-    c.log.line("main is {s} ({s})", .{ short_sha, full_sha });
+    c.log.line("{s} is {s} ({s})", .{ if (std.mem.eql(u8, ref, "main")) "main" else "--commit (dry run)", short_sha, full_sha });
 
     const staging = try std.fmt.allocPrint(c.arena, "{s}/{s}.staging", .{ c.paths.builds, tag });
     Io.Dir.cwd().deleteTree(io, staging) catch {};
     try Io.Dir.cwd().createDirPath(io, staging);
 
-    const done_note = try std.fmt.allocPrint(c.arena, "{s}: done with this host", .{tag});
-    var failed: usize = 0;
-    // crane-lib as a dependent project fetches it (`package-check`), first:
-    // a nightly whose package does not build for a consumer is not published.
-    package: {
-        const t = targets.byName("linux-x86_64").?;
-        var engine_buffer: [std.fs.max_path_bytes]u8 = undefined;
-        const engine_dir = try c.arena.dupe(u8, try targets.engineDir(&engine_buffer, c.paths.engine_root, t));
-        const source = try std.fmt.allocPrint(c.arena, "{s}/crane-src-{s}.tar.gz", .{ staging, short_sha });
-        const archive = c.capture(c.paths.repo, &.{ "git", "archive", "--format=tar.gz", "--prefix=crane/", "-o", source, "HEAD" });
-        if (archive) |_| {} else |err| {
-            c.log.line("package-check: git archive: {t}", .{err});
-            failed += 1;
-            break :package;
-        }
-        packageCheck(c, c.paths.repo, source, engine_dir, try std.fs.path.join(c.arena, &.{ c.paths.caches, "package-check" })) catch |err| {
-            c.log.line("package-check: FAILED: {t}", .{err});
-            failed += 1;
-        };
-        Io.Dir.cwd().deleteFile(io, source) catch {};
-    }
-    if (linux_left == 0) releaseQueue(c, &holds.here, .here, done_note);
-    for (chosen.items) |t| {
-        const ok = switch (t.builder) {
-            .linux => if (buildTarget(c, t, c.paths.repo, tag, short_sha, staging)) true else |err| fail: {
-                c.log.line("{s}: FAILED: {t}", .{ t.name, err });
-                break :fail false;
-            },
-            .macos => if (buildOnMac(c, t, tag, full_sha, short_sha, staging)) true else |err| fail: {
-                c.log.line("{s}: FAILED on {s}: {t}", .{ t.name, c.mac_host, err });
-                break :fail false;
-            },
-        };
-        if (!ok) failed += 1;
-        // This host's last build: its window queue goes back now.
-        switch (t.builder) {
-            .linux => {
-                linux_left -= 1;
-                if (linux_left == 0) releaseQueue(c, &holds.here, .here, done_note);
-            },
-            .macos => {
-                macos_left -= 1;
-                if (macos_left == 0) releaseQueue(c, &holds.mac, .{ .host = c.mac_host }, done_note);
-            },
-        }
-    }
+    // The Mac phase runs on a thread of its own with its own arena; the log
+    // is shared (one line at a time).
+    var mac_arena: std.heap.ArenaAllocator = .init(c.gpa);
+    defer mac_arena.deinit();
+    var mac_c = c.*;
+    mac_c.arena = mac_arena.allocator();
+    var builders: std.ArrayList(phases.Builder) = .empty;
+    for (chosen.items) |t| try builders.append(c.arena, switch (t.builder) {
+        .linux => .linux,
+        .macos => .macos,
+    });
+    var nr: NightlyRunner = .{
+        .c = c,
+        .mac_c = &mac_c,
+        .holds = &holds,
+        .tag = tag,
+        .full_sha = full_sha,
+        .short_sha = short_sha,
+        .staging = staging,
+        .chosen = chosen.items,
+        .done_note = try nightly_hold.doneNote(c.arena, tag, c.dry_run),
+    };
+    const failed = phases.run(nr.runner(), builders.items);
     if (failed != 0) {
         c.log.line("=== {d} failed (of {d} targets and the package check): nothing is published; the assets that built are in {s} ===", .{ failed, chosen.items.len, staging });
         return 1;
     }
 
-    // SHA256SUMS.txt over the assets, in name order, as sha256sum -c reads it.
-    var sums: std.ArrayList(u8) = .empty;
-    var entries: std.ArrayList(notes_text.Entry) = .empty;
     std.mem.sort(targets.Target, chosen.items, {}, struct {
         fn lessThan(_: void, a: targets.Target, b: targets.Target) bool {
             return std.mem.order(u8, a.name, b.name) == .lt;
         }
     }.lessThan);
-    for (chosen.items) |t| {
-        const asset = try std.fmt.allocPrint(c.arena, "crane-{s}-{s}.tar.gz", .{ tag, t.name });
-        var hex: [64]u8 = undefined;
-        try window_common.sha256File(io, try std.fs.path.join(c.arena, &.{ staging, asset }), &hex);
-        try sums.print(c.arena, "{s}  {s}\n", .{ &hex, asset });
-        const record = Io.Dir.cwd().readFileAlloc(io, try std.fmt.allocPrint(c.arena, "{s}/crane-{s}-{s}.info", .{ staging, tag, t.name }), c.arena, .limited(64 << 10)) catch "";
-        try entries.append(c.arena, .{ .asset = asset, .summary = field(record, "summary") orelse "(no build record)" });
-    }
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "SHA256SUMS.txt" }), .data = sums.items });
-    var built_buffer: [40]u8 = undefined;
-    const notes = try notes_text.releaseNotes(c.arena, tag, short_sha, full_sha, entries.items, window_common.easternTime(&built_buffer, nowSeconds(io), true));
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "NOTES.md" }), .data = notes });
 
-    const final = try std.fs.path.join(c.arena, &.{ c.paths.builds, tag });
-    Io.Dir.cwd().deleteTree(io, final) catch {};
-    try Io.Dir.cwd().rename(staging, Io.Dir.cwd(), final, io);
-    c.log.line("assets in {s}", .{final});
+    // Two releases (queue 268): the CLI's (the program and its symbols) and
+    // the library's own series. Each its SHA256SUMS.txt, in name order as
+    // sha256sum -c reads it, and its NOTES.md.
+    var lib_tag_buffer: [64]u8 = undefined;
+    const lib_tag = try c.arena.dupe(u8, try retention.seriesTag(&lib_tag_buffer, .lib, tag));
+    const lib_staging = try std.fmt.allocPrint(c.arena, "{s}/{s}.staging", .{ c.paths.builds, lib_tag });
+    Io.Dir.cwd().deleteTree(io, lib_staging) catch {};
+    try Io.Dir.cwd().createDirPath(io, lib_staging);
+    var sums: std.ArrayList(u8) = .empty;
+    var lib_sums: std.ArrayList(u8) = .empty;
+    var entries: std.ArrayList(notes_text.Entry) = .empty;
+    var lib_entries: std.ArrayList(notes_text.Entry) = .empty;
+    for (chosen.items) |t| {
+        const record = Io.Dir.cwd().readFileAlloc(io, try std.fmt.allocPrint(c.arena, "{s}/crane-{s}-{s}.info", .{ staging, tag, t.name }), c.arena, .limited(64 << 10)) catch "";
+        const summary = field(record, "summary") orelse "(no build record)";
+        for ([_]package.Asset{ .cli, .symbols }) |kind| {
+            const asset = try std.fmt.allocPrint(c.arena, "{s}.tar.gz", .{try package.assetName(c.arena, kind, tag, t.name)});
+            var hex: [64]u8 = undefined;
+            try window_common.sha256File(io, try std.fs.path.join(c.arena, &.{ staging, asset }), &hex);
+            try sums.print(c.arena, "{s}  {s}\n", .{ &hex, asset });
+            try entries.append(c.arena, .{ .asset = asset, .summary = switch (kind) {
+                .cli => summary,
+                else => if (t.builder == .macos) notes_text.symbols_summary_dsym else notes_text.symbols_summary_debug,
+            } });
+        }
+        const lib_asset = try std.fmt.allocPrint(c.arena, "{s}.tar.gz", .{try package.assetName(c.arena, .lib, tag, t.name)});
+        try Io.Dir.cwd().rename(try std.fs.path.join(c.arena, &.{ staging, lib_asset }), Io.Dir.cwd(), try std.fs.path.join(c.arena, &.{ lib_staging, lib_asset }), io);
+        var hex: [64]u8 = undefined;
+        try window_common.sha256File(io, try std.fs.path.join(c.arena, &.{ lib_staging, lib_asset }), &hex);
+        try lib_sums.print(c.arena, "{s}  {s}\n", .{ &hex, lib_asset });
+        try lib_entries.append(c.arena, .{ .asset = lib_asset, .summary = summary });
+    }
+    var built_buffer: [40]u8 = undefined;
+    const built_at = window_common.easternTime(&built_buffer, nowSeconds(io), true);
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "SHA256SUMS.txt" }), .data = sums.items });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ staging, "NOTES.md" }), .data = try notes_text.releaseNotes(c.arena, tag, short_sha, full_sha, entries.items, built_at) });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ lib_staging, "SHA256SUMS.txt" }), .data = lib_sums.items });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(c.arena, &.{ lib_staging, "NOTES.md" }), .data = try notes_text.libraryNotes(c.arena, lib_tag, short_sha, full_sha, lib_entries.items, built_at) });
+
+    // The debug information goes to Sentry (a dry run uploads too: debug
+    // files are keyed by their IDs) and to server1's 90-day archive before
+    // anything is published; a failed upload publishes nothing (queue 268a).
+    // A dry run's assets never replace a nightly's (package.localDirs).
+    const dirs = try package.localDirs(c.arena, c.paths.assets, tag, lib_tag, c.dry_run);
+    for (dirs.replaced) |d| {
+        Io.Dir.cwd().deleteTree(io, d) catch {};
+        try Io.Dir.cwd().createDirPath(io, d);
+    }
+    try uploadSymbols(c, staging, tag, chosen.items);
+    try archiveSymbols(c, staging, tag, chosen.items, dirs.symbols);
+
+    const final = dirs.cli;
+    const lib_final = dirs.lib;
+    for ([_][2][]const u8{ .{ staging, final }, .{ lib_staging, lib_final } }) |pair| {
+        Io.Dir.cwd().deleteTree(io, pair[1]) catch {};
+        try Io.Dir.cwd().rename(pair[0], Io.Dir.cwd(), pair[1], io);
+        c.log.line("assets in {s}", .{pair[1]});
+    }
 
     if (c.dry_run) {
         c.log.line("=== DRY RUN done: nothing published; GitHub not pruned ===", .{});
         try pruneLocal(c);
         return 0;
     }
-    try publish(c, tag, full_sha, final, chosen.items);
+    try publish(c, .cli, tag, full_sha, final, chosen.items);
+    try publish(c, .lib, lib_tag, full_sha, lib_final, chosen.items);
     try prune(c);
     c.log.line("=== DONE {s} ===", .{tag});
     return 0;
+}
+
+/// The pinned sentry-cli (tools/release/sentry.zig) in
+/// ~/crane-release-assets/tools/, downloaded once and checked against its
+/// SHA-256 before every use.
+fn sentryCli(c: *Context) ![]const u8 {
+    const a = c.arena;
+    const io = c.io;
+    const dir = try std.fs.path.join(a, &.{ c.paths.assets, "tools" });
+    try Io.Dir.cwd().createDirPath(io, dir);
+    const path = try std.fs.path.join(a, &.{ dir, "sentry-cli-" ++ sentry.cli_version });
+    const have = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(256 << 20)) catch null;
+    if (have == null or !sentry.isPinned(have.?)) {
+        const part = try std.fmt.allocPrint(a, "{s}.part", .{path});
+        try c.exec(null, &.{ "curl", "-fsSL", "-o", part, try sentry.downloadUrl(a) });
+        const got = try Io.Dir.cwd().readFileAlloc(io, part, a, .limited(256 << 20));
+        if (!sentry.isPinned(got)) {
+            Io.Dir.cwd().deleteFile(io, part) catch {};
+            c.log.line("symbols: the downloaded sentry-cli {s} is not the pinned one (SHA-256 {s}): refused", .{ sentry.cli_version, sentry.cli_sha256 });
+            return error.SentryCliNotPinned;
+        }
+        try c.exec(null, &.{ "chmod", "755", part });
+        try Io.Dir.cwd().rename(part, Io.Dir.cwd(), path, io);
+    }
+    return path;
+}
+
+/// Every target's debug information (the symbols assets in `dir`) to
+/// Sentry: each file checked (`debug-files check`), then one `debug-files
+/// upload --wait`. The token reaches sentry-cli only through its
+/// environment: never a command line, never the log.
+fn uploadSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const targets.Target) !void {
+    const a = c.arena;
+    const io = c.io;
+    const token_path = try std.fs.path.join(a, &.{ c.paths.assets, "sentry-auth-token" });
+    const project_path = try std.fs.path.join(a, &.{ c.paths.assets, "sentry-project" });
+    const token_text = Io.Dir.cwd().readFileAlloc(io, token_path, a, .limited(64 << 10)) catch |err| {
+        c.log.line("symbols: cannot read {s} ({t}): nothing is published", .{ token_path, err });
+        return error.SentryToken;
+    };
+    const token = sentry.token(token_text) orelse {
+        c.log.line("symbols: {s} is empty: nothing is published", .{token_path});
+        return error.SentryToken;
+    };
+    const project_text = Io.Dir.cwd().readFileAlloc(io, project_path, a, .limited(64 << 10)) catch "";
+    const project = sentry.parseProject(project_text) orelse {
+        c.log.line("symbols: {s} does not hold <org>/<project>: nothing is published", .{project_path});
+        return error.SentryProject;
+    };
+    const cli = try sentryCli(c);
+
+    const unpacked = try std.fs.path.join(a, &.{ dir, "symbols.unpacked" });
+    Io.Dir.cwd().deleteTree(io, unpacked) catch {};
+    try Io.Dir.cwd().createDirPath(io, unpacked);
+    defer Io.Dir.cwd().deleteTree(io, unpacked) catch {};
+    var files: std.ArrayList([]const u8) = .empty;
+    for (chosen) |t| {
+        const asset = try std.fmt.allocPrint(a, "{s}/{s}.tar.gz", .{ dir, try package.assetName(a, .symbols, tag, t.name) });
+        try c.exec(null, &.{ "tar", "-xzf", asset, "-C", unpacked });
+        const name = Channel.nightly.binaryName();
+        // The debug file itself: sentry-cli's `check` reads a file, not a
+        // bundle (12-07 dry run #3: the .dSYM directory failed the check),
+        // and `upload` takes the file as well.
+        const top = try package.topDirectory(a, .symbols, tag, t.name);
+        const file = switch (t.builder) {
+            .macos => try std.fmt.allocPrint(a, "{s}/{s}/bin/{s}.dSYM/Contents/Resources/DWARF/{s}", .{ unpacked, top, name, name }),
+            .linux => try std.fmt.allocPrint(a, "{s}/{s}/bin/{s}.debug", .{ unpacked, top, name }),
+        };
+        const report = try c.capture(null, try sentry.checkArgv(a, cli, file));
+        c.log.line("symbols: {s}: {s}", .{ t.name, report[0..@min(report.len, 400)] });
+        try files.append(a, file);
+    }
+    var env = try c.env.clone(a);
+    try env.put(sentry.token_variable, token);
+    const argv = try sentry.uploadArgv(a, cli, project, files.items);
+    c.log.line("$ {s} (the token in its environment)", .{try std.mem.join(a, " ", argv)});
+    const result = try std.process.run(a, io, .{ .argv = argv, .environ_map = &env });
+    var lines = std.mem.splitScalar(u8, std.mem.trim(u8, result.stdout, " \t\r\n"), '\n');
+    while (lines.next()) |l| if (l.len > 0) c.log.line("  {s}", .{l});
+    if (!result.term.success()) {
+        c.log.line("symbols: upload FAILED ({any}): {s}", .{ result.term, std.mem.trim(u8, result.stderr, " \t\r\n") });
+        return error.SentryUpload;
+    }
+    c.log.line("symbols: {d} debug files on Sentry ({s}/{s})", .{ files.items.len, project.org, project.project });
+}
+
+/// The symbols assets to server1's archive, ~/crane-release-assets/symbols/
+/// <tag>/, kept 90 days (`retention.symbols_keep_days`) - for a crash report
+/// Sentry can no longer symbolize: `crane_release symbols-upload <tag>`.
+fn archiveSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const targets.Target, into: []const u8) !void {
+    const a = c.arena;
+    const io = c.io;
+    const root = try std.fs.path.join(a, &.{ c.paths.assets, "symbols" });
+    try Io.Dir.cwd().createDirPath(io, into);
+    for (chosen) |t| {
+        const asset = try std.fmt.allocPrint(a, "{s}.tar.gz", .{try package.assetName(a, .symbols, tag, t.name)});
+        try Io.Dir.cwd().copyFile(try std.fs.path.join(a, &.{ dir, asset }), Io.Dir.cwd(), try std.fs.path.join(a, &.{ into, asset }), io, .{});
+    }
+    c.log.line("symbols: archived in {s}", .{into});
+    var archive = Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch return;
+    defer archive.close(io);
+    var names: std.ArrayList([]const u8) = .empty;
+    var it = archive.iterate();
+    while (try it.next(io)) |e| if (e.kind == .directory) try names.append(a, try a.dupe(u8, e.name));
+    const now = nowSeconds(io);
+    const today = @divFloor(now + window_common.easternOffsetHours(now) * 3600, std.time.s_per_day);
+    for (try retention.symbolsToPrune(a, names.items, today, retention.symbols_keep_days)) |old| {
+        c.log.line("symbols: deleting {s}/{s} (over {d} days)", .{ root, old, retention.symbols_keep_days });
+        try archive.deleteTree(io, old);
+    }
+}
+
+/// `symbols-upload <tag>`: the archived debug information of `tag` to
+/// Sentry again (Sentry drops a debug file no event used for 90 days).
+fn symbolsUpload(c: *Context, tag: []const u8) !u8 {
+    const dir = try std.fs.path.join(c.arena, &.{ c.paths.assets, "symbols", tag });
+    var chosen: std.ArrayList(targets.Target) = .empty;
+    for (targets.all) |t| {
+        const asset = try std.fmt.allocPrint(c.arena, "{s}/{s}.tar.gz", .{ dir, try package.assetName(c.arena, .symbols, tag, t.name) });
+        if (Io.Dir.cwd().access(c.io, asset, .{})) |_| try chosen.append(c.arena, t) else |_| {}
+    }
+    if (chosen.items.len == 0) {
+        c.log.line("symbols-upload: {s} holds no symbols asset of {s}", .{ dir, tag });
+        return 1;
+    }
+    try uploadSymbols(c, dir, tag, chosen.items);
+    return 0;
+}
+
+/// `panic-sites <tag> <target> <offset>` (queue 270, tools/release/
+/// panic_sites.zig): the checks a crash frame's merged panic call stands
+/// for. The program and its debug file are unpacked from the nightly's
+/// assets kept here (builds/<tag>/ and symbols/<tag>/) into a scratch
+/// directory, deleted after; the frame's module offset becomes an address
+/// at the program's load address; llvm-dwarfdump finds its function,
+/// llvm-objdump its block and every branch into it, llvm-symbolizer each
+/// branch's inline chain. Zig cannot keep such calls apart:
+/// codeberg.org/ziglang/zig/issues/37915.
+fn panicSites(c: *Context, tag: []const u8, target_name: []const u8, offset: u64, dry_run: bool) !u8 {
+    const t = targets.byName(target_name) orelse {
+        c.log.line("panic-sites: no target {s} (linux-x86_64, linux-arm64, macos-arm64, macos-x86_64)", .{target_name});
+        return 2;
+    };
+    const scratch = try std.fmt.allocPrint(c.arena, "{s}/tmp/panic-sites-{s}-{s}", .{ c.paths.assets, tag, t.name });
+    Io.Dir.cwd().deleteTree(c.io, scratch) catch {};
+    try Io.Dir.cwd().createDirPath(c.io, scratch);
+    defer Io.Dir.cwd().deleteTree(c.io, scratch) catch {};
+    // A dry run's assets are apart from the nightly's (package.localDirs).
+    const dirs = try package.localDirs(c.arena, c.paths.assets, tag, tag, dry_run);
+    const cli = try std.fmt.allocPrint(c.arena, "{s}/{s}.tar.gz", .{ dirs.cli, try package.assetName(c.arena, .cli, tag, t.name) });
+    const symbols = try std.fmt.allocPrint(c.arena, "{s}/{s}.tar.gz", .{ dirs.symbols, try package.assetName(c.arena, .symbols, tag, t.name) });
+    _ = try c.capture(null, &.{ "tar", "-xzf", cli, "-C", scratch });
+    _ = try c.capture(null, &.{ "tar", "-xzf", symbols, "-C", scratch });
+    const bin = try std.fmt.allocPrint(c.arena, "{s}/{s}/bin", .{ scratch, try package.topDirectory(c.arena, .cli, tag, t.name) });
+    const program = try std.fmt.allocPrint(c.arena, "{s}/crane-nightly", .{bin});
+    const debug = switch (t.builder) {
+        .macos => try std.fmt.allocPrint(c.arena, "{s}/crane-nightly.dSYM/Contents/Resources/DWARF/crane-nightly", .{bin}),
+        .linux => try std.fmt.allocPrint(c.arena, "{s}/crane-nightly.debug", .{bin}),
+    };
+    const bytes = try Io.Dir.cwd().readFileAlloc(c.io, program, c.arena, .limited(2 << 30));
+    const load = panic_sites.loadAddress(bytes) orelse {
+        c.log.line("panic-sites: {s} has no load address I can read", .{program});
+        return 1;
+    };
+    const address = load + offset;
+    const at_text = try std.fmt.allocPrint(c.arena, "0x{x}", .{address});
+    const lookup = try c.capture(null, &.{ "llvm-dwarfdump", try std.fmt.allocPrint(c.arena, "--lookup={s}", .{at_text}), debug });
+    const function = panic_sites.parseLookup(lookup) orelse {
+        c.log.line("panic-sites: {s} (offset 0x{x}) is in no function of {s}", .{ at_text, offset, debug });
+        return 1;
+    };
+    const disassembly = try c.capture(null, &.{ "llvm-objdump", "-d", "--no-show-raw-insn", try std.fmt.allocPrint(c.arena, "--start-address=0x{x}", .{function.low}), try std.fmt.allocPrint(c.arena, "--stop-address=0x{x}", .{function.high}), program });
+    const insns = try panic_sites.parseDisassembly(c.arena, disassembly);
+    const at = panic_sites.indexAt(insns, address) orelse {
+        c.log.line("panic-sites: no instruction at {s}", .{at_text});
+        return 1;
+    };
+    const block = panic_sites.blockStart(insns, at);
+    const sites = try panic_sites.sitesInto(c.arena, insns, block);
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(c.arena, &.{ "llvm-symbolizer", try std.fmt.allocPrint(c.arena, "--obj={s}", .{debug}), "--output-style=JSON", "--inlines", at_text });
+    for (sites) |site| try argv.append(c.arena, try std.fmt.allocPrint(c.arena, "0x{x}", .{site.address}));
+    const chains = try panic_sites.parseSymbolizer(c.arena, try c.capture(null, argv.items));
+
+    var buffer: [4096]u8 = undefined;
+    var out = Io.File.stdout().writerStreaming(c.io, &buffer);
+    const w = &out.interface;
+    try w.print("panic-sites: {s} {s}, module offset 0x{x} = 0x{x} (load address 0x{x}): {s} {s}\n", .{ tag, t.name, offset, address, load, insns[at].mnemonic, chainText(c.arena, if (chains.len > 0) chains[0] else &.{}) });
+    try w.print("  its block starts at 0x{x} (offset 0x{x}) and is entered from {d} place(s):\n", .{ block, block - load, sites.len });
+    for (sites, 0..) |site, i| {
+        const chain = if (i + 1 < chains.len) chains[i + 1] else &.{};
+        try w.print("  0x{x} (offset 0x{x}) {s}{s}: {s}\n", .{ site.address, site.address - load, site.mnemonic, if (site.fallthrough) " (falls through unless it never returns)" else "", chainText(c.arena, chain) });
+    }
+    try w.print("  (Zig merges a function's panic calls: {s})\n", .{panic_sites.zig_issue});
+    try w.flush();
+    return 0;
+}
+
+/// An inline chain as `function (file:line:column) <- caller (...)`.
+fn chainText(a: std.mem.Allocator, chain: []const panic_sites.InlineFrame) []const u8 {
+    if (chain.len == 0) return "?";
+    var text: std.ArrayList(u8) = .empty;
+    for (chain, 0..) |f, i| {
+        text.print(a, "{s}{s} ({s}:{d}:{d})", .{ if (i == 0) "" else " <- ", f.function, f.file, f.line, f.column }) catch return "?";
+    }
+    return text.items;
+}
+
+/// The nightly's builds and holds, as tools/release/phases.zig runs them:
+/// this host's work on `c`, the Mac phase's (its own thread) on `mac_c`,
+/// each with its own arena. Each host's hold flag is touched only by the
+/// phase that holds it.
+const NightlyRunner = struct {
+    c: *Context,
+    mac_c: *Context,
+    holds: *Holds,
+    tag: []const u8,
+    full_sha: []const u8,
+    short_sha: []const u8,
+    staging: []const u8,
+    chosen: []const targets.Target,
+    done_note: []const u8,
+
+    fn runner(nr: *NightlyRunner) phases.Runner {
+        return .{ .ctx = nr, .hold = hold, .release = release, .packageCheck = packageCheckStep, .build = build };
+    }
+
+    fn hold(ctx: *anyopaque, host: phases.Host) void {
+        const nr: *NightlyRunner = @ptrCast(@alignCast(ctx));
+        switch (host) {
+            .here => holdQueue(nr.c, nr.tag, &nr.holds.here, .here),
+            .mac => holdQueue(nr.mac_c, nr.tag, &nr.holds.mac, .{ .host = nr.mac_c.mac_host }),
+        }
+    }
+
+    fn release(ctx: *anyopaque, host: phases.Host) void {
+        const nr: *NightlyRunner = @ptrCast(@alignCast(ctx));
+        switch (host) {
+            .here => releaseQueue(nr.c, &nr.holds.here, .here, nr.done_note),
+            .mac => releaseQueue(nr.mac_c, &nr.holds.mac, .{ .host = nr.mac_c.mac_host }, nr.done_note),
+        }
+    }
+
+    fn packageCheckStep(ctx: *anyopaque) bool {
+        const nr: *NightlyRunner = @ptrCast(@alignCast(ctx));
+        nightlyPackageCheck(nr.c, nr.short_sha, nr.staging) catch |err| {
+            nr.c.log.line("package-check: FAILED: {t}", .{err});
+            return false;
+        };
+        return true;
+    }
+
+    fn build(ctx: *anyopaque, index: usize) bool {
+        const nr: *NightlyRunner = @ptrCast(@alignCast(ctx));
+        const t = nr.chosen[index];
+        switch (t.builder) {
+            .linux => buildTarget(nr.c, t, nr.c.paths.repo, nr.tag, nr.short_sha, nr.staging) catch |err| {
+                nr.c.log.line("{s}: FAILED: {t}", .{ t.name, err });
+                return false;
+            },
+            .macos => buildOnMac(nr.mac_c, t, nr.tag, nr.full_sha, nr.short_sha, nr.staging) catch |err| {
+                nr.mac_c.log.line("{s}: FAILED on {s}: {t}", .{ t.name, nr.mac_c.mac_host, err });
+                return false;
+            },
+        }
+        return true;
+    }
+};
+
+/// crane-lib as a dependent project fetches it (`package-check`), first: a
+/// nightly whose package does not build for a consumer is not published.
+fn nightlyPackageCheck(c: *Context, short_sha: []const u8, staging: []const u8) !void {
+    const io = c.io;
+    const t = targets.byName("linux-x86_64").?;
+    var engine_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const engine_dir = try c.arena.dupe(u8, try targets.engineDir(&engine_buffer, c.paths.engine_root, t));
+    const source = try std.fmt.allocPrint(c.arena, "{s}/crane-src-{s}.tar.gz", .{ staging, short_sha });
+    _ = c.capture(c.paths.repo, &.{ "git", "archive", "--format=tar.gz", "--prefix=crane/", "-o", source, "HEAD" }) catch |err| {
+        c.log.line("package-check: git archive: {t}", .{err});
+        return err;
+    };
+    defer Io.Dir.cwd().deleteFile(io, source) catch {};
+    try packageCheck(c, c.paths.repo, source, engine_dir, try std.fs.path.join(c.arena, &.{ c.paths.caches, "package-check" }));
 }
 
 /// Tonight's tag: the US Eastern date (retention.nightlyTag).
@@ -584,19 +926,18 @@ fn tonightTag(c: *Context) ![]const u8 {
 /// targets and the package check) and the macOS host's.
 const Holds = struct { here: bool = false, mac: bool = false };
 
-/// Hold this host's window queue and, when `mac`, the macOS host's
-/// (tools/release/nightly_hold.zig). A queue that cannot be held - no
-/// keeper there, the host unreachable - never stops the nightly: an ALERT
-/// says a window may start in front of its builds there.
-fn holdQueues(c: *Context, tag: []const u8, holds: *Holds, mac: bool) void {
-    const args = nightly_hold.holdArgs(c.arena, tag) catch return;
-    if (c.keeper(.here, args)) |_| {
-        holds.here = true;
-    } else |err| c.alert(std.fmt.allocPrint(c.arena, "{s}: could not hold this host's window queue ({t}): a window may start in front of the nightly's builds here", .{ tag, err }) catch return);
-    if (!mac) return;
-    if (c.keeper(.{ .host = c.mac_host }, args)) |_| {
-        holds.mac = true;
-    } else |err| c.alert(std.fmt.allocPrint(c.arena, "{s}: could not hold {s}'s window queue ({t}): a window may start there in front of the macOS targets", .{ tag, c.mac_host, err }) catch return);
+/// Hold one host's window queue (tools/release/nightly_hold.zig). A queue
+/// that cannot be held - no keeper there, the host unreachable - never stops
+/// the nightly: an ALERT says a window may start in front of its builds
+/// there.
+fn holdQueue(c: *Context, tag: []const u8, held: *bool, where: nightly_hold.Where) void {
+    const args = nightly_hold.holdArgs(c.arena, tag, c.dry_run) catch return;
+    if (c.keeper(where, args)) |_| {
+        held.* = true;
+    } else |err| switch (where) {
+        .here => c.alert(std.fmt.allocPrint(c.arena, "{s}: could not hold this host's window queue ({t}): a window may start in front of the nightly's builds here", .{ tag, err }) catch return),
+        .host => |h| c.alert(std.fmt.allocPrint(c.arena, "{s}: could not hold {s}'s window queue ({t}): a window may start there in front of the macOS targets", .{ tag, h, err }) catch return),
+    }
 }
 
 /// Give one window queue back, once (`held` is cleared either way: a
@@ -604,7 +945,7 @@ fn holdQueues(c: *Context, tag: []const u8, holds: *Holds, mac: bool) void {
 fn releaseQueue(c: *Context, held: *bool, where: nightly_hold.Where, note: []const u8) void {
     if (!held.*) return;
     held.* = false;
-    c.keeper(where, &nightly_hold.unholdArgs(note)) catch {};
+    c.keeper(where, &nightly_hold.unholdArgs(note, c.dry_run)) catch {};
 }
 
 fn releaseQueues(c: *Context, holds: *Holds, note: []const u8) void {
@@ -614,13 +955,15 @@ fn releaseQueues(c: *Context, holds: *Holds, note: []const u8) void {
 
 /// `nightly-hold`: the unit's first step, before the fetch and the tool's
 /// own build (12-05's first wait was that build's slot). It holds this
-/// host's window queue and the macOS host's; it always exits 0 (the unit
-/// runs it with `-`), an ALERT naming a queue it could not hold.
+/// host's window queue - the macOS host's is held by the Mac phase from its
+/// start (queue 261; `nightly_hold.hold_mac_at_start`); it always exits 0
+/// (the unit runs it with `-`), an ALERT naming a queue it could not hold.
 fn nightlyHold(c: *Context) !u8 {
     const tag = try tonightTag(c);
-    c.log.line("nightly-hold: {s}: holding the window queues of this host and {s} for {d} min at most", .{ tag, c.mac_host, nightly_hold.lease_minutes });
+    c.log.line("nightly-hold: {s}: holding the window queue of this host{s} for {d} min at most", .{ tag, if (nightly_hold.hold_mac_at_start) " and the macOS host's" else "", nightly_hold.lease_minutes });
     var holds: Holds = .{};
-    holdQueues(c, tag, &holds, true);
+    holdQueue(c, tag, &holds.here, .here);
+    if (nightly_hold.hold_mac_at_start) holdQueue(c, tag, &holds.mac, .{ .host = c.mac_host });
     return 0;
 }
 
@@ -691,7 +1034,7 @@ fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const
         \\git -C "$R" reset --hard FETCH_HEAD
         \\test "$(git -C "$R" rev-parse HEAD)" = {s}
         \\mkdir -p "$HOME/crane-release-assets/dist" "$HOME/crane-release-assets/caches/release-tool"
-        \\rm -f "$HOME/crane-release-assets/dist/"crane-*
+        \\rm -f "$HOME/crane-release-assets/dist/"crane-* "$HOME/crane-release-assets/dist/"libcrane-*
         \\cd "$R"
         \\T="$HOME/crane-release-assets/tool/bin/crane_release"
         \\S="$HOME/crane-release-assets/crane_release-slot"
@@ -705,12 +1048,12 @@ fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const
     // Under bash, whatever the macOS host's login shell is: zsh's NOMATCH
     // stopped this script on an empty dist (tools/release/remote.zig).
     try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", c.mac_host, try remote_shell.bashCommand(c.arena, remote) });
-    for ([_][]const u8{ "tar.gz", "info" }) |ext| {
-        const name = try std.fmt.allocPrint(c.arena, "crane-{s}-{s}.{s}", .{ tag, t.name, ext });
+    inline for (.{ "crane-{s}-{s}.tar.gz", "crane-{s}-{s}-symbols.tar.gz", "libcrane-{s}-{s}.tar.gz", "crane-{s}-{s}.info" }) |pattern| {
+        const name = try std.fmt.allocPrint(c.arena, pattern, .{ tag, t.name });
         try c.exec(null, &.{ "scp", "-q", "-o", "BatchMode=yes", try std.fmt.allocPrint(c.arena, "{s}:crane-release-assets/dist/{s}", .{ c.mac_host, name }), try std.fs.path.join(c.arena, &.{ staging, name }) });
     }
     // The macOS host keeps no assets: they live on server1 (and GitHub).
-    try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", c.mac_host, try remote_shell.bashCommand(c.arena, "rm -f \"$HOME/crane-release-assets/dist/\"crane-*") });
+    try c.exec(null, &.{ "ssh", "-o", "BatchMode=yes", c.mac_host, try remote_shell.bashCommand(c.arena, "rm -f \"$HOME/crane-release-assets/dist/\"crane-* \"$HOME/crane-release-assets/dist/\"libcrane-*") });
 }
 
 /// The DSN the published builds' opt-in crash reports go to (GitHub #129):
@@ -780,7 +1123,8 @@ fn slotExec(c: *Context, args: []const []const u8) !u8 {
 /// `ci-hook started|completed`: the GitHub Actions runner's job hooks
 /// (ACTIONS_RUNNER_HOOK_JOB_STARTED / _COMPLETED in ~/actions-runner/.env,
 /// written by install-runner). Every job on the runner holds a pool build
-/// slot for its whole length, whatever its workflow defines: GitHub runs a
+/// slot for its whole length - the reserved CI slot, ~/crane-slots/ci
+/// (pool_slot.zig, queue 282) - whatever its workflow defines: GitHub runs a
 /// workflow as the run's commit defines it, so a re-run of a run queued
 /// before the workflow took a slot would otherwise run unslotted (main's
 /// ruling, 2026-11-28). The holder is the job's Runner.Worker, which lives
@@ -804,11 +1148,13 @@ fn ciHook(c: *Context, phase: []const u8) !u8 {
         // Run as the job's first step after the hook: the hook's slot is
         // this job's already; a second would nest (main, 12:43 PM ET).
         const slot = if (try pool_slot.liveSlotNamed(c.arena, c.io, host, name)) |n| held: {
-            c.log.line("ci-hook: the runner's job hook holds build slot {d} for {s} already: taking none", .{ n, name });
+            c.log.line("ci-hook: the runner's job hook holds build slot {s} for {s} already: taking none", .{ try pool_slot.slotName(c.arena, n), name });
             break :held n;
         } else (try pool_slot.claimAs(c.arena, c.io, host, c.env, name, worker, c.log)).slot orelse return 0;
+        // The reserved CI slot is `ci` (queue 282): CRANE_POOL_SLOT=ci.
+        const slot_name = try pool_slot.slotName(c.arena, slot);
         for ([_][]const u8{ "GITHUB_ENV", "GITHUB_OUTPUT" }) |file| if (c.env.get(file)) |path| {
-            const line = if (std.mem.eql(u8, file, "GITHUB_ENV")) try std.fmt.allocPrint(c.arena, "{s}={d}\n", .{ pool_slot.env_slot, slot }) else try std.fmt.allocPrint(c.arena, "slot={d}\n", .{slot});
+            const line = if (std.mem.eql(u8, file, "GITHUB_ENV")) try std.fmt.allocPrint(c.arena, "{s}={s}\n", .{ pool_slot.env_slot, slot_name }) else try std.fmt.allocPrint(c.arena, "slot={s}\n", .{slot_name});
             appendFile(c.io, path, line) catch |err| c.log.line("ci-hook: {s}: {t}; the job finds its slot by the holder's name", .{ file, err });
         };
         return 0;
@@ -912,6 +1258,10 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
         try c.exec(repo, argv.items);
     }
 
+    // The shipped program carries no debug information (queue 268,
+    // [ruling infra1-6] Q3): it goes to the symbols asset, and to Sentry.
+    try stripBinary(c, t, zig_out, channel);
+
     // What the binary loads, and its floors.
     const binary = try std.fs.path.join(a, &.{ zig_out, "bin", channel.binaryName() });
     const bytes = try Io.Dir.cwd().readFileAlloc(io, binary, a, .limited(4 << 30));
@@ -981,31 +1331,158 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
     const info_path = try std.fmt.allocPrint(a, "{s}/{s}.info", .{ out, name });
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = info_path, .data = build_info });
 
-    const entries = try package.craneEntries(a, channel, .{
+    // The three assets (queue 268): the program, its symbols, the library.
+    // No file of any may name this machine: its home, its user, its
+    // toolchain, caches or the pool's mirrors (tools/release/scan.zig).
+    const layout: package.Layout = .{
         .zig_out = zig_out,
         .repo = repo,
         .info_path = info_path,
-        .debug_info_required = t.builder == .macos,
-    });
+        .debug = if (t.builder == .macos) .dsym else .debuglink,
+    };
     try Io.Dir.cwd().createDirPath(io, out);
-    const asset = try std.fmt.allocPrint(a, "{s}/{s}.tar.gz", .{ out, name });
-    const files = try package.write(c.gpa, io, asset, name, entries);
-    const stat = try Io.Dir.cwd().statFile(io, asset, .{});
-    c.log.line("{s}: {s} ({d} files, {d} MB)", .{ t.name, asset, files, stat.size >> 20 });
-
-    // No file of it may name this machine: its home, its user, its
-    // toolchain, caches or the pool's mirrors (tools/release/scan.zig).
-    if (try scanAsset(c, asset, c.paths.home, builderUser(c)) != 0) {
-        Io.Dir.cwd().deleteFile(io, asset) catch {};
-        return error.BuilderPaths;
+    for ([_]package.Asset{ .cli, .symbols, .lib }) |kind| {
+        const asset = try std.fmt.allocPrint(a, "{s}/{s}.tar.gz", .{ out, try package.assetName(a, kind, tag, t.name) });
+        const files = try package.write(c.gpa, io, asset, try package.topDirectory(a, kind, tag, t.name), try package.assetEntries(a, kind, channel, layout));
+        const stat = try Io.Dir.cwd().statFile(io, asset, .{});
+        c.log.line("{s}: {s} ({d} files, {d} MB)", .{ t.name, asset, files, stat.size >> 20 });
+        if (try scanAsset(c, asset, c.paths.home, builderUser(c)) != 0) {
+            Io.Dir.cwd().deleteFile(io, asset) catch {};
+            return error.BuilderPaths;
+        }
     }
+    // GitHub #116: a C program links the library asset alone and runs.
+    try libraryConsumerCheck(c, t, repo, out, tag);
 }
 
-/// The nightly pre-release on GitHub, created or (a second run the same
+/// The shipped program without its debug information (queue 268,
+/// [ruling infra1-6] Q3, as the 12-07 dry run revised it), which stays beside
+/// it for the symbols asset.
+///
+/// Linux: llvm-objcopy - `--only-keep-debug` writes <program>.debug (the
+/// DWARF and the symbol table), then `--strip-all --add-gnu-debuglink` leaves
+/// the program its dynamic symbols, its build ID and a link to that file.
+/// The pinned toolchain's `zig objcopy --strip-all --extract-to` answers
+/// "error: unimplemented" for these binaries, and the Linux host's GNU
+/// objcopy cannot read aarch64 ELF; llvm-objcopy reads both targets (the
+/// 12-07 dry run: linux-arm64 356 MB -> 94 MB + a 262 MB .debug).
+///
+/// macOS: nothing is stripped. The program holds no DWARF - dsymutil wrote
+/// it to the dSYM at build time, which is the symbols asset - and Apple's
+/// strip refuses a Zig-linked Mach-O ("symbols referenced by indirect symbol
+/// table entries that can't be stripped": -S, -x and none alike, 12-07), so
+/// the program keeps its symbol table and its linker's ad-hoc signature.
+fn stripBinary(c: *Context, t: targets.Target, zig_out: []const u8, channel: Channel) !void {
+    const a = c.arena;
+    const io = c.io;
+    const name = channel.binaryName();
+    const binary = try std.fs.path.join(a, &.{ zig_out, "bin", name });
+    const before = (try Io.Dir.cwd().statFile(io, binary, .{})).size;
+    switch (t.builder) {
+        .macos => {
+            c.log.line("{s}: {s} kept as linked ({d} MB): its DWARF is in the dSYM; Apple's strip refuses a Zig-linked Mach-O", .{ t.name, name, before >> 20 });
+            return;
+        },
+        .linux => {
+            const version = c.capture(null, &.{ "llvm-objcopy", "--version" }) catch {
+                c.log.line("{s}: no llvm-objcopy on this host (a Linux release host prerequisite, docs/releasing.md): the program cannot be stripped", .{t.name});
+                return error.NoObjcopy;
+            };
+            const major = targets.llvmMajor(version) orelse 0;
+            if (major != targets.llvm_objcopy_major) {
+                c.log.line("{s}: llvm-objcopy is LLVM {d}, not {d} (tools/release/targets.zig llvm_objcopy_major): change it there to move on", .{ t.name, major, targets.llvm_objcopy_major });
+                return error.ObjcopyVersion;
+            }
+            c.log.line("{s}: llvm-objcopy, LLVM {d}", .{ t.name, major });
+            const debug = try std.fmt.allocPrint(a, "{s}.debug", .{binary});
+            const stripped = try std.fmt.allocPrint(a, "{s}.stripped", .{binary});
+            Io.Dir.cwd().deleteFile(io, debug) catch {};
+            Io.Dir.cwd().deleteFile(io, stripped) catch {};
+            try c.exec(null, &.{ "llvm-objcopy", "--only-keep-debug", binary, debug });
+            try c.exec(null, &.{ "llvm-objcopy", "--strip-all", try std.fmt.allocPrint(a, "--add-gnu-debuglink={s}", .{debug}), binary, stripped });
+            try c.exec(null, &.{ "chmod", "755", stripped });
+            try Io.Dir.cwd().rename(stripped, Io.Dir.cwd(), binary, io);
+        },
+    }
+    const after = (try Io.Dir.cwd().statFile(io, binary, .{})).size;
+    c.log.line("{s}: stripped {s}: {d} MB -> {d} MB", .{ t.name, name, before >> 20, after >> 20 });
+}
+
+/// GitHub #116: the library asset links into a C program by itself. The
+/// asset is unpacked; examples/c-consumer/main.c is compiled against ONLY the
+/// unpacked include/ and lib/libcrane.a plus lib/crane-link.txt's system
+/// libraries, then run here, under Rosetta or under qemu-user as the
+/// program's smoke is, and must print "ran 42". The compiler is the one a C
+/// user of that target has: on macOS the system's `cc` (Apple clang and
+/// ld64, the SDK found as Xcode finds it), `-arch` and the macOS floor; on
+/// Linux the pinned toolchain's `zig cc` for the target and its glibc floor
+/// (the arm64 asset is linked on the x86_64 host). `zig cc` with an explicit
+/// macOS target finds no SDK frameworks (12-07 dry run: "unable to find
+/// system framework", --sysroot and -F alike).
+fn libraryConsumerCheck(c: *Context, t: targets.Target, repo: []const u8, out: []const u8, tag: []const u8) !void {
+    const a = c.arena;
+    const io = c.io;
+    const asset = try std.fmt.allocPrint(a, "{s}/{s}.tar.gz", .{ out, try package.assetName(a, .lib, tag, t.name) });
+    const dir = try std.fmt.allocPrint(a, "{s}.consumer", .{asset});
+    Io.Dir.cwd().deleteTree(io, dir) catch {};
+    try Io.Dir.cwd().createDirPath(io, dir);
+    defer Io.Dir.cwd().deleteTree(io, dir) catch {};
+    try c.exec(null, &.{ "tar", "-xzf", asset, "-C", dir });
+    const root = try std.fs.path.join(a, &.{ dir, try package.topDirectory(a, .lib, tag, t.name) });
+    const link_text = try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ root, "lib", "crane-link.txt" }), a, .limited(64 << 10));
+    const exe = try std.fs.path.join(a, &.{ root, "c-consumer" });
+    var argv: std.ArrayList([]const u8) = .empty;
+    switch (t.builder) {
+        .macos => {
+            const arch = if (std.mem.startsWith(u8, t.zig_target, "aarch64")) "arm64" else "x86_64";
+            try argv.appendSlice(a, &.{ "cc", "-arch", arch, try std.fmt.allocPrint(a, "-mmacosx-version-min={s}", .{targets.macos_floor}) });
+        },
+        .linux => {
+            try argv.appendSlice(a, try c.paths.root.zigEnv(a));
+            try argv.appendSlice(a, &.{ c.zig, "cc", "-target", t.zig_target, try std.fmt.allocPrint(a, "-mcpu={s}", .{t.cpu}) });
+        },
+    }
+    try argv.appendSlice(a, &.{
+        try std.fs.path.join(a, &.{ repo, "examples", "c-consumer", "main.c" }),
+        "-I",
+        try std.fs.path.join(a, &.{ root, "include" }),
+        try std.fs.path.join(a, &.{ root, "lib", "libcrane.a" }),
+    });
+    var words = std.mem.tokenizeAny(u8, link_text, " \t\r\n");
+    while (words.next()) |w| try argv.append(a, w);
+    try argv.appendSlice(a, &.{ "-o", exe });
+    try c.exec(null, argv.items);
+    var run: std.ArrayList([]const u8) = .empty;
+    switch (t.run) {
+        .native, .rosetta => {},
+        .qemu => {
+            const libc = try t.qemuLdPrefix(a);
+            Io.Dir.cwd().access(io, libc, .{}) catch {
+                c.log.line("{s}: library consumer NOT RUN: no {s} for qemu-aarch64 (it linked)", .{ t.name, libc });
+                return;
+            };
+            try run.appendSlice(a, &.{ "qemu-aarch64", "-L", libc });
+        },
+    }
+    try run.append(a, exe);
+    const answer = try c.capture(null, run.items);
+    if (std.mem.indexOf(u8, answer, "ran 42") == null) {
+        c.log.line("{s}: library consumer printed {s}, not ran 42", .{ t.name, answer });
+        return error.LibraryConsumer;
+    }
+    c.log.line("{s}: library consumer: linked lib/libcrane.a + crane-link.txt ({s}) alone, ran 42", .{ t.name, std.mem.trim(u8, link_text, " \t\r\n") });
+}
+
+/// One of the night's pre-releases on GitHub (`series`: the CLI's, with its
+/// symbols assets, or the library's), created or (a second run the same
 /// night) updated.
-fn publish(c: *Context, tag: []const u8, full_sha: []const u8, dir: []const u8, published: []const targets.Target) !void {
+fn publish(c: *Context, series: retention.Series, tag: []const u8, full_sha: []const u8, dir: []const u8, published: []const targets.Target) !void {
+    const night = if (series == .lib) tag["libcrane-".len..] else tag;
     var assets: std.ArrayList([]const u8) = .empty;
-    for (published) |t| try assets.append(c.arena, try std.fmt.allocPrint(c.arena, "{s}/crane-{s}-{s}.tar.gz", .{ dir, tag, t.name }));
+    for (published) |t| {
+        const kinds: []const package.Asset = if (series == .lib) &.{.lib} else &.{ .cli, .symbols };
+        for (kinds) |kind| try assets.append(c.arena, try std.fmt.allocPrint(c.arena, "{s}/{s}.tar.gz", .{ dir, try package.assetName(c.arena, kind, night, t.name) }));
+    }
     try assets.append(c.arena, try std.fs.path.join(c.arena, &.{ dir, "SHA256SUMS.txt" }));
     const notes = try std.fs.path.join(c.arena, &.{ dir, "NOTES.md" });
     const exists = if (c.capture(null, &.{ c.gh, "release", "view", tag, "--repo", repo_slug, "--json", "tagName" })) |_| true else |_| false;
@@ -1019,7 +1496,8 @@ fn publish(c: *Context, tag: []const u8, full_sha: []const u8, dir: []const u8, 
     } else {
         try argv.appendSlice(c.arena, &.{ c.gh, "release", "create", tag });
         try argv.appendSlice(c.arena, assets.items);
-        const title = try std.fmt.allocPrint(c.arena, "Crane Nightly ({s})", .{tag["nightly-".len..]});
+        const date = night["nightly-".len..];
+        const title = if (series == .lib) try std.fmt.allocPrint(c.arena, "libcrane Nightly ({s})", .{date}) else try std.fmt.allocPrint(c.arena, "Crane Nightly ({s})", .{date});
         try argv.appendSlice(c.arena, &.{ "--repo", repo_slug, "--target", full_sha, "--prerelease", "--title", title, "--notes-file", notes });
         try c.exec(null, argv.items);
     }
@@ -1034,15 +1512,14 @@ fn prune(c: *Context) !void {
     const releases = try std.json.parseFromSliceLeaky([]const Release, c.arena, listed, .{ .ignore_unknown_fields = true });
     var tags: std.ArrayList([]const u8) = .empty;
     for (releases) |r| try tags.append(c.arena, r.tagName);
-    const old = try retention.nightliesToPrune(c.arena, tags.items, retention.keep_nightlies);
-    for (old) |tag| {
+    for ([_]retention.Series{ .cli, .lib }) |series| for (try retention.seriesToPrune(c.arena, tags.items, series, retention.keep_nightlies)) |tag| {
         if (c.dry_run) {
             c.log.line("prune (dry run): would delete the GitHub release and tag {s}", .{tag});
             continue;
         }
         c.log.line("prune: deleting the GitHub release and tag {s}", .{tag});
         try c.exec(null, &.{ c.gh, "release", "delete", tag, "--repo", repo_slug, "--yes", "--cleanup-tag" });
-    }
+    };
     try pruneLocal(c);
 }
 
@@ -1057,8 +1534,9 @@ fn pruneLocal(c: *Context) !void {
     var names: std.ArrayList([]const u8) = .empty;
     var it = dir.iterate();
     while (try it.next(io)) |entry| if (entry.kind == .directory) try names.append(c.arena, try c.arena.dupe(u8, entry.name));
-    const old = try retention.nightliesToPrune(c.arena, names.items, retention.keep_nightlies);
-    for (old) |name| {
+    var old: std.ArrayList([]const u8) = .empty;
+    for ([_]retention.Series{ .cli, .lib }) |series| try old.appendSlice(c.arena, try retention.seriesToPrune(c.arena, names.items, series, retention.keep_nightlies));
+    for (old.items) |name| {
         if (c.dry_run) {
             c.log.line("prune (dry run): would delete {s}/{s}", .{ c.paths.builds, name });
             continue;

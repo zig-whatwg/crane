@@ -1,0 +1,41 @@
+//! tools/release/bundle_archive.zig: the release library as one archive
+//! (GitHub #116). The whole proof is the nightly's C consumer linking only
+//! the shipped files (examples/c-consumer); these pin the tool's parts.
+
+const std = @import("std");
+const testing = std.testing;
+const bundle = @import("release_bundle_archive");
+
+/// An ar archive of one member `name` whose data starts with `data`.
+fn archive(comptime name: []const u8, comptime data: []const u8) []const u8 {
+    const size = std.fmt.comptimePrint("{d}", .{data.len});
+    const spaces = "                ";
+    return "!<arch>\n" ++ name ++ spaces[0 .. 16 - name.len] ++ "0           0     0     644     " ++ size ++ spaces[0 .. 10 - size.len] ++ "`\n" ++ data;
+}
+
+test "the archive format is the members': Mach-O or a BSD name is darwin, ELF gnu" {
+    try testing.expectEqual(bundle.Format.darwin, bundle.formatOf(archive("a.o/", "\xcf\xfa\xed\xfe\x0c\x00\x00\x01")));
+    try testing.expectEqual(bundle.Format.darwin, bundle.formatOf(archive("#1/12", "a_long_name.o")));
+    try testing.expectEqual(bundle.Format.darwin, bundle.formatOf(archive("__.SYMDEF SORTED", "\x00\x00\x00\x00")));
+    try testing.expectEqual(bundle.Format.gnu, bundle.formatOf(archive("a.o/", "\x7fELF\x02\x01\x01\x00")));
+    try testing.expectEqual(bundle.Format.gnu, bundle.formatOf(archive("/", "\x00\x00\x00\x00")));
+    try testing.expectEqual(bundle.Format.gnu, bundle.formatOf("not an archive"));
+}
+
+test "the link line: each system library and framework once, in order" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectEqualStrings("-lm -lpthread -ldl\n", try bundle.linkLine(a, &.{ "m", "pthread", "m", "dl" }, &.{}));
+    try testing.expectEqualStrings("-framework CoreFoundation -framework Security\n", try bundle.linkLine(a, &.{}, &.{ "CoreFoundation", "Security", "CoreFoundation" }));
+    try testing.expectEqualStrings("\n", try bundle.linkLine(a, &.{}, &.{}));
+}
+
+test "zig ar appends every input's members in order, then writes the symbol table" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cmds = try bundle.arCommands(a, "/z/zig", .darwin, "out.a", &.{ "crane.a", "v8.a" });
+    try testing.expectEqualStrings("/z/zig ar qcL --format=darwin out.a crane.a v8.a", try std.mem.join(a, " ", cmds[0]));
+    try testing.expectEqualStrings("/z/zig ar s --format=darwin out.a", try std.mem.join(a, " ", cmds[1]));
+}

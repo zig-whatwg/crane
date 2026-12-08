@@ -196,6 +196,10 @@ pub fn installHooks() void {
     dom_module.attribute_change_steps.install("iframe", &iframeAttributeChangeSteps);
     dom_module.navigables.install(.{
         .navigate_by_target = &navigateByTarget,
+        .choose_navigable = &chooseNavigableHook,
+        .snapshot_source = &snapshotSourceHook,
+        .free_source_snapshot = &freeSourceSnapshotHook,
+        .navigate_navigable = &navigateNavigable,
         .follow_hyperlink = &followHyperlink,
         .download_hyperlink = &downloadHyperlink,
         .traverse_navigable = &traverseNavigable,
@@ -855,9 +859,14 @@ const fetch_mod = @import("fetch");
 pub const NavigateOptions = struct {
     /// "sourceDocument": the document whose script (or element) navigates.
     source_document: ?*runtime.Instance = null,
+    /// Instead of `source_document`: the sourceDocument's state as it was
+    /// snapshotted earlier, for a navigation planned while it was fully
+    /// active that runs once it is no longer (a form's planned navigation,
+    /// dom.navigables.navigateNavigable). BORROWED for the call.
+    source_snapshot: ?*const SourceSnapshot = null,
     /// The source document's transient activation, snapshotted by a caller
     /// before a step of its own consumed it (NavigateRequest's); null
-    /// snapshots it at navigate step 4.
+    /// snapshots it at navigate step 2 (`SourceSnapshot`).
     has_transient_activation: ?bool = null,
     /// With no source document: the document the request's referrer is, as
     /// "client" resolves it, with its referrer policy - a declarative
@@ -1612,21 +1621,20 @@ fn tupleOriginOf(url: []const u8) ?[]const u8 {
 }
 
 /// Whether `source` - navigate's initiator - is same origin with `active`,
-/// for step 12.1. Deviation, stated: compared by URL, so a document whose
+/// for step 13.1. Deviation, stated: compared by URL, so a document whose
 /// origin is inherited (about:blank, srcdoc) or changed by document.domain
 /// counts as same origin.
-fn initiatorSameOrigin(source: ?*runtime.Instance, active_url: []const u8, allocator: std.mem.Allocator) bool {
-    const doc = source orelse return true;
-    const source_url = documentUrlOf(doc, allocator) catch return true;
-    defer allocator.free(source_url);
-    const a = tupleOriginOf(source_url) orelse return true;
+fn initiatorSameOrigin(source: ?*const SourceSnapshot, active_url: []const u8) bool {
+    const snapshot = source orelse return true;
+    const a = tupleOriginOf(snapshot.url orelse return true) orelse return true;
     const b = tupleOriginOf(active_url) orelse return true;
     return std.mem.eql(u8, a, b);
 }
 
-/// Navigate step 21's condition: whether `active`'s origin is "same
+/// Navigate step 22's condition: whether `active`'s origin is "same
 /// origin-domain" (HTML 7.1.1.2) with `source`'s - navigate's
-/// sourceDocument's; true with no source (the user agent's own navigation).
+/// sourceDocument's, as its snapshot holds it; true with no source (the
+/// user agent's own navigation).
 ///
 /// "1. If A and B are the same opaque origin, then return true. 2. If A and
 /// B are both tuple origins, then: 1. If A and B's schemes are identical,
@@ -1637,14 +1645,13 @@ fn initiatorSameOrigin(source: ?*runtime.Instance, active_url: []const u8, alloc
 /// The documents' origin records decide identity - two documents sharing one
 /// origin (an about:blank child and its creator, a sandboxed frame's
 /// documents) are the same origin, opaque or not - and their domains.
-fn initiatorSameOriginDomain(source: ?*runtime.Instance, active: *runtime.Instance, allocator: std.mem.Allocator) bool {
-    const src = source orelse return true;
-    const a = documentOriginOf(src, allocator) orelse return false;
-    defer allocator.free(a);
+fn initiatorSameOriginDomain(source: ?*const SourceSnapshot, active: *runtime.Instance, allocator: std.mem.Allocator) bool {
+    const snapshot = source orelse return true;
+    const a = snapshot.origin orelse return false;
     const b = documentOriginOf(active, allocator) orelse return false;
     defer allocator.free(b);
     return dom_module.origin_record.sameOriginDomain(
-        .{ .serialized = a, .record = dom_module.document_origin.record(src) },
+        .{ .serialized = a, .record = snapshot.origin_record },
         .{ .serialized = b, .record = dom_module.document_origin.record(active) },
     );
 }
@@ -1657,11 +1664,151 @@ fn documentOriginOf(document: *runtime.Instance, allocator: std.mem.Allocator) ?
     return originOfWindow(window, allocator) catch null;
 }
 
+/// HTML "navigate"'s reads of its sourceDocument, taken at one moment: step
+/// 2's "snapshotting source snapshot params" (its has transient activation,
+/// its sandboxing flags as step 6.2 checks them, its fetch client, its
+/// source policy container) and steps 6.3-6.4's initiator origin and base
+/// URL snapshots, with what "create navigation params by fetching" takes
+/// from the same document (the request's referrer and origin). Every
+/// navigation with a sourceDocument reads it through one of these
+/// (`takeSourceSnapshot`, at navigate's start). A form's planned navigation
+/// takes one at submission too (`snapshotSourceHook`): its task may run once
+/// the form document is no longer fully active, or no longer there, and
+/// then navigates with what the document was - Chromium keeps the
+/// initiator's navigation state alive past its frame for the same reason
+/// (FormSubmission::Create's IssueKeepAliveHandle; content/browser/
+/// renderer_host/navigation_state_keep_alive.h: "a navigation can outlive
+/// its initiating frame"). Native values only: no engine handle, no pointer
+/// into the document.
+pub const SourceSnapshot = struct {
+    allocator: std.mem.Allocator,
+    /// Step 6.2: sourceDocument's node navigable is not allowed by
+    /// sandboxing to navigate the target (html.user_activation.
+    /// sandboxBlocksNavigation).
+    sandbox_blocked: bool = false,
+    /// Not a spec step: the framebusting rule for a top-level target
+    /// (html.user_activation.topNavigationBlocked).
+    top_navigation_blocked: bool = false,
+    /// sourceDocument's URL, serialized: step 13.1's same-origin test
+    /// (`initiatorSameOrigin`) and the request's local file access.
+    url: ?[]u8 = null,
+    /// Fetch "determine request's referrer" for a request whose client is
+    /// sourceDocument's (`requestReferrerOf`): null for no referrer.
+    referrer: ?[]u8 = null,
+    /// Step 2's source policy container: a clone of sourceDocument's.
+    policy_container: ?fetch_mod.internal.PolicyContainer = null,
+    /// The opener policy a top-level local document the navigation makes
+    /// inherits (`topLevelOpenerPolicyFor`), for a top-level target and a
+    /// local URL only.
+    opener_policy: ?fetch_mod.internal.OpenerPolicy = null,
+    /// Step 2's fetch client: sourceDocument's relevant global, as the
+    /// global a violation of the request reports to (CSP 2.4.2).
+    csp_reporter: ?dom_module.csp_violations.GuardedReporter = null,
+    /// Step 2's has transient activation.
+    has_transient_activation: bool = false,
+    /// Mixed Content 4.3's "prohibits mixed security contexts" of the fetch
+    /// client; null when its settings have no answer.
+    prohibits_mixed_security_contexts: ?bool = null,
+    /// Step 6.4's initiatorBaseURLSnapshot, taken for an about:blank or
+    /// about:srcdoc navigation only.
+    base_url: ?[]u8 = null,
+    /// sourceDocument's origin as its Window reports it, serialized ("null"
+    /// for an opaque one), and its origin record (step 6.3's
+    /// initiatorOriginSnapshot, and the identity "same origin-domain"
+    /// compares), a reference of our own. Null without a Window to ask.
+    origin: ?[]u8 = null,
+    origin_record: ?*OriginRecord = null,
+    /// Every value was read. A snapshot that is not complete (out of memory,
+    /// or `no_policy_container`) starts no navigation: navigate fails
+    /// closed where it records the source policy container.
+    complete: bool = false,
+    /// sourceDocument's policy container could not be found: not knowing
+    /// its policies is not having none.
+    no_policy_container: bool = false,
+
+    pub fn deinit(self: *SourceSnapshot) void {
+        if (self.url) |url| self.allocator.free(url);
+        if (self.referrer) |referrer| self.allocator.free(referrer);
+        if (self.policy_container) |*container| container.deinit();
+        if (self.base_url) |base| self.allocator.free(base);
+        if (self.origin) |origin| self.allocator.free(origin);
+        if (self.origin_record) |record| record.release();
+        self.* = undefined;
+    }
+};
+
+/// What `takeSourceSnapshot` reads beyond the document, the target and the
+/// URL: navigate's options that change it.
+const SnapshotOptions = struct {
+    /// NavigateOptions.has_transient_activation: the caller's own snapshot.
+    has_transient_activation: ?bool = null,
+    /// The navigation's resource is srcdoc markup.
+    srcdoc: bool = false,
+    /// A traversal restores its document state's about base URL: none read.
+    about_base_url: bool = false,
+};
+
+/// Take `source`'s snapshot for navigating `target` to `url` (serialized).
+/// What could not be read is left out and the snapshot is not `complete`:
+/// the navigation then does not start, at the step that records the source
+/// policy container (the place it failed before the snapshot was taken at
+/// navigate's start, after the steps that end a traversal's wait).
+fn takeSourceSnapshot(source: *runtime.Instance, target: *html_core.BrowsingContext, url: []const u8, options: SnapshotOptions, allocator: std.mem.Allocator) SourceSnapshot {
+    var snapshot: SourceSnapshot = .{ .allocator = allocator };
+    fillSourceSnapshot(&snapshot, source, target, url, options) catch |err| switch (err) {
+        error.NoPolicyContainer => snapshot.no_policy_container = true,
+        error.OutOfMemory => {},
+    };
+    return snapshot;
+}
+
+fn fillSourceSnapshot(snapshot: *SourceSnapshot, source: *runtime.Instance, target: *html_core.BrowsingContext, url: []const u8, options: SnapshotOptions) error{ OutOfMemory, NoPolicyContainer }!void {
+    const allocator = snapshot.allocator;
+    snapshot.top_navigation_blocked = html_module.user_activation.topNavigationBlocked(source, target, url);
+    snapshot.sandbox_blocked = html_module.user_activation.sandboxBlocksNavigation(source, target);
+    snapshot.url = try documentUrlOf(source, allocator);
+    snapshot.referrer = requestReferrerOf(source, allocator);
+    // Step 2's source policy container.
+    const container = dom_module.policy_containers.of(source) orelse return error.NoPolicyContainer;
+    snapshot.policy_container = try container.clone(allocator);
+    // Asked only for a top-level traversable's navigation to a local URL -
+    // no other navigation reads it, and none pays for it.
+    if (target.parent == null and isLocalScheme(navigate_steps.schemeOf(url))) snapshot.opener_policy = topLevelOpenerPolicyFor(source);
+    snapshot.csp_reporter = dom_module.csp_violations.GuardedReporter.forRealm(source.ctx);
+    if (options.has_transient_activation) |activated| {
+        snapshot.has_transient_activation = activated;
+    } else if (interfaces.Document.get_defaultView(source) catch null) |source_window| {
+        snapshot.has_transient_activation = html_module.user_activation.hasTransientActivation(source_window);
+    }
+    if (windowOfRealm(source.ctx)) |global| {
+        if (dom_module.global_settings.of(global)) |settings| {
+            if (settings.prohibits_mixed_security_contexts) |prohibits| snapshot.prohibits_mixed_security_contexts = try prohibits(global);
+        }
+    }
+    if (!options.about_base_url and (options.srcdoc or navigate_steps.matchesAboutBlank(url) or navigate_steps.matchesAboutSrcdoc(url))) {
+        snapshot.base_url = documentBaseUrl(source, allocator);
+    }
+    snapshot.origin = documentOriginOf(source, allocator);
+    // The record: its serialization resolved where step 6.3's
+    // initiatorOriginSnapshot is given to a document - a javascript: URL's
+    // and about:blank's ("determining the origin" step 2) - and as it is
+    // elsewhere, where only its identity is compared.
+    const record = if (navigate_steps.isJavascript(url) or (!options.srcdoc and navigate_steps.matchesAboutBlank(url)))
+        dom_module.document_origin.shareable(source) catch null
+    else
+        dom_module.document_origin.record(source);
+    if (record) |held| snapshot.origin_record = held.retain();
+    snapshot.complete = true;
+}
+
 /// HTML "navigate" `integration`'s navigable to `url` (serialized, absolute).
 /// Spec: https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
 ///
-/// Steps not modelled, stated: source snapshot params and sandboxed
-/// navigation (1-7), and WebDriver BiDi. Step 21's navigate event has no form data entry list.
+/// Its sourceDocument is read once, at its start, as step 2's source
+/// snapshot params (`SourceSnapshot`) - or, for a navigation planned while
+/// its source was fully active, from the snapshot taken then
+/// (`NavigateOptions.source_snapshot`). Not modelled, stated: WebDriver
+/// BiDi.
 pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: NavigateOptions) void {
     // The navigation's start: the moment navigate is entered, which the new
     // document's time origin becomes (performance_timeline's
@@ -1676,6 +1823,24 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     const allocator = integration.allocator;
     const active = activeDocumentOf(integration);
 
+    // Step 2: "Let sourceSnapshotParams be the result of snapshotting source
+    // snapshot params given sourceDocument" - and every other read of
+    // sourceDocument (steps 6.2-6.4, the request's referrer and origin), all
+    // at once, before any step can run script (step 20's "set the ongoing
+    // navigation" informs the navigation API, whose listeners may). A
+    // planned navigation brings the snapshot it took while its source was
+    // fully active.
+    var own_source: ?SourceSnapshot = null;
+    if (options.source_snapshot == null) if (options.source_document) |source_document| {
+        own_source = takeSourceSnapshot(source_document, browsing_context, url, .{
+            .has_transient_activation = options.has_transient_activation,
+            .srcdoc = options.srcdoc != null,
+            .about_base_url = options.about_base_url != null,
+        }, allocator);
+    };
+    defer if (own_source) |*snapshot| snapshot.deinit();
+    const source: ?*const SourceSnapshot = if (options.source_snapshot) |given| given else if (own_source) |*snapshot| snapshot else null;
+
     // Not a spec step: a cross-origin frame without user activation may not
     // navigate its top-level traversable away, as in Firefox and Safari
     // (html.user_activation.topNavigationBlocked states the deviation and
@@ -1683,14 +1848,14 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // traversal or reload, an element's own navigation of its frame, or the
     // browser's.
     if (options.traversal_entry == 0 and !options.initial_insertion and options.user_involvement != .browser_ui and
-        html_module.user_activation.topNavigationBlocked(options.source_document, browsing_context, url)) return;
+        source != null and source.?.top_navigation_blocked) return;
 
     // Step 6.2: "If sourceDocument's node navigable is not allowed by
     // sandboxing to navigate navigable given sourceSnapshotParams", return
     // (a SecurityError where exceptions are enabled: navigateFromLocation).
     // A traversal's navigation was checked by "apply the history step".
     if (options.traversal_entry == 0 and options.user_involvement != .browser_ui and
-        html_module.user_activation.sandboxBlocksNavigation(options.source_document, browsing_context)) return;
+        source != null and source.?.sandbox_blocked) return;
 
     // Step 9: "If navigable's active document's unload counter is greater
     // than 0, then ... return."
@@ -1733,7 +1898,7 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     const history_handling = navigate_steps.resolveHistoryHandlingWithResource(options.history_behavior, url, .{
         .url = active_url,
         .is_initial_about_blank = if (active) |doc| document_lifecycle.isInitialAboutBlank(doc) else false,
-    }, initiatorSameOrigin(options.source_document, active_url, allocator), options.post_resource != null);
+    }, initiatorSameOrigin(source, active_url), options.post_resource != null);
 
     // Step 14: a fragment navigation commits now, in the same document. (A
     // traversal's navigation repopulates a document, and is never one.)
@@ -1859,7 +2024,9 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // "Create navigation params by fetching" step 3's request: its referrer
     // is the document state's request referrer, "client" - the source
     // document, as Fetch resolves it.
-    if (options.source_document) |source| record.referrer = requestReferrerOf(source, allocator);
+    if (source) |snapshot| if (snapshot.referrer) |referrer| {
+        record.referrer = allocator.dupe(u8, referrer) catch null;
+    };
     record.referrer_policy = options.referrer_policy;
     // A declarative refresh's reload: the refreshing document is the
     // referrer, with its policy container's referrer policy - Blink's
@@ -1868,7 +2035,7 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // Gecko's nsDocShell::ForceRefreshURI gives the load the document's
     // ReferrerInfo; attr-meta-http-equiv-refresh/parsing.html "referrer is
     // previous page": Chrome 157, Firefox 160 and Safari 27.2.
-    if (options.source_document == null) if (options.referrer_document) |referrer_document| {
+    if (source == null) if (options.referrer_document) |referrer_document| {
         record.referrer = requestReferrerOf(referrer_document, allocator);
         if (record.referrer_policy == .empty) {
             if (dom_module.policy_containers.of(referrer_document)) |container| record.referrer_policy = container.referrer_policy;
@@ -1878,13 +2045,12 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // `referrer`/`referrerPolicy`): main fetch's "determine request's
     // referrer" strips and applies the policy to it, as for any URL
     // referrer.
-    if (options.source_document == null and options.referrer_document == null) if (options.referrer_url) |referrer| {
+    if (source == null and options.referrer_document == null) if (options.referrer_url) |referrer| {
         record.referrer = allocator.dupe(u8, referrer) catch null;
     };
-    // Step 4: "Let sourceSnapshotParams be the result of snapshotting source
-    // snapshot params given sourceDocument" - its source policy container a
-    // clone of sourceDocument's policy container.
-    if (options.source_document) |source| {
+    // Step 2's source snapshot params, as the record keeps them: its source
+    // policy container a clone of sourceDocument's policy container.
+    if (source) |snapshot| {
         // Fails closed: a navigation whose source policies could not be
         // snapshotted does not start - out of memory, or a source document
         // whose container cannot be found (no internal state: not knowing
@@ -1892,32 +2058,38 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
         // blob:, data:) document a new, empty container - no CSP - at
         // "determine navigation params policy container" step 4, and let a
         // javascript: URL skip its CSP check.
-        const container = dom_module.policy_containers.of(source) orelse {
-            log.warn("[navigation] the source document of {s} has no policy container: the navigation does not start", .{url});
+        if (!snapshot.complete) {
+            if (snapshot.no_policy_container) log.warn("[navigation] the source document of {s} has no policy container: the navigation does not start", .{url});
             record.destroy();
             return;
-        };
-        record.initiator_policy_container = container.clone(allocator) catch {
-            record.destroy();
-            return;
-        };
-        // The opener policy a top-level local document this navigation
-        // makes inherits (navigationParamsPolicyContainer), snapshotted with
-        // the source's container: the clone leaves it new. Asked only for a
-        // top-level traversable's navigation to a local URL - no other
-        // navigation reads it, and none pays for it.
-        if (integration.browsing_context) |bc| if (bc.parent == null and isLocalScheme(navigate_steps.schemeOf(url))) {
-            // Values only (no endpoints): fails only out of memory, which
-            // stops the navigation as a missing snapshot does.
-            record.initiator_policy_container.?.setOpenerPolicy(topLevelOpenerPolicyFor(source)) catch {
+        }
+        // The snapshot navigate took itself gives its clone up; a planned
+        // navigation's is cloned again, as it may be navigated with once.
+        if (own_source) |*own| {
+            record.initiator_policy_container = own.policy_container;
+            own.policy_container = null;
+        } else {
+            record.initiator_policy_container = snapshot.policy_container.?.clone(allocator) catch {
                 record.destroy();
                 return;
             };
-        };
+        }
+        // The opener policy a top-level local document this navigation
+        // makes inherits (navigationParamsPolicyContainer), snapshotted with
+        // the source's container: the clone leaves it new. The snapshot has
+        // it for a top-level traversable's navigation to a local URL only.
+        if (snapshot.opener_policy) |policy| {
+            // Values only (no endpoints): fails only out of memory, which
+            // stops the navigation as a missing snapshot does.
+            record.initiator_policy_container.?.setOpenerPolicy(policy) catch {
+                record.destroy();
+                return;
+            };
+        }
         // The source snapshot params' fetch client is sourceDocument's
         // relevant settings object: the request's client, whose global a
         // violation of the request is (CSP 2.4.2).
-        record.csp_reporter = dom_module.csp_violations.GuardedReporter.forRealm(source.ctx);
+        record.csp_reporter = snapshot.csp_reporter;
         // ... and its has transient activation: "true if sourceDocument's
         // relevant global object has transient activation" - or what the
         // caller saw before a step of its own consumed it: window.open()'s
@@ -1925,23 +2097,10 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
         // navigates, yet Chrome and Firefox send Sec-Fetch-User: ?1 for a
         // popup opened from a click (fetch/metadata/window-open.https.sub.html
         // "user-activated: sec-fetch-user"; golden rule 2, the majority).
-        if (options.has_transient_activation) |activated| {
-            record.has_transient_activation = activated;
-        } else if (interfaces.Document.get_defaultView(source) catch null) |source_window| {
-            record.has_transient_activation = @import("html").user_activation.hasTransientActivation(source_window);
-        }
-        // Step 4's fetch client: snapshot Mixed Content 4.3 while the
-        // source document's settings still describe this navigation.
-        if (windowOfRealm(source.ctx)) |global| {
-            if (dom_module.global_settings.of(global)) |settings| {
-                if (settings.prohibits_mixed_security_contexts) |prohibits| {
-                    record.prohibits_mixed_security_contexts = prohibits(global) catch {
-                        record.destroy();
-                        return;
-                    };
-                }
-            }
-        }
+        record.has_transient_activation = snapshot.has_transient_activation;
+        // Step 2's fetch client: Mixed Content 4.3, snapshotted while the
+        // source document's settings still described this navigation.
+        if (snapshot.prohibits_mixed_security_contexts) |prohibits| record.prohibits_mixed_security_contexts = prohibits;
     }
     // Step 2 with a null sourceDocument - the browser's own navigation, its
     // address bar or CDP/MCP Page.navigate (step 5.1 asserts userInvolvement
@@ -1955,13 +2114,13 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // the history step" step 12.4 snapshots the navigable's active document
     // instead (below), and fetch/metadata/generated/window-history*.html
     // expect no Sec-Fetch-User for history.back() and forward().
-    if (options.source_document == null and options.traversal_entry == 0 and options.user_involvement == .browser_ui) {
+    if (source == null and options.traversal_entry == 0 and options.user_involvement == .browser_ui) {
         record.has_transient_activation = true;
     }
     // "Apply the history step" step 12.4 for a traversal or reload no
     // document started: "set it to the result of snapshotting source
     // snapshot params given navigable's active document".
-    if (options.traversal_entry != 0 and options.source_document == null) {
+    if (options.traversal_entry != 0 and source == null) {
         if (active) |doc| {
             // Fails closed, as the source snapshot above does - a container
             // that cannot be found included.
@@ -1982,7 +2141,7 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
             // not measured yet.
         }
     }
-    // Step 5: "Let initiatorBaseURLSnapshot be sourceDocument's document base
+    // Step 6.4: "Set initiatorBaseURLSnapshot to sourceDocument's document base
     // URL" - kept only where it can be used, for a document at about:blank
     // or about:srcdoc (navigate step 22.3's document state). When traversing
     // back/forward to a history entry whose document state recorded its about
@@ -1990,16 +2149,18 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     if (options.about_base_url) |base| {
         record.initiator_base_url = allocator.dupe(u8, base) catch null;
     } else if (options.srcdoc != null or navigate_steps.matchesAboutBlank(url) or navigate_steps.matchesAboutSrcdoc(url)) {
-        if (options.source_document) |source| record.initiator_base_url = documentBaseUrl(source, allocator);
+        if (source) |snapshot| if (snapshot.base_url) |base| {
+            record.initiator_base_url = allocator.dupe(u8, base) catch null;
+        };
     }
-    // Step 4's initiatorOriginSnapshot, for a javascript: URL, whose
+    // Step 6.3's initiatorOriginSnapshot, for a javascript: URL, whose
     // navigation compares it (step 4 of "navigate to a javascript: URL") and
     // gives it to its document (step 8), and for about:blank, whose document
     // takes it ("determining the origin" step 2): the source document's
     // origin, held.
     if (navigate_steps.isJavascript(url) or (options.srcdoc == null and navigate_steps.matchesAboutBlank(url))) {
-        if (options.source_document) |source| {
-            if (dom_module.document_origin.shareable(source) catch null) |origin| record.initiator_origin = origin.retain();
+        if (source) |snapshot| {
+            if (snapshot.origin_record) |origin| record.initiator_origin = origin.retain();
         } else if (options.traversal_entry != 0) {
             // A traversal repopulates the entry: "attempt to populate the
             // history entry's document" takes the initiator origin its
@@ -2027,12 +2188,9 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     }
     // The same snapshot, serialized, for the navigation's request (its
     // origin, startFetch).
-    if (options.source_document) |source| {
-        record.request_origin = documentOriginOf(source, allocator);
-        if (documentUrlOf(source, allocator)) |source_url| {
-            defer allocator.free(source_url);
-            record.local_file_access = std.mem.eql(u8, navigate_steps.schemeOf(source_url), "file");
-        } else |_| {}
+    if (source) |snapshot| {
+        if (snapshot.origin) |origin| record.request_origin = allocator.dupe(u8, origin) catch null;
+        if (snapshot.url) |source_url| record.local_file_access = std.mem.eql(u8, navigate_steps.schemeOf(source_url), "file");
     }
     // "Create navigation params by fetching" step 3 for a traversal no
     // document started ("apply the history step" populating the entry
@@ -2050,7 +2208,7 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // and window-open-reload.https.html "Reloaded cross-site ... are strictly
     // same-site" pass in all three (RFC 6265bis treats a reload as same-site)
     // - golden rule 2, all three browsers.
-    if (options.traversal_entry != 0 and options.traversal_entry != options.traversal_from and options.source_document == null) {
+    if (options.traversal_entry != 0 and options.traversal_entry != options.traversal_from and source == null) {
         if (browsing_context.jointHistory() catch null) |history| {
             if (history.entryById(options.traversal_entry)) |entry| {
                 if (record.request_origin == null) if (entry.initiator_origin) |o| {
@@ -2075,13 +2233,13 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     }
     // Not a spec step (golden rule 2, all three browsers): a cross-document
     // navigation that has become the navigable's ongoing navigation cancels
-    // every planned form navigation aimed at this navigable whose task has
-    // not run - as Blink's FrameLoader::WillStartNavigation ->
+    // the planned form navigation aimed at this navigable whose task has not
+    // run - as Blink's FrameLoader::WillStartNavigation ->
     // CancelProvisionalLoaderForNewNavigation -> Frame::CancelFormSubmission
     // (dom.form_submission.cancelPlannedNavigationsTo states the evidence).
     // A javascript: URL (above) cancels none, as Blink's javascript: URL path
     // never reaches WillStartNavigation.
-    if (active) |doc| dom_module.form_submission.cancelPlannedNavigationsTo(doc, browsing_context.id);
+    dom_module.form_submission.cancelPlannedNavigationsTo(browsing_context);
     // The host page's traversable: a document that is not itself a file:
     // document navigating the page to a file: URL goes nowhere - all three
     // browsers refuse to load local resources for web content, and the
@@ -2120,7 +2278,7 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // is a fetch scheme (navigate-event/navigate-to-srcdoc).
     if (options.traversal_entry == 0 and active != null and
         options.user_involvement != .browser_ui and
-        initiatorSameOriginDomain(options.source_document, active.?, allocator) and
+        initiatorSameOriginDomain(source, active.?, allocator) and
         !document_lifecycle.isInitialAboutBlank(active.?) and
         navigate_steps.isFetchScheme(url))
     {
@@ -2172,10 +2330,12 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // its own minimal quota (fetch/fetch-later/quota/cross-origin-iframe/
     // sandboxed-iframe.https.window.js 1/1, wpt.fyi stable 24ddf405a0), where
     // url's origin would reserve normal quota that the opaque document's
-    // "deferred-fetch" policy cannot use.
-    if (options.source_document) |source| if (integration.iframe_element) |raw| {
+    // "deferred-fetch" policy cannot use. A source known only by a
+    // snapshot is a document no longer fully active, and so no live
+    // navigable's container document.
+    if (options.source_document) |source_document| if (integration.iframe_element) |raw| {
         const container: *runtime.Instance = @ptrCast(@alignCast(raw));
-        if ((interfaces.Node.get_ownerDocument(container) catch null) == source) {
+        if ((interfaces.Node.get_ownerDocument(container) catch null) == source_document) {
             const opaque_document = creationSandboxingFlagsOf(integration).origin;
             if (if (opaque_document) allocator.dupe(u8, "null") else fetch_mod.internal.origins.serializedOriginOf(allocator, url)) |origin| {
                 defer allocator.free(origin);
@@ -6898,10 +7058,11 @@ fn stopLoadingDocument(document: *runtime.Instance) void {
         };
     }
     if (runtime.SlabAllocator.generationOf(document) != generation) return;
-    // The planned navigations of the document's forms whose tasks have not
-    // run go too (dom.form_submission): Blink's FrameLoader::StopAllLoaders
-    // calls CancelFormSubmission, WebKit's stopAllLoaders cancels its
-    // NavigationScheduler.
+    // The planned form navigations aimed at this navigable and at its
+    // descendants, whose tasks have not run, go too ([ruling form1-2];
+    // dom.form_submission.cancelPlannedNavigations states the evidence:
+    // Blink's FrameLoader::StopAllLoaders, Gecko's nsDocShell::StopInternal,
+    // whatwg/html#12609).
     dom_module.form_submission.cancelPlannedNavigations(document);
     // "Abort a document and its descendants" steps 2-3: snapshot the
     // descendants and queue each document's global task before aborting the
@@ -7132,10 +7293,40 @@ fn navigateByTarget(source_document: *runtime.Instance, request: dom_module.navi
 /// reaches a frame's navigation; a page's top-level navigation and a new
 /// popup do not carry it yet (stated).
 fn navigateByTargetWithReferrerPolicy(source_document: *runtime.Instance, request: dom_module.navigables.Request, referrer_policy: fetch_mod.internal.ReferrerPolicy) void {
-    const name = request.target;
     // "The rules for choosing a navigable" start from currentNavigable: the
     // source document's, unless the caller names another.
     const current = request.current_document orelse source_document;
+    const integration = chooseNavigable(current, request.target, request.noopener, request.url) orelse return;
+    navigate(integration, request.url, .{
+        .source_document = source_document,
+        .history_behavior = historyBehaviorOf(request.history_behavior),
+        .source_element = request.source_element,
+        .user_involvement = request.user_involvement,
+        .navigation_api_state = request.navigation_api_state,
+        .post_resource = request.post_resource,
+        .form_data = request.form_data,
+        .referrer_policy = referrer_policy,
+        .csp_navigation_type = request.csp_navigation_type,
+    });
+}
+
+fn historyBehaviorOf(behavior: dom_module.navigables.HistoryBehavior) navigate_steps.HistoryBehavior {
+    return switch (behavior) {
+        .auto => .auto,
+        .push => .push,
+        .replace => .replace,
+    };
+}
+
+/// HTML "the rules for choosing a navigable" (7.3.1.7) given `name`,
+/// `current`'s node navigable and `noopener`: the chosen frame's or popup's
+/// navigable, or null - none chosen, or a host page no integration holds
+/// (a document no navigable record shows, whose traversable could not be
+/// made: nothing navigates it, stated). A new top-level traversable
+/// ("_blank", a name nothing has, noopener) is made by the window open
+/// steps, which also find a popup by name (dom.auxiliary_navigables
+/// chooseTopLevel); `url` is what a host is told it opens.
+fn chooseNavigable(current: *runtime.Instance, name: []const u8, noopener: bool, url: []const u8) ?*IFrameIntegration {
     // Steps 4-7.
     const chosen: Chosen = blk: {
         if (name.len == 0 or std.ascii.eqlIgnoreCase(name, "_self")) break :blk chosenOf(current);
@@ -7151,62 +7342,88 @@ fn navigateByTargetWithReferrerPolicy(source_document: *runtime.Instance, reques
         break :blk .none;
     };
     switch (chosen) {
-        .navigable => |integration| {
-            var behavior: navigate_steps.HistoryBehavior = switch (request.history_behavior) {
-                .auto => .auto,
-                .push => .push,
-                .replace => .replace,
-            };
-            if (request.source_not_completely_loaded and activeDocumentOf(integration) == source_document) behavior = .replace;
-            navigate(integration, request.url, .{
-                .source_document = source_document,
-                .history_behavior = behavior,
-                .source_element = request.source_element,
-                .user_involvement = request.user_involvement,
-                .navigation_api_state = request.navigation_api_state,
-                .post_resource = request.post_resource,
-                .form_data = request.form_data,
-                .referrer_policy = referrer_policy,
-                .csp_navigation_type = request.csp_navigation_type,
-            });
-        },
-        .page => |page| {
-            // A document no navigable record shows: a host page whose
-            // traversable could not be made. Nothing navigates it, stated.
-            _ = page;
-            log.debug("[navigation] {s}: the chosen page has no navigable to navigate", .{request.url});
+        .navigable => |integration| return integration,
+        .page => {
+            log.debug("[navigation] {s}: the chosen page has no navigable to navigate", .{url});
+            return null;
         },
         // Step 7's popups of the page's browsing context group, else step 8:
-        // a new top-level traversable - Window keeps both - navigated as the
-        // hyperlink or form asks, with its POST resource, referrer policy and
-        // source element (a form submitted to "_blank" POSTs to the new
-        // window).
+        // a new top-level traversable - Window keeps both.
         .none => {
-            const window = (interfaces.Document.get_defaultView(current) catch null) orelse return;
-            const chosen_top = dom_module.auxiliary_navigables.chooseTopLevel(window, name, request.noopener, request.url) orelse return;
-            const opaque_integration = chosen_top.integration orelse {
-                var host_request = request;
-                host_request.target = "_self";
-                host_request.current_document = interfaces.Window.get_document(chosen_top.window) catch return;
-                // One bounded re-entry: _self goes straight to the existing
-                // page branch, preserving every request field without
-                // repeating name lookup or navigation machinery.
-                navigateByTargetWithReferrerPolicy(source_document, host_request, referrer_policy);
-                return;
+            const window = (interfaces.Document.get_defaultView(current) catch null) orelse return null;
+            const chosen_top = dom_module.auxiliary_navigables.chooseTopLevel(window, name, noopener, url) orelse return null;
+            if (chosen_top.integration) |integration| return @ptrCast(@alignCast(integration));
+            // The host's page, by name: its own navigable, as "_self" from
+            // its document chooses it.
+            const host_document = interfaces.Window.get_document(chosen_top.window) catch return null;
+            return switch (chosenOf(host_document)) {
+                .navigable => |integration| integration,
+                else => {
+                    log.debug("[navigation] {s}: the chosen page has no navigable to navigate", .{url});
+                    return null;
+                },
             };
-            const integration: *IFrameIntegration = @ptrCast(@alignCast(opaque_integration));
-            navigate(integration, request.url, .{
-                .source_document = source_document,
-                .source_element = request.source_element,
-                .user_involvement = request.user_involvement,
-                .navigation_api_state = request.navigation_api_state,
-                .post_resource = request.post_resource,
-                .form_data = request.form_data,
-                .referrer_policy = referrer_policy,
-                .csp_navigation_type = request.csp_navigation_type,
-            });
         },
     }
+}
+
+/// dom.navigables `chooseNavigable`: the chosen navigable by its browsing
+/// context's id, with its active window.
+fn chooseNavigableHook(current_document: *runtime.Instance, target: []const u8, noopener: bool, url: []const u8) ?dom_module.navigables.Chosen {
+    const integration = chooseNavigable(current_document, target, noopener, url) orelse return null;
+    if (integration.state == .discarded) return null;
+    const bc = integration.browsing_context orelse return null;
+    if (bc.is_closed) return null;
+    const window: *runtime.Instance = @ptrCast(@alignCast(bc.getActiveWindow() orelse return null));
+    return .{ .navigable = bc.id, .window = window };
+}
+
+/// dom.navigables `snapshotSource`: `source_document`'s snapshot for
+/// navigating `chosen` to `url`, on the Browser's allocator - it outlives
+/// the document and its realm.
+fn snapshotSourceHook(source_document: *runtime.Instance, chosen: dom_module.navigables.Chosen, url: []const u8) ?*dom_module.navigables.SourceSnapshot {
+    const navigables = dom_module.browser_state.navigablesOf(chosen.window.ctx) orelse return null;
+    const target = navigables.byId(chosen.navigable) orelse return null;
+    const allocator = runtime.allocatorOf(source_document);
+    const snapshot = allocator.create(SourceSnapshot) catch return null;
+    snapshot.* = takeSourceSnapshot(source_document, target, url, .{}, allocator);
+    return @ptrCast(snapshot);
+}
+
+/// dom.navigables `freeSourceSnapshot`.
+fn freeSourceSnapshotHook(opaque_snapshot: *dom_module.navigables.SourceSnapshot) void {
+    const snapshot: *SourceSnapshot = @ptrCast(@alignCast(opaque_snapshot));
+    const allocator = snapshot.allocator;
+    snapshot.deinit();
+    allocator.destroy(snapshot);
+}
+
+/// dom.navigables `navigateNavigable`: "navigate" the navigable whose
+/// browsing context's id is `navigable`, chosen already, using `source`.
+/// Nothing when it is gone, as Blink's FormSubmission::Navigate does
+/// nothing for a target frame with no page.
+fn navigateNavigable(realm: runtime.Context, navigable: u64, source: dom_module.navigables.Source, request: dom_module.navigables.Request) void {
+    const navigables = dom_module.browser_state.navigablesOf(realm) orelse return;
+    const bc = navigables.byId(navigable) orelse return;
+    const integration = integrationOfBrowsingContext(bc) orelse return;
+    navigate(integration, request.url, .{
+        .source_document = switch (source) {
+            .document => |document| document,
+            .snapshot => null,
+        },
+        .source_snapshot = switch (source) {
+            .snapshot => |snapshot| @ptrCast(@alignCast(snapshot)),
+            .document => null,
+        },
+        .history_behavior = historyBehaviorOf(request.history_behavior),
+        .source_element = request.source_element,
+        .user_involvement = request.user_involvement,
+        .navigation_api_state = request.navigation_api_state,
+        .post_resource = request.post_resource,
+        .form_data = request.form_data,
+        .referrer_policy = if (request.noreferrer) .no_referrer else .empty,
+        .csp_navigation_type = request.csp_navigation_type,
+    });
 }
 
 /// dom.navigables: HTML "follow the hyperlink created by" `subject`, an `a`

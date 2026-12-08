@@ -5,6 +5,7 @@
 const std = @import("std");
 const css = @import("css");
 const Allocator = std.mem.Allocator;
+const ResourceSelection = @import("engine.zig").ResourceSelection;
 const Stream = css.properties.Stream;
 const values = css.style_values;
 const runtime = @import("runtime");
@@ -2140,7 +2141,7 @@ const UsedFonts = struct {
         };
     }
 
-    fn selectControl(self: *UsedFonts, element: *runtime.Instance) !void {
+    fn selectControl(self: *UsedFonts, selection: ?*ResourceSelection, element: *runtime.Instance) !void {
         const input = element.stateAs(interfaces.HTMLInputElement.State) != null;
         const textarea = element.stateAs(interfaces.HTMLTextAreaElement.State) != null;
         const select = element.stateAs(interfaces.HTMLSelectElement.State) != null;
@@ -2156,7 +2157,7 @@ const UsedFonts = struct {
         const file = input and std.mem.eql(u8, kind.asSlice(), "file");
         // Q66: numeric/date/range/color/checkable controls await evidence.
         if (input and !text_entry and !button and !file) return;
-        const held = (try @import("engine.zig").fontStyleForControl(element)) orelse return;
+        const held = (try @import("engine.zig").fontStyleForControl(selection, element)) orelse return;
         defer held.release();
         const style = held.style;
         // Fonts 4 §5.2's first available font uses U+0020, even when no
@@ -2251,7 +2252,8 @@ const UsedFonts = struct {
 
 /// CSS Fonts 4 §5.2: discover only fonts needed by rendered text. Read
 /// borrowed text through the owning DOM hook, never another impl's state.
-pub fn selectUsedFonts(set: *Set) !void {
+/// `selection`: the rendering step's resource selection, if one asks.
+pub fn selectUsedFonts(set: *Set, selection: ?*ResourceSelection) !void {
     const document = set.liveDocument() orelse return;
     if (set.retired or set.members.items.len == 0) return;
     const hold = engine.holdTeardowns(set.realm);
@@ -2270,12 +2272,13 @@ pub fn selectUsedFonts(set: *Set) !void {
         if (node.node_type == NodeBase.TEXT_NODE) {
             const text = @import("../character_data.zig").dataOf(instance) orelse continue;
             if (text.len == 0) continue;
-            const held = (try @import("engine.zig").fontStyleForText(node)) orelse continue;
+            const held = (try @import("engine.zig").fontStyleForText(selection, node)) orelse continue;
             defer held.release();
             try selector.selectText(held.style, text);
         } else if (node.node_type == NodeBase.ELEMENT_NODE) {
-            try selector.selectControl(instance);
+            try selector.selectControl(selection, instance);
             for ([_][]const u8{ "before", "after" }) |pseudo| {
+                ResourceSelection.noteRead(selection);
                 const held = (try @import("engine.zig").computedStyle(instance, pseudo)) orelse continue;
                 defer held.release();
                 const style = held.style;
@@ -2284,7 +2287,7 @@ pub fn selectUsedFonts(set: *Set) !void {
                 if (content != .content) continue;
                 // Reads the originating element and its ancestors: the
                 // pseudo-element's style stays held across them.
-                if (!try @import("engine.zig").generatedTextSelectsFonts(instance)) continue;
+                if (!try @import("engine.zig").generatedTextSelectsFonts(selection, instance)) continue;
                 const visual_end = content.content.alternate orelse content.content.items.len;
                 for (content.content.items[0..visual_end]) |item| {
                     if (item.kind == .text) try selector.selectText(style, item.text);
@@ -2321,7 +2324,7 @@ pub fn flushSettledReady(set: *Set) !void {
     const style = hooks.engineOf(document) orelse return;
     const resources = style.resourceState() orelse return;
     if (!resources.pending or !document_activity.fullyActive(document, resources.document_generation)) return;
-    try selectUsedFonts(set);
+    try selectUsedFonts(set, null);
 }
 
 const InstanceLink = struct {

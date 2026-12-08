@@ -1,0 +1,193 @@
+crane-remote: w4-l placed on server1 (build slot 2; waited 730s)
+cannot delete non-empty directory: jsengines
+crane-remote: job pid 314792 on server1; its output: /home/bcardarella/crane-work/w4-l/tmp/crane-remote-314753.log (printed when it ends)
+crane-remote: tree 0ac5c9936404b0eac18aa1e81d42c7aad789723c clean
+crane-remote: host server1 os linux mirror w4-l job 20261207T172228-87493-12159 at 12:34 PM ET 2026-12-07
+crane-remote: command: zig build wpt-runner -j2 --summary line; zig build test -j2 -Dlaunch-seed=random --summary line; zig build test-browser -j2 -Dlaunch-seed=random --summary line; zig build check-cdp-off -j2 --summary line; zig build test-verify -j2 -Dverify-files=tests/html/tabclose1_idle_loop_test.zig,tests/devtools/tabclose1_close_tabs_test.zig --summary line; zig build test-verify -j2 -Dverify-files=tests/html/tabclose1_idle_loop_test.zig,tests/devtools/tabclose1_close_tabs_test.zig -Dsanitize-thread --summary line
+Build Summary: 129/129 steps succeeded
+test
++- test tools-lint_objects_bytes stderr
+test_launcher: tools-lint_objects_bytes: seed 0x8870cd0e83a0904e, batch 10: PASS 3 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.0 s, child CPU 0.0 s, 1 processes, peak child RSS 4 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/238db4bd29e7052baf46fac89a7cf722/test --name=tools-lint_objects_bytes --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tools-lint_objects_bytes.jsonl --timings=tmp/test-launch/tools-lint_objects_bytes.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
++- test wpt_runner-window_common stderr
+test_launcher: wpt_runner-window_common: seed 0xa2055f644b1c95dc, batch 10: PASS 4 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.0 s, child CPU 0.0 s, 1 processes, peak child RSS 6 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/de5468b02bfff97c4ea1846fe0a6645d/test --name=wpt_runner-window_common --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/wpt_runner-window_common.jsonl --timings=tmp/test-launch/wpt_runner-window_common.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
++- test kit_inflate stderr
+test_launcher: kit_inflate: seed 0xc852d753269c2259, batch 10: PASS 4 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.0 s, child CPU 0.0 s, 1 processes, peak child RSS 7 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/d80d2928079f1f2b7c988c5888cb45f8/kit_inflate --name=kit_inflate --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/kit_inflate.jsonl --timings=tmp/test-launch/kit_inflate.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+lint-workflows: 6 workflows, 1 on the self-hosted runner, each started only by a push to main or by hand, each job there taking a pool build slot first.
+test
++- test tools-configure_absence_check stderr
+test_launcher: tools-configure_absence_check: seed 0xce6abc5f16ed2abc, batch 10: PASS 15 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.0 s, child CPU 0.0 s, 2 processes, peak child RSS 6 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/9ae61320913f1af4af660244828560c0/test --name=tools-configure_absence_check --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tools-configure_absence_check.jsonl --timings=tmp/test-launch/tools-configure_absence_check.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
++- test src-urlpattern stderr
+[infra2 fixture: 104 lines of the job's output cut here]
+test
++- test tests-xhr stderr
+test_launcher: tests-xhr: seed 0xfd5877fdde8655ed, batch 10: PASS 111 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s, child CPU 0.2 s, 12 processes, peak child RSS 11 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/0d8a446ec58b556e3d47b0073d2cae3b/tests-xhr --name=tests-xhr --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tests-xhr.jsonl --timings=tmp/test-launch/tests-xhr.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+global state: 225 variables, none above the baseline (224).
+  by kind: TL 2 G 193 C++G 26 C++TL 4
+  by class: ? 1 C 4 D 8 H 159 I/engine 10 P-const 2 P-res 41
+  by rule: H by type 156, process-wide 63, per-thread 6, unmarked 0, misplaced 0
+global state: the shipped CLI tools (4 files outside src/, not inventoried): 8 variables, each reviewed.
+test
++- test tests-urlpattern stderr
+test_launcher: tests-urlpattern: seed 0xd5268a0dc55712ff, batch 10: PASS 227 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.1 s, child CPU 0.4 s, 23 processes, peak child RSS 10 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/8d9048f3acf37d0151ce7bfd42a867b8/tests-urlpattern --name=tests-urlpattern --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tests-urlpattern.jsonl --timings=tmp/test-launch/tests-urlpattern.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
+[infra2 fixture: 794 lines of the job's output cut here]
+test_launcher: wpt_runner-baseline: seed 0x35852c612be839bb, batch 10: PASS 63 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.0 s, child CPU 0.1 s, 7 processes, peak child RSS 7 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/2c787ea52e52f76e557c96a5460ca54a/test --name=wpt_runner-baseline --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/wpt_runner-baseline.jsonl --timings=tmp/test-launch/wpt_runner-baseline.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
++- test wpt_runner-work_queue stderr
+test_launcher: wpt_runner-work_queue: seed 0xa3bd73cd1a1f488d, batch 10: PASS 128 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 12.9 s, child CPU 26.7 s, 13 processes, peak child RSS 251 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/3ca207891921f26647217e4a40ec38a4/test --name=wpt_runner-work_queue --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/wpt_runner-work_queue.jsonl --timings=tmp/test-launch/wpt_runner-work_queue.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+engine boundary: 0 references in 0 files, none above the baseline.
+test
++- test tests-devtools 480 pass, 1 skip, 1 fail (482 total)
+test_launcher: tests-devtools: seed 0xc4ecad659660f388, batch 10: PASS 480 SKIP 1 FAIL 0 ORDER-DEPENDENT 0 FLAKY 1 NOT-RUN 0 LAUNCHER-ERROR 0; wall 41.5 s, child CPU 85.0 s, 53 processes, peak child RSS 652 MB
+  replay: test_launcher /home/bcardarella/crane-caches/w4-l/o/ff2799fd2a572099b73d6e03535cef39/tests-devtools --seed=0xc4ecad659660f388 --batch=10
+error: 'cdpt2_target_lifecycle_test.test.G7: a closing tab's page target goes first - its session's detach on the tab session, its targetDestroyed - then the tab session's detach on the browser session' failed:
+       FLAKY cdpt2_target_lifecycle_test.test.G7: a closing tab's page target goes first - its session's detach on the tab session, its targetDestroyed - then the tab session's detach on the browser session (first run: crash, batch 42 position 4, seed 0xc4ecad659660f388; alone: pass pass; after the tests before it in its process (from position 0): pass)
+       launcher: test process terminated with signal ABRT
+       General protection exception (no address available)
+       /home/bcardarella/crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig/std/mem/Allocator.zig:165:25: 0x7fcc33b in rawFree (std.zig)
+           return a.vtable.free(a.ptr, memory, alignment, ret_addr);
+                               ^
+       /home/bcardarella/crane-work/w4-l/src/devtools/browser_target.zig:690:42: 0x7fcc22b in run (root.zig)
+               defer task.side.allocator.destroy(task);
+                                                ^
+       /home/bcardarella/crane-work/w4-l/src/browser/BrowserHost.zig:730:47: 0x44eb20b in runTask (root.zig)
+                   if (host.browser_ptr) |b| self.run(self.ctx, b) else self.drop(self.ctx);
+                                                     ^
+       /home/bcardarella/crane-work/w4-l/src/browser/event_loop.zig:1562:26: 0x8151710 in runTask (root.zig)
+                   task.callback(task.context);
+                                ^
+       /home/bcardarella/crane-work/w4-l/src/browser/event_loop.zig:1344:31: 0x814fdd2 in runQueuedTasks (root.zig)
+               return self.drainTasks(classifyTask, checkpointAfterTask);
+                                     ^
+       /home/bcardarella/crane-work/w4-l/src/browser/event_loop.zig:824:32: 0x81455f6 in runOnceBlocking (root.zig)
+               if (self.runQueuedTasks()) did_work = true;
+                                      ^
+       /home/bcardarella/crane-work/w4-l/src/browser/Context.zig:1813:39: 0x813b50d in spinEventLoopUntil (root.zig)
+               _ = event_loop.runOnceBlocking(std.math.divCeil(u64, deadline_ns - now_ns, std.time.ns_per_ms) catch 1);
+                                             ^
+       /home/bcardarella/crane-work/w4-l/src/browser/Browser.zig:994:46: 0x8141a08 in spinEventLoopUntil (root.zig)
+               return context_mod.spinEventLoopUntil(event_loop, goal, timeout_ms);
+                                                    ^
+       /home/bcardarella/crane-work/w4-l/src/browser/BrowserHost.zig:626:37: 0x81420bf in threadMain (root.zig)
+                   _ = b.spinEventLoopUntil(.{ .context = self, .met = goalMet }, std.math.maxInt(u32)) catch |err| {
+                                           ^
+       /home/bcardarella/crane-work/w4-l/src/platform/kit/posix/root.zig:486:10: 0x4449c5e in threadMain (root.zig)
+           entry(context);
+                ^
+       /home/bcardarella/crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig/std/Thread.zig:422:13: 0x4449ab5 in callFn__func_1763 (std.zig)
+                   @call(.auto, f, args);
+                   ^
+       /home/bcardarella/crane-toolchains/zig-0.17.1-dev+77c319a0f0/lib/zig/std/Thread.zig:753:30: 0x4449969 in entryFn (std.zig)
+                       return callFn(f, args_ptr.*);
+                                    ^
+       ???:?:?: 0x7091daea3db9 in ??? (/usr/lib/x86_64-linux-gnu/libc.so.6)
+       ???:?:?: 0x7091daf3758b in ??? (/usr/lib/x86_64-linux-gnu/libc.so.6)
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/ff2799fd2a572099b73d6e03535cef39/tests-devtools --name=tests-devtools --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tests-devtools.jsonl --timings=tmp/test-launch/tests-devtools.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
++- test wpt_runner-build_mode stderr
+test_launcher: wpt_runner-build_mode: seed 0x35a0d6365881f07a, batch 10: PASS 29 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.0 s, child CPU 0.0 s, 3 processes, peak child RSS 6 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/c0c6f863d1de91373c2506817d5a62a2/test --name=wpt_runner-build_mode --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/wpt_runner-build_mode.jsonl --timings=tmp/test-launch/wpt_runner-build_mode.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
++- test wpt_runner-result_reporter stderr
+test_launcher: wpt_runner-result_reporter: seed 0xd4439a4a0ac85538, batch 10: PASS 53 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 4.8 s, child CPU 4.8 s, 6 processes, peak child RSS 250 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/70c7c7dcf2b920c5be9b2f0f343470cd/test --name=wpt_runner-result_reporter --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/wpt_runner-result_reporter.jsonl --timings=tmp/test-launch/wpt_runner-result_reporter.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
++- test tools-configurations_agree stderr
+test_launcher: tools-configurations_agree: seed 0x75cb72cc01fc5ca5, batch 10: PASS 11 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.0 s, child CPU 0.0 s, 2 processes, peak child RSS 8 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/26292b51a8a0696f41cc2ff9f10dd354/test --name=tools-configurations_agree --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tools-configurations_agree.jsonl --timings=tmp/test-launch/tools-configurations_agree.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
++- test tools-idna_tables stderr
+test_launcher: tools-idna_tables: seed 0x90aa71ec6f27920a, batch 10: PASS 4 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.0 s, child CPU 0.0 s, 1 processes, peak child RSS 11 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/0150ef7a32e18dcb187711c41a8bbc7c/test --name=tools-idna_tables --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tools-idna_tables.jsonl --timings=tmp/test-launch/tools-idna_tables.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
++- test tools-zig_toolchain stderr
+test_launcher: tools-zig_toolchain: seed 0x417b78dbf77a00ad, batch 10: PASS 5 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.0 s, child CPU 0.0 s, 1 processes, peak child RSS 8 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/d9eadec264b73c3cec9bfccb9099aa63/test --name=tools-zig_toolchain --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tools-zig_toolchain.jsonl --timings=tmp/test-launch/tools-zig_toolchain.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
++- test tools-case_tables stderr
+test_launcher: tools-case_tables: seed 0xa928b63a4a8e367b, batch 10: PASS 6 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.0 s, child CPU 0.0 s, 1 processes, peak child RSS 5 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/a4d309f57dfa6353fe2a0a6eb3b674c9/test --name=tools-case_tables --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/tools-case_tables.jsonl --timings=tmp/test-launch/tools-case_tables.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+test
++- test ar3-command-lifetime stderr
+test_launcher: ar3-command-lifetime: seed 0x6b4791baaec21f2b, batch 10: PASS 14 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.5 s, child CPU 1.3 s, 2 processes, peak child RSS 126 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/465d211b82b2e7d7a4e2ffd4de37adfd/ar3-command-lifetime --name=ar3-command-lifetime --batch=10 --launch-seed=random --timeout=300 --out=tmp/test-launch/ar3-command-lifetime.jsonl --timings=tmp/test-launch/ar3-command-lifetime.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdff3a0c1 --listen=-
+
+Build Summary: 1217/1219 steps succeeded (1 failed); 19113/19150 tests passed (36 skipped, 1 failed)
+test-browser
++- test crane-api stderr
+test_launcher: crane-api: seed 0x9604f9a82f1d47a7, batch 1: PASS 3 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.9 s, child CPU 0.9 s, 3 processes, peak child RSS 123 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/b7dbee5d756e06ef4c0533850e3dd0cd/test --name=crane-api --batch=1 --launch-seed=random --timeout=300 --out=tmp/test-launch/crane-api.jsonl --timings=tmp/test-launch/crane-api.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdd16b7e8 --listen=-
+
+test-browser
++- test lib-exports stderr
+test_launcher: lib-exports: seed 0x6de0c0c721c74188, batch 1: PASS 5 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 0.9 s, child CPU 0.5 s, 5 processes, peak child RSS 117 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/05f56636929853e6e8c69353677e92cc/test --name=lib-exports --batch=1 --launch-seed=random --timeout=300 --out=tmp/test-launch/lib-exports.jsonl --timings=tmp/test-launch/lib-exports.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdd16b7e8 --listen=-
+
+test-browser
++- test tests-browser stderr
+test_launcher: tests-browser: seed 0x909f06bfbcc3a144, batch 1: PASS 112 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 2.5 s, child CPU 38.7 s, 112 processes, peak child RSS 128 MB
+failed command: cd . && /home/bcardarella/crane-caches/w4-l/o/6aa946fde96bef659b425e41279e4567/test_launcher /home/bcardarella/crane-caches/w4-l/o/01e75ad167f560fd973b3874279f784b/tests-browser --name=tests-browser --batch=1 --launch-seed=random --timeout=300 --out=tmp/test-launch/tests-browser.jsonl --timings=tmp/test-launch/tests-browser.jsonl --cache-dir=/home/bcardarella/crane-caches/w4-l --seed=0xdd16b7e8 --listen=-
+
+Build Summary: 104/104 steps succeeded; 120/120 tests passed
+Build Summary: 2/2 steps succeeded
+test_launcher: tests-devtools: verify 2 tests from 1 files: 10 times in one process, 5 times each alone
+VERIFY PASS tabclose1_close_tabs_test.test.the last tab of a context closed: its Browser gives the page's heap back at once, not 30 s later: batched 10/10 in one process, alone 5/5
+VERIFY PASS tabclose1_close_tabs_test.test.three cycles of three contexts' tabs opened and closed: the closed pages stop, and each cycle ends where the first did: batched 10/10 in one process, alone 5/5
+test_launcher: tests-devtools: verify: 2 of 2 tests PASS, 0 FAIL; 11 processes
+  results: tmp/test-launch/tests-devtools.verify.jsonl
+test_launcher: tests-html: verify 7 tests from 1 files: 10 times in one process, 5 times each alone
+VERIFY PASS tabclose1_idle_loop_test.test.a Browser whose every tab closed sleeps: a handful of loop turns a second, not one a millisecond: batched 10/10 in one process, alone 5/5
+VERIFY PASS tabclose1_idle_loop_test.test.a Browser with one idle about:blank tab sleeps too: batched 10/10 in one process, alone 5/5
+VERIFY PASS tabclose1_idle_loop_test.test.a timer armed in a sleeping Browser fires on time: batched 10/10 in one process, alone 5/5
+VERIFY PASS tabclose1_idle_loop_test.test.a command posted to a sleeping Browser runs at once: batched 10/10 in one process, alone 5/5
+VERIFY PASS tabclose1_idle_loop_test.test.a sleeping Browser still gives back the heap spans a task emptied: batched 10/10 in one process, alone 5/5
+VERIFY PASS tabclose1_idle_loop_test.test.a bare notify that lands between the turn's look and its wait ends the wait at once: batched 10/10 in one process, alone 5/5
+VERIFY PASS tabclose1_idle_loop_test.test.a loop turned for a goal that changes between turns, with no task, still turns: the console's two looks: batched 10/10 in one process, alone 5/5
+test_launcher: tests-html: verify: 7 of 7 tests PASS, 0 FAIL; 36 processes
+  results: tmp/test-launch/tests-html.verify.jsonl
+Build Summary: 90/90 steps succeeded
+test_launcher: tests-devtools [ThreadSanitizer]: verify 2 tests from 1 files: 1 times in one process, 0 times each alone
+VERIFY PASS tabclose1_close_tabs_test.test.the last tab of a context closed: its Browser gives the page's heap back at once, not 30 s later: batched 1/1 in one process, alone 0/0
+VERIFY PASS tabclose1_close_tabs_test.test.three cycles of three contexts' tabs opened and closed: the closed pages stop, and each cycle ends where the first did: batched 1/1 in one process, alone 0/0
+test_launcher: tests-devtools: verify: 2 of 2 tests PASS, 0 FAIL; 1 processes
+  results: tmp/test-launch/tests-devtools.verify.tsan.jsonl
+test_launcher: tests-html [ThreadSanitizer]: SKIPPED, not run under ThreadSanitizer: detplat1_virtual_time_test.test.virtual clock: a timer-heavy page runs far faster than real time (measured): the subject is real time: it measures how much faster than real time a virtual clock runs a timer-heavy page, and ThreadSanitizer's slowdown is that measurement
+test_launcher: tests-html [ThreadSanitizer]: verify 7 tests from 1 files: 1 times in one process, 0 times each alone
+VERIFY PASS tabclose1_idle_loop_test.test.a Browser whose every tab closed sleeps: a handful of loop turns a second, not one a millisecond: batched 1/1 in one process, alone 0/0
+VERIFY PASS tabclose1_idle_loop_test.test.a Browser with one idle about:blank tab sleeps too: batched 1/1 in one process, alone 0/0
+VERIFY PASS tabclose1_idle_loop_test.test.a timer armed in a sleeping Browser fires on time: batched 1/1 in one process, alone 0/0
+VERIFY PASS tabclose1_idle_loop_test.test.a command posted to a sleeping Browser runs at once: batched 1/1 in one process, alone 0/0
+VERIFY PASS tabclose1_idle_loop_test.test.a sleeping Browser still gives back the heap spans a task emptied: batched 1/1 in one process, alone 0/0
+VERIFY PASS tabclose1_idle_loop_test.test.a bare notify that lands between the turn's look and its wait ends the wait at once: batched 1/1 in one process, alone 0/0
+VERIFY PASS tabclose1_idle_loop_test.test.a loop turned for a goal that changes between turns, with no task, still turns: the console's two looks: batched 1/1 in one process, alone 0/0
+test_launcher: tests-html: verify: 7 of 7 tests PASS, 0 FAIL; 1 processes
+  results: tmp/test-launch/tests-html.verify.tsan.jsonl
+Build Summary: 96/96 steps succeeded
+crane-remote: exit 0 at 1:21 PM ET 2026-12-07
+exit 0

@@ -1015,6 +1015,67 @@ fn checkStartupInputs(b: *std.Build, engine: *const engine_build.Engine, inputs:
 /// requires it for each release target when a lane changes a release build's
 /// graph. A configuration the roots reach no program from proves nothing,
 /// and fails too.
+/// The release library as one archive (GitHub #116): a Run of
+/// tools/release/bundle_archive.zig (built for this machine) given `lib`'s
+/// own archive, then every static library artifact and archive file its
+/// module graph links (each artifact's own graph too), and the system
+/// libraries and frameworks the graphs name. Answers the merged archive and
+/// the link line file.
+fn libraryBundle(b: *std.Build, lib: *std.Build.Step.Compile) struct { archive: std.Build.LazyPath, link_line: std.Build.LazyPath } {
+    const tool = b.addExecutable(.{
+        .name = "bundle_archive",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/release/bundle_archive.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+        }),
+    });
+    const run = b.addRunArtifact(tool);
+    run.addArg(b.fmt("--zig={s}", .{b.graph.zig_exe}));
+    const archive = run.addPrefixedOutputFileArg("--out=", "libcrane.a");
+    const link_line = run.addPrefixedOutputFileArg("--link-line=", "crane-link.txt");
+    run.addArtifactArg(lib);
+
+    var compiles: std.ArrayList(*std.Build.Step.Compile) = .empty;
+    var seen_compiles: std.AutoHashMapUnmanaged(*std.Build.Step.Compile, void) = .empty;
+    var seen_modules: std.AutoHashMapUnmanaged(*std.Build.Module, void) = .empty;
+    var seen_names: std.StringHashMapUnmanaged(void) = .empty;
+    compiles.append(b.allocator, lib) catch @panic("OOM");
+    seen_compiles.put(b.allocator, lib, {}) catch @panic("OOM");
+    var next_compile: usize = 0;
+    while (next_compile < compiles.items.len) : (next_compile += 1) {
+        var modules: std.ArrayList(*std.Build.Module) = .empty;
+        modules.append(b.allocator, compiles.items[next_compile].root_module) catch @panic("OOM");
+        var next: usize = 0;
+        while (next < modules.items.len) : (next += 1) {
+            const module = modules.items[next];
+            if ((seen_modules.getOrPut(b.allocator, module) catch @panic("OOM")).found_existing) continue;
+            for (module.import_table.values()) |imported| modules.append(b.allocator, imported) catch @panic("OOM");
+            for (module.link_objects.items) |object| switch (object) {
+                .other_step => |linked| {
+                    if (linked.kind != .lib or linked.linkage != .static) continue;
+                    if ((seen_compiles.getOrPut(b.allocator, linked) catch @panic("OOM")).found_existing) continue;
+                    compiles.append(b.allocator, linked) catch @panic("OOM");
+                    run.addArtifactArg(linked);
+                },
+                .static_path => |path| run.addFileArg(path),
+                .system_lib => |system| {
+                    const key = b.fmt("l:{s}", .{system.name});
+                    if ((seen_names.getOrPut(b.allocator, key) catch @panic("OOM")).found_existing) continue;
+                    run.addArg(b.fmt("--lib={s}", .{system.name}));
+                },
+                else => {},
+            };
+            for (module.frameworks.keys()) |framework| {
+                const key = b.fmt("f:{s}", .{framework});
+                if ((seen_names.getOrPut(b.allocator, key) catch @panic("OOM")).found_existing) continue;
+                run.addArg(b.fmt("--framework={s}", .{framework}));
+            }
+        }
+    }
+    return .{ .archive = archive, .link_line = link_line };
+}
+
 fn checkCrossLinks(b: *std.Build, check: *std.Build.Step, roots: []const []const u8) void {
     var problems: std.ArrayList(u8) = .empty;
     var count: usize = 0;
@@ -3322,8 +3383,12 @@ pub fn build(b: *std.Build) void {
             .{ .name = "release_pool_slot", .module = b.createModule(.{ .root_source_file = b.path("tools/release/pool_slot.zig"), .target = target, .optimize = optimize, .link_libc = true }) },
             .{ .name = "release_remote", .module = b.createModule(.{ .root_source_file = b.path("tools/release/remote.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_nightly_hold", .module = b.createModule(.{ .root_source_file = b.path("tools/release/nightly_hold.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_phases", .module = b.createModule(.{ .root_source_file = b.path("tools/release/phases.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_bundle_archive", .module = b.createModule(.{ .root_source_file = b.path("tools/release/bundle_archive.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_sentry", .module = b.createModule(.{ .root_source_file = b.path("tools/release/sentry.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_notes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/notes.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_panic_sites", .module = b.createModule(.{ .root_source_file = b.path("tools/release/panic_sites.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "crane_channel", .module = release_channel },
             // The one-line installer at the repository's root (`install`),
             // which tests/release/install_test.zig runs: a path option, so
@@ -4748,11 +4813,24 @@ pub fn build(b: *std.Build) void {
     if (platform_build.prepareC(target)) |prepare| prepare.module(crane_lib_release.root_module);
     engine.link(b, crane_lib_release.root_module, .{});
     platform_build.linkArtifact(crane_lib_release.root_module, target);
-    crane_lib_release.installHeader(b.path("include/crane.h"), "crane.h");
+    // A C program linking it with any toolchain needs the runtimes Zig's own
+    // linker would add (compiler-rt; the UBSan runtime when the C code is
+    // checked fully, as the release CLI bundles it).
+    crane_lib_release.bundle_compiler_rt = true;
+    if (production_c.compilesFull()) crane_lib_release.bundle_ubsan_rt = true;
 
-    const crane_lib_release_step = b.step("crane-lib-release", "Build ReleaseSafe unstripped Crane C-ABI static library (zig-out/lib/libcrane.a + zig-out/include/crane.h)");
-    const install_crane_lib_release = b.addInstallArtifact(crane_lib_release, .{});
-    crane_lib_release_step.dependOn(&install_crane_lib_release.step);
+    // GitHub #116: the release library ships as ONE archive - Crane's
+    // objects and every archive its build graph links (the engine's and its
+    // C++ runtime, the kit's C libraries) - plus lib/crane-link.txt, the
+    // system libraries and frameworks a program links beside it
+    // (tools/release/bundle_archive.zig). A Zig static library records its
+    // link inputs but does not absorb them: the nightly's libcrane.a left
+    // the engine and the C libraries undefined.
+    const crane_lib_release_step = b.step("crane-lib-release", "Build ReleaseSafe unstripped Crane C-ABI static library, self-contained (zig-out/lib/libcrane.a + zig-out/lib/crane-link.txt + zig-out/include/crane.h)");
+    const lib_bundle = libraryBundle(b, crane_lib_release);
+    crane_lib_release_step.dependOn(&b.addInstallFileWithDir(lib_bundle.archive, .lib, "libcrane.a").step);
+    crane_lib_release_step.dependOn(&b.addInstallFileWithDir(lib_bundle.link_line, .lib, "crane-link.txt").step);
+    crane_lib_release_step.dependOn(&b.addInstallFileWithDir(b.path("include/crane.h"), .header, "crane.h").step);
 
     // ---- Crane Public High-Level Zig Module (dep.module("crane")) ----
     // Exported for downstream Zig packages (`exe.root_module.addImport("crane", dep.module("crane"))`).
@@ -5194,8 +5272,11 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "release_workflows", .module = b.createModule(.{ .root_source_file = b.path("tools/release/workflows.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_remote", .module = b.createModule(.{ .root_source_file = b.path("tools/release/remote.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_nightly_hold", .module = b.createModule(.{ .root_source_file = b.path("tools/release/nightly_hold.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_phases", .module = b.createModule(.{ .root_source_file = b.path("tools/release/phases.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_sentry", .module = b.createModule(.{ .root_source_file = b.path("tools/release/sentry.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_notes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/notes.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_panic_sites", .module = b.createModule(.{ .root_source_file = b.path("tools/release/panic_sites.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
                 .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{.{ .name = "crane_channel", .module = release_tool_channel }} }) },
@@ -5466,6 +5547,11 @@ pub fn build(b: *std.Build) void {
                 },
             }),
         });
+        // Its debug information as a shipped program's (queue 268a): a build
+        // ID where the platform gives one, which a crash log entry's
+        // `Images:` line names and crash_handler_test.zig reads back from the
+        // file. The install step is never run: nothing installs a fixture.
+        platform_build.installDebugInfo(b, crash_fixture_exe, b.addInstallArtifact(crash_fixture_exe, .{}));
         // The channel fixture: crane_channel's snapshot lookup in a binary of
         // its own, which crane_cli_test.zig runs through a symlink.
         const channel_fixture_exe = b.addExecutable(.{
@@ -5482,26 +5568,35 @@ pub fn build(b: *std.Build) void {
         // The report fixture (lane cli3): the crash handler, the crash log
         // and the opt-in reporter wired as the front ends wire them, on the
         // testing platform, whose host requests reach loopback servers only.
+        // ReleaseSafe, as the crash fixture and the shipped programs are:
+        // the build ID a report's debug_meta names is written by the linker
+        // an optimized build uses (the linker a Debug build uses on some
+        // platforms writes none: tools/crash_report.zig parseSections).
         const report_fixture_handler_mod = b.createModule(.{
             .root_source_file = b.path("tools/crash_handler.zig"),
             .target = target,
-            .optimize = optimize,
+            .optimize = .ReleaseSafe,
         });
         const report_fixture_exe = b.addExecutable(.{
             .name = "cli_report_fixture",
             .root_module = b.createModule(.{
                 .root_source_file = b.path("tests/cli/report_fixture.zig"),
                 .target = target,
-                .optimize = optimize,
+                .optimize = .ReleaseSafe,
                 .strip = false,
                 .link_libc = true,
                 .imports = &.{
                     .{ .name = "crash_handler", .module = report_fixture_handler_mod },
-                    .{ .name = "crash_report", .module = crashReportModule(b, target, optimize, testing_graph.platform, report_fixture_handler_mod) },
+                    .{ .name = "crash_report", .module = crashReportModule(b, target, .ReleaseSafe, testing_graph.platform, report_fixture_handler_mod) },
                     .{ .name = "platform", .module = testing_graph.platform },
                 },
             }),
         });
+        // Its platform's C is the test graph's (Debug: full UBSan, whose
+        // failed checks call the runtime); an optimized root links no UBSan
+        // runtime by itself, so it bundles one, as crane does.
+        if (shared_c.compilesFull()) report_fixture_exe.bundle_ubsan_rt = true;
+        platform_build.installDebugInfo(b, report_fixture_exe, b.addInstallArtifact(report_fixture_exe, .{}));
         const cli_fixtures_options = b.addOptions();
         cli_fixtures_options.addOptionPath("crash_fixture", crash_fixture_exe.getEmittedBin());
         cli_fixtures_options.addOptionPath("report_fixture", report_fixture_exe.getEmittedBin());
@@ -5515,6 +5610,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "cli_fixtures", .module = cli_fixtures_options.createModule() },
             .{ .name = "crane_options", .module = crane_cli_options_mod },
             .{ .name = "crane_channel", .module = cli_channel },
+            // The crash reporter's copy of the checks' panic grammar is held
+            // equal to invariant.zig's own (queue 270).
+            .{ .name = "invariant", .module = testing_graph.invariant },
         };
         addTestFilesFromDir(b, test_step, "tests/cli", target, &cli_test_imports, true, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add cli test files: {}\n", .{err});

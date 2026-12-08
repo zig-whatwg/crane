@@ -156,7 +156,11 @@ pub const Server = struct {
     /// 1 once the devtools thread has finished its last task.
     devtools_done: std.atomic.Value(u32) = .init(0),
     token_high: u64,
-    token_counter: std.atomic.Value(u64) = .init(1),
+    /// The browser sessions' Fetch.enable, the server's one interception job
+    /// counter and its token source, which a worker's thread also makes its
+    /// target id from (fetch_interception.BrowserFetch; lane cdp2 F3c2c). A
+    /// reference; each context's WorkerDoor holds one too.
+    browser_fetch: *fetch_interception.BrowserFetch,
 
     // The devtools thread's own state.
     connections: std.ArrayList(*Connection) = .empty,
@@ -183,12 +187,16 @@ pub const Server = struct {
         platform.fillRandom(&random_bytes);
         const self = try allocator.create(Server);
         errdefer allocator.destroy(self);
+        const token_high = std.mem.readInt(u64, random_bytes[0..8], .big);
+        const browser_fetch = try fetch_interception.BrowserFetch.create(allocator, token_high);
+        errdefer browser_fetch.release();
         self.* = .{
             .allocator = allocator,
             .options = options,
             .inbox = try runtime.TaskSink.create(allocator),
             .browser_id = ids.Token.of(std.mem.readInt(u64, random_bytes[0..8], .little), std.mem.readInt(u64, random_bytes[8..16], .little)),
-            .token_high = std.mem.readInt(u64, random_bytes[0..8], .big),
+            .token_high = token_high,
+            .browser_fetch = browser_fetch,
         };
         errdefer self.inbox.release();
         // Browser.getVersion's user agent: the Browser's, Crane's default
@@ -275,7 +283,12 @@ pub const Server = struct {
         self.navigate_watches.deinit(self.allocator);
         self.abort_watches.deinit(self.allocator);
         self.connections.deinit(self.allocator);
+        // Every browser session ended above (`freeSession`), and every door
+        // let go of nothing it still needs: the doors that outlive the server
+        // (a worker that runs on) hold their own reference.
+        const browser_fetch = self.browser_fetch;
         self.allocator.destroy(self);
+        browser_fetch.release();
     }
 
     fn stopThreads(self: *Server) void {
@@ -317,7 +330,24 @@ pub const Server = struct {
     }
 
     pub fn freshToken(self: *Server) ids.Token {
-        return ids.fresh(self.token_high, self.token_counter.fetchAdd(1, .monotonic));
+        return self.browser_fetch.freshToken();
+    }
+
+    /// Every context's door, in a slice of `allocator` (the devtools thread):
+    /// where a browser session's held worker requests are (F3c2c).
+    pub fn contextDoors(self: *Server, allocator: Allocator) Allocator.Error![]const *worker_relay.WorkerDoor {
+        const doors = try allocator.alloc(*worker_relay.WorkerDoor, self.contexts.items.len);
+        for (self.contexts.items, doors) |c, *d| d.* = c.door;
+        return doors;
+    }
+
+    /// Every context's BrowserSide, in a slice of `allocator` (the devtools
+    /// thread, whose contexts hold them): where a browser session's held page
+    /// requests are (F3c2d).
+    pub fn contextSides(self: *Server, allocator: Allocator) Allocator.Error![]const *BrowserSide {
+        const sides = try allocator.alloc(*BrowserSide, self.contexts.items.len);
+        for (self.contexts.items, sides) |c, *d| d.* = c.side;
+        return sides;
     }
 
     /// Chrome's DevToolsActivePort file: the port, then the browser
@@ -461,6 +491,12 @@ pub const Server = struct {
         var i: usize = 0;
         while (i < self.abort_watches.items.len) {
             const w = &self.abort_watches.items[i];
+            // Its context ended (StopTask: a Browser the server made is
+            // stopped and its host freed; GH #199): nothing to renew.
+            if (w.context.disposed) {
+                _ = self.abort_watches.swapRemove(i);
+                continue;
+            }
             if (now < w.next_ms) {
                 i += 1;
                 continue;
@@ -490,7 +526,12 @@ pub const Server = struct {
         var i: usize = 0;
         while (i < self.navigate_watches.items.len) {
             const w = self.navigate_watches.items[i];
-            if (w.marker.started.load(.acquire)) {
+            // Started, or its context ended: nothing to watch. A guard - no
+            // known path reaches a disposed context's watch here (its marker,
+            // a session message, runs before any uninstall Wait, and dispose
+            // drops the watches), but a StopTask that stopped a Browser the
+            // server made has freed that context's host (GH #199).
+            if (w.marker.started.load(.acquire) or w.context.disposed) {
                 w.marker.release();
                 _ = self.navigate_watches.swapRemove(i);
                 continue;
@@ -549,10 +590,10 @@ pub const Server = struct {
         // Its Browser's workers' door (worker_relay.zig), which the side
         // installs on the Browser's scope with itself. It knows the token:
         // a dedicated worker's thread names its held requests' frame by it.
-        const door = try worker_relay.WorkerDoor.create(self.allocator, .{ .context = self, .post = postWorkerEvent }, browser_token);
+        const door = try worker_relay.WorkerDoor.create(self.allocator, .{ .context = self, .post = postWorkerEvent }, browser_token, self.browser_fetch);
         errdefer door.release();
         const side = try BrowserSide.create(self.allocator, host, browser_token, id.text, .{ .context = self, .post = postTargetEvent });
-        errdefer side.destroy();
+        errdefer side.release();
         side.worker_door = door.retain();
         context.* = .{ .id = id, .host = host, .side = side, .owned = owned, .door = door };
         try self.contexts.append(self.allocator, context);
@@ -616,7 +657,9 @@ pub const Server = struct {
             browser_side.uninstallAndWaitAborting(context.side, stopAbortAfterMs(context));
             if (context.owned) context.host.stop();
         }
-        context.side.destroy();
+        // The server's reference: a task still posted to the Browser's thread
+        // that names the side holds it until it has run (GH #199).
+        context.side.release();
         context.door.release();
         if (context.download_path) |p| self.allocator.free(p);
         self.allocator.destroy(context);
@@ -1118,6 +1161,15 @@ pub const Server = struct {
     }
 
     fn freeSession(self: *Server, session: *targets.Session) void {
+        // A browser session's Fetch goes with it (F3c2c): its entry first,
+        // then what it holds in every context's workers goes on as it was
+        // (Chrome's interceptor Detach).
+        if (session.kind == .browser and fetch_interception.browserEnabled(self.browser_fetch, session)) {
+            // Door by door, so nothing is allocated here: the first call
+            // removes the entry, each one lets go in its door's workers.
+            fetch_interception.disableBrowser(self.browser_fetch, &.{}, &.{}, session);
+            for (self.contexts.items) |c| fetch_interception.disableBrowser(self.browser_fetch, &[_]*worker_relay.WorkerDoor{c.door}, &[_]*BrowserSide{c.side}, session);
+        }
         // A worker session's half detaches on its worker's thread, after the
         // session's own tasks (one channel); the task takes the devtools
         // thread's reference. What it holds goes on first, here: the
@@ -1720,7 +1772,9 @@ pub const Server = struct {
             return relay.release();
         };
         target.* = .{
-            .id = self.freshToken(),
+            // The id its relay made as it opened (its first request may pause
+            // before this: worker_relay.zig doorOpen).
+            .id = relay.target_id orelse self.freshToken(),
             .type = switch (relay.kind) {
                 .dedicated => .worker,
                 .shared => .shared_worker,
@@ -1734,9 +1788,6 @@ pub const Server = struct {
             .relay = relay,
             .parent_target = if (relay.parent != 0) self.workerTargetById(context, relay.parent) else null,
         };
-        // Its held requests' frameId (F3c2a): set before any session can
-        // attach to the target and enable Fetch.
-        relay.target_id = target.id;
         // A dedicated worker's parent: its owner worker, else its page; its
         // parent frame the one that made the first worker of its chain
         // (Chrome 157: result-chrome-1.txt; ruling cdpworker1-10).
@@ -2032,19 +2083,25 @@ const ReleaseTask = struct {
 
     fn post(side: *BrowserSide, tab: host_bridge.TabId) void {
         const task = side.allocator.create(ReleaseTask) catch return;
-        task.* = .{ .side = side, .tab = tab };
+        task.* = .{ .side = side.retain(), .tab = tab };
         _ = side.host.post(task, run, drop);
     }
 
     fn run(context: ?*anyopaque, b: *host_bridge.Browser) void {
         const task: *ReleaseTask = @ptrCast(@alignCast(context.?));
-        defer task.side.allocator.destroy(task);
-        host_bridge.releaseTab(b, task.tab);
+        // Its side is held until here (BrowserSide.retain; GH #199).
+        const side = task.side;
+        const tab = task.tab;
+        side.allocator.destroy(task);
+        defer side.release();
+        host_bridge.releaseTab(b, tab);
     }
 
     fn drop(context: ?*anyopaque) void {
         const task: *ReleaseTask = @ptrCast(@alignCast(context.?));
-        task.side.allocator.destroy(task);
+        const side = task.side;
+        side.allocator.destroy(task);
+        side.release();
     }
 };
 

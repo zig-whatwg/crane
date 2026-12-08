@@ -81,9 +81,20 @@ const shadow_outer_page = framePageWith("/tick-shadow-outer", "/bye-shadow-outer
 /// A frame whose own shadow tree holds a frame.
 const shadow_holder_page = framePageWith("/tick-holder", "/bye-holder", shadowFrame("in", "/held.html"));
 
-/// Two pages that navigate to each other 5 ms after each load.
-const hop_a = "<!doctype html><title>hop</title><script>setTimeout(() => location.href = '/hop-b.html', 5);</script>";
-const hop_b = "<!doctype html><title>hop</title><script>setTimeout(() => location.href = '/hop-a.html', 5);</script>";
+/// Two pages that navigate to each other 5 ms after each load - unless the
+/// page above them holds them (`hopHold`, set only by the back/forward cache
+/// test): then the frame stays, fetching /tick-hop every 5 ms from the timer
+/// that would have navigated it.
+fn hopPage(comptime next: []const u8) []const u8 {
+    return "<!doctype html><title>hop</title><script>" ++
+        "(function hop() { setTimeout(() => {" ++
+        " if (parent.hopHold) { fetch('/tick-hop').catch(() => {}); hop(); }" ++
+        " else location.href = '" ++ next ++ "';" ++
+        " }, 5); })();" ++
+        "</script>";
+}
+const hop_a = hopPage("/hop-b.html");
+const hop_b = hopPage("/hop-a.html");
 
 const routes = [_]http.Route{
     .{ .path = "/top.html", .content_type = "text/html", .body = top_page },
@@ -108,6 +119,7 @@ const routes = [_]http.Route{
     .{ .path = "/tick-holder", .content_type = "text/plain", .body = "t" },
     .{ .path = "/tick-held", .content_type = "text/plain", .body = "t" },
     .{ .path = "/tick-xo", .content_type = "text/plain", .body = "t" },
+    .{ .path = "/tick-hop", .content_type = "text/plain", .body = "t" },
     .{ .path = "/bye-light", .content_type = "text/plain", .body = "b" },
     .{ .path = "/bye-outer", .content_type = "text/plain", .body = "b" },
     .{ .path = "/bye-inner", .content_type = "text/plain", .body = "b" },
@@ -232,8 +244,10 @@ const Fixture = struct {
     fn expectFramesSuspended(self: *Fixture, ms: i64) !void {
         try self.turnFor(50);
         const before = self.counts();
+        const hop_before = self.server.count("/tick-hop");
         try self.turnFor(ms);
         const after = self.counts();
+        const hop_after = self.server.count("/tick-hop");
         var moved = false;
         for (activity, before, after) |path, b, a| {
             if (a != b) {
@@ -241,7 +255,34 @@ const Fixture = struct {
                 moved = true;
             }
         }
+        // The held hop frame's timer - the one that would navigate it.
+        if (hop_after != hop_before) {
+            std.debug.print("unload1: /tick-hop still requested while the page is cached: {d} -> {d}\n", .{ hop_before, hop_after });
+            moved = true;
+        }
         try testing.expect(!moved);
+    }
+
+    /// Hold the hop frame (`hopHold`), wait until it is held and every
+    /// document of the page `bc` shows is completely loaded, and in that same
+    /// turn navigate the page to `url`: no task runs between the check and
+    /// the navigation's start, and a held frame starts no navigation of its
+    /// own before the page's commits.
+    fn navigateWhenSettled(self: *Fixture, bc: *html.BrowsingContext, comptime url: []const u8) !void {
+        const realm = activeRealm(bc) orelse return error.NoRealm;
+        const held = try evaluateIn(realm, "hopHold = true; 1");
+        testing.allocator.free(held);
+        const ticks_at_hold = self.server.count("/tick-hop");
+        var turns: usize = 0;
+        while (turns < 1000) : (turns += 1) {
+            if (self.server.count("/tick-hop") >= ticks_at_hold + 2 and pageLoaded(bc)) {
+                const ran = try evaluateIn(realm, "location.href = '" ++ url ++ "'; 1");
+                testing.allocator.free(ran);
+                return;
+            }
+            try self.turn(10);
+        }
+        return error.FramesNeverSettled;
     }
 
     fn cached(self: *Fixture) usize {
@@ -274,6 +315,21 @@ const Fixture = struct {
 fn activeRealm(bc: *html.BrowsingContext) ?runtime.Context {
     const window: *runtime.Instance = @ptrCast(@alignCast(bc.getActiveWindow() orelse return null));
     return window.ctx;
+}
+
+/// Whether every document of the page `bc` shows - its own, and its
+/// frames' in its document tree and in shadow trees, nested - is completely
+/// loaded.
+fn pageLoaded(bc: *html.BrowsingContext) bool {
+    const document: *runtime.Instance = @ptrCast(@alignCast(bc.getActiveDocument() orelse return false));
+    var documents = dom.navigables.inclusiveDescendantDocuments(document, testing.allocator);
+    defer documents.deinit(testing.allocator);
+    // The page and its ten frames (top_page).
+    if (documents.items.len < 11) return false;
+    for (documents.items) |entry| {
+        if (!dom.document_lifecycle.isCompletelyLoaded(entry.document)) return false;
+    }
+    return true;
 }
 
 fn logReporter(_: ?*anyopaque, _: *const engine.ErrorInfo) void {}
@@ -338,9 +394,19 @@ test "a popup the back/forward cache keeps navigates away: none of its frames ru
     opened.release();
     try fixture.waitForFrames();
     const bc = fixture.popup() orelse return error.NoPopup;
-    const realm = activeRealm(bc) orelse return error.NoRealm;
-    const ran = try evaluateIn(realm, "location.href = '/b.html'; 1");
-    testing.allocator.free(ran);
+    // The page is kept only with every frame (bfcache phase C), and a frame
+    // whose document is still loading when the page navigates away cannot
+    // be: HTML "navigate" step 24.3 aborts the page's documents and their
+    // descendants', a parser that abort stops makes its document
+    // unsalvageable ("parser-aborted"), and Chrome keeps no page whose
+    // subframe has not reached DOMContentLoaded (back_forward_cache_impl.cc,
+    // PopulateNonStickyReasonsForDocument: kLoading). The self-navigating
+    // frame is mid-load for part of every 5 ms hop, so navigating as soon as
+    // every frame has ticked was a race: 3 of 320 runs at the gate's
+    // concurrency kept nothing, the hop frame's new document parser-aborted
+    // (queue 266, GitHub #176). Hold the hop frame, then navigate in the turn
+    // that finds every document loaded.
+    try fixture.navigateWhenSettled(bc, "/b.html");
     try fixture.waitIn(bc, "location.pathname === '/b.html' && document.readyState === 'complete'");
     try testing.expectEqual(@as(usize, 1), fixture.cached());
     try fixture.expectFramesSuspended(300);

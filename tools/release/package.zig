@@ -16,31 +16,113 @@ pub const Layout = struct {
     zig_out: []const u8,
     repo: []const u8,
     info_path: []const u8,
-    /// The debug information bundle beside the binary is required: macOS
-    /// builds make one (crane.dSYM); a Linux binary keeps its DWARF.
-    debug_info_required: bool,
+    /// The separate debug information the build leaves beside the stripped
+    /// binary: a macOS dSYM bundle, or a Linux .debug file the binary's
+    /// .gnu_debuglink names (tools/release/strip.zig).
+    debug: Debug,
 };
 
-/// What a `crane` asset holds, for `channel`: the binary under the
-/// channel's own name (bin/crane-nightly for a nightly, never bin/crane, so
-/// a nightly linked onto PATH never shadows a release - tools/crane_channel.zig)
-/// with its dSYM beside it, the engine's snapshot, crane-lib, the notices
-/// and BUILD_INFO.txt.
-pub fn craneEntries(a: Allocator, channel: Channel, layout: Layout) Allocator.Error![]const Entry {
+pub const Debug = enum { dsym, debuglink };
+
+/// The three assets a target's nightly ships (queue 268, [ruling infra1-6]).
+pub const Asset = enum {
+    /// The CLI release's program: `crane-<tag>-<target>.tar.gz`.
+    cli,
+    /// Its debug information, as a separate asset of the CLI release:
+    /// `crane-<tag>-<target>-symbols.tar.gz`, the same top-level directory
+    /// so it unpacks beside the program.
+    symbols,
+    /// The C ABI library, its own release: `libcrane-<tag>-<target>.tar.gz`.
+    lib,
+};
+
+/// What each asset holds, for `channel` - the binary under the channel's
+/// own name (bin/crane-nightly for a nightly, never bin/crane, so a nightly
+/// linked onto PATH never shadows a release - tools/crane_channel.zig).
+pub fn assetEntries(a: Allocator, asset: Asset, channel: Channel, layout: Layout) Allocator.Error![]const Entry {
     const name = channel.binaryName();
     const bin = try std.fs.path.join(a, &.{ layout.zig_out, "bin" });
-    const dsym = try std.fmt.allocPrint(a, "{s}.dSYM", .{name});
-    const entries = [_]Entry{
-        .{ .from = try std.fs.path.join(a, &.{ bin, name }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{name}) },
-        .{ .from = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" }), .to = "bin/whatwg_snapshot.bin" },
-        .{ .from = try std.fs.path.join(a, &.{ bin, dsym }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{dsym}), .optional = !layout.debug_info_required },
-        .{ .from = try std.fs.path.join(a, &.{ layout.zig_out, "lib", "libcrane.a" }), .to = "lib/libcrane.a" },
-        .{ .from = try std.fs.path.join(a, &.{ layout.zig_out, "include", "crane.h" }), .to = "include/crane.h" },
+    const lib = try std.fs.path.join(a, &.{ layout.zig_out, "lib" });
+    const notices = [_]Entry{
         .{ .from = try std.fs.path.join(a, &.{ layout.repo, "LICENSE" }), .to = "LICENSE" },
         .{ .from = try std.fs.path.join(a, &.{ layout.repo, "THIRD_PARTY_NOTICES.md" }), .to = "THIRD_PARTY_NOTICES.md" },
         .{ .from = layout.info_path, .to = "BUILD_INFO.txt" },
     };
-    return a.dupe(Entry, &entries);
+    var list: std.ArrayList(Entry) = .empty;
+    switch (asset) {
+        .cli => {
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, name }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{name}) });
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" }), .to = "bin/whatwg_snapshot.bin" });
+            try list.appendSlice(a, &notices);
+        },
+        .symbols => {
+            const file = switch (layout.debug) {
+                .dsym => try std.fmt.allocPrint(a, "{s}.dSYM", .{name}),
+                .debuglink => try std.fmt.allocPrint(a, "{s}.debug", .{name}),
+            };
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, file }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{file}) });
+        },
+        .lib => {
+            // The engine's startup snapshot ships beside the library: an
+            // embedder passes its path (include/crane.h, snapshot_path).
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ lib, "libcrane.a" }), .to = "lib/libcrane.a" });
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ lib, "crane-link.txt" }), .to = "lib/crane-link.txt" });
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" }), .to = "lib/whatwg_snapshot.bin" });
+            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ layout.zig_out, "include", "crane.h" }), .to = "include/crane.h" });
+            try list.appendSlice(a, &notices);
+        },
+    }
+    return list.items;
+}
+
+/// The asset's file and top-level directory name: `crane-<tag>-<target>`,
+/// `crane-<tag>-<target>-symbols` (whose top-level directory is the CLI's)
+/// or `libcrane-<tag>-<target>`.
+pub fn assetName(a: Allocator, asset: Asset, tag: []const u8, target: []const u8) Allocator.Error![]const u8 {
+    return switch (asset) {
+        .cli => std.fmt.allocPrint(a, "crane-{s}-{s}", .{ tag, target }),
+        .symbols => std.fmt.allocPrint(a, "crane-{s}-{s}-symbols", .{ tag, target }),
+        .lib => std.fmt.allocPrint(a, "libcrane-{s}-{s}", .{ tag, target }),
+    };
+}
+
+/// Where a nightly run keeps its assets on the release host (under
+/// ~/crane-release-assets): a published nightly's in builds/<tag>,
+/// builds/<lib tag> and symbols/<tag> - what `symbols-upload` and
+/// `panic-sites` read for 90 days, what retention prunes; a dry run's under
+/// builds/dryrun/ and symbols/dryrun/, which each dry run empties first
+/// (`replaced`) and no prune reads. A dry run is dated like the nightly of
+/// its day: 3a's dry run on 12-07 moved its staging dir over
+/// builds/nightly-2026-12-07 and archived its debug files into
+/// symbols/nightly-2026-12-07, replacing that night's local copy.
+pub const LocalDirs = struct {
+    cli: []const u8,
+    lib: []const u8,
+    symbols: []const u8,
+    /// A dry run's: the previous dry run's directories, emptied first.
+    replaced: []const []const u8 = &.{},
+};
+
+pub fn localDirs(a: Allocator, assets: []const u8, tag: []const u8, lib_tag: []const u8, dry_run: bool) Allocator.Error!LocalDirs {
+    if (!dry_run) return .{
+        .cli = try std.fs.path.join(a, &.{ assets, "builds", tag }),
+        .lib = try std.fs.path.join(a, &.{ assets, "builds", lib_tag }),
+        .symbols = try std.fs.path.join(a, &.{ assets, "symbols", tag }),
+    };
+    const builds = try std.fs.path.join(a, &.{ assets, "builds", "dryrun" });
+    const symbols = try std.fs.path.join(a, &.{ assets, "symbols", "dryrun" });
+    return .{
+        .cli = try std.fs.path.join(a, &.{ builds, tag }),
+        .lib = try std.fs.path.join(a, &.{ builds, lib_tag }),
+        .symbols = try std.fs.path.join(a, &.{ symbols, tag }),
+        .replaced = try a.dupe([]const u8, &.{ builds, symbols }),
+    };
+}
+
+/// The top-level directory inside an asset: the symbols asset unpacks into
+/// the CLI's directory, beside the program.
+pub fn topDirectory(a: Allocator, asset: Asset, tag: []const u8, target: []const u8) Allocator.Error![]const u8 {
+    return assetName(a, if (asset == .symbols) .cli else asset, tag, target);
 }
 
 /// One file or directory of the package: `from`, a path on disk (a

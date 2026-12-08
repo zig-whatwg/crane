@@ -38,7 +38,10 @@ fn exercise() !void {
     defer browser.deinit();
     try browser.navigate("about:blank", .window);
     const page = browser.current_context orelse return error.NoPage;
-    try page.loadHTML("<!doctype html><body><form id=f action='/destination' target='_blank' rel=noreferrer><input name=field value=value></form>", .{ .base_url = "http://example.test/form" });
+    // Aimed at the page's own navigable: a planned navigation's task is
+    // queued on its target's window (lane form1), here the page's, whose
+    // realm's loop the test swaps for one that drops every task.
+    try page.loadHTML("<!doctype html><body><form id=f action='/destination' rel=noreferrer><input name=field value=value></form>", .{ .base_url = "http://example.test/form" });
     _ = try browser.runEventLoopBlocking(20);
     const document = page.document_instance orelse return error.NoDocument;
     var queue: DropQueue = .{};

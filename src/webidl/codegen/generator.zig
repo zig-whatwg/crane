@@ -19,6 +19,7 @@ const argument_unions = @import("argument_unions.zig");
 const union_arms = @import("union_arms.zig");
 const special_operations = @import("special_operations.zig");
 const host = @import("host");
+const format = @import("format.zig");
 const CodegenConfig = config_mod.CodegenConfig;
 
 /// Escape a name if it's a Zig keyword (e.g., "type" -> "@\"type\"")
@@ -336,13 +337,10 @@ pub fn generateInterfacesRoot(
     const root_path = try std.fs.path.join(allocator, &.{ interfaces_path, "root.zig" });
     defer allocator.free(root_path);
 
-    const io = host.io();
-    const root_file = try host.cwd().createFile(io, root_path, .{});
-    defer root_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = root_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     // Write header
     try w.writeAll("//! Auto-generated root file for all WebIDL interfaces\n");
@@ -366,7 +364,7 @@ pub fn generateInterfacesRoot(
 
     try writer.writeRootInstallHooks(w, "interface");
 
-    try w.flush();
+    try file_writer.finish(root_path);
 }
 
 /// Generate root.zig file that exports all implementations
@@ -380,12 +378,10 @@ pub fn generateImplsRoot(
     defer allocator.free(root_path);
 
     const io = host.io();
-    const root_file = try host.cwd().createFile(io, root_path, .{});
-    defer root_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = root_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     // Write header
     try w.writeAll("//! Auto-generated root file for all WebIDL implementations\n");
@@ -446,7 +442,7 @@ pub fn generateImplsRoot(
         try w.print("pub const {s} = @import(\"{s}\");\n", .{ name, name });
     }
 
-    try w.flush();
+    try file_writer.finish(root_path);
 }
 
 /// Generate root.zig file that exports all typedefs
@@ -458,13 +454,10 @@ pub fn generateTypedefsRoot(
     const root_path = try std.fs.path.join(allocator, &.{ typedefs_path, "root.zig" });
     defer allocator.free(root_path);
 
-    const io = host.io();
-    const root_file = try host.cwd().createFile(io, root_path, .{});
-    defer root_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = root_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     try w.writeAll("//! Auto-generated\n");
 
@@ -480,7 +473,7 @@ pub fn generateTypedefsRoot(
         try w.print("pub const {s} = @import(\"{s}.zig\").{s};\n", .{ name, name, name });
     }
 
-    try w.flush();
+    try file_writer.finish(root_path);
 }
 
 /// Generate root.zig file that exports all dictionaries
@@ -492,13 +485,10 @@ pub fn generateDictionariesRoot(
     const root_path = try std.fs.path.join(allocator, &.{ dictionaries_path, "root.zig" });
     defer allocator.free(root_path);
 
-    const io = host.io();
-    const root_file = try host.cwd().createFile(io, root_path, .{});
-    defer root_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = root_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     try w.writeAll("//! Auto-generated\n");
 
@@ -514,7 +504,7 @@ pub fn generateDictionariesRoot(
         try w.print("pub const {s} = @import(\"{s}.zig\").{s};\n", .{ name, name, name });
     }
 
-    try w.flush();
+    try file_writer.finish(root_path);
 }
 
 /// Generate root.zig file that exports all enums
@@ -526,13 +516,10 @@ pub fn generateEnumsRoot(
     const root_path = try std.fs.path.join(allocator, &.{ enums_path, "root.zig" });
     defer allocator.free(root_path);
 
-    const io = host.io();
-    const root_file = try host.cwd().createFile(io, root_path, .{});
-    defer root_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = root_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     try w.writeAll("//! Auto-generated\n");
 
@@ -548,7 +535,7 @@ pub fn generateEnumsRoot(
         try w.print("pub const {s} = @import(\"{s}.zig\").{s};\n", .{ name, name, name });
     }
 
-    try w.flush();
+    try file_writer.finish(root_path);
 }
 
 /// Generate root.zig file that exports all callbacks
@@ -560,13 +547,10 @@ pub fn generateCallbacksRoot(
     const root_path = try std.fs.path.join(allocator, &.{ callbacks_path, "root.zig" });
     defer allocator.free(root_path);
 
-    const io = host.io();
-    const root_file = try host.cwd().createFile(io, root_path, .{});
-    defer root_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = root_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     try w.writeAll("//! Auto-generated\n");
 
@@ -588,7 +572,7 @@ pub fn generateCallbacksRoot(
     }
     try w.writeAll("};\n");
 
-    try w.flush();
+    try file_writer.finish(root_path);
 }
 
 /// Generate root.zig file that exports all namespaces
@@ -600,13 +584,10 @@ pub fn generateNamespacesRoot(
     const root_path = try std.fs.path.join(allocator, &.{ namespaces_path, "root.zig" });
     defer allocator.free(root_path);
 
-    const io = host.io();
-    const root_file = try host.cwd().createFile(io, root_path, .{});
-    defer root_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = root_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     try w.writeAll("//! Auto-generated\n");
 
@@ -622,7 +603,7 @@ pub fn generateNamespacesRoot(
         try w.print("pub const {s} = @import(\"{s}.zig\").{s};\n", .{ name, name, name });
     }
 
-    try w.flush();
+    try file_writer.finish(root_path);
 }
 
 /// Generate root.zig file that exports all mixins
@@ -641,12 +622,10 @@ pub fn generateMixinsRoot(
         else => return err,
     };
 
-    const root_file = try host.cwd().createFile(io, root_path, .{});
-    defer root_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = root_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     try w.writeAll("//! Auto-generated root file for all WebIDL mixins\n\n");
 
@@ -664,7 +643,7 @@ pub fn generateMixinsRoot(
 
     try writer.writeRootInstallHooks(w, "mixin");
 
-    try w.flush();
+    try file_writer.finish(root_path);
 }
 
 /// Whether a member came from an included mixin (all mixins are inherited).
@@ -752,12 +731,10 @@ pub fn generateMixin(
         else => return err,
     };
 
-    const file = try host.cwd().createFile(io, file_path, .{});
-    defer file.close(io);
-
-    var buffer: [16384]u8 = undefined;
-    var file_writer = file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     try w.print("//! Auto-generated mixin: {s}\n", .{mixin_name});
     try w.writeAll("//! Its members' delegates to the mixin's impl, which every interface that\n");
@@ -796,7 +773,7 @@ pub fn generateMixin(
         .model = model,
     });
 
-    try w.flush();
+    try file_writer.finish(file_path);
 }
 
 /// Check if a typedef has a special hand-written implementation that should not be generated
@@ -866,13 +843,15 @@ const special_typedef_files = std.StaticStringMap([]const u8).initComptime(.{
 /// removal showed that nothing else did.
 pub const string_typedef_names = [_][]const u8{ "DOMString", "USVString", "ByteString" };
 
-/// Write a string typedef's file (see string_typedef_names).
-pub fn generateStringTypedef(name: []const u8, typedefs_path: []const u8) !void {
+/// Write a string typedef's file (see string_typedef_names), unless it
+/// already holds these bytes (format.writeIfChanged).
+pub fn generateStringTypedef(allocator: std.mem.Allocator, name: []const u8, typedefs_path: []const u8) !void {
     const io = host.io();
-    var dir = try host.cwd().createDirPathOpen(io, typedefs_path, .{});
-    defer dir.close(io);
+    try host.cwd().createDirPath(io, typedefs_path);
     var path_buffer: [64]u8 = undefined;
     const file_name = try std.fmt.bufPrint(&path_buffer, "{s}.zig", .{name});
+    const file_path = try std.fs.path.join(allocator, &.{ typedefs_path, file_name });
+    defer allocator.free(file_path);
     var content_buffer: [256]u8 = undefined;
     const content = try std.fmt.bufPrint(&content_buffer,
         \\//! WebIDL typedef: {s}
@@ -884,18 +863,20 @@ pub fn generateStringTypedef(name: []const u8, typedefs_path: []const u8) !void 
         \\pub const {s} = runtime.{s};
         \\
     , .{ name, name, name });
-    try dir.writeFile(io, .{ .sub_path = file_name, .data = content });
+    try format.writeIfChanged(allocator, file_path, content);
 }
 
-/// Write a buffer source typedef's file (see special_typedef_files).
-pub fn generateSpecialTypedef(name: []const u8, typedefs_path: []const u8) !void {
+/// Write a buffer source typedef's file (see special_typedef_files), unless
+/// it already holds these bytes (format.writeIfChanged).
+pub fn generateSpecialTypedef(allocator: std.mem.Allocator, name: []const u8, typedefs_path: []const u8) !void {
     const content = special_typedef_files.get(name) orelse return error.NotASpecialTypedef;
     const io = host.io();
-    var dir = try host.cwd().createDirPathOpen(io, typedefs_path, .{});
-    defer dir.close(io);
+    try host.cwd().createDirPath(io, typedefs_path);
     var file_name_buf: [128]u8 = undefined;
     const file_name = try std.fmt.bufPrint(&file_name_buf, "{s}.zig", .{name});
-    try dir.writeFile(io, .{ .sub_path = file_name, .data = content });
+    const file_path = try std.fs.path.join(allocator, &.{ typedefs_path, file_name });
+    defer allocator.free(file_path);
+    try format.writeIfChanged(allocator, file_path, content);
 }
 
 pub fn isSpecialTypedef(name: []const u8) bool {
@@ -1180,12 +1161,10 @@ fn generateImplFile(
 
     // Always generate to impls_tmp/ (overwrite existing stubs)
     // Custom implementations live in impls/ and are never overwritten
-    const output_file = try host.cwd().createFile(io, output_path, .{});
-    defer output_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = output_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     // Get type registry for proper type mapping
     const type_reg = if (ir) |ir_ptr| &ir_ptr.type_registry else null;
@@ -1465,7 +1444,7 @@ fn generateImplFile(
     // iteration methods" makes them, and the engine adapter installs them.
     // The impl has nothing to implement for them.
 
-    try w.flush();
+    try file_writer.finish(output_path);
 }
 
 /// Whether `ext_attrs` has [Serializable] (HTML 2.7.1).
@@ -1515,12 +1494,10 @@ fn generateInterfaceFile(
     const output_path = try std.fs.path.join(allocator, &.{ interfaces_path, output_filename });
     defer allocator.free(output_path);
 
-    const output_file = try host.cwd().createFile(io, output_path, .{});
-    defer output_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = output_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     // First, collect interface references from own members
     const own_interface_refs = try refs.collectInterfaceReferences(allocator, interface);
@@ -1967,7 +1944,7 @@ fn generateInterfaceFile(
     try writer.writeStructEnd(w);
 
     // Flush writer
-    try w.flush();
+    try file_writer.finish(output_path);
 }
 
 /// Generate Zig code for all interfaces in a WebIDL file (.idl or .json)
@@ -2044,7 +2021,7 @@ pub fn generateFromFile(
             const typedef = entry.value_ptr.*;
             // The buffer source typedefs re-export webidl/types/buffer_sources.zig.
             if (isSpecialTypedef(typedef.name)) {
-                try generateSpecialTypedef(typedef.name, typedefs_path);
+                try generateSpecialTypedef(allocator, typedef.name, typedefs_path);
                 continue;
             }
             try generateTypedef(allocator, typedef, typedefs_path, &ir);
@@ -2768,12 +2745,10 @@ pub fn generateTypedef(
     const output_path = try std.fs.path.join(allocator, &.{ typedefs_path, output_filename });
     defer allocator.free(output_path);
 
-    const output_file = try host.cwd().createFile(io, output_path, .{});
-    defer output_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = output_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     // Write header
     try w.print("//! WebIDL typedef: {s}\n", .{typedef.name});
@@ -2877,7 +2852,7 @@ pub fn generateTypedef(
         try w.writeAll(";\n");
     }
 
-    try w.flush();
+    try file_writer.finish(output_path);
 }
 
 /// A union's restricted `double` and `float` arms (WebIDL 3.2.5, 3.2.7: not
@@ -3047,12 +3022,11 @@ pub fn generateDictionary(
     const output_path = try std.fs.path.join(allocator, &.{ dictionaries_path, output_filename });
     defer allocator.free(output_path);
 
-    const output_file = try host.cwd().createFile(io, output_path, .{});
-    defer output_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = output_file.writer(io, &buffer);
-    try writeDictionary(allocator, &file_writer.interface, dictionary, ir);
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    try writeDictionary(allocator, file_writer.writer(), dictionary, ir);
+    try file_writer.finish(output_path);
 }
 
 /// A dictionary member whose type is the dictionary itself (nullable or not;
@@ -3251,15 +3225,13 @@ pub fn generateEnum(
     const output_path = try std.fs.path.join(allocator, &.{ enums_path, output_filename });
     defer allocator.free(output_path);
 
-    const output_file = try host.cwd().createFile(io, output_path, .{});
-    defer output_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = output_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     try writeEnum(w, enum_type);
-    try w.flush();
+    try file_writer.finish(output_path);
 }
 
 /// An enumeration's Zig enum: a variant per value, its identifier the value
@@ -3548,12 +3520,10 @@ pub fn generateCallback(
     const output_path = try std.fs.path.join(allocator, &.{ callbacks_path, output_filename });
     defer allocator.free(output_path);
 
-    const output_file = try host.cwd().createFile(io, output_path, .{});
-    defer output_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = output_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     // Write header
     try w.print("//! WebIDL callback: {s}\n", .{callback.name});
@@ -3658,7 +3628,7 @@ pub fn generateCallback(
         );
     }
 
-    try w.flush();
+    try file_writer.finish(output_path);
 }
 
 /// `callback Name = Return (Type name, ...)`, as the IDL declares it.
@@ -3848,12 +3818,10 @@ pub fn generateNamespace(
     const output_path = try std.fs.path.join(allocator, &.{ namespaces_path, output_filename });
     defer allocator.free(output_path);
 
-    const output_file = try host.cwd().createFile(io, output_path, .{});
-    defer output_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = output_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     // Write header
     try w.print("//! WebIDL namespace: {s}\n", .{namespace.name});
@@ -4024,7 +3992,7 @@ pub fn generateNamespace(
 
     try w.writeAll("};\n");
 
-    try w.flush();
+    try file_writer.finish(output_path);
 }
 
 /// Generate namespace implementation stub
@@ -4048,12 +4016,10 @@ pub fn generateNamespaceImpl(
     const output_path = try std.fs.path.join(allocator, &.{ impls_path, output_filename });
     defer allocator.free(output_path);
 
-    const output_file = try host.cwd().createFile(io, output_path, .{});
-    defer output_file.close(io);
-
-    var buffer: [4096]u8 = undefined;
-    var file_writer = output_file.writer(io, &buffer);
-    const w = &file_writer.interface;
+    // Formatted in memory and written once (format.GeneratedFile).
+    var file_writer: format.GeneratedFile = .init(allocator);
+    defer file_writer.deinit();
+    const w = file_writer.writer();
 
     // Write header
     try w.print("//! Implementation stub for WebIDL namespace: {s}\n", .{namespace.name});
@@ -4114,5 +4080,5 @@ pub fn generateNamespaceImpl(
         }
     }
 
-    try w.flush();
+    try file_writer.finish(output_path);
 }
