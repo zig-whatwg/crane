@@ -25,6 +25,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const platform = @import("platform");
+const invariant = @import("invariant");
 const runtime = @import("runtime");
 const ids = @import("ids.zig");
 const http = @import("http.zig");
@@ -188,6 +189,9 @@ pub const Server = struct {
     navigate_watches: std.ArrayList(NavigateWatch) = .empty,
     /// Aborts asked for a tab, renewed while undecided (`watchAbort`).
     abort_watches: std.ArrayList(AbortWatch) = .empty,
+    /// Security.setIgnoreCertificateErrors' last value on the browser
+    /// target, which every renderer started later takes too.
+    insecure_certs: ?bool = null,
 
     /// Start the server: its listener and/or pipe, the devtools thread, and
     /// the default browser context's record on its Browser. OWNED by the
@@ -218,8 +222,14 @@ pub const Server = struct {
         // The default context: the embedder's Browser, installed before a
         // connection can come, with its tabs announced
         // (browser_side.installAndWait).
-        const default_context = try self.addContextWith(options.default_host, false, .wait);
+        const default_context = try self.addContextWith(options.default_host, false, .wait, null);
         self.default_context = default_context;
+        // Its renderers share the Profile the embedder made its Browser with;
+        // with none, it keeps that one Browser (lane conc1 B2).
+        if (options.default_profile) |profile| {
+            default_context.profile = profile;
+            default_context.limit = host_bridge.RendererPool.limitOf(options.renderer_limit);
+        }
 
         if (options.port) |port| {
             const listener = try platform.devtoolsListen(port);
@@ -585,16 +595,18 @@ pub const Server = struct {
     /// A context for `host`'s Browser - a new context's, which has no tab
     /// yet: the remote end's listener is posted to it.
     pub fn addContext(self: *Server, host: *host_bridge.BrowserHost, owned: bool) !*targets.Context {
-        return self.addContextWith(host, owned, .post);
+        return self.addContextWith(host, owned, .post, null);
     }
 
     /// A context for `host`'s Browser. `install`: `.wait` installs the
     /// remote end's listener and returns once it has (Server.start, off the
-    /// Browser thread); `.post` posts it.
-    fn addContextWith(self: *Server, host: *host_bridge.BrowserHost, owned: bool, install: enum { wait, post }) !*targets.Context {
+    /// Browser thread); `.post` posts it. `first`: the context's first
+    /// renderer when this is a later one of the same context (its id, and
+    /// the context's own state), else null for a new context.
+    fn addContextWith(self: *Server, host: *host_bridge.BrowserHost, owned: bool, install: enum { wait, post }, first: ?*targets.Context) !*targets.Context {
         const context = try self.allocator.create(targets.Context);
         errdefer self.allocator.destroy(context);
-        const id = self.freshToken();
+        const id = if (first) |f| f.id else self.freshToken();
         // This Browser's half of every frame id (ids.zig).
         const browser_token = self.freshToken().low() ^ self.token_high;
         // Its Browser's workers' door (worker_relay.zig), which the side
@@ -605,7 +617,7 @@ pub const Server = struct {
         const side = try BrowserSide.create(self.allocator, host, browser_token, id.text, .{ .context = self, .post = postTargetEvent });
         errdefer side.release();
         side.worker_door = door.retain();
-        context.* = .{ .id = id, .host = host, .side = side, .owned = owned, .door = door };
+        context.* = .{ .id = id, .host = host, .side = side, .owned = owned, .door = door, .primary = first };
         try self.contexts.append(self.allocator, context);
         // The sessions already waiting for new workers hold this Browser's.
         self.updateWorkerHolds();
@@ -616,11 +628,75 @@ pub const Server = struct {
         return context;
     }
 
+    /// The browser context `id` names (null: the default one): its first
+    /// renderer, which keeps the context's own state (targets.Context).
     pub fn findContext(self: *Server, id: ?[]const u8) ?*targets.Context {
         const wanted = id orelse return self.default_context;
-        for (self.contexts.items) |c| if (!c.disposed and c.id.eql(wanted)) return c;
+        for (self.contexts.items) |c| if (!c.disposed and c.primary == null and c.id.eql(wanted)) return c;
         return null;
     }
+
+    /// The renderer of `context` (a context's first renderer) that a new
+    /// tab goes to (RendererPool.place): an idle one, else a new one while
+    /// the context runs fewer than its limit, else the one with the fewest
+    /// tabs. A tab's count: its page target, made or pending. A context with
+    /// no Profile to share keeps its first renderer.
+    pub fn placeTab(self: *Server, context: *targets.Context) !*targets.Context {
+        invariant.assert(context.primary == null, @src());
+        if (context.profile == null or context.limit <= 1) return context;
+        var renderers: std.ArrayList(*targets.Context) = .empty;
+        defer renderers.deinit(self.allocator);
+        var tabs: std.ArrayList(u32) = .empty;
+        defer tabs.deinit(self.allocator);
+        for (self.contexts.items) |c| {
+            if (c.disposed or c.group() != context) continue;
+            var count: u32 = 0;
+            for (self.target_list.items) |t| {
+                if (t.context == c and t.type == .page) count += 1;
+            }
+            try renderers.append(self.allocator, c);
+            try tabs.append(self.allocator, count);
+        }
+        return switch (host_bridge.RendererPool.place(tabs.items, context.limit)) {
+            .renderer => |i| renderers.items[i],
+            .new => self.startRenderer(context),
+        };
+    }
+
+    /// A new renderer of `context`: a Browser on its own thread made with
+    /// the context's Profile and configuration, its own first page closed
+    /// (a renderer has the tabs placed on it, no other), the remote end's
+    /// listener posted to it.
+    fn startRenderer(self: *Server, context: *targets.Context) !*targets.Context {
+        var config = self.options.context_config;
+        // A shared Profile is in memory only (Browser.init refuses one with
+        // a profile directory): the context's own state is its Profile's.
+        config.profile_dir = null;
+        config.profile = context.profile;
+        var rules: ?ProxyRules = null;
+        defer if (rules) |*r| r.deinit();
+        if (context.proxy_server) |proxy| {
+            rules = try ProxyRules.parse(self.allocator, proxy, context.proxy_bypass orelse "");
+            config.proxy = .{ .rules = &rules.? };
+        }
+        const host = try host_bridge.BrowserHost.start(self.allocator, config);
+        const CloseFirstPage = struct {
+            fn run(_: ?*anyopaque, b: *host_bridge.Browser) void {
+                const first = b.hostTraversableId() orelse return;
+                b.closeTab(first, .{}) catch |err| log.warn("devtools: a new renderer's first page did not close: {t}", .{err});
+            }
+        };
+        host.call(null, CloseFirstPage.run) catch {};
+        const renderer = self.addContextWith(host, true, .post, context) catch |err| {
+            host.stop();
+            return err;
+        };
+        if (self.insecure_certs) |ignore| @import("domains/security.zig").InsecureCertsTask.post(renderer.side, ignore);
+        self.updatePopupHolds();
+        return renderer;
+    }
+
+    const ProxyRules = @import("fetch").network.NetworkContext.ProxyRules;
 
     pub fn contextOfSide(self: *Server, side: *BrowserSide) ?*targets.Context {
         for (self.contexts.items) |c| if (c.side == side) return c;
@@ -639,6 +715,19 @@ pub const Server = struct {
     /// for their sessions, targetDestroyed for the discoverers - then its
     /// Browser stops.
     pub fn disposeContext(self: *Server, context: *targets.Context) void {
+        // A context is disposed with every renderer it runs: its later ones
+        // first, its first last (it keeps the context's own state).
+        const first = context.group();
+        var i = self.contexts.items.len;
+        while (i > 0) {
+            i -= 1;
+            const c = self.contexts.items[i];
+            if (c != first and c.group() == first) self.disposeRenderer(c);
+        }
+        self.disposeRenderer(first);
+    }
+
+    fn disposeRenderer(self: *Server, context: *targets.Context) void {
         if (context.disposed) return;
         context.disposed = true;
         // Its workers post nothing more, and none is held from now on
@@ -672,6 +761,11 @@ pub const Server = struct {
         context.side.release();
         context.door.release();
         if (context.download_path) |p| self.allocator.free(p);
+        if (context.proxy_server) |p| self.allocator.free(p);
+        if (context.proxy_bypass) |p| self.allocator.free(p);
+        // The server's reference to a Profile it made: its renderers hold
+        // their own while their Browsers run.
+        if (context.profile_owned) context.profile.?.release();
         self.allocator.destroy(context);
     }
 
