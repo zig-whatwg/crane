@@ -120,7 +120,7 @@ const install_text =
     \\crane-nightly --version
     \\```
     \\
-    \\Keep the extracted directory where it is: the binary reads `whatwg_snapshot.bin` (and on macOS `crane-nightly.dSYM`) from beside itself, through the link.
+    \\Keep the extracted directory where it is: the binary reads `whatwg_snapshot.bin` from beside itself, through the link; unpack the `-symbols` asset beside it for source lines in a crash trace (crash reports are symbolized by the server without it).
     \\
     \\**macOS:** these binaries are not notarized yet, so macOS refuses one that a browser downloaded ("Apple could not verify ... is free of malware"). Install with the line above, or download with `curl -L` or `gh release download`, which do not quarantine the file; after a browser download, run `xattr -dr com.apple.quarantine crane-{[tag]s}-<target>` once on the extracted directory.
     \\
