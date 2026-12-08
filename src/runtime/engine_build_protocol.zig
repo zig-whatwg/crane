@@ -278,7 +278,12 @@ pub const ProductStartup = struct {
     /// fills in.
     pub fn create(b: *std.Build) ProductStartup {
         const facts = b.addOptions();
-        const module = b.createModule(.{ .root_source_file = b.path(root_source) });
+        // One module every products graph shares, rooted - as an options
+        // module is - at a file the build writes: a copy of `root_source`,
+        // so no graph takes it for one of its own src/ modules, which each
+        // get that graph's `invariant` (build.zig importInEveryModule).
+        const root = b.addWriteFiles().addCopyFile(b.path(root_source), "engine_startup_data.zig");
+        const module = b.createModule(.{ .root_source_file = root });
         module.addImport(facts_import, facts.createModule());
         return .{ .module = module, .facts = facts };
     }

@@ -15,8 +15,10 @@
 //! (snapshot_loader.zig splitStamp), so the engine's part starts at its first
 //! byte, aligned.
 //!
-//! Engine-neutral: it names no engine, and the blob's format is the
-//! adapter's.
+//! Engine-neutral: no engine code, and the blob's format is the adapter's.
+//! One module for every products graph: the build roots it at a copy of
+//! this file (engine_build.ProductStartup.create), and it imports only its
+//! facts and the blob.
 
 const facts = @import("engine_startup_facts");
 
