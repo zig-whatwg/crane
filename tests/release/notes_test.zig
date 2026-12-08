@@ -93,6 +93,8 @@ test "NOTES.md names the commit, the assets with their summaries and the build t
     }, "5:14 AM ET 2026-12-01");
     defer a.free(text);
     try testing.expectStringStartsWith(text,
+        \\**Looking for `libcrane`?** The embeddable library is its own release: [libcrane-nightly-2026-12-01](https://github.com/zig-whatwg/crane/releases/tag/libcrane-nightly-2026-12-01) (one `.tar.gz` per platform, with `SHA256SUMS.txt`).
+        \\
         \\Automated nightly build of `main` at `abc123def` (abc123def0000000000000000000000000000000). Not a release: Crane 0.1 is not tagged yet.
         \\
         \\Each asset was built, checked and smoke-tested before it was published:
@@ -102,6 +104,23 @@ test "NOTES.md names the commit, the assets with their summaries and the build t
         \\
         \\Built at 5:14 AM ET 2026-12-01. Verify with `sha256sum -c SHA256SUMS.txt` (macOS: `shasum -a 256 -c SHA256SUMS.txt`).
         \\
+    );
+    try expectClean(text);
+}
+
+test "the library's NOTES.md opens with a link back to the program's release ([ruling infra2-12])" {
+    // 12-08: a user could not find libcrane from the program's release page, whose
+    // body named the library's release only in prose; each body's first line now
+    // links the other release.
+    const a = testing.allocator;
+    const text = try notes.libraryNotes(a, "libcrane-nightly-2026-12-08", "abc123def", "abc123def0000000000000000000000000000000", &.{
+        .{ .asset = "libcrane-nightly-2026-12-08-linux-x86_64.tar.gz", .summary = "built" },
+    }, "5:14 AM ET 2026-12-08");
+    defer a.free(text);
+    try testing.expectStringStartsWith(text,
+        \\**Looking for the `crane-nightly` program?** It is its own release: [nightly-2026-12-08](https://github.com/zig-whatwg/crane/releases/tag/nightly-2026-12-08).
+        \\
+        \\Automated nightly build of Crane's C ABI library
     );
     try expectClean(text);
 }
