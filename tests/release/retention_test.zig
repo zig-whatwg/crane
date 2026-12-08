@@ -54,3 +54,40 @@ test "tonight's tag is the Eastern date, zero-padded" {
     try testing.expectEqualStrings("nightly-2026-11-28", try retention.nightlyTag(&buffer, 2026, 11, 28));
     try testing.expectEqualStrings("nightly-2027-01-05", try retention.nightlyTag(&buffer, 2027, 1, 5));
 }
+
+test "the library's own series: libcrane-nightly-YYYY-MM-DD, kept three deep apart from the CLI's (queue 268)" {
+    var buffer: [64]u8 = undefined;
+    try testing.expectEqualStrings("libcrane-nightly-2026-12-08", try retention.seriesTag(&buffer, .lib, "nightly-2026-12-08"));
+    try testing.expectEqualStrings("nightly-2026-12-08", try retention.seriesTag(&buffer, .cli, "nightly-2026-12-08"));
+    try testing.expect(retention.isSeriesTag(.lib, "libcrane-nightly-2026-12-08"));
+    try testing.expect(!retention.isSeriesTag(.lib, "nightly-2026-12-08"));
+    try testing.expect(!retention.isSeriesTag(.cli, "libcrane-nightly-2026-12-08"));
+    const tags = [_][]const u8{
+        "nightly-2026-12-08",          "libcrane-nightly-2026-12-08", "nightly-2026-12-07", "libcrane-nightly-2026-12-07",
+        "nightly-2026-12-06",          "libcrane-nightly-2026-12-06", "nightly-2026-12-05", "libcrane-nightly-2026-12-05",
+        "libcrane-nightly-2026-12-04",
+    };
+    const cli = try retention.seriesToPrune(testing.allocator, &tags, .cli, 3);
+    defer testing.allocator.free(cli);
+    try testing.expectEqual(@as(usize, 1), cli.len);
+    try testing.expectEqualStrings("nightly-2026-12-05", cli[0]);
+    const lib = try retention.seriesToPrune(testing.allocator, &tags, .lib, 3);
+    defer testing.allocator.free(lib);
+    try testing.expectEqual(@as(usize, 2), lib.len);
+    try testing.expectEqualStrings("libcrane-nightly-2026-12-05", lib[0]);
+    try testing.expectEqualStrings("libcrane-nightly-2026-12-04", lib[1]);
+}
+
+test "the symbol archive keeps 90 days of nightlies (queue 268a)" {
+    try testing.expectEqual(@as(i64, 90), retention.symbols_keep_days);
+    try testing.expectEqual(@as(i64, 0), retention.daysFromCivil(1970, 1, 1));
+    try testing.expectEqual(@as(i64, 20_795), retention.daysFromCivil(2026, 12, 8));
+    try testing.expectEqual(@as(i64, 11_016), retention.daysFromCivil(2000, 2, 29));
+    const today = retention.daysFromCivil(2026, 12, 8);
+    const names = [_][]const u8{ "nightly-2026-12-08", "nightly-2026-09-09", "nightly-2026-09-08", "nightly-2026-06-01", "not-a-nightly", "nightly-2026-9-1" };
+    const old = try retention.symbolsToPrune(testing.allocator, &names, today, retention.symbols_keep_days);
+    defer testing.allocator.free(old);
+    try testing.expectEqual(@as(usize, 2), old.len);
+    try testing.expectEqualStrings("nightly-2026-09-08", old[0]);
+    try testing.expectEqualStrings("nightly-2026-06-01", old[1]);
+}
