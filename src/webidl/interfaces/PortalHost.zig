@@ -189,22 +189,22 @@ pub const PortalHost = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onmessage(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PortalHostImpl, "get_onmessage")) return try PortalHostImpl.get_onmessage(instance);
+        if (comptime !@hasDecl(PortalHostImpl, "get_onmessage")) @compileError("PortalHostImpl.get_onmessage was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onmessage");
     }
 
     pub fn set_onmessage(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PortalHostImpl, "set_onmessage")) return try PortalHostImpl.set_onmessage(instance, value);
+        if (comptime !@hasDecl(PortalHostImpl, "set_onmessage")) @compileError("PortalHostImpl.set_onmessage was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onmessage", value);
     }
 
     pub fn get_onmessageerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PortalHostImpl, "get_onmessageerror")) return try PortalHostImpl.get_onmessageerror(instance);
+        if (comptime !@hasDecl(PortalHostImpl, "get_onmessageerror")) @compileError("PortalHostImpl.get_onmessageerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onmessageerror");
     }
 
     pub fn set_onmessageerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PortalHostImpl, "set_onmessageerror")) return try PortalHostImpl.set_onmessageerror(instance, value);
+        if (comptime !@hasDecl(PortalHostImpl, "set_onmessageerror")) @compileError("PortalHostImpl.set_onmessageerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onmessageerror", value);
     }
 
@@ -226,6 +226,6 @@ pub const PortalHost = struct {
         .set_onmessage = true,
         .get_onmessageerror = true,
         .set_onmessageerror = true,
-        .call_postMessage = @hasDecl(PortalHostImpl, "call_postMessage"),
+        .call_postMessage = false, // PortalHostImpl.call_postMessage is a NotImplemented stub
     };
 };

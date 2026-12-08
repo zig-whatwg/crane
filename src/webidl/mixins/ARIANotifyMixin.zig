@@ -35,5 +35,5 @@ pub fn call_ariaNotify(instance: *runtime.Instance, announcement: runtime.DOMStr
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .call_ariaNotify = @hasDecl(ARIANotifyMixinImpl, "call_ariaNotify"),
+    .call_ariaNotify = false, // ARIANotifyMixinImpl.call_ariaNotify is a NotImplemented stub
 };

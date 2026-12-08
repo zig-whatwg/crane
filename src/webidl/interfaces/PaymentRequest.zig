@@ -267,32 +267,32 @@ pub const PaymentRequest = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onshippingaddresschange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PaymentRequestImpl, "get_onshippingaddresschange")) return try PaymentRequestImpl.get_onshippingaddresschange(instance);
+        if (comptime !@hasDecl(PaymentRequestImpl, "get_onshippingaddresschange")) @compileError("PaymentRequestImpl.get_onshippingaddresschange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onshippingaddresschange");
     }
 
     pub fn set_onshippingaddresschange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PaymentRequestImpl, "set_onshippingaddresschange")) return try PaymentRequestImpl.set_onshippingaddresschange(instance, value);
+        if (comptime !@hasDecl(PaymentRequestImpl, "set_onshippingaddresschange")) @compileError("PaymentRequestImpl.set_onshippingaddresschange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onshippingaddresschange", value);
     }
 
     pub fn get_onshippingoptionchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PaymentRequestImpl, "get_onshippingoptionchange")) return try PaymentRequestImpl.get_onshippingoptionchange(instance);
+        if (comptime !@hasDecl(PaymentRequestImpl, "get_onshippingoptionchange")) @compileError("PaymentRequestImpl.get_onshippingoptionchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onshippingoptionchange");
     }
 
     pub fn set_onshippingoptionchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PaymentRequestImpl, "set_onshippingoptionchange")) return try PaymentRequestImpl.set_onshippingoptionchange(instance, value);
+        if (comptime !@hasDecl(PaymentRequestImpl, "set_onshippingoptionchange")) @compileError("PaymentRequestImpl.set_onshippingoptionchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onshippingoptionchange", value);
     }
 
     pub fn get_onpaymentmethodchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PaymentRequestImpl, "get_onpaymentmethodchange")) return try PaymentRequestImpl.get_onpaymentmethodchange(instance);
+        if (comptime !@hasDecl(PaymentRequestImpl, "get_onpaymentmethodchange")) @compileError("PaymentRequestImpl.get_onpaymentmethodchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onpaymentmethodchange");
     }
 
     pub fn set_onpaymentmethodchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PaymentRequestImpl, "set_onpaymentmethodchange")) return try PaymentRequestImpl.set_onpaymentmethodchange(instance, value);
+        if (comptime !@hasDecl(PaymentRequestImpl, "set_onpaymentmethodchange")) @compileError("PaymentRequestImpl.set_onpaymentmethodchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onpaymentmethodchange", value);
     }
 
@@ -346,7 +346,7 @@ pub const PaymentRequest = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_id = @hasDecl(PaymentRequestImpl, "get_id"),
+        .get_id = false, // PaymentRequestImpl.get_id is a NotImplemented stub
         .get_shippingAddress = @hasDecl(PaymentRequestImpl, "get_shippingAddress"),
         .get_shippingOption = @hasDecl(PaymentRequestImpl, "get_shippingOption"),
         .get_shippingType = @hasDecl(PaymentRequestImpl, "get_shippingType"),
@@ -356,11 +356,11 @@ pub const PaymentRequest = struct {
         .set_onshippingoptionchange = true,
         .get_onpaymentmethodchange = true,
         .set_onpaymentmethodchange = true,
-        .call_abort = @hasDecl(PaymentRequestImpl, "call_abort"),
-        .call_static_getSecurePaymentConfirmationCapabilities = @hasDecl(PaymentRequestImpl, "call_static_getSecurePaymentConfirmationCapabilities"),
-        .call_canMakePayment = @hasDecl(PaymentRequestImpl, "call_canMakePayment"),
-        .call_show = @hasDecl(PaymentRequestImpl, "call_show"),
-        .call_static_securePaymentConfirmationAvailability = @hasDecl(PaymentRequestImpl, "call_static_securePaymentConfirmationAvailability"),
+        .call_abort = false, // PaymentRequestImpl.call_abort is a NotImplemented stub
+        .call_static_getSecurePaymentConfirmationCapabilities = false, // PaymentRequestImpl.call_static_getSecurePaymentConfirmationCapabilities is a NotImplemented stub
+        .call_canMakePayment = false, // PaymentRequestImpl.call_canMakePayment is a NotImplemented stub
+        .call_show = false, // PaymentRequestImpl.call_show is a NotImplemented stub
+        .call_static_securePaymentConfirmationAvailability = false, // PaymentRequestImpl.call_static_securePaymentConfirmationAvailability is a NotImplemented stub
         .call_constructor = @hasDecl(PaymentRequestImpl, "call_constructor"),
     };
 };

@@ -230,7 +230,7 @@ pub const EventTarget = struct {
     pub const implemented = .{
         .call_dispatchEvent = @hasDecl(EventTargetImpl, "call_dispatchEvent"),
         .call_removeEventListener = @hasDecl(EventTargetImpl, "call_removeEventListener"),
-        .call_when = @hasDecl(EventTargetImpl, "call_when"),
+        .call_when = false, // EventTargetImpl.call_when is a NotImplemented stub
         .call_addEventListener = @hasDecl(EventTargetImpl, "call_addEventListener"),
         .call_constructor = @hasDecl(EventTargetImpl, "call_constructor"),
     };

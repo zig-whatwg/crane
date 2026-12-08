@@ -194,7 +194,7 @@ pub const Instance = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_exports = @hasDecl(InstanceImpl, "get_exports"),
+        .get_exports = false, // InstanceImpl.get_exports is a NotImplemented stub
         .call_constructor = @hasDecl(InstanceImpl, "call_constructor"),
     };
 };

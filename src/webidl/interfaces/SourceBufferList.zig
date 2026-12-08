@@ -197,22 +197,22 @@ pub const SourceBufferList = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onaddsourcebuffer(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferListImpl, "get_onaddsourcebuffer")) return try SourceBufferListImpl.get_onaddsourcebuffer(instance);
+        if (comptime !@hasDecl(SourceBufferListImpl, "get_onaddsourcebuffer")) @compileError("SourceBufferListImpl.get_onaddsourcebuffer was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onaddsourcebuffer");
     }
 
     pub fn set_onaddsourcebuffer(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferListImpl, "set_onaddsourcebuffer")) return try SourceBufferListImpl.set_onaddsourcebuffer(instance, value);
+        if (comptime !@hasDecl(SourceBufferListImpl, "set_onaddsourcebuffer")) @compileError("SourceBufferListImpl.set_onaddsourcebuffer was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onaddsourcebuffer", value);
     }
 
     pub fn get_onremovesourcebuffer(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferListImpl, "get_onremovesourcebuffer")) return try SourceBufferListImpl.get_onremovesourcebuffer(instance);
+        if (comptime !@hasDecl(SourceBufferListImpl, "get_onremovesourcebuffer")) @compileError("SourceBufferListImpl.get_onremovesourcebuffer was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onremovesourcebuffer");
     }
 
     pub fn set_onremovesourcebuffer(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferListImpl, "set_onremovesourcebuffer")) return try SourceBufferListImpl.set_onremovesourcebuffer(instance, value);
+        if (comptime !@hasDecl(SourceBufferListImpl, "set_onremovesourcebuffer")) @compileError("SourceBufferListImpl.set_onremovesourcebuffer was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onremovesourcebuffer", value);
     }
 
@@ -232,7 +232,7 @@ pub const SourceBufferList = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(SourceBufferListImpl, "get_length"),
+        .get_length = false, // SourceBufferListImpl.get_length is a NotImplemented stub
         .get_onaddsourcebuffer = true,
         .set_onaddsourcebuffer = true,
         .get_onremovesourcebuffer = true,

@@ -49,5 +49,5 @@ pub const promise_returning = .{
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .call_setEncryptionKey = @hasDecl(SFrameEncryptorManagerImpl, "call_setEncryptionKey"),
+    .call_setEncryptionKey = false, // SFrameEncryptorManagerImpl.call_setEncryptionKey is a NotImplemented stub
 };

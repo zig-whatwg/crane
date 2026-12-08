@@ -99,7 +99,7 @@ pub const NavigatorBadge = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_clearAppBadge = @hasDecl(NavigatorBadgeImpl, "call_clearAppBadge"),
-        .call_setAppBadge = @hasDecl(NavigatorBadgeImpl, "call_setAppBadge"),
+        .call_clearAppBadge = false, // NavigatorBadgeImpl.call_clearAppBadge is a NotImplemented stub
+        .call_setAppBadge = false, // NavigatorBadgeImpl.call_setAppBadge is a NotImplemented stub
     };
 };

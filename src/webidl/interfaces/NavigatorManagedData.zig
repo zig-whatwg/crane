@@ -196,12 +196,12 @@ pub const NavigatorManagedData = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onmanagedconfigurationchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(NavigatorManagedDataImpl, "get_onmanagedconfigurationchange")) return try NavigatorManagedDataImpl.get_onmanagedconfigurationchange(instance);
+        if (comptime !@hasDecl(NavigatorManagedDataImpl, "get_onmanagedconfigurationchange")) @compileError("NavigatorManagedDataImpl.get_onmanagedconfigurationchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onmanagedconfigurationchange");
     }
 
     pub fn set_onmanagedconfigurationchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(NavigatorManagedDataImpl, "set_onmanagedconfigurationchange")) return try NavigatorManagedDataImpl.set_onmanagedconfigurationchange(instance, value);
+        if (comptime !@hasDecl(NavigatorManagedDataImpl, "set_onmanagedconfigurationchange")) @compileError("NavigatorManagedDataImpl.set_onmanagedconfigurationchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onmanagedconfigurationchange", value);
     }
 
@@ -257,11 +257,11 @@ pub const NavigatorManagedData = struct {
     pub const implemented = .{
         .get_onmanagedconfigurationchange = true,
         .set_onmanagedconfigurationchange = true,
-        .call_getManagedConfiguration = @hasDecl(NavigatorManagedDataImpl, "call_getManagedConfiguration"),
-        .call_getAnnotatedLocation = @hasDecl(NavigatorManagedDataImpl, "call_getAnnotatedLocation"),
-        .call_getAnnotatedAssetId = @hasDecl(NavigatorManagedDataImpl, "call_getAnnotatedAssetId"),
-        .call_getDirectoryId = @hasDecl(NavigatorManagedDataImpl, "call_getDirectoryId"),
-        .call_getHostname = @hasDecl(NavigatorManagedDataImpl, "call_getHostname"),
-        .call_getSerialNumber = @hasDecl(NavigatorManagedDataImpl, "call_getSerialNumber"),
+        .call_getManagedConfiguration = false, // NavigatorManagedDataImpl.call_getManagedConfiguration is a NotImplemented stub
+        .call_getAnnotatedLocation = false, // NavigatorManagedDataImpl.call_getAnnotatedLocation is a NotImplemented stub
+        .call_getAnnotatedAssetId = false, // NavigatorManagedDataImpl.call_getAnnotatedAssetId is a NotImplemented stub
+        .call_getDirectoryId = false, // NavigatorManagedDataImpl.call_getDirectoryId is a NotImplemented stub
+        .call_getHostname = false, // NavigatorManagedDataImpl.call_getHostname is a NotImplemented stub
+        .call_getSerialNumber = false, // NavigatorManagedDataImpl.call_getSerialNumber is a NotImplemented stub
     };
 };

@@ -441,14 +441,14 @@ pub const HTMLModelElement = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_ready = @hasDecl(HTMLModelElementImpl, "get_ready"),
-        .get_boundingBoxCenter = @hasDecl(HTMLModelElementImpl, "get_boundingBoxCenter"),
-        .get_boundingBoxExtents = @hasDecl(HTMLModelElementImpl, "get_boundingBoxExtents"),
-        .get_entityTransform = @hasDecl(HTMLModelElementImpl, "get_entityTransform"),
-        .set_entityTransform = @hasDecl(HTMLModelElementImpl, "set_entityTransform"),
-        .get_environmentMap = @hasDecl(HTMLModelElementImpl, "get_environmentMap"),
-        .set_environmentMap = @hasDecl(HTMLModelElementImpl, "set_environmentMap"),
-        .get_environmentMapReady = @hasDecl(HTMLModelElementImpl, "get_environmentMapReady"),
+        .get_ready = false, // HTMLModelElementImpl.get_ready is a NotImplemented stub
+        .get_boundingBoxCenter = false, // HTMLModelElementImpl.get_boundingBoxCenter is a NotImplemented stub
+        .get_boundingBoxExtents = false, // HTMLModelElementImpl.get_boundingBoxExtents is a NotImplemented stub
+        .get_entityTransform = false, // HTMLModelElementImpl.get_entityTransform is a NotImplemented stub
+        .set_entityTransform = false, // HTMLModelElementImpl.set_entityTransform is a NotImplemented stub
+        .get_environmentMap = false, // HTMLModelElementImpl.get_environmentMap is a NotImplemented stub
+        .set_environmentMap = false, // HTMLModelElementImpl.set_environmentMap is a NotImplemented stub
+        .get_environmentMapReady = false, // HTMLModelElementImpl.get_environmentMapReady is a NotImplemented stub
         .get_stageMode = true,
         .set_stageMode = true,
     };

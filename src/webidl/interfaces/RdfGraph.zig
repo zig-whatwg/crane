@@ -201,7 +201,7 @@ pub const RdfGraph = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_add = @hasDecl(RdfGraphImpl, "call_add"),
+        .call_add = false, // RdfGraphImpl.call_add is a NotImplemented stub
         .call_constructor = @hasDecl(RdfGraphImpl, "call_constructor"),
     };
 };

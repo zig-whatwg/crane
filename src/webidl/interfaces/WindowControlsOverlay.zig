@@ -189,12 +189,12 @@ pub const WindowControlsOverlay = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_ongeometrychange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(WindowControlsOverlayImpl, "get_ongeometrychange")) return try WindowControlsOverlayImpl.get_ongeometrychange(instance);
+        if (comptime !@hasDecl(WindowControlsOverlayImpl, "get_ongeometrychange")) @compileError("WindowControlsOverlayImpl.get_ongeometrychange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ongeometrychange");
     }
 
     pub fn set_ongeometrychange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(WindowControlsOverlayImpl, "set_ongeometrychange")) return try WindowControlsOverlayImpl.set_ongeometrychange(instance, value);
+        if (comptime !@hasDecl(WindowControlsOverlayImpl, "set_ongeometrychange")) @compileError("WindowControlsOverlayImpl.set_ongeometrychange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ongeometrychange", value);
     }
 
@@ -211,9 +211,9 @@ pub const WindowControlsOverlay = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_visible = @hasDecl(WindowControlsOverlayImpl, "get_visible"),
+        .get_visible = false, // WindowControlsOverlayImpl.get_visible is a NotImplemented stub
         .get_ongeometrychange = true,
         .set_ongeometrychange = true,
-        .call_getTitlebarAreaRect = @hasDecl(WindowControlsOverlayImpl, "call_getTitlebarAreaRect"),
+        .call_getTitlebarAreaRect = false, // WindowControlsOverlayImpl.call_getTitlebarAreaRect is a NotImplemented stub
     };
 };

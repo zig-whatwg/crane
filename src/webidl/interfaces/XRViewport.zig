@@ -187,9 +187,9 @@ pub const XRViewport = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_x = @hasDecl(XRViewportImpl, "get_x"),
-        .get_y = @hasDecl(XRViewportImpl, "get_y"),
-        .get_width = @hasDecl(XRViewportImpl, "get_width"),
-        .get_height = @hasDecl(XRViewportImpl, "get_height"),
+        .get_x = false, // XRViewportImpl.get_x is a NotImplemented stub
+        .get_y = false, // XRViewportImpl.get_y is a NotImplemented stub
+        .get_width = false, // XRViewportImpl.get_width is a NotImplemented stub
+        .get_height = false, // XRViewportImpl.get_height is a NotImplemented stub
     };
 };

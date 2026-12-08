@@ -1767,6 +1767,9 @@ fn generateInterfaceFile(
         writer.isCSSDeclarationInterface(interface.name),
     );
     defer special.deinit(allocator);
+    // GH #216: an own anonymous one whose impl function is a NotImplemented
+    // stub is not implemented.
+    try special_operations.markStubs(&special, if (ir) |model| model.stubs else null, interface.name);
 
     // Generate metadata with property/method hints for V8 bindings
     try writer.writeMetadata(
@@ -3802,6 +3805,14 @@ fn writeNamespaceOperation(
     try w.writeAll("    }\n\n");
 }
 
+/// Whether namespace `name`'s impl declares `function` as a whole-body
+/// NotImplemented stub (GH #216, stubs.zig): not implemented.
+fn namespaceStub(model: ?*const ir_mod.IR, name: []const u8, function: []const u8) !bool {
+    const m = model orelse return false;
+    const index = m.stubs orelse return false;
+    return index.isStub(name, function);
+}
+
 pub fn generateNamespace(
     allocator: std.mem.Allocator,
     namespace: types.Namespace,
@@ -3917,7 +3928,14 @@ pub fn generateNamespace(
         for (namespace.members) |member| {
             if (member.type != .attribute) continue;
             const attr = member.attribute orelse continue;
-            try w.print("            .{{ \"{s}\", \"get_{s}\", @hasDecl({s}_impl, \"get_{s}\") }},\n", .{ attr.name, attr.name, namespace.name, attr.name });
+            // GH #216: a whole-body NotImplemented stub is not implemented.
+            const getter = try std.fmt.allocPrint(allocator, "get_{s}", .{attr.name});
+            defer allocator.free(getter);
+            if (try namespaceStub(model, namespace.name, getter)) {
+                try w.print("            .{{ \"{s}\", \"get_{s}\", false }}, // {s}_impl.get_{s} is a NotImplemented stub\n", .{ attr.name, attr.name, namespace.name, attr.name });
+            } else {
+                try w.print("            .{{ \"{s}\", \"get_{s}\", @hasDecl({s}_impl, \"get_{s}\") }},\n", .{ attr.name, attr.name, namespace.name, attr.name });
+            }
         }
         try w.writeAll("        };\n");
     }
@@ -3935,11 +3953,23 @@ pub fn generateNamespace(
         try w.writeAll("    pub const implemented = .{\n");
         for (overload_sets) |set| {
             if (set.isOverloaded()) {
-                try w.print("        .call_{s} = webidl.exposure.overloadSet(\"{s}\", \"{s}\", .{{ @hasDecl({s}_impl, \"call_{s}\")", .{ set.name, namespace.name, set.name, namespace.name, set.name });
-                for (1..set.operations.len) |k| try w.print(", @hasDecl({s}_impl, \"call_{s}__{d}\")", .{ namespace.name, set.name, k });
+                try w.print("        .call_{s} = webidl.exposure.overloadSet(\"{s}\", \"{s}\", .{{ ", .{ set.name, namespace.name, set.name });
+                for (0..set.operations.len) |k| {
+                    const function = if (k == 0) try std.fmt.allocPrint(allocator, "call_{s}", .{set.name}) else try std.fmt.allocPrint(allocator, "call_{s}__{d}", .{ set.name, k });
+                    defer allocator.free(function);
+                    if (k != 0) try w.writeAll(", ");
+                    // A stub overload is absent (GH #216, stubs.zig).
+                    if (try namespaceStub(model, namespace.name, function)) try w.writeAll("false") else try w.print("@hasDecl({s}_impl, \"{s}\")", .{ namespace.name, function });
+                }
                 try w.writeAll(" }),\n");
             } else {
-                try w.print("        .call_{s} = @hasDecl({s}_impl, \"call_{s}\"),\n", .{ set.name, namespace.name, set.name });
+                const function = try std.fmt.allocPrint(allocator, "call_{s}", .{set.name});
+                defer allocator.free(function);
+                if (try namespaceStub(model, namespace.name, function)) {
+                    try w.print("        .{s} = false, // {s}_impl.{s} is a NotImplemented stub\n", .{ function, namespace.name, function });
+                } else {
+                    try w.print("        .{s} = @hasDecl({s}_impl, \"{s}\"),\n", .{ function, namespace.name, function });
+                }
             }
         }
         try w.writeAll("    };\n\n");
@@ -3981,7 +4011,14 @@ pub fn generateNamespace(
                 if (k == 0) {
                     try w.print("            .{{ .function = \"call_{s}\", .args = &.{{", .{set.name});
                 } else {
-                    try w.print("            .{{ .function = \"call_{s}__{d}\", .implemented = @hasDecl({s}_impl, \"call_{s}__{d}\"), .args = &.{{", .{ set.name, k, namespace.name, set.name, k });
+                    const function = try std.fmt.allocPrint(allocator, "call_{s}__{d}", .{ set.name, k });
+                    defer allocator.free(function);
+                    // GH #216: a stub overload is absent from resolution.
+                    if (try namespaceStub(model, namespace.name, function)) {
+                        try w.print("            .{{ .function = \"call_{s}__{d}\", .implemented = false, .args = &.{{", .{ set.name, k });
+                    } else {
+                        try w.print("            .{{ .function = \"call_{s}__{d}\", .implemented = @hasDecl({s}_impl, \"call_{s}__{d}\"), .args = &.{{", .{ set.name, k, namespace.name, set.name, k });
+                    }
                 }
                 for (op.arguments, 0..) |arg, i| {
                     if (i > 0) try w.writeAll(",");

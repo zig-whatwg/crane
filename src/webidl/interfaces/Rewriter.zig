@@ -306,19 +306,19 @@ pub const Rewriter = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_sharedContext = @hasDecl(RewriterImpl, "get_sharedContext"),
-        .get_tone = @hasDecl(RewriterImpl, "get_tone"),
-        .get_format = @hasDecl(RewriterImpl, "get_format"),
-        .get_length = @hasDecl(RewriterImpl, "get_length"),
+        .get_sharedContext = false, // RewriterImpl.get_sharedContext is a NotImplemented stub
+        .get_tone = false, // RewriterImpl.get_tone is a NotImplemented stub
+        .get_format = false, // RewriterImpl.get_format is a NotImplemented stub
+        .get_length = false, // RewriterImpl.get_length is a NotImplemented stub
         .get_expectedInputLanguages = @hasDecl(RewriterImpl, "get_expectedInputLanguages"),
         .get_expectedContextLanguages = @hasDecl(RewriterImpl, "get_expectedContextLanguages"),
         .get_outputLanguage = @hasDecl(RewriterImpl, "get_outputLanguage"),
-        .get_inputQuota = @hasDecl(RewriterImpl, "get_inputQuota"),
-        .call_rewriteStreaming = @hasDecl(RewriterImpl, "call_rewriteStreaming"),
-        .call_measureInputUsage = @hasDecl(RewriterImpl, "call_measureInputUsage"),
+        .get_inputQuota = false, // RewriterImpl.get_inputQuota is a NotImplemented stub
+        .call_rewriteStreaming = false, // RewriterImpl.call_rewriteStreaming is a NotImplemented stub
+        .call_measureInputUsage = false, // RewriterImpl.call_measureInputUsage is a NotImplemented stub
         .call_destroy = mixins.DestroyableModel.implemented.call_destroy,
-        .call_static_create = @hasDecl(RewriterImpl, "call_static_create"),
-        .call_static_availability = @hasDecl(RewriterImpl, "call_static_availability"),
-        .call_rewrite = @hasDecl(RewriterImpl, "call_rewrite"),
+        .call_static_create = false, // RewriterImpl.call_static_create is a NotImplemented stub
+        .call_static_availability = false, // RewriterImpl.call_static_availability is a NotImplemented stub
+        .call_rewrite = false, // RewriterImpl.call_rewrite is a NotImplemented stub
     };
 };

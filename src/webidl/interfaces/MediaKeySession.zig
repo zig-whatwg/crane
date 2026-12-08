@@ -232,22 +232,22 @@ pub const MediaKeySession = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onkeystatuseschange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaKeySessionImpl, "get_onkeystatuseschange")) return try MediaKeySessionImpl.get_onkeystatuseschange(instance);
+        if (comptime !@hasDecl(MediaKeySessionImpl, "get_onkeystatuseschange")) @compileError("MediaKeySessionImpl.get_onkeystatuseschange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onkeystatuseschange");
     }
 
     pub fn set_onkeystatuseschange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaKeySessionImpl, "set_onkeystatuseschange")) return try MediaKeySessionImpl.set_onkeystatuseschange(instance, value);
+        if (comptime !@hasDecl(MediaKeySessionImpl, "set_onkeystatuseschange")) @compileError("MediaKeySessionImpl.set_onkeystatuseschange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onkeystatuseschange", value);
     }
 
     pub fn get_onmessage(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaKeySessionImpl, "get_onmessage")) return try MediaKeySessionImpl.get_onmessage(instance);
+        if (comptime !@hasDecl(MediaKeySessionImpl, "get_onmessage")) @compileError("MediaKeySessionImpl.get_onmessage was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onmessage");
     }
 
     pub fn set_onmessage(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaKeySessionImpl, "set_onmessage")) return try MediaKeySessionImpl.set_onmessage(instance, value);
+        if (comptime !@hasDecl(MediaKeySessionImpl, "set_onmessage")) @compileError("MediaKeySessionImpl.set_onmessage was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onmessage", value);
     }
 
@@ -299,18 +299,18 @@ pub const MediaKeySession = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_sessionId = @hasDecl(MediaKeySessionImpl, "get_sessionId"),
-        .get_expiration = @hasDecl(MediaKeySessionImpl, "get_expiration"),
-        .get_closed = @hasDecl(MediaKeySessionImpl, "get_closed"),
-        .get_keyStatuses = @hasDecl(MediaKeySessionImpl, "get_keyStatuses"),
+        .get_sessionId = false, // MediaKeySessionImpl.get_sessionId is a NotImplemented stub
+        .get_expiration = false, // MediaKeySessionImpl.get_expiration is a NotImplemented stub
+        .get_closed = false, // MediaKeySessionImpl.get_closed is a NotImplemented stub
+        .get_keyStatuses = false, // MediaKeySessionImpl.get_keyStatuses is a NotImplemented stub
         .get_onkeystatuseschange = true,
         .set_onkeystatuseschange = true,
         .get_onmessage = true,
         .set_onmessage = true,
-        .call_update = @hasDecl(MediaKeySessionImpl, "call_update"),
-        .call_remove = @hasDecl(MediaKeySessionImpl, "call_remove"),
-        .call_close = @hasDecl(MediaKeySessionImpl, "call_close"),
-        .call_load = @hasDecl(MediaKeySessionImpl, "call_load"),
-        .call_generateRequest = @hasDecl(MediaKeySessionImpl, "call_generateRequest"),
+        .call_update = false, // MediaKeySessionImpl.call_update is a NotImplemented stub
+        .call_remove = false, // MediaKeySessionImpl.call_remove is a NotImplemented stub
+        .call_close = false, // MediaKeySessionImpl.call_close is a NotImplemented stub
+        .call_load = false, // MediaKeySessionImpl.call_load is a NotImplemented stub
+        .call_generateRequest = false, // MediaKeySessionImpl.call_generateRequest is a NotImplemented stub
     };
 };

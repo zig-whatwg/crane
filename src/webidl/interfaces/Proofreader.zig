@@ -243,12 +243,12 @@ pub const Proofreader = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_includeCorrectionTypes = @hasDecl(ProofreaderImpl, "get_includeCorrectionTypes"),
-        .get_includeCorrectionExplanations = @hasDecl(ProofreaderImpl, "get_includeCorrectionExplanations"),
+        .get_includeCorrectionTypes = false, // ProofreaderImpl.get_includeCorrectionTypes is a NotImplemented stub
+        .get_includeCorrectionExplanations = false, // ProofreaderImpl.get_includeCorrectionExplanations is a NotImplemented stub
         .get_expectedInputLanguages = @hasDecl(ProofreaderImpl, "get_expectedInputLanguages"),
         .get_correctionExplanationLanguage = @hasDecl(ProofreaderImpl, "get_correctionExplanationLanguage"),
-        .call_proofread = @hasDecl(ProofreaderImpl, "call_proofread"),
-        .call_static_create = @hasDecl(ProofreaderImpl, "call_static_create"),
-        .call_static_availability = @hasDecl(ProofreaderImpl, "call_static_availability"),
+        .call_proofread = false, // ProofreaderImpl.call_proofread is a NotImplemented stub
+        .call_static_create = false, // ProofreaderImpl.call_static_create is a NotImplemented stub
+        .call_static_availability = false, // ProofreaderImpl.call_static_availability is a NotImplemented stub
     };
 };

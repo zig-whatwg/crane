@@ -190,6 +190,6 @@ pub const GPUShaderModule = struct {
     pub const implemented = .{
         .get_label = mixins.GPUObjectBase.implemented.get_label,
         .set_label = mixins.GPUObjectBase.implemented.set_label,
-        .call_getCompilationInfo = @hasDecl(GPUShaderModuleImpl, "call_getCompilationInfo"),
+        .call_getCompilationInfo = false, // GPUShaderModuleImpl.call_getCompilationInfo is a NotImplemented stub
     };
 };

@@ -397,27 +397,27 @@ pub const WebTransport = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_ready = @hasDecl(WebTransportImpl, "get_ready"),
-        .get_reliability = @hasDecl(WebTransportImpl, "get_reliability"),
-        .get_congestionControl = @hasDecl(WebTransportImpl, "get_congestionControl"),
-        .get_anticipatedConcurrentIncomingUnidirectionalStreams = @hasDecl(WebTransportImpl, "get_anticipatedConcurrentIncomingUnidirectionalStreams"),
-        .set_anticipatedConcurrentIncomingUnidirectionalStreams = @hasDecl(WebTransportImpl, "set_anticipatedConcurrentIncomingUnidirectionalStreams"),
-        .get_anticipatedConcurrentIncomingBidirectionalStreams = @hasDecl(WebTransportImpl, "get_anticipatedConcurrentIncomingBidirectionalStreams"),
-        .set_anticipatedConcurrentIncomingBidirectionalStreams = @hasDecl(WebTransportImpl, "set_anticipatedConcurrentIncomingBidirectionalStreams"),
-        .get_responseHeaders = @hasDecl(WebTransportImpl, "get_responseHeaders"),
-        .get_protocol = @hasDecl(WebTransportImpl, "get_protocol"),
-        .get_closed = @hasDecl(WebTransportImpl, "get_closed"),
-        .get_draining = @hasDecl(WebTransportImpl, "get_draining"),
-        .get_datagrams = @hasDecl(WebTransportImpl, "get_datagrams"),
-        .get_incomingBidirectionalStreams = @hasDecl(WebTransportImpl, "get_incomingBidirectionalStreams"),
-        .get_incomingUnidirectionalStreams = @hasDecl(WebTransportImpl, "get_incomingUnidirectionalStreams"),
+        .get_ready = false, // WebTransportImpl.get_ready is a NotImplemented stub
+        .get_reliability = false, // WebTransportImpl.get_reliability is a NotImplemented stub
+        .get_congestionControl = false, // WebTransportImpl.get_congestionControl is a NotImplemented stub
+        .get_anticipatedConcurrentIncomingUnidirectionalStreams = false, // hidden: WebTransportImpl.set_anticipatedConcurrentIncomingUnidirectionalStreams is a NotImplemented stub
+        .set_anticipatedConcurrentIncomingUnidirectionalStreams = false, // WebTransportImpl.set_anticipatedConcurrentIncomingUnidirectionalStreams is a NotImplemented stub
+        .get_anticipatedConcurrentIncomingBidirectionalStreams = false, // hidden: WebTransportImpl.set_anticipatedConcurrentIncomingBidirectionalStreams is a NotImplemented stub
+        .set_anticipatedConcurrentIncomingBidirectionalStreams = false, // WebTransportImpl.set_anticipatedConcurrentIncomingBidirectionalStreams is a NotImplemented stub
+        .get_responseHeaders = false, // WebTransportImpl.get_responseHeaders is a NotImplemented stub
+        .get_protocol = false, // WebTransportImpl.get_protocol is a NotImplemented stub
+        .get_closed = false, // WebTransportImpl.get_closed is a NotImplemented stub
+        .get_draining = false, // WebTransportImpl.get_draining is a NotImplemented stub
+        .get_datagrams = false, // WebTransportImpl.get_datagrams is a NotImplemented stub
+        .get_incomingBidirectionalStreams = false, // WebTransportImpl.get_incomingBidirectionalStreams is a NotImplemented stub
+        .get_incomingUnidirectionalStreams = false, // WebTransportImpl.get_incomingUnidirectionalStreams is a NotImplemented stub
         .get_static_supportsReliableOnly = @hasDecl(WebTransportImpl, "get_static_supportsReliableOnly"),
-        .call_getStats = @hasDecl(WebTransportImpl, "call_getStats"),
-        .call_createUnidirectionalStream = @hasDecl(WebTransportImpl, "call_createUnidirectionalStream"),
-        .call_close = @hasDecl(WebTransportImpl, "call_close"),
-        .call_exportKeyingMaterial = @hasDecl(WebTransportImpl, "call_exportKeyingMaterial"),
-        .call_createSendGroup = @hasDecl(WebTransportImpl, "call_createSendGroup"),
-        .call_createBidirectionalStream = @hasDecl(WebTransportImpl, "call_createBidirectionalStream"),
+        .call_getStats = false, // WebTransportImpl.call_getStats is a NotImplemented stub
+        .call_createUnidirectionalStream = false, // WebTransportImpl.call_createUnidirectionalStream is a NotImplemented stub
+        .call_close = false, // WebTransportImpl.call_close is a NotImplemented stub
+        .call_exportKeyingMaterial = false, // WebTransportImpl.call_exportKeyingMaterial is a NotImplemented stub
+        .call_createSendGroup = false, // WebTransportImpl.call_createSendGroup is a NotImplemented stub
+        .call_createBidirectionalStream = false, // WebTransportImpl.call_createBidirectionalStream is a NotImplemented stub
         .call_constructor = @hasDecl(WebTransportImpl, "call_constructor"),
     };
 };

@@ -316,16 +316,16 @@ pub const MLContext = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_accelerated = @hasDecl(MLContextImpl, "get_accelerated"),
-        .get_lost = @hasDecl(MLContextImpl, "get_lost"),
-        .call_dispatch = @hasDecl(MLContextImpl, "call_dispatch"),
-        .call_opSupportLimits = @hasDecl(MLContextImpl, "call_opSupportLimits"),
-        .call_destroy = @hasDecl(MLContextImpl, "call_destroy"),
-        .call_createConstantTensor = @hasDecl(MLContextImpl, "call_createConstantTensor"),
-        .call_writeTensor = @hasDecl(MLContextImpl, "call_writeTensor"),
-        .call_createTensor = @hasDecl(MLContextImpl, "call_createTensor"),
-        .call_exportToGPU = @hasDecl(MLContextImpl, "call_exportToGPU"),
-        .call_createExportableTensor = @hasDecl(MLContextImpl, "call_createExportableTensor"),
-        .call_readTensor = webidl.exposure.overloadSet("MLContext", "readTensor", .{ @hasDecl(MLContextImpl, "call_readTensor"), @hasDecl(MLContextImpl, "call_readTensor__1") }),
+        .get_accelerated = false, // MLContextImpl.get_accelerated is a NotImplemented stub
+        .get_lost = false, // MLContextImpl.get_lost is a NotImplemented stub
+        .call_dispatch = false, // MLContextImpl.call_dispatch is a NotImplemented stub
+        .call_opSupportLimits = false, // MLContextImpl.call_opSupportLimits is a NotImplemented stub
+        .call_destroy = false, // MLContextImpl.call_destroy is a NotImplemented stub
+        .call_createConstantTensor = false, // MLContextImpl.call_createConstantTensor is a NotImplemented stub
+        .call_writeTensor = false, // MLContextImpl.call_writeTensor is a NotImplemented stub
+        .call_createTensor = false, // MLContextImpl.call_createTensor is a NotImplemented stub
+        .call_exportToGPU = false, // MLContextImpl.call_exportToGPU is a NotImplemented stub
+        .call_createExportableTensor = false, // MLContextImpl.call_createExportableTensor is a NotImplemented stub
+        .call_readTensor = webidl.exposure.overloadSet("MLContext", "readTensor", .{ false, @hasDecl(MLContextImpl, "call_readTensor__1") }),
     };
 };

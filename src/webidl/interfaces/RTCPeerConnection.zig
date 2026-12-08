@@ -438,72 +438,72 @@ pub const RTCPeerConnection = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onnegotiationneeded(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "get_onnegotiationneeded")) return try RTCPeerConnectionImpl.get_onnegotiationneeded(instance);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "get_onnegotiationneeded")) @compileError("RTCPeerConnectionImpl.get_onnegotiationneeded was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onnegotiationneeded");
     }
 
     pub fn set_onnegotiationneeded(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "set_onnegotiationneeded")) return try RTCPeerConnectionImpl.set_onnegotiationneeded(instance, value);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "set_onnegotiationneeded")) @compileError("RTCPeerConnectionImpl.set_onnegotiationneeded was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onnegotiationneeded", value);
     }
 
     pub fn get_onicecandidate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "get_onicecandidate")) return try RTCPeerConnectionImpl.get_onicecandidate(instance);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "get_onicecandidate")) @compileError("RTCPeerConnectionImpl.get_onicecandidate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onicecandidate");
     }
 
     pub fn set_onicecandidate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "set_onicecandidate")) return try RTCPeerConnectionImpl.set_onicecandidate(instance, value);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "set_onicecandidate")) @compileError("RTCPeerConnectionImpl.set_onicecandidate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onicecandidate", value);
     }
 
     pub fn get_onicecandidateerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "get_onicecandidateerror")) return try RTCPeerConnectionImpl.get_onicecandidateerror(instance);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "get_onicecandidateerror")) @compileError("RTCPeerConnectionImpl.get_onicecandidateerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onicecandidateerror");
     }
 
     pub fn set_onicecandidateerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "set_onicecandidateerror")) return try RTCPeerConnectionImpl.set_onicecandidateerror(instance, value);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "set_onicecandidateerror")) @compileError("RTCPeerConnectionImpl.set_onicecandidateerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onicecandidateerror", value);
     }
 
     pub fn get_onsignalingstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "get_onsignalingstatechange")) return try RTCPeerConnectionImpl.get_onsignalingstatechange(instance);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "get_onsignalingstatechange")) @compileError("RTCPeerConnectionImpl.get_onsignalingstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onsignalingstatechange");
     }
 
     pub fn set_onsignalingstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "set_onsignalingstatechange")) return try RTCPeerConnectionImpl.set_onsignalingstatechange(instance, value);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "set_onsignalingstatechange")) @compileError("RTCPeerConnectionImpl.set_onsignalingstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onsignalingstatechange", value);
     }
 
     pub fn get_oniceconnectionstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "get_oniceconnectionstatechange")) return try RTCPeerConnectionImpl.get_oniceconnectionstatechange(instance);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "get_oniceconnectionstatechange")) @compileError("RTCPeerConnectionImpl.get_oniceconnectionstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oniceconnectionstatechange");
     }
 
     pub fn set_oniceconnectionstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "set_oniceconnectionstatechange")) return try RTCPeerConnectionImpl.set_oniceconnectionstatechange(instance, value);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "set_oniceconnectionstatechange")) @compileError("RTCPeerConnectionImpl.set_oniceconnectionstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oniceconnectionstatechange", value);
     }
 
     pub fn get_onicegatheringstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "get_onicegatheringstatechange")) return try RTCPeerConnectionImpl.get_onicegatheringstatechange(instance);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "get_onicegatheringstatechange")) @compileError("RTCPeerConnectionImpl.get_onicegatheringstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onicegatheringstatechange");
     }
 
     pub fn set_onicegatheringstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "set_onicegatheringstatechange")) return try RTCPeerConnectionImpl.set_onicegatheringstatechange(instance, value);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "set_onicegatheringstatechange")) @compileError("RTCPeerConnectionImpl.set_onicegatheringstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onicegatheringstatechange", value);
     }
 
     pub fn get_onconnectionstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "get_onconnectionstatechange")) return try RTCPeerConnectionImpl.get_onconnectionstatechange(instance);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "get_onconnectionstatechange")) @compileError("RTCPeerConnectionImpl.get_onconnectionstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onconnectionstatechange");
     }
 
     pub fn set_onconnectionstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "set_onconnectionstatechange")) return try RTCPeerConnectionImpl.set_onconnectionstatechange(instance, value);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "set_onconnectionstatechange")) @compileError("RTCPeerConnectionImpl.set_onconnectionstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onconnectionstatechange", value);
     }
 
@@ -523,12 +523,12 @@ pub const RTCPeerConnection = struct {
     }
 
     pub fn get_ontrack(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "get_ontrack")) return try RTCPeerConnectionImpl.get_ontrack(instance);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "get_ontrack")) @compileError("RTCPeerConnectionImpl.get_ontrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ontrack");
     }
 
     pub fn set_ontrack(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "set_ontrack")) return try RTCPeerConnectionImpl.set_ontrack(instance, value);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "set_ontrack")) @compileError("RTCPeerConnectionImpl.set_ontrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ontrack", value);
     }
 
@@ -538,12 +538,12 @@ pub const RTCPeerConnection = struct {
     }
 
     pub fn get_ondatachannel(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "get_ondatachannel")) return try RTCPeerConnectionImpl.get_ondatachannel(instance);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "get_ondatachannel")) @compileError("RTCPeerConnectionImpl.get_ondatachannel was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondatachannel");
     }
 
     pub fn set_ondatachannel(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCPeerConnectionImpl, "set_ondatachannel")) return try RTCPeerConnectionImpl.set_ondatachannel(instance, value);
+        if (comptime !@hasDecl(RTCPeerConnectionImpl, "set_ondatachannel")) @compileError("RTCPeerConnectionImpl.set_ondatachannel was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondatachannel", value);
     }
 
@@ -810,7 +810,7 @@ pub const RTCPeerConnection = struct {
         .set_onicegatheringstatechange = true,
         .get_onconnectionstatechange = true,
         .set_onconnectionstatechange = true,
-        .get_peerIdentity = @hasDecl(RTCPeerConnectionImpl, "get_peerIdentity"),
+        .get_peerIdentity = false, // RTCPeerConnectionImpl.get_peerIdentity is a NotImplemented stub
         .get_idpLoginUrl = @hasDecl(RTCPeerConnectionImpl, "get_idpLoginUrl"),
         .get_idpErrorInfo = @hasDecl(RTCPeerConnectionImpl, "get_idpErrorInfo"),
         .get_ontrack = true,
@@ -818,29 +818,29 @@ pub const RTCPeerConnection = struct {
         .get_sctp = @hasDecl(RTCPeerConnectionImpl, "get_sctp"),
         .get_ondatachannel = true,
         .set_ondatachannel = true,
-        .call_getConfiguration = @hasDecl(RTCPeerConnectionImpl, "call_getConfiguration"),
-        .call_static_generateCertificate = @hasDecl(RTCPeerConnectionImpl, "call_static_generateCertificate"),
-        .call_static_stopDiagnosticLogging = @hasDecl(RTCPeerConnectionImpl, "call_static_stopDiagnosticLogging"),
-        .call_getStats = @hasDecl(RTCPeerConnectionImpl, "call_getStats"),
-        .call_addTrack = @hasDecl(RTCPeerConnectionImpl, "call_addTrack"),
-        .call_setRemoteDescription = webidl.exposure.overloadSet("RTCPeerConnection", "setRemoteDescription", .{ @hasDecl(RTCPeerConnectionImpl, "call_setRemoteDescription"), @hasDecl(RTCPeerConnectionImpl, "call_setRemoteDescription__1") }),
-        .call_addIceCandidate = webidl.exposure.overloadSet("RTCPeerConnection", "addIceCandidate", .{ @hasDecl(RTCPeerConnectionImpl, "call_addIceCandidate"), @hasDecl(RTCPeerConnectionImpl, "call_addIceCandidate__1") }),
-        .call_setConfiguration = @hasDecl(RTCPeerConnectionImpl, "call_setConfiguration"),
-        .call_static_startDiagnosticLogging = @hasDecl(RTCPeerConnectionImpl, "call_static_startDiagnosticLogging"),
-        .call_setIdentityProvider = @hasDecl(RTCPeerConnectionImpl, "call_setIdentityProvider"),
-        .call_createAnswer = webidl.exposure.overloadSet("RTCPeerConnection", "createAnswer", .{ @hasDecl(RTCPeerConnectionImpl, "call_createAnswer"), @hasDecl(RTCPeerConnectionImpl, "call_createAnswer__1") }),
-        .call_getIdentityAssertion = @hasDecl(RTCPeerConnectionImpl, "call_getIdentityAssertion"),
-        .call_createDataChannel = @hasDecl(RTCPeerConnectionImpl, "call_createDataChannel"),
-        .call_static_cancelDiagnosticLogging = @hasDecl(RTCPeerConnectionImpl, "call_static_cancelDiagnosticLogging"),
-        .call_createOffer = webidl.exposure.overloadSet("RTCPeerConnection", "createOffer", .{ @hasDecl(RTCPeerConnectionImpl, "call_createOffer"), @hasDecl(RTCPeerConnectionImpl, "call_createOffer__1") }),
-        .call_getReceivers = @hasDecl(RTCPeerConnectionImpl, "call_getReceivers"),
-        .call_restartIce = @hasDecl(RTCPeerConnectionImpl, "call_restartIce"),
-        .call_getTransceivers = @hasDecl(RTCPeerConnectionImpl, "call_getTransceivers"),
-        .call_removeTrack = @hasDecl(RTCPeerConnectionImpl, "call_removeTrack"),
+        .call_getConfiguration = false, // RTCPeerConnectionImpl.call_getConfiguration is a NotImplemented stub
+        .call_static_generateCertificate = false, // RTCPeerConnectionImpl.call_static_generateCertificate is a NotImplemented stub
+        .call_static_stopDiagnosticLogging = false, // RTCPeerConnectionImpl.call_static_stopDiagnosticLogging is a NotImplemented stub
+        .call_getStats = false, // RTCPeerConnectionImpl.call_getStats is a NotImplemented stub
+        .call_addTrack = false, // RTCPeerConnectionImpl.call_addTrack is a NotImplemented stub
+        .call_setRemoteDescription = webidl.exposure.overloadSet("RTCPeerConnection", "setRemoteDescription", .{ false, @hasDecl(RTCPeerConnectionImpl, "call_setRemoteDescription__1") }),
+        .call_addIceCandidate = webidl.exposure.overloadSet("RTCPeerConnection", "addIceCandidate", .{ false, @hasDecl(RTCPeerConnectionImpl, "call_addIceCandidate__1") }),
+        .call_setConfiguration = false, // RTCPeerConnectionImpl.call_setConfiguration is a NotImplemented stub
+        .call_static_startDiagnosticLogging = false, // RTCPeerConnectionImpl.call_static_startDiagnosticLogging is a NotImplemented stub
+        .call_setIdentityProvider = false, // RTCPeerConnectionImpl.call_setIdentityProvider is a NotImplemented stub
+        .call_createAnswer = webidl.exposure.overloadSet("RTCPeerConnection", "createAnswer", .{ false, @hasDecl(RTCPeerConnectionImpl, "call_createAnswer__1") }),
+        .call_getIdentityAssertion = false, // RTCPeerConnectionImpl.call_getIdentityAssertion is a NotImplemented stub
+        .call_createDataChannel = false, // RTCPeerConnectionImpl.call_createDataChannel is a NotImplemented stub
+        .call_static_cancelDiagnosticLogging = false, // RTCPeerConnectionImpl.call_static_cancelDiagnosticLogging is a NotImplemented stub
+        .call_createOffer = webidl.exposure.overloadSet("RTCPeerConnection", "createOffer", .{ false, @hasDecl(RTCPeerConnectionImpl, "call_createOffer__1") }),
+        .call_getReceivers = false, // RTCPeerConnectionImpl.call_getReceivers is a NotImplemented stub
+        .call_restartIce = false, // RTCPeerConnectionImpl.call_restartIce is a NotImplemented stub
+        .call_getTransceivers = false, // RTCPeerConnectionImpl.call_getTransceivers is a NotImplemented stub
+        .call_removeTrack = false, // RTCPeerConnectionImpl.call_removeTrack is a NotImplemented stub
         .call_close = @hasDecl(RTCPeerConnectionImpl, "call_close"),
-        .call_setLocalDescription = webidl.exposure.overloadSet("RTCPeerConnection", "setLocalDescription", .{ @hasDecl(RTCPeerConnectionImpl, "call_setLocalDescription"), @hasDecl(RTCPeerConnectionImpl, "call_setLocalDescription__1") }),
-        .call_getSenders = @hasDecl(RTCPeerConnectionImpl, "call_getSenders"),
-        .call_addTransceiver = @hasDecl(RTCPeerConnectionImpl, "call_addTransceiver"),
+        .call_setLocalDescription = webidl.exposure.overloadSet("RTCPeerConnection", "setLocalDescription", .{ false, @hasDecl(RTCPeerConnectionImpl, "call_setLocalDescription__1") }),
+        .call_getSenders = false, // RTCPeerConnectionImpl.call_getSenders is a NotImplemented stub
+        .call_addTransceiver = false, // RTCPeerConnectionImpl.call_addTransceiver is a NotImplemented stub
         .call_constructor = @hasDecl(RTCPeerConnectionImpl, "call_constructor"),
     };
 };

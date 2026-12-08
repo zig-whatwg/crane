@@ -233,11 +233,11 @@ pub const WebTransportSendStream = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_sendGroup = @hasDecl(WebTransportSendStreamImpl, "get_sendGroup"),
-        .set_sendGroup = @hasDecl(WebTransportSendStreamImpl, "set_sendGroup"),
-        .get_sendOrder = @hasDecl(WebTransportSendStreamImpl, "get_sendOrder"),
-        .set_sendOrder = @hasDecl(WebTransportSendStreamImpl, "set_sendOrder"),
-        .call_getStats = @hasDecl(WebTransportSendStreamImpl, "call_getStats"),
-        .call_getWriter = @hasDecl(WebTransportSendStreamImpl, "call_getWriter"),
+        .get_sendGroup = false, // hidden: WebTransportSendStreamImpl.set_sendGroup is a NotImplemented stub
+        .set_sendGroup = false, // WebTransportSendStreamImpl.set_sendGroup is a NotImplemented stub
+        .get_sendOrder = false, // WebTransportSendStreamImpl.get_sendOrder is a NotImplemented stub
+        .set_sendOrder = false, // WebTransportSendStreamImpl.set_sendOrder is a NotImplemented stub
+        .call_getStats = false, // WebTransportSendStreamImpl.call_getStats is a NotImplemented stub
+        .call_getWriter = false, // WebTransportSendStreamImpl.call_getWriter is a NotImplemented stub
     };
 };

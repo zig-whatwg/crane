@@ -215,9 +215,9 @@ pub const ViewTimeline = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_subject = @hasDecl(ViewTimelineImpl, "get_subject"),
-        .get_startOffset = @hasDecl(ViewTimelineImpl, "get_startOffset"),
-        .get_endOffset = @hasDecl(ViewTimelineImpl, "get_endOffset"),
+        .get_subject = false, // ViewTimelineImpl.get_subject is a NotImplemented stub
+        .get_startOffset = false, // ViewTimelineImpl.get_startOffset is a NotImplemented stub
+        .get_endOffset = false, // ViewTimelineImpl.get_endOffset is a NotImplemented stub
         .call_constructor = @hasDecl(ViewTimelineImpl, "call_constructor"),
     };
 };

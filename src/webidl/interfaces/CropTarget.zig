@@ -231,6 +231,6 @@ pub const CropTarget = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_static_fromElement = @hasDecl(CropTargetImpl, "call_static_fromElement"),
+        .call_static_fromElement = false, // CropTargetImpl.call_static_fromElement is a NotImplemented stub
     };
 };

@@ -234,7 +234,7 @@ pub const GPUPipelineError = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_reason = @hasDecl(GPUPipelineErrorImpl, "get_reason"),
+        .get_reason = false, // GPUPipelineErrorImpl.get_reason is a NotImplemented stub
         .call_constructor = @hasDecl(GPUPipelineErrorImpl, "call_constructor"),
     };
 };

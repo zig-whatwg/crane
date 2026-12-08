@@ -306,19 +306,19 @@ pub const Writer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_sharedContext = @hasDecl(WriterImpl, "get_sharedContext"),
-        .get_tone = @hasDecl(WriterImpl, "get_tone"),
-        .get_format = @hasDecl(WriterImpl, "get_format"),
-        .get_length = @hasDecl(WriterImpl, "get_length"),
+        .get_sharedContext = false, // WriterImpl.get_sharedContext is a NotImplemented stub
+        .get_tone = false, // WriterImpl.get_tone is a NotImplemented stub
+        .get_format = false, // WriterImpl.get_format is a NotImplemented stub
+        .get_length = false, // WriterImpl.get_length is a NotImplemented stub
         .get_expectedInputLanguages = @hasDecl(WriterImpl, "get_expectedInputLanguages"),
         .get_expectedContextLanguages = @hasDecl(WriterImpl, "get_expectedContextLanguages"),
         .get_outputLanguage = @hasDecl(WriterImpl, "get_outputLanguage"),
-        .get_inputQuota = @hasDecl(WriterImpl, "get_inputQuota"),
-        .call_measureInputUsage = @hasDecl(WriterImpl, "call_measureInputUsage"),
-        .call_writeStreaming = @hasDecl(WriterImpl, "call_writeStreaming"),
+        .get_inputQuota = false, // WriterImpl.get_inputQuota is a NotImplemented stub
+        .call_measureInputUsage = false, // WriterImpl.call_measureInputUsage is a NotImplemented stub
+        .call_writeStreaming = false, // WriterImpl.call_writeStreaming is a NotImplemented stub
         .call_destroy = mixins.DestroyableModel.implemented.call_destroy,
-        .call_static_create = @hasDecl(WriterImpl, "call_static_create"),
-        .call_static_availability = @hasDecl(WriterImpl, "call_static_availability"),
-        .call_write = @hasDecl(WriterImpl, "call_write"),
+        .call_static_create = false, // WriterImpl.call_static_create is a NotImplemented stub
+        .call_static_availability = false, // WriterImpl.call_static_availability is a NotImplemented stub
+        .call_write = false, // WriterImpl.call_write is a NotImplemented stub
     };
 };

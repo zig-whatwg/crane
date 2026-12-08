@@ -218,12 +218,12 @@ pub const PreferenceObject = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PreferenceObjectImpl, "get_onchange")) return try PreferenceObjectImpl.get_onchange(instance);
+        if (comptime !@hasDecl(PreferenceObjectImpl, "get_onchange")) @compileError("PreferenceObjectImpl.get_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onchange");
     }
 
     pub fn set_onchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PreferenceObjectImpl, "set_onchange")) return try PreferenceObjectImpl.set_onchange(instance, value);
+        if (comptime !@hasDecl(PreferenceObjectImpl, "set_onchange")) @compileError("PreferenceObjectImpl.set_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onchange", value);
     }
 
@@ -253,11 +253,11 @@ pub const PreferenceObject = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_override = @hasDecl(PreferenceObjectImpl, "get_override"),
-        .get_value = @hasDecl(PreferenceObjectImpl, "get_value"),
-        .get_validValues = @hasDecl(PreferenceObjectImpl, "get_validValues"),
+        .get_value = false, // PreferenceObjectImpl.get_value is a NotImplemented stub
+        .get_validValues = false, // PreferenceObjectImpl.get_validValues is a NotImplemented stub
         .get_onchange = true,
         .set_onchange = true,
-        .call_requestOverride = @hasDecl(PreferenceObjectImpl, "call_requestOverride"),
-        .call_clearOverride = @hasDecl(PreferenceObjectImpl, "call_clearOverride"),
+        .call_requestOverride = false, // PreferenceObjectImpl.call_requestOverride is a NotImplemented stub
+        .call_clearOverride = false, // PreferenceObjectImpl.call_clearOverride is a NotImplemented stub
     };
 };

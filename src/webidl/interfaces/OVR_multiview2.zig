@@ -216,6 +216,6 @@ pub const OVR_multiview2 = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_framebufferTextureMultiviewOVR = @hasDecl(OVR_multiview2Impl, "call_framebufferTextureMultiviewOVR"),
+        .call_framebufferTextureMultiviewOVR = false, // OVR_multiview2Impl.call_framebufferTextureMultiviewOVR is a NotImplemented stub
     };
 };

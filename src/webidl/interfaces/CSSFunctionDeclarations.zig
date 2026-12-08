@@ -205,7 +205,7 @@ pub const CSSFunctionDeclarations = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_style = @hasDecl(CSSFunctionDeclarationsImpl, "get_style"),
-        .set_style = @hasDecl(CSSFunctionDeclarationsImpl, "get_style"),
+        .get_style = false, // CSSFunctionDeclarationsImpl.get_style is a NotImplemented stub
+        .set_style = false, // hidden: CSSFunctionDeclarationsImpl.get_style is a NotImplemented stub
     };
 };

@@ -204,32 +204,32 @@ pub const AudioTrackList = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioTrackListImpl, "get_onchange")) return try AudioTrackListImpl.get_onchange(instance);
+        if (comptime !@hasDecl(AudioTrackListImpl, "get_onchange")) @compileError("AudioTrackListImpl.get_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onchange");
     }
 
     pub fn set_onchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioTrackListImpl, "set_onchange")) return try AudioTrackListImpl.set_onchange(instance, value);
+        if (comptime !@hasDecl(AudioTrackListImpl, "set_onchange")) @compileError("AudioTrackListImpl.set_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onchange", value);
     }
 
     pub fn get_onaddtrack(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioTrackListImpl, "get_onaddtrack")) return try AudioTrackListImpl.get_onaddtrack(instance);
+        if (comptime !@hasDecl(AudioTrackListImpl, "get_onaddtrack")) @compileError("AudioTrackListImpl.get_onaddtrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onaddtrack");
     }
 
     pub fn set_onaddtrack(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioTrackListImpl, "set_onaddtrack")) return try AudioTrackListImpl.set_onaddtrack(instance, value);
+        if (comptime !@hasDecl(AudioTrackListImpl, "set_onaddtrack")) @compileError("AudioTrackListImpl.set_onaddtrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onaddtrack", value);
     }
 
     pub fn get_onremovetrack(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioTrackListImpl, "get_onremovetrack")) return try AudioTrackListImpl.get_onremovetrack(instance);
+        if (comptime !@hasDecl(AudioTrackListImpl, "get_onremovetrack")) @compileError("AudioTrackListImpl.get_onremovetrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onremovetrack");
     }
 
     pub fn set_onremovetrack(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioTrackListImpl, "set_onremovetrack")) return try AudioTrackListImpl.set_onremovetrack(instance, value);
+        if (comptime !@hasDecl(AudioTrackListImpl, "set_onremovetrack")) @compileError("AudioTrackListImpl.set_onremovetrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onremovetrack", value);
     }
 
@@ -255,7 +255,7 @@ pub const AudioTrackList = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(AudioTrackListImpl, "get_length"),
+        .get_length = false, // AudioTrackListImpl.get_length is a NotImplemented stub
         .get_onchange = true,
         .set_onchange = true,
         .get_onaddtrack = true,

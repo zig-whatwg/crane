@@ -202,8 +202,8 @@ pub const RdfLiteral = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_value = @hasDecl(RdfLiteralImpl, "get_value"),
-        .get_datatype = @hasDecl(RdfLiteralImpl, "get_datatype"),
+        .get_value = false, // RdfLiteralImpl.get_value is a NotImplemented stub
+        .get_datatype = false, // RdfLiteralImpl.get_datatype is a NotImplemented stub
         .get_language = @hasDecl(RdfLiteralImpl, "get_language"),
         .call_constructor = @hasDecl(RdfLiteralImpl, "call_constructor"),
     };

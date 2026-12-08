@@ -253,12 +253,12 @@ pub const GroupEffect = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_children = @hasDecl(GroupEffectImpl, "get_children"),
+        .get_children = false, // GroupEffectImpl.get_children is a NotImplemented stub
         .get_firstChild = @hasDecl(GroupEffectImpl, "get_firstChild"),
         .get_lastChild = @hasDecl(GroupEffectImpl, "get_lastChild"),
-        .call_prepend = @hasDecl(GroupEffectImpl, "call_prepend"),
-        .call_clone = @hasDecl(GroupEffectImpl, "call_clone"),
-        .call_append = @hasDecl(GroupEffectImpl, "call_append"),
+        .call_prepend = false, // GroupEffectImpl.call_prepend is a NotImplemented stub
+        .call_clone = false, // GroupEffectImpl.call_clone is a NotImplemented stub
+        .call_append = false, // GroupEffectImpl.call_append is a NotImplemented stub
         .call_constructor = @hasDecl(GroupEffectImpl, "call_constructor"),
     };
 };

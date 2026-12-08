@@ -237,11 +237,11 @@ pub const NamedFlow = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(NamedFlowImpl, "get_name"),
-        .get_overset = @hasDecl(NamedFlowImpl, "get_overset"),
-        .get_firstEmptyRegionIndex = @hasDecl(NamedFlowImpl, "get_firstEmptyRegionIndex"),
-        .call_getRegions = @hasDecl(NamedFlowImpl, "call_getRegions"),
-        .call_getRegionsByContent = @hasDecl(NamedFlowImpl, "call_getRegionsByContent"),
-        .call_getContent = @hasDecl(NamedFlowImpl, "call_getContent"),
+        .get_name = false, // NamedFlowImpl.get_name is a NotImplemented stub
+        .get_overset = false, // NamedFlowImpl.get_overset is a NotImplemented stub
+        .get_firstEmptyRegionIndex = false, // NamedFlowImpl.get_firstEmptyRegionIndex is a NotImplemented stub
+        .call_getRegions = false, // NamedFlowImpl.call_getRegions is a NotImplemented stub
+        .call_getRegionsByContent = false, // NamedFlowImpl.call_getRegionsByContent is a NotImplemented stub
+        .call_getContent = false, // NamedFlowImpl.call_getContent is a NotImplemented stub
     };
 };

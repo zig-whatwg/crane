@@ -202,8 +202,8 @@ pub const XRWebGLDepthInformation = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_texture = @hasDecl(XRWebGLDepthInformationImpl, "get_texture"),
-        .get_textureType = @hasDecl(XRWebGLDepthInformationImpl, "get_textureType"),
+        .get_texture = false, // XRWebGLDepthInformationImpl.get_texture is a NotImplemented stub
+        .get_textureType = false, // XRWebGLDepthInformationImpl.get_textureType is a NotImplemented stub
         .get_imageIndex = @hasDecl(XRWebGLDepthInformationImpl, "get_imageIndex"),
     };
 };

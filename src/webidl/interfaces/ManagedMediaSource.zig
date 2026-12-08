@@ -223,22 +223,22 @@ pub const ManagedMediaSource = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onstartstreaming(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(ManagedMediaSourceImpl, "get_onstartstreaming")) return try ManagedMediaSourceImpl.get_onstartstreaming(instance);
+        if (comptime !@hasDecl(ManagedMediaSourceImpl, "get_onstartstreaming")) @compileError("ManagedMediaSourceImpl.get_onstartstreaming was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstartstreaming");
     }
 
     pub fn set_onstartstreaming(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(ManagedMediaSourceImpl, "set_onstartstreaming")) return try ManagedMediaSourceImpl.set_onstartstreaming(instance, value);
+        if (comptime !@hasDecl(ManagedMediaSourceImpl, "set_onstartstreaming")) @compileError("ManagedMediaSourceImpl.set_onstartstreaming was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstartstreaming", value);
     }
 
     pub fn get_onendstreaming(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(ManagedMediaSourceImpl, "get_onendstreaming")) return try ManagedMediaSourceImpl.get_onendstreaming(instance);
+        if (comptime !@hasDecl(ManagedMediaSourceImpl, "get_onendstreaming")) @compileError("ManagedMediaSourceImpl.get_onendstreaming was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onendstreaming");
     }
 
     pub fn set_onendstreaming(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(ManagedMediaSourceImpl, "set_onendstreaming")) return try ManagedMediaSourceImpl.set_onendstreaming(instance, value);
+        if (comptime !@hasDecl(ManagedMediaSourceImpl, "set_onendstreaming")) @compileError("ManagedMediaSourceImpl.set_onendstreaming was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onendstreaming", value);
     }
 
@@ -250,7 +250,7 @@ pub const ManagedMediaSource = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_streaming = @hasDecl(ManagedMediaSourceImpl, "get_streaming"),
+        .get_streaming = false, // ManagedMediaSourceImpl.get_streaming is a NotImplemented stub
         .get_onstartstreaming = true,
         .set_onstartstreaming = true,
         .get_onendstreaming = true,

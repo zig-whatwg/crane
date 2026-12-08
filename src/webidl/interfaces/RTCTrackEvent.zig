@@ -237,10 +237,10 @@ pub const RTCTrackEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_receiver = @hasDecl(RTCTrackEventImpl, "get_receiver"),
-        .get_track = @hasDecl(RTCTrackEventImpl, "get_track"),
-        .get_streams = @hasDecl(RTCTrackEventImpl, "get_streams"),
-        .get_transceiver = @hasDecl(RTCTrackEventImpl, "get_transceiver"),
+        .get_receiver = false, // RTCTrackEventImpl.get_receiver is a NotImplemented stub
+        .get_track = false, // RTCTrackEventImpl.get_track is a NotImplemented stub
+        .get_streams = false, // RTCTrackEventImpl.get_streams is a NotImplemented stub
+        .get_transceiver = false, // RTCTrackEventImpl.get_transceiver is a NotImplemented stub
         .call_constructor = @hasDecl(RTCTrackEventImpl, "call_constructor"),
     };
 };

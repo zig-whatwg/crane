@@ -210,8 +210,8 @@ pub const MediaKeyMessageEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_messageType = @hasDecl(MediaKeyMessageEventImpl, "get_messageType"),
-        .get_message = @hasDecl(MediaKeyMessageEventImpl, "get_message"),
+        .get_messageType = false, // MediaKeyMessageEventImpl.get_messageType is a NotImplemented stub
+        .get_message = false, // MediaKeyMessageEventImpl.get_message is a NotImplemented stub
         .call_constructor = @hasDecl(MediaKeyMessageEventImpl, "call_constructor"),
     };
 };

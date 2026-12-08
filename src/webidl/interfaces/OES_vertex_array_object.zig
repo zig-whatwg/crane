@@ -223,9 +223,9 @@ pub const OES_vertex_array_object = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_createVertexArrayOES = @hasDecl(OES_vertex_array_objectImpl, "call_createVertexArrayOES"),
-        .call_isVertexArrayOES = @hasDecl(OES_vertex_array_objectImpl, "call_isVertexArrayOES"),
-        .call_deleteVertexArrayOES = @hasDecl(OES_vertex_array_objectImpl, "call_deleteVertexArrayOES"),
-        .call_bindVertexArrayOES = @hasDecl(OES_vertex_array_objectImpl, "call_bindVertexArrayOES"),
+        .call_createVertexArrayOES = false, // OES_vertex_array_objectImpl.call_createVertexArrayOES is a NotImplemented stub
+        .call_isVertexArrayOES = false, // OES_vertex_array_objectImpl.call_isVertexArrayOES is a NotImplemented stub
+        .call_deleteVertexArrayOES = false, // OES_vertex_array_objectImpl.call_deleteVertexArrayOES is a NotImplemented stub
+        .call_bindVertexArrayOES = false, // OES_vertex_array_objectImpl.call_bindVertexArrayOES is a NotImplemented stub
     };
 };

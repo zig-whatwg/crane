@@ -201,22 +201,22 @@ pub const USB = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onconnect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(USBImpl, "get_onconnect")) return try USBImpl.get_onconnect(instance);
+        if (comptime !@hasDecl(USBImpl, "get_onconnect")) @compileError("USBImpl.get_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onconnect");
     }
 
     pub fn set_onconnect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(USBImpl, "set_onconnect")) return try USBImpl.set_onconnect(instance, value);
+        if (comptime !@hasDecl(USBImpl, "set_onconnect")) @compileError("USBImpl.set_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onconnect", value);
     }
 
     pub fn get_ondisconnect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(USBImpl, "get_ondisconnect")) return try USBImpl.get_ondisconnect(instance);
+        if (comptime !@hasDecl(USBImpl, "get_ondisconnect")) @compileError("USBImpl.get_ondisconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondisconnect");
     }
 
     pub fn set_ondisconnect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(USBImpl, "set_ondisconnect")) return try USBImpl.set_ondisconnect(instance, value);
+        if (comptime !@hasDecl(USBImpl, "set_ondisconnect")) @compileError("USBImpl.set_ondisconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondisconnect", value);
     }
 
@@ -251,7 +251,7 @@ pub const USB = struct {
         .set_onconnect = true,
         .get_ondisconnect = true,
         .set_ondisconnect = true,
-        .call_getDevices = @hasDecl(USBImpl, "call_getDevices"),
-        .call_requestDevice = @hasDecl(USBImpl, "call_requestDevice"),
+        .call_getDevices = false, // USBImpl.call_getDevices is a NotImplemented stub
+        .call_requestDevice = false, // USBImpl.call_requestDevice is a NotImplemented stub
     };
 };

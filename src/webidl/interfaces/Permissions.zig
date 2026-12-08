@@ -201,8 +201,8 @@ pub const Permissions = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_revoke = @hasDecl(PermissionsImpl, "call_revoke"),
+        .call_revoke = false, // PermissionsImpl.call_revoke is a NotImplemented stub
         .call_query = @hasDecl(PermissionsImpl, "call_query"),
-        .call_request = @hasDecl(PermissionsImpl, "call_request"),
+        .call_request = false, // PermissionsImpl.call_request is a NotImplemented stub
     };
 };

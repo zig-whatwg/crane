@@ -193,8 +193,8 @@ pub const PeriodicSyncManager = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_unregister = @hasDecl(PeriodicSyncManagerImpl, "call_unregister"),
-        .call_getTags = @hasDecl(PeriodicSyncManagerImpl, "call_getTags"),
-        .call_register = @hasDecl(PeriodicSyncManagerImpl, "call_register"),
+        .call_unregister = false, // PeriodicSyncManagerImpl.call_unregister is a NotImplemented stub
+        .call_getTags = false, // PeriodicSyncManagerImpl.call_getTags is a NotImplemented stub
+        .call_register = false, // PeriodicSyncManagerImpl.call_register is a NotImplemented stub
     };
 };

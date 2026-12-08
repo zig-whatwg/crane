@@ -366,12 +366,12 @@ pub const GPUDevice = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onuncapturederror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(GPUDeviceImpl, "get_onuncapturederror")) return try GPUDeviceImpl.get_onuncapturederror(instance);
+        if (comptime !@hasDecl(GPUDeviceImpl, "get_onuncapturederror")) @compileError("GPUDeviceImpl.get_onuncapturederror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onuncapturederror");
     }
 
     pub fn set_onuncapturederror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(GPUDeviceImpl, "set_onuncapturederror")) return try GPUDeviceImpl.set_onuncapturederror(instance, value);
+        if (comptime !@hasDecl(GPUDeviceImpl, "set_onuncapturederror")) @compileError("GPUDeviceImpl.set_onuncapturederror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onuncapturederror", value);
     }
 
@@ -502,32 +502,32 @@ pub const GPUDevice = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_features = @hasDecl(GPUDeviceImpl, "get_features"),
-        .get_limits = @hasDecl(GPUDeviceImpl, "get_limits"),
-        .get_adapterInfo = @hasDecl(GPUDeviceImpl, "get_adapterInfo"),
-        .get_queue = @hasDecl(GPUDeviceImpl, "get_queue"),
-        .get_lost = @hasDecl(GPUDeviceImpl, "get_lost"),
+        .get_features = false, // GPUDeviceImpl.get_features is a NotImplemented stub
+        .get_limits = false, // GPUDeviceImpl.get_limits is a NotImplemented stub
+        .get_adapterInfo = false, // GPUDeviceImpl.get_adapterInfo is a NotImplemented stub
+        .get_queue = false, // GPUDeviceImpl.get_queue is a NotImplemented stub
+        .get_lost = false, // GPUDeviceImpl.get_lost is a NotImplemented stub
         .get_onuncapturederror = true,
         .set_onuncapturederror = true,
         .get_label = mixins.GPUObjectBase.implemented.get_label,
         .set_label = mixins.GPUObjectBase.implemented.set_label,
-        .call_createComputePipeline = @hasDecl(GPUDeviceImpl, "call_createComputePipeline"),
-        .call_createBindGroup = @hasDecl(GPUDeviceImpl, "call_createBindGroup"),
-        .call_destroy = @hasDecl(GPUDeviceImpl, "call_destroy"),
-        .call_createComputePipelineAsync = @hasDecl(GPUDeviceImpl, "call_createComputePipelineAsync"),
-        .call_createBindGroupLayout = @hasDecl(GPUDeviceImpl, "call_createBindGroupLayout"),
-        .call_createSampler = @hasDecl(GPUDeviceImpl, "call_createSampler"),
-        .call_importExternalTexture = @hasDecl(GPUDeviceImpl, "call_importExternalTexture"),
-        .call_createRenderPipeline = @hasDecl(GPUDeviceImpl, "call_createRenderPipeline"),
-        .call_createQuerySet = @hasDecl(GPUDeviceImpl, "call_createQuerySet"),
-        .call_createRenderBundleEncoder = @hasDecl(GPUDeviceImpl, "call_createRenderBundleEncoder"),
-        .call_createTexture = @hasDecl(GPUDeviceImpl, "call_createTexture"),
-        .call_createPipelineLayout = @hasDecl(GPUDeviceImpl, "call_createPipelineLayout"),
-        .call_createCommandEncoder = @hasDecl(GPUDeviceImpl, "call_createCommandEncoder"),
-        .call_pushErrorScope = @hasDecl(GPUDeviceImpl, "call_pushErrorScope"),
-        .call_createShaderModule = @hasDecl(GPUDeviceImpl, "call_createShaderModule"),
-        .call_createRenderPipelineAsync = @hasDecl(GPUDeviceImpl, "call_createRenderPipelineAsync"),
-        .call_popErrorScope = @hasDecl(GPUDeviceImpl, "call_popErrorScope"),
-        .call_createBuffer = @hasDecl(GPUDeviceImpl, "call_createBuffer"),
+        .call_createComputePipeline = false, // GPUDeviceImpl.call_createComputePipeline is a NotImplemented stub
+        .call_createBindGroup = false, // GPUDeviceImpl.call_createBindGroup is a NotImplemented stub
+        .call_destroy = false, // GPUDeviceImpl.call_destroy is a NotImplemented stub
+        .call_createComputePipelineAsync = false, // GPUDeviceImpl.call_createComputePipelineAsync is a NotImplemented stub
+        .call_createBindGroupLayout = false, // GPUDeviceImpl.call_createBindGroupLayout is a NotImplemented stub
+        .call_createSampler = false, // GPUDeviceImpl.call_createSampler is a NotImplemented stub
+        .call_importExternalTexture = false, // GPUDeviceImpl.call_importExternalTexture is a NotImplemented stub
+        .call_createRenderPipeline = false, // GPUDeviceImpl.call_createRenderPipeline is a NotImplemented stub
+        .call_createQuerySet = false, // GPUDeviceImpl.call_createQuerySet is a NotImplemented stub
+        .call_createRenderBundleEncoder = false, // GPUDeviceImpl.call_createRenderBundleEncoder is a NotImplemented stub
+        .call_createTexture = false, // GPUDeviceImpl.call_createTexture is a NotImplemented stub
+        .call_createPipelineLayout = false, // GPUDeviceImpl.call_createPipelineLayout is a NotImplemented stub
+        .call_createCommandEncoder = false, // GPUDeviceImpl.call_createCommandEncoder is a NotImplemented stub
+        .call_pushErrorScope = false, // GPUDeviceImpl.call_pushErrorScope is a NotImplemented stub
+        .call_createShaderModule = false, // GPUDeviceImpl.call_createShaderModule is a NotImplemented stub
+        .call_createRenderPipelineAsync = false, // GPUDeviceImpl.call_createRenderPipelineAsync is a NotImplemented stub
+        .call_popErrorScope = false, // GPUDeviceImpl.call_popErrorScope is a NotImplemented stub
+        .call_createBuffer = false, // GPUDeviceImpl.call_createBuffer is a NotImplemented stub
     };
 };

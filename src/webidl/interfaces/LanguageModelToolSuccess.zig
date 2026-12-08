@@ -215,9 +215,9 @@ pub const LanguageModelToolSuccess = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_callId = @hasDecl(LanguageModelToolSuccessImpl, "get_callId"),
-        .get_name = @hasDecl(LanguageModelToolSuccessImpl, "get_name"),
-        .get_result = @hasDecl(LanguageModelToolSuccessImpl, "get_result"),
-        .call_constructor = @hasDecl(LanguageModelToolSuccessImpl, "call_constructor"),
+        .get_callId = false, // LanguageModelToolSuccessImpl.get_callId is a NotImplemented stub
+        .get_name = false, // LanguageModelToolSuccessImpl.get_name is a NotImplemented stub
+        .get_result = false, // LanguageModelToolSuccessImpl.get_result is a NotImplemented stub
+        .call_constructor = false, // LanguageModelToolSuccessImpl.call_constructor is a NotImplemented stub
     };
 };

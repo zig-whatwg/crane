@@ -172,6 +172,6 @@ pub const InputDeviceInfo = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getCapabilities = @hasDecl(InputDeviceInfoImpl, "call_getCapabilities"),
+        .call_getCapabilities = false, // InputDeviceInfoImpl.call_getCapabilities is a NotImplemented stub
     };
 };

@@ -240,13 +240,13 @@ pub const AudioBuffer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_sampleRate = @hasDecl(AudioBufferImpl, "get_sampleRate"),
-        .get_length = @hasDecl(AudioBufferImpl, "get_length"),
-        .get_duration = @hasDecl(AudioBufferImpl, "get_duration"),
-        .get_numberOfChannels = @hasDecl(AudioBufferImpl, "get_numberOfChannels"),
-        .call_getChannelData = @hasDecl(AudioBufferImpl, "call_getChannelData"),
-        .call_copyToChannel = @hasDecl(AudioBufferImpl, "call_copyToChannel"),
-        .call_copyFromChannel = @hasDecl(AudioBufferImpl, "call_copyFromChannel"),
+        .get_sampleRate = false, // AudioBufferImpl.get_sampleRate is a NotImplemented stub
+        .get_length = false, // AudioBufferImpl.get_length is a NotImplemented stub
+        .get_duration = false, // AudioBufferImpl.get_duration is a NotImplemented stub
+        .get_numberOfChannels = false, // AudioBufferImpl.get_numberOfChannels is a NotImplemented stub
+        .call_getChannelData = false, // AudioBufferImpl.call_getChannelData is a NotImplemented stub
+        .call_copyToChannel = false, // AudioBufferImpl.call_copyToChannel is a NotImplemented stub
+        .call_copyFromChannel = false, // AudioBufferImpl.call_copyFromChannel is a NotImplemented stub
         .call_constructor = @hasDecl(AudioBufferImpl, "call_constructor"),
     };
 };

@@ -426,6 +426,6 @@ pub const Performance = struct {
         .call_getEntries = @hasDecl(PerformanceImpl, "call_getEntries"),
         .call_clearMarks = @hasDecl(PerformanceImpl, "call_clearMarks"),
         .call_getEntriesByType = @hasDecl(PerformanceImpl, "call_getEntriesByType"),
-        .call_measureUserAgentSpecificMemory = @hasDecl(PerformanceImpl, "call_measureUserAgentSpecificMemory"),
+        .call_measureUserAgentSpecificMemory = false, // PerformanceImpl.call_measureUserAgentSpecificMemory is a NotImplemented stub
     };
 };

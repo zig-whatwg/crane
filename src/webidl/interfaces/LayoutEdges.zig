@@ -202,11 +202,11 @@ pub const LayoutEdges = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_inlineStart = @hasDecl(LayoutEdgesImpl, "get_inlineStart"),
-        .get_inlineEnd = @hasDecl(LayoutEdgesImpl, "get_inlineEnd"),
-        .get_blockStart = @hasDecl(LayoutEdgesImpl, "get_blockStart"),
-        .get_blockEnd = @hasDecl(LayoutEdgesImpl, "get_blockEnd"),
-        .get_inline = @hasDecl(LayoutEdgesImpl, "get_inline"),
-        .get_block = @hasDecl(LayoutEdgesImpl, "get_block"),
+        .get_inlineStart = false, // LayoutEdgesImpl.get_inlineStart is a NotImplemented stub
+        .get_inlineEnd = false, // LayoutEdgesImpl.get_inlineEnd is a NotImplemented stub
+        .get_blockStart = false, // LayoutEdgesImpl.get_blockStart is a NotImplemented stub
+        .get_blockEnd = false, // LayoutEdgesImpl.get_blockEnd is a NotImplemented stub
+        .get_inline = false, // LayoutEdgesImpl.get_inline is a NotImplemented stub
+        .get_block = false, // LayoutEdgesImpl.get_block is a NotImplemented stub
     };
 };

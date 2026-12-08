@@ -317,9 +317,9 @@ pub const BluetoothRemoteGATTService = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_device = @hasDecl(BluetoothRemoteGATTServiceImpl, "get_device"),
-        .get_uuid = @hasDecl(BluetoothRemoteGATTServiceImpl, "get_uuid"),
-        .get_isPrimary = @hasDecl(BluetoothRemoteGATTServiceImpl, "get_isPrimary"),
+        .get_device = false, // BluetoothRemoteGATTServiceImpl.get_device is a NotImplemented stub
+        .get_uuid = false, // BluetoothRemoteGATTServiceImpl.get_uuid is a NotImplemented stub
+        .get_isPrimary = false, // BluetoothRemoteGATTServiceImpl.get_isPrimary is a NotImplemented stub
         .get_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.get_oncharacteristicvaluechanged,
         .set_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.set_oncharacteristicvaluechanged,
         .get_onserviceadded = mixins.ServiceEventHandlers.implemented.get_onserviceadded,
@@ -328,9 +328,9 @@ pub const BluetoothRemoteGATTService = struct {
         .set_onservicechanged = mixins.ServiceEventHandlers.implemented.set_onservicechanged,
         .get_onserviceremoved = mixins.ServiceEventHandlers.implemented.get_onserviceremoved,
         .set_onserviceremoved = mixins.ServiceEventHandlers.implemented.set_onserviceremoved,
-        .call_getCharacteristics = @hasDecl(BluetoothRemoteGATTServiceImpl, "call_getCharacteristics"),
-        .call_getIncludedServices = @hasDecl(BluetoothRemoteGATTServiceImpl, "call_getIncludedServices"),
-        .call_getCharacteristic = @hasDecl(BluetoothRemoteGATTServiceImpl, "call_getCharacteristic"),
-        .call_getIncludedService = @hasDecl(BluetoothRemoteGATTServiceImpl, "call_getIncludedService"),
+        .call_getCharacteristics = false, // BluetoothRemoteGATTServiceImpl.call_getCharacteristics is a NotImplemented stub
+        .call_getIncludedServices = false, // BluetoothRemoteGATTServiceImpl.call_getIncludedServices is a NotImplemented stub
+        .call_getCharacteristic = false, // BluetoothRemoteGATTServiceImpl.call_getCharacteristic is a NotImplemented stub
+        .call_getIncludedService = false, // BluetoothRemoteGATTServiceImpl.call_getIncludedService is a NotImplemented stub
     };
 };

@@ -208,9 +208,9 @@ pub const HandwritingStroke = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_clear = @hasDecl(HandwritingStrokeImpl, "call_clear"),
-        .call_getPoints = @hasDecl(HandwritingStrokeImpl, "call_getPoints"),
-        .call_addPoint = @hasDecl(HandwritingStrokeImpl, "call_addPoint"),
+        .call_clear = false, // HandwritingStrokeImpl.call_clear is a NotImplemented stub
+        .call_getPoints = false, // HandwritingStrokeImpl.call_getPoints is a NotImplemented stub
+        .call_addPoint = false, // HandwritingStrokeImpl.call_addPoint is a NotImplemented stub
         .call_constructor = @hasDecl(HandwritingStrokeImpl, "call_constructor"),
     };
 };

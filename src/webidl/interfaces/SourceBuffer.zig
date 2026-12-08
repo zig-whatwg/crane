@@ -319,52 +319,52 @@ pub const SourceBuffer = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onupdatestart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferImpl, "get_onupdatestart")) return try SourceBufferImpl.get_onupdatestart(instance);
+        if (comptime !@hasDecl(SourceBufferImpl, "get_onupdatestart")) @compileError("SourceBufferImpl.get_onupdatestart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onupdatestart");
     }
 
     pub fn set_onupdatestart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferImpl, "set_onupdatestart")) return try SourceBufferImpl.set_onupdatestart(instance, value);
+        if (comptime !@hasDecl(SourceBufferImpl, "set_onupdatestart")) @compileError("SourceBufferImpl.set_onupdatestart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onupdatestart", value);
     }
 
     pub fn get_onupdate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferImpl, "get_onupdate")) return try SourceBufferImpl.get_onupdate(instance);
+        if (comptime !@hasDecl(SourceBufferImpl, "get_onupdate")) @compileError("SourceBufferImpl.get_onupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onupdate");
     }
 
     pub fn set_onupdate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferImpl, "set_onupdate")) return try SourceBufferImpl.set_onupdate(instance, value);
+        if (comptime !@hasDecl(SourceBufferImpl, "set_onupdate")) @compileError("SourceBufferImpl.set_onupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onupdate", value);
     }
 
     pub fn get_onupdateend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferImpl, "get_onupdateend")) return try SourceBufferImpl.get_onupdateend(instance);
+        if (comptime !@hasDecl(SourceBufferImpl, "get_onupdateend")) @compileError("SourceBufferImpl.get_onupdateend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onupdateend");
     }
 
     pub fn set_onupdateend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferImpl, "set_onupdateend")) return try SourceBufferImpl.set_onupdateend(instance, value);
+        if (comptime !@hasDecl(SourceBufferImpl, "set_onupdateend")) @compileError("SourceBufferImpl.set_onupdateend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onupdateend", value);
     }
 
     pub fn get_onerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferImpl, "get_onerror")) return try SourceBufferImpl.get_onerror(instance);
+        if (comptime !@hasDecl(SourceBufferImpl, "get_onerror")) @compileError("SourceBufferImpl.get_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onerror");
     }
 
     pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferImpl, "set_onerror")) return try SourceBufferImpl.set_onerror(instance, value);
+        if (comptime !@hasDecl(SourceBufferImpl, "set_onerror")) @compileError("SourceBufferImpl.set_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onerror", value);
     }
 
     pub fn get_onabort(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferImpl, "get_onabort")) return try SourceBufferImpl.get_onabort(instance);
+        if (comptime !@hasDecl(SourceBufferImpl, "get_onabort")) @compileError("SourceBufferImpl.get_onabort was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onabort");
     }
 
     pub fn set_onabort(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferImpl, "set_onabort")) return try SourceBufferImpl.set_onabort(instance, value);
+        if (comptime !@hasDecl(SourceBufferImpl, "set_onabort")) @compileError("SourceBufferImpl.set_onabort was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onabort", value);
     }
 
@@ -408,19 +408,19 @@ pub const SourceBuffer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_mode = @hasDecl(SourceBufferImpl, "get_mode"),
-        .set_mode = @hasDecl(SourceBufferImpl, "set_mode"),
-        .get_updating = @hasDecl(SourceBufferImpl, "get_updating"),
-        .get_buffered = @hasDecl(SourceBufferImpl, "get_buffered"),
-        .get_timestampOffset = @hasDecl(SourceBufferImpl, "get_timestampOffset"),
-        .set_timestampOffset = @hasDecl(SourceBufferImpl, "set_timestampOffset"),
-        .get_audioTracks = @hasDecl(SourceBufferImpl, "get_audioTracks"),
-        .get_videoTracks = @hasDecl(SourceBufferImpl, "get_videoTracks"),
-        .get_textTracks = @hasDecl(SourceBufferImpl, "get_textTracks"),
-        .get_appendWindowStart = @hasDecl(SourceBufferImpl, "get_appendWindowStart"),
-        .set_appendWindowStart = @hasDecl(SourceBufferImpl, "set_appendWindowStart"),
-        .get_appendWindowEnd = @hasDecl(SourceBufferImpl, "get_appendWindowEnd"),
-        .set_appendWindowEnd = @hasDecl(SourceBufferImpl, "set_appendWindowEnd"),
+        .get_mode = false, // SourceBufferImpl.get_mode is a NotImplemented stub
+        .set_mode = false, // SourceBufferImpl.set_mode is a NotImplemented stub
+        .get_updating = false, // SourceBufferImpl.get_updating is a NotImplemented stub
+        .get_buffered = false, // SourceBufferImpl.get_buffered is a NotImplemented stub
+        .get_timestampOffset = false, // SourceBufferImpl.get_timestampOffset is a NotImplemented stub
+        .set_timestampOffset = false, // SourceBufferImpl.set_timestampOffset is a NotImplemented stub
+        .get_audioTracks = false, // SourceBufferImpl.get_audioTracks is a NotImplemented stub
+        .get_videoTracks = false, // SourceBufferImpl.get_videoTracks is a NotImplemented stub
+        .get_textTracks = false, // SourceBufferImpl.get_textTracks is a NotImplemented stub
+        .get_appendWindowStart = false, // SourceBufferImpl.get_appendWindowStart is a NotImplemented stub
+        .set_appendWindowStart = false, // SourceBufferImpl.set_appendWindowStart is a NotImplemented stub
+        .get_appendWindowEnd = false, // SourceBufferImpl.get_appendWindowEnd is a NotImplemented stub
+        .set_appendWindowEnd = false, // SourceBufferImpl.set_appendWindowEnd is a NotImplemented stub
         .get_onupdatestart = true,
         .set_onupdatestart = true,
         .get_onupdate = true,
@@ -431,9 +431,9 @@ pub const SourceBuffer = struct {
         .set_onerror = true,
         .get_onabort = true,
         .set_onabort = true,
-        .call_abort = @hasDecl(SourceBufferImpl, "call_abort"),
-        .call_appendBuffer = @hasDecl(SourceBufferImpl, "call_appendBuffer"),
-        .call_changeType = @hasDecl(SourceBufferImpl, "call_changeType"),
-        .call_remove = @hasDecl(SourceBufferImpl, "call_remove"),
+        .call_abort = false, // SourceBufferImpl.call_abort is a NotImplemented stub
+        .call_appendBuffer = false, // SourceBufferImpl.call_appendBuffer is a NotImplemented stub
+        .call_changeType = false, // SourceBufferImpl.call_changeType is a NotImplemented stub
+        .call_remove = false, // SourceBufferImpl.call_remove is a NotImplemented stub
     };
 };

@@ -240,6 +240,6 @@ pub const CSSFontFeatureValuesRule = struct {
         .get_swash = @hasDecl(CSSFontFeatureValuesRuleImpl, "get_swash"),
         .get_characterVariant = @hasDecl(CSSFontFeatureValuesRuleImpl, "get_characterVariant"),
         .get_styleset = @hasDecl(CSSFontFeatureValuesRuleImpl, "get_styleset"),
-        .get_historicalForms = @hasDecl(CSSFontFeatureValuesRuleImpl, "get_historicalForms"),
+        .get_historicalForms = false, // CSSFontFeatureValuesRuleImpl.get_historicalForms is a NotImplemented stub
     };
 };

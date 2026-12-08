@@ -197,9 +197,9 @@ pub const BluetoothUUID = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_static_getService = @hasDecl(BluetoothUUIDImpl, "call_static_getService"),
-        .call_static_canonicalUUID = @hasDecl(BluetoothUUIDImpl, "call_static_canonicalUUID"),
-        .call_static_getCharacteristic = @hasDecl(BluetoothUUIDImpl, "call_static_getCharacteristic"),
-        .call_static_getDescriptor = @hasDecl(BluetoothUUIDImpl, "call_static_getDescriptor"),
+        .call_static_getService = false, // BluetoothUUIDImpl.call_static_getService is a NotImplemented stub
+        .call_static_canonicalUUID = false, // BluetoothUUIDImpl.call_static_canonicalUUID is a NotImplemented stub
+        .call_static_getCharacteristic = false, // BluetoothUUIDImpl.call_static_getCharacteristic is a NotImplemented stub
+        .call_static_getDescriptor = false, // BluetoothUUIDImpl.call_static_getDescriptor is a NotImplemented stub
     };
 };

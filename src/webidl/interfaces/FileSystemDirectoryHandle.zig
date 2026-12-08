@@ -288,11 +288,11 @@ pub const FileSystemDirectoryHandle = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_removeEntry = @hasDecl(FileSystemDirectoryHandleImpl, "call_removeEntry"),
-        .call_values = @hasDecl(FileSystemDirectoryHandleImpl, "call_values"),
-        .call_resolve = @hasDecl(FileSystemDirectoryHandleImpl, "call_resolve"),
-        .call_getDirectoryHandle = @hasDecl(FileSystemDirectoryHandleImpl, "call_getDirectoryHandle"),
-        .call_getAsyncIterator = @hasDecl(FileSystemDirectoryHandleImpl, "call_getAsyncIterator"),
-        .call_getFileHandle = @hasDecl(FileSystemDirectoryHandleImpl, "call_getFileHandle"),
+        .call_removeEntry = false, // FileSystemDirectoryHandleImpl.call_removeEntry is a NotImplemented stub
+        .call_values = false, // FileSystemDirectoryHandleImpl.call_values is a NotImplemented stub
+        .call_resolve = false, // FileSystemDirectoryHandleImpl.call_resolve is a NotImplemented stub
+        .call_getDirectoryHandle = false, // FileSystemDirectoryHandleImpl.call_getDirectoryHandle is a NotImplemented stub
+        .call_getAsyncIterator = false, // FileSystemDirectoryHandleImpl.call_getAsyncIterator is a NotImplemented stub
+        .call_getFileHandle = false, // FileSystemDirectoryHandleImpl.call_getFileHandle is a NotImplemented stub
     };
 };

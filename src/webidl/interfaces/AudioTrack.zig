@@ -216,12 +216,12 @@ pub const AudioTrack = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_id = @hasDecl(AudioTrackImpl, "get_id"),
-        .get_kind = @hasDecl(AudioTrackImpl, "get_kind"),
-        .get_label = @hasDecl(AudioTrackImpl, "get_label"),
-        .get_language = @hasDecl(AudioTrackImpl, "get_language"),
-        .get_enabled = @hasDecl(AudioTrackImpl, "get_enabled"),
-        .set_enabled = @hasDecl(AudioTrackImpl, "set_enabled"),
+        .get_id = false, // AudioTrackImpl.get_id is a NotImplemented stub
+        .get_kind = false, // AudioTrackImpl.get_kind is a NotImplemented stub
+        .get_label = false, // AudioTrackImpl.get_label is a NotImplemented stub
+        .get_language = false, // AudioTrackImpl.get_language is a NotImplemented stub
+        .get_enabled = false, // AudioTrackImpl.get_enabled is a NotImplemented stub
+        .set_enabled = false, // AudioTrackImpl.set_enabled is a NotImplemented stub
         .get_sourceBuffer = @hasDecl(AudioTrackImpl, "get_sourceBuffer"),
     };
 };

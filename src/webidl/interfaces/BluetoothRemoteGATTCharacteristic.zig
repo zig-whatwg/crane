@@ -334,19 +334,19 @@ pub const BluetoothRemoteGATTCharacteristic = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_service = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "get_service"),
-        .get_uuid = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "get_uuid"),
-        .get_properties = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "get_properties"),
+        .get_service = false, // BluetoothRemoteGATTCharacteristicImpl.get_service is a NotImplemented stub
+        .get_uuid = false, // BluetoothRemoteGATTCharacteristicImpl.get_uuid is a NotImplemented stub
+        .get_properties = false, // BluetoothRemoteGATTCharacteristicImpl.get_properties is a NotImplemented stub
         .get_value = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "get_value"),
         .get_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.get_oncharacteristicvaluechanged,
         .set_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.set_oncharacteristicvaluechanged,
-        .call_stopNotifications = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "call_stopNotifications"),
-        .call_getDescriptors = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "call_getDescriptors"),
-        .call_writeValueWithoutResponse = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "call_writeValueWithoutResponse"),
-        .call_writeValue = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "call_writeValue"),
-        .call_getDescriptor = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "call_getDescriptor"),
-        .call_readValue = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "call_readValue"),
-        .call_writeValueWithResponse = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "call_writeValueWithResponse"),
-        .call_startNotifications = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "call_startNotifications"),
+        .call_stopNotifications = false, // BluetoothRemoteGATTCharacteristicImpl.call_stopNotifications is a NotImplemented stub
+        .call_getDescriptors = false, // BluetoothRemoteGATTCharacteristicImpl.call_getDescriptors is a NotImplemented stub
+        .call_writeValueWithoutResponse = false, // BluetoothRemoteGATTCharacteristicImpl.call_writeValueWithoutResponse is a NotImplemented stub
+        .call_writeValue = false, // BluetoothRemoteGATTCharacteristicImpl.call_writeValue is a NotImplemented stub
+        .call_getDescriptor = false, // BluetoothRemoteGATTCharacteristicImpl.call_getDescriptor is a NotImplemented stub
+        .call_readValue = false, // BluetoothRemoteGATTCharacteristicImpl.call_readValue is a NotImplemented stub
+        .call_writeValueWithResponse = false, // BluetoothRemoteGATTCharacteristicImpl.call_writeValueWithResponse is a NotImplemented stub
+        .call_startNotifications = false, // BluetoothRemoteGATTCharacteristicImpl.call_startNotifications is a NotImplemented stub
     };
 };

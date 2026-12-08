@@ -243,10 +243,10 @@ pub const GPUQueue = struct {
     pub const implemented = .{
         .get_label = mixins.GPUObjectBase.implemented.get_label,
         .set_label = mixins.GPUObjectBase.implemented.set_label,
-        .call_onSubmittedWorkDone = @hasDecl(GPUQueueImpl, "call_onSubmittedWorkDone"),
-        .call_submit = @hasDecl(GPUQueueImpl, "call_submit"),
-        .call_writeBuffer = @hasDecl(GPUQueueImpl, "call_writeBuffer"),
-        .call_writeTexture = @hasDecl(GPUQueueImpl, "call_writeTexture"),
-        .call_copyExternalImageToTexture = @hasDecl(GPUQueueImpl, "call_copyExternalImageToTexture"),
+        .call_onSubmittedWorkDone = false, // GPUQueueImpl.call_onSubmittedWorkDone is a NotImplemented stub
+        .call_submit = false, // GPUQueueImpl.call_submit is a NotImplemented stub
+        .call_writeBuffer = false, // GPUQueueImpl.call_writeBuffer is a NotImplemented stub
+        .call_writeTexture = false, // GPUQueueImpl.call_writeTexture is a NotImplemented stub
+        .call_copyExternalImageToTexture = false, // GPUQueueImpl.call_copyExternalImageToTexture is a NotImplemented stub
     };
 };

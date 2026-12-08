@@ -205,7 +205,7 @@ pub const ValueEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_value = @hasDecl(ValueEventImpl, "get_value"),
+        .get_value = false, // ValueEventImpl.get_value is a NotImplemented stub
         .call_constructor = @hasDecl(ValueEventImpl, "call_constructor"),
     };
 };

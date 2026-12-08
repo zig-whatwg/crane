@@ -320,17 +320,17 @@ pub const AudioBufferSourceNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_buffer = @hasDecl(AudioBufferSourceNodeImpl, "get_buffer"),
-        .set_buffer = @hasDecl(AudioBufferSourceNodeImpl, "set_buffer"),
-        .get_playbackRate = @hasDecl(AudioBufferSourceNodeImpl, "get_playbackRate"),
-        .get_detune = @hasDecl(AudioBufferSourceNodeImpl, "get_detune"),
-        .get_loop = @hasDecl(AudioBufferSourceNodeImpl, "get_loop"),
-        .set_loop = @hasDecl(AudioBufferSourceNodeImpl, "set_loop"),
-        .get_loopStart = @hasDecl(AudioBufferSourceNodeImpl, "get_loopStart"),
-        .set_loopStart = @hasDecl(AudioBufferSourceNodeImpl, "set_loopStart"),
-        .get_loopEnd = @hasDecl(AudioBufferSourceNodeImpl, "get_loopEnd"),
-        .set_loopEnd = @hasDecl(AudioBufferSourceNodeImpl, "set_loopEnd"),
-        .call_start = @hasDecl(AudioBufferSourceNodeImpl, "call_start"),
+        .get_buffer = false, // hidden: AudioBufferSourceNodeImpl.set_buffer is a NotImplemented stub
+        .set_buffer = false, // AudioBufferSourceNodeImpl.set_buffer is a NotImplemented stub
+        .get_playbackRate = false, // AudioBufferSourceNodeImpl.get_playbackRate is a NotImplemented stub
+        .get_detune = false, // AudioBufferSourceNodeImpl.get_detune is a NotImplemented stub
+        .get_loop = false, // AudioBufferSourceNodeImpl.get_loop is a NotImplemented stub
+        .set_loop = false, // AudioBufferSourceNodeImpl.set_loop is a NotImplemented stub
+        .get_loopStart = false, // AudioBufferSourceNodeImpl.get_loopStart is a NotImplemented stub
+        .set_loopStart = false, // AudioBufferSourceNodeImpl.set_loopStart is a NotImplemented stub
+        .get_loopEnd = false, // AudioBufferSourceNodeImpl.get_loopEnd is a NotImplemented stub
+        .set_loopEnd = false, // AudioBufferSourceNodeImpl.set_loopEnd is a NotImplemented stub
+        .call_start = false, // AudioBufferSourceNodeImpl.call_start is a NotImplemented stub
         .call_constructor = @hasDecl(AudioBufferSourceNodeImpl, "call_constructor"),
     };
 };

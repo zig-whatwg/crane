@@ -232,32 +232,32 @@ pub const PresentationConnection = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onconnect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PresentationConnectionImpl, "get_onconnect")) return try PresentationConnectionImpl.get_onconnect(instance);
+        if (comptime !@hasDecl(PresentationConnectionImpl, "get_onconnect")) @compileError("PresentationConnectionImpl.get_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onconnect");
     }
 
     pub fn set_onconnect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PresentationConnectionImpl, "set_onconnect")) return try PresentationConnectionImpl.set_onconnect(instance, value);
+        if (comptime !@hasDecl(PresentationConnectionImpl, "set_onconnect")) @compileError("PresentationConnectionImpl.set_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onconnect", value);
     }
 
     pub fn get_onclose(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PresentationConnectionImpl, "get_onclose")) return try PresentationConnectionImpl.get_onclose(instance);
+        if (comptime !@hasDecl(PresentationConnectionImpl, "get_onclose")) @compileError("PresentationConnectionImpl.get_onclose was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onclose");
     }
 
     pub fn set_onclose(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PresentationConnectionImpl, "set_onclose")) return try PresentationConnectionImpl.set_onclose(instance, value);
+        if (comptime !@hasDecl(PresentationConnectionImpl, "set_onclose")) @compileError("PresentationConnectionImpl.set_onclose was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onclose", value);
     }
 
     pub fn get_onterminate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PresentationConnectionImpl, "get_onterminate")) return try PresentationConnectionImpl.get_onterminate(instance);
+        if (comptime !@hasDecl(PresentationConnectionImpl, "get_onterminate")) @compileError("PresentationConnectionImpl.get_onterminate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onterminate");
     }
 
     pub fn set_onterminate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PresentationConnectionImpl, "set_onterminate")) return try PresentationConnectionImpl.set_onterminate(instance, value);
+        if (comptime !@hasDecl(PresentationConnectionImpl, "set_onterminate")) @compileError("PresentationConnectionImpl.set_onterminate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onterminate", value);
     }
 
@@ -272,12 +272,12 @@ pub const PresentationConnection = struct {
     }
 
     pub fn get_onmessage(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PresentationConnectionImpl, "get_onmessage")) return try PresentationConnectionImpl.get_onmessage(instance);
+        if (comptime !@hasDecl(PresentationConnectionImpl, "get_onmessage")) @compileError("PresentationConnectionImpl.get_onmessage was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onmessage");
     }
 
     pub fn set_onmessage(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PresentationConnectionImpl, "set_onmessage")) return try PresentationConnectionImpl.set_onmessage(instance, value);
+        if (comptime !@hasDecl(PresentationConnectionImpl, "set_onmessage")) @compileError("PresentationConnectionImpl.set_onmessage was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onmessage", value);
     }
 
@@ -350,21 +350,21 @@ pub const PresentationConnection = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_id = @hasDecl(PresentationConnectionImpl, "get_id"),
-        .get_url = @hasDecl(PresentationConnectionImpl, "get_url"),
-        .get_state = @hasDecl(PresentationConnectionImpl, "get_state"),
+        .get_id = false, // PresentationConnectionImpl.get_id is a NotImplemented stub
+        .get_url = false, // PresentationConnectionImpl.get_url is a NotImplemented stub
+        .get_state = false, // PresentationConnectionImpl.get_state is a NotImplemented stub
         .get_onconnect = true,
         .set_onconnect = true,
         .get_onclose = true,
         .set_onclose = true,
         .get_onterminate = true,
         .set_onterminate = true,
-        .get_binaryType = @hasDecl(PresentationConnectionImpl, "get_binaryType"),
-        .set_binaryType = @hasDecl(PresentationConnectionImpl, "set_binaryType"),
+        .get_binaryType = false, // PresentationConnectionImpl.get_binaryType is a NotImplemented stub
+        .set_binaryType = false, // PresentationConnectionImpl.set_binaryType is a NotImplemented stub
         .get_onmessage = true,
         .set_onmessage = true,
-        .call_send = webidl.exposure.overloadSet("PresentationConnection", "send", .{ @hasDecl(PresentationConnectionImpl, "call_send"), @hasDecl(PresentationConnectionImpl, "call_send__1"), @hasDecl(PresentationConnectionImpl, "call_send__2"), @hasDecl(PresentationConnectionImpl, "call_send__3") }),
-        .call_close = @hasDecl(PresentationConnectionImpl, "call_close"),
-        .call_terminate = @hasDecl(PresentationConnectionImpl, "call_terminate"),
+        .call_send = webidl.exposure.overloadSet("PresentationConnection", "send", .{ false, @hasDecl(PresentationConnectionImpl, "call_send__1"), @hasDecl(PresentationConnectionImpl, "call_send__2"), @hasDecl(PresentationConnectionImpl, "call_send__3") }),
+        .call_close = false, // PresentationConnectionImpl.call_close is a NotImplemented stub
+        .call_terminate = false, // PresentationConnectionImpl.call_terminate is a NotImplemented stub
     };
 };

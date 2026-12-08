@@ -255,10 +255,10 @@ pub const PerformanceContainerTiming = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_identifier = @hasDecl(PerformanceContainerTimingImpl, "get_identifier"),
-        .get_intersectionRect = @hasDecl(PerformanceContainerTimingImpl, "get_intersectionRect"),
-        .get_size = @hasDecl(PerformanceContainerTimingImpl, "get_size"),
-        .get_firstRenderTime = @hasDecl(PerformanceContainerTimingImpl, "get_firstRenderTime"),
+        .get_identifier = false, // PerformanceContainerTimingImpl.get_identifier is a NotImplemented stub
+        .get_intersectionRect = false, // PerformanceContainerTimingImpl.get_intersectionRect is a NotImplemented stub
+        .get_size = false, // PerformanceContainerTimingImpl.get_size is a NotImplemented stub
+        .get_firstRenderTime = false, // PerformanceContainerTimingImpl.get_firstRenderTime is a NotImplemented stub
         .get_lastPaintedElement = @hasDecl(PerformanceContainerTimingImpl, "get_lastPaintedElement"),
         .get_rootElement = @hasDecl(PerformanceContainerTimingImpl, "get_rootElement"),
         .get_paintTime = mixins.PaintTimingMixin.implemented.get_paintTime,

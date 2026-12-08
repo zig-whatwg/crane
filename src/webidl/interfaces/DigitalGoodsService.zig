@@ -203,9 +203,9 @@ pub const DigitalGoodsService = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_listPurchases = @hasDecl(DigitalGoodsServiceImpl, "call_listPurchases"),
-        .call_getDetails = @hasDecl(DigitalGoodsServiceImpl, "call_getDetails"),
-        .call_consume = @hasDecl(DigitalGoodsServiceImpl, "call_consume"),
-        .call_listPurchaseHistory = @hasDecl(DigitalGoodsServiceImpl, "call_listPurchaseHistory"),
+        .call_listPurchases = false, // DigitalGoodsServiceImpl.call_listPurchases is a NotImplemented stub
+        .call_getDetails = false, // DigitalGoodsServiceImpl.call_getDetails is a NotImplemented stub
+        .call_consume = false, // DigitalGoodsServiceImpl.call_consume is a NotImplemented stub
+        .call_listPurchaseHistory = false, // DigitalGoodsServiceImpl.call_listPurchaseHistory is a NotImplemented stub
     };
 };

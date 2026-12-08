@@ -188,7 +188,7 @@ pub const CSSApplyBlockRule = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(CSSApplyBlockRuleImpl, "get_name"),
-        .call_getArguments = @hasDecl(CSSApplyBlockRuleImpl, "call_getArguments"),
+        .get_name = false, // CSSApplyBlockRuleImpl.get_name is a NotImplemented stub
+        .call_getArguments = false, // CSSApplyBlockRuleImpl.call_getArguments is a NotImplemented stub
     };
 };

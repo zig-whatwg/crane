@@ -212,32 +212,32 @@ pub const VideoTrackList = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(VideoTrackListImpl, "get_onchange")) return try VideoTrackListImpl.get_onchange(instance);
+        if (comptime !@hasDecl(VideoTrackListImpl, "get_onchange")) @compileError("VideoTrackListImpl.get_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onchange");
     }
 
     pub fn set_onchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(VideoTrackListImpl, "set_onchange")) return try VideoTrackListImpl.set_onchange(instance, value);
+        if (comptime !@hasDecl(VideoTrackListImpl, "set_onchange")) @compileError("VideoTrackListImpl.set_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onchange", value);
     }
 
     pub fn get_onaddtrack(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(VideoTrackListImpl, "get_onaddtrack")) return try VideoTrackListImpl.get_onaddtrack(instance);
+        if (comptime !@hasDecl(VideoTrackListImpl, "get_onaddtrack")) @compileError("VideoTrackListImpl.get_onaddtrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onaddtrack");
     }
 
     pub fn set_onaddtrack(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(VideoTrackListImpl, "set_onaddtrack")) return try VideoTrackListImpl.set_onaddtrack(instance, value);
+        if (comptime !@hasDecl(VideoTrackListImpl, "set_onaddtrack")) @compileError("VideoTrackListImpl.set_onaddtrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onaddtrack", value);
     }
 
     pub fn get_onremovetrack(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(VideoTrackListImpl, "get_onremovetrack")) return try VideoTrackListImpl.get_onremovetrack(instance);
+        if (comptime !@hasDecl(VideoTrackListImpl, "get_onremovetrack")) @compileError("VideoTrackListImpl.get_onremovetrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onremovetrack");
     }
 
     pub fn set_onremovetrack(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(VideoTrackListImpl, "set_onremovetrack")) return try VideoTrackListImpl.set_onremovetrack(instance, value);
+        if (comptime !@hasDecl(VideoTrackListImpl, "set_onremovetrack")) @compileError("VideoTrackListImpl.set_onremovetrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onremovetrack", value);
     }
 
@@ -263,8 +263,8 @@ pub const VideoTrackList = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(VideoTrackListImpl, "get_length"),
-        .get_selectedIndex = @hasDecl(VideoTrackListImpl, "get_selectedIndex"),
+        .get_length = false, // VideoTrackListImpl.get_length is a NotImplemented stub
+        .get_selectedIndex = false, // VideoTrackListImpl.get_selectedIndex is a NotImplemented stub
         .get_onchange = true,
         .set_onchange = true,
         .get_onaddtrack = true,

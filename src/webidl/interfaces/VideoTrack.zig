@@ -216,12 +216,12 @@ pub const VideoTrack = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_id = @hasDecl(VideoTrackImpl, "get_id"),
-        .get_kind = @hasDecl(VideoTrackImpl, "get_kind"),
-        .get_label = @hasDecl(VideoTrackImpl, "get_label"),
-        .get_language = @hasDecl(VideoTrackImpl, "get_language"),
-        .get_selected = @hasDecl(VideoTrackImpl, "get_selected"),
-        .set_selected = @hasDecl(VideoTrackImpl, "set_selected"),
+        .get_id = false, // VideoTrackImpl.get_id is a NotImplemented stub
+        .get_kind = false, // VideoTrackImpl.get_kind is a NotImplemented stub
+        .get_label = false, // VideoTrackImpl.get_label is a NotImplemented stub
+        .get_language = false, // VideoTrackImpl.get_language is a NotImplemented stub
+        .get_selected = false, // VideoTrackImpl.get_selected is a NotImplemented stub
+        .set_selected = false, // VideoTrackImpl.set_selected is a NotImplemented stub
         .get_sourceBuffer = @hasDecl(VideoTrackImpl, "get_sourceBuffer"),
     };
 };

@@ -203,9 +203,9 @@ pub const MediaStreamTrackProcessor = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_readable = @hasDecl(MediaStreamTrackProcessorImpl, "get_readable"),
-        .get_discardedFrames = @hasDecl(MediaStreamTrackProcessorImpl, "get_discardedFrames"),
-        .get_totalFrames = @hasDecl(MediaStreamTrackProcessorImpl, "get_totalFrames"),
+        .get_readable = false, // MediaStreamTrackProcessorImpl.get_readable is a NotImplemented stub
+        .get_discardedFrames = false, // MediaStreamTrackProcessorImpl.get_discardedFrames is a NotImplemented stub
+        .get_totalFrames = false, // MediaStreamTrackProcessorImpl.get_totalFrames is a NotImplemented stub
         .call_constructor = @hasDecl(MediaStreamTrackProcessorImpl, "call_constructor"),
     };
 };

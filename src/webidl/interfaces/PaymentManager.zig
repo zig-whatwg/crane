@@ -192,8 +192,8 @@ pub const PaymentManager = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_userHint = @hasDecl(PaymentManagerImpl, "get_userHint"),
-        .set_userHint = @hasDecl(PaymentManagerImpl, "set_userHint"),
-        .call_enableDelegations = @hasDecl(PaymentManagerImpl, "call_enableDelegations"),
+        .get_userHint = false, // PaymentManagerImpl.get_userHint is a NotImplemented stub
+        .set_userHint = false, // PaymentManagerImpl.set_userHint is a NotImplemented stub
+        .call_enableDelegations = false, // PaymentManagerImpl.call_enableDelegations is a NotImplemented stub
     };
 };

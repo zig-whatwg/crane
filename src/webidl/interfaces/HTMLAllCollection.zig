@@ -205,8 +205,8 @@ pub const HTMLAllCollection = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(HTMLAllCollectionImpl, "get_length"),
-        .call_namedItem = @hasDecl(HTMLAllCollectionImpl, "call_namedItem"),
+        .get_length = false, // HTMLAllCollectionImpl.get_length is a NotImplemented stub
+        .call_namedItem = false, // HTMLAllCollectionImpl.call_namedItem is a NotImplemented stub
         .call_item = @hasDecl(HTMLAllCollectionImpl, "call_item"),
     };
 

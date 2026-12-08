@@ -207,10 +207,10 @@ pub const SpeechRecognitionResult = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(SpeechRecognitionResultImpl, "get_length"),
-        .get_isFinal = @hasDecl(SpeechRecognitionResultImpl, "get_isFinal"),
-        .get_speechStartTime = @hasDecl(SpeechRecognitionResultImpl, "get_speechStartTime"),
-        .get_speechEndTime = @hasDecl(SpeechRecognitionResultImpl, "get_speechEndTime"),
-        .call_item = @hasDecl(SpeechRecognitionResultImpl, "call_item"),
+        .get_length = false, // SpeechRecognitionResultImpl.get_length is a NotImplemented stub
+        .get_isFinal = false, // SpeechRecognitionResultImpl.get_isFinal is a NotImplemented stub
+        .get_speechStartTime = false, // SpeechRecognitionResultImpl.get_speechStartTime is a NotImplemented stub
+        .get_speechEndTime = false, // SpeechRecognitionResultImpl.get_speechEndTime is a NotImplemented stub
+        .call_item = false, // SpeechRecognitionResultImpl.call_item is a NotImplemented stub
     };
 };

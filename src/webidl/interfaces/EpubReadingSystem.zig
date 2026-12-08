@@ -170,6 +170,6 @@ pub const EpubReadingSystem = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_hasFeature = @hasDecl(EpubReadingSystemImpl, "call_hasFeature"),
+        .call_hasFeature = false, // EpubReadingSystemImpl.call_hasFeature is a NotImplemented stub
     };
 };

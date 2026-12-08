@@ -515,16 +515,16 @@ pub const HTMLFencedFrameElement = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_config = @hasDecl(HTMLFencedFrameElementImpl, "get_config"),
-        .set_config = @hasDecl(HTMLFencedFrameElementImpl, "set_config"),
-        .get_width = @hasDecl(HTMLFencedFrameElementImpl, "get_width"),
-        .set_width = @hasDecl(HTMLFencedFrameElementImpl, "set_width"),
-        .get_height = @hasDecl(HTMLFencedFrameElementImpl, "get_height"),
-        .set_height = @hasDecl(HTMLFencedFrameElementImpl, "set_height"),
-        .get_sandbox = @hasDecl(HTMLFencedFrameElementImpl, "get_sandbox"),
-        .set_sandbox = @hasDecl(HTMLFencedFrameElementImpl, "get_sandbox"),
-        .get_allow = @hasDecl(HTMLFencedFrameElementImpl, "get_allow"),
-        .set_allow = @hasDecl(HTMLFencedFrameElementImpl, "set_allow"),
+        .get_config = false, // hidden: HTMLFencedFrameElementImpl.set_config is a NotImplemented stub
+        .set_config = false, // HTMLFencedFrameElementImpl.set_config is a NotImplemented stub
+        .get_width = false, // HTMLFencedFrameElementImpl.get_width is a NotImplemented stub
+        .set_width = false, // HTMLFencedFrameElementImpl.set_width is a NotImplemented stub
+        .get_height = false, // HTMLFencedFrameElementImpl.get_height is a NotImplemented stub
+        .set_height = false, // HTMLFencedFrameElementImpl.set_height is a NotImplemented stub
+        .get_sandbox = false, // HTMLFencedFrameElementImpl.get_sandbox is a NotImplemented stub
+        .set_sandbox = false, // hidden: HTMLFencedFrameElementImpl.get_sandbox is a NotImplemented stub
+        .get_allow = false, // HTMLFencedFrameElementImpl.get_allow is a NotImplemented stub
+        .set_allow = false, // HTMLFencedFrameElementImpl.set_allow is a NotImplemented stub
         .call_constructor = @hasDecl(HTMLFencedFrameElementImpl, "call_constructor"),
     };
 };

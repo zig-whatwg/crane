@@ -33,5 +33,5 @@ pub fn get_saveData(instance: *runtime.Instance) anyerror!bool {
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .get_saveData = @hasDecl(NetworkInformationSaveDataImpl, "get_saveData"),
+    .get_saveData = false, // NetworkInformationSaveDataImpl.get_saveData is a NotImplemented stub
 };
