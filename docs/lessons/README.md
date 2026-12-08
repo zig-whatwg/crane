@@ -673,6 +673,10 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A Zig static library records its link inputs but does not absorb them](architecture-a-zig-static-library-records-its-link-inputs-but-does-not-absorb-them.md) - test a shipped library as its users get it: unpacked alone, linked by a plain C program, run
 
+
+- [A default is one record, not the first of many flagged](architecture-a-default-is-one-record-not-the-first-of-many-flagged.md) - A flag that a lookup treats as unique must be set on exactly one record per key; a red for an order-dependent lookup needs the removal that reorders the list.
+- [Keeping a table alive is not enough once the observer that cleans it is gone](architecture-keeping-a-table-alive-is-not-enough-once-the-observer-that-cleans-it-is-gone.md) - Extending an owner's life past teardown extends every pointer its tables hold: make teardown leave nothing the gone cleaner would have cleaned.
+
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
 - ["If the user agent believes" - read where the shipping browser decides it before changing Crane's answer](spec-compliance-the-user-agent-believes-is-the-browsers-mechanism-read-where-chrome-decides-it.md) - **"The user agent believes" is the browser's mechanism, not a reading to tighten: cite where Chrome decides it, and fix the input Crane gets wrong.**
