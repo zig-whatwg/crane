@@ -1,0 +1,599 @@
+# The WPT directories a lane's A/B must cover (lane abfast1, [ruling abfast1-3]; the user's decision
+# of 2026-12-09 8:42 AM ET, "go 1+2": target a lane's A/B by the paths it changes, the full worklist
+# only for wide changes). Read by tools/merge_gate.zig at merge-base(tip, main) - never from a
+# lane's own tree - so a lane cannot narrow it in its branch. main edits it; a lane only by grant.
+# tools/ab_dirs.zig reads it.
+#
+# One line per pattern: <path pattern> TAB <worklist prefixes, comma-separated | * | - | none> TAB why.
+# In a path pattern `**` is any run of characters with `/`, `*` any run without, every other
+# character itself (tools/cost_rows.zig globMatch, shared with the cost-row map). For each changed
+# path the FIRST line it matches decides, so a specific line comes before a general one.
+#
+#   *     WIDE: the whole worklist (wpt_ab --full).
+#   -     the runner links it, and no worklist directory is its own: the sample alone.
+#   none  no runner on the A/B hosts (Linux, V8) links it: no A/B for it.
+#   a path no line matches (docs, specs, *_test.zig, tools outside the runner, tests/ outside the
+#   runner and tests/wpt) needs no A/B, with no hand ruling - as a path off the cost-row map needs
+#   no cost pair. Every src/ path matches a line: the last line makes an unnamed one WIDE.
+#
+# A targeted A/B's list is the union of its lines' prefixes (wpt_ab --dirs) PLUS the fixed 1-in-4
+# sample of the tip's worklist (wpt_ab --sample=4; `awk 'NR%4==1'` over its non-comment lines: about
+# a fifth of a full side's time) PLUS every Crane test the lane's tests/wpt gitlink adds or changes.
+# `merge_gate --ab-plan --tip=<sha>` prints the wpt_ab options; merge_gate accepts an A/B whose
+# list.txt holds every required file (more is always allowed). zig build test holds every top-level
+# worklist directory - and each second level of html/, css/ and dom/ - to a targeted line here, and
+# every prefix a line names to at least one worklist file.
+#
+# ---- WIDE: the runner, its list and its build ----
+tests/wpt_runner/**/*_test.zig	none	the runner's unit tests: no runner links them
+tests/wpt_runner/ab.zig	none	wpt_ab, the A/B tool: no runner links it
+tests/wpt_runner/**	*	the runner itself
+tests/wpt_0_1_worklist.txt	*	the list
+tests/wpt_0_1_crashtests.txt	*	the list's crashtest index
+tools/crash_handler.zig	*	linked into the runner
+tools/wpt_build_differences.txt	*	the bug-finding gate's table, over the whole list
+tools/wpt_handle_leaks_baseline.txt	*	the handle gate, over the whole list
+tools/wpt_handle_unsettled.txt	*	the handle gate, over the whole list
+build.zig	*	every runner's modes and flags ([ruling abfast1-3]: stays WIDE)
+build.zig.zon	*	dependencies: no path says which one changed
+# Build files of a part only one area reaches (before the general build-file lines).
+src/platform/kit/image_codecs/image_codecs_build.zig	html/semantics/embedded-content,css/css-images,css/css-backgrounds,FileAPI,fetch	image codecs' build flags
+src/platform/kit/sqlite/sqlite_build.zig	IndexedDB,webstorage,cookies,cookiestore,service-workers,web-locks	the store's build flags
+src/platform/kit/brotli/brotli_build.zig	fetch,xhr,compression,encoding	content codings' build flags
+src/platform/adapters/darwin/**	none	the Linux A/B hosts never build it
+src/platform/adapters/testing/**	none	unit tests only
+src/runtime/engines/jsc/**	none	another engine
+src/runtime/engines/quickjs/**	none	another engine
+**/*_build.zig	*	adapter, engine and kit build flags
+**/*_build_protocol.zig	*	the build protocols
+#
+# ---- The platform ----
+src/platform/kit/image_codecs/**	html/semantics/embedded-content,css/css-images,css/css-backgrounds,FileAPI,fetch	image decoding
+src/platform/kit/image_decoding/**	html/semantics/embedded-content,css/css-images,css/css-backgrounds,FileAPI,fetch	image decoding
+src/platform/kit/image_encoding/**	html/semantics/embedded-content,FileAPI	toBlob, toDataURL
+src/platform/kit/media_decoding/**	html/semantics/embedded-content,webvtt	media
+src/platform/kit/sfnt/**	css/css-fonts,css/css-font-loading,css/css-text	fonts
+src/platform/kit/sqlite/**	IndexedDB,webstorage,cookies,cookiestore,service-workers,web-locks	the persistent store
+src/platform/kit/memory_store/**	IndexedDB,webstorage,cookies,cookiestore,service-workers,web-locks	the in-memory store
+src/platform/kit/memory_clipboard/**	clipboard-apis,editing	the clipboard
+src/platform/kit/brotli/**	fetch,xhr,compression,encoding	content codings
+src/platform/kit/inflate/**	fetch,xhr,compression,encoding	content codings
+src/platform/kit/crypto/**	WebCryptoAPI	crypto primitives
+src/platform/**	*	the adapters, curl (every test page is fetched through it), posix, the allocators
+#
+# ---- WIDE: the engine side and the core every page runs ----
+src/runtime/**	*	the engine adapter: handles, wrappers, the heap, realms
+src/js_bindings/**	*	the binding registry
+src/process/**	*	process start
+src/base/**	*	invariants
+src/infra/**	*	strings, lists, maps
+src/url/**	*	the URL parser: every navigation and request
+src/hr_time/**	*	every timestamp and timer
+src/webdriver/**	*	test_driver's commands move here (lane wptcfg batch 2)
+src/crane.zig	*	the library root
+src/root.zig	*	the module root
+src/main.zig	*	the entry point
+src/lib_exports.zig	*	the C API's exports
+src/debug.zig	*	unknown reach
+src/browser/back_forward_cache.zig	html/browsers,navigation-api,page-visibility	bfcache
+src/browser/clear_site_data.zig	cookies,webstorage,IndexedDB,service-workers,cookiestore	Clear-Site-Data
+src/browser/profile_stores.zig	IndexedDB,webstorage,cookies,cookiestore,service-workers,web-locks	a profile's stores
+src/browser/Profile.zig	IndexedDB,webstorage,cookies,cookiestore,service-workers,web-locks	a profile
+src/browser/viewport.zig	css/mediaqueries,css/css-viewport,css/cssom-view,html/browsers,screen-orientation	the viewport
+src/browser/isolated_worlds.zig	-	isolated worlds: DevTools and the console
+src/browser/inspector_values.zig	-	DevTools
+src/browser/remote_value.zig	-	DevTools
+src/browser/capi.zig	-	the C API
+src/browser/**	*	the Browser, tabs, contexts, the event loop, rendering, memory release
+#
+# ---- WebIDL: the bindings' core is WIDE; each interface's generated files and impl by name ----
+src/webidl/impls_tmp/**	none	not built
+src/webidl/codegen/**	*	the codegen: every generated binding
+src/webidl/parser/**	*	the IDL parser behind the codegen
+src/webidl/types/**	*	the binding types
+src/webidl/utils/**	*	the bindings' helpers
+src/webidl/*.zig	*	the bindings' core: wrappers, overloads, exposure, errors
+src/webidl/*/Document.zig	*	every page's document
+src/webidl/*/DocumentOrShadowRoot.zig	*	every page's document
+src/webidl/*/Window*.zig	*	the global
+src/webidl/*/GlobalEventHandlers.zig	*	every element's handlers
+src/webidl/*/Element.zig	*	every element
+src/webidl/*/HTMLElement.zig	*	every element
+src/webidl/*/HTMLScriptElement.zig	*	testharness.js is a script element
+src/webidl/*/Node.zig	*	every node
+src/webidl/*/ParentNode.zig	*	every node
+src/webidl/*/ChildNode.zig	*	every node
+src/webidl/*/NonDocumentTypeChildNode.zig	*	every node
+src/webidl/*/NonElementParentNode.zig	*	every node
+src/webidl/*/CharacterData.zig	*	every text node
+src/webidl/*/Text.zig	*	every text node
+src/webidl/*/Event.zig	*	every event
+src/webidl/*/EventTarget.zig	*	every listener
+src/webidl/*/EventListener.zig	*	every listener
+src/webidl/*/DOMException.zig	*	every thrown error
+src/webidl/*/Promise*.zig	*	promises
+src/webidl/*/*WorkerGlobalScope.zig	*	every .any.js worker variant runs in one
+src/webidl/*/Worker.zig	*	every .any.js worker variant
+src/webidl/*/WorkerNavigator.zig	*	every worker
+src/webidl/*/WorkerLocation.zig	*	every worker
+src/webidl/*/XMLHttpRequest*.zig	xhr,cors,FileAPI,encoding	XHR
+src/webidl/*/Request.zig	fetch,xhr,service-workers,cors,beacon,streams	fetch's objects
+src/webidl/*/Response.zig	fetch,xhr,service-workers,cors,streams	fetch's objects
+src/webidl/*/Headers.zig	fetch,xhr,service-workers,cors	fetch's objects
+src/webidl/*/fetch_*.zig	fetch,xhr,service-workers,cors,beacon,streams,FileAPI	bodies
+src/webidl/*/Blob*.zig	FileAPI,fetch,xhr,streams,html/semantics/forms,IndexedDB,webmessaging,url	Blob
+src/webidl/*/File*.zig	FileAPI,fetch,xhr,html/semantics/forms,IndexedDB,webmessaging	File, FileReader, FileList
+src/webidl/*/FormData*.zig	xhr,fetch,html/semantics/forms,FileAPI	FormData
+src/webidl/*/Readable*.zig	streams,fetch,encoding,compression,FileAPI,webmessaging	streams
+src/webidl/*/Writable*.zig	streams,encoding,compression,webmessaging	streams
+src/webidl/*/Transform*.zig	streams,encoding,compression,webmessaging	streams
+src/webidl/*/ByteLengthQueuingStrategy.zig	streams	streams
+src/webidl/*/CountQueuingStrategy.zig	streams	streams
+src/webidl/*/TextDecoder*.zig	encoding,streams	encoding
+src/webidl/*/TextEncoder*.zig	encoding,streams	encoding
+src/webidl/*/URL.zig	*	URL objects: every test that resolves one
+src/webidl/*/URLSearchParams.zig	url,fetch,xhr	URLSearchParams
+src/webidl/*/URLPattern*.zig	urlpattern	URLPattern
+src/webidl/*/IDB*.zig	IndexedDB,service-workers,workers	IndexedDB
+src/webidl/*/Storage*.zig	webstorage,IndexedDB	storage
+src/webidl/*/StorageManager.zig	IndexedDB,webstorage	storage
+src/webidl/*/Cookie*.zig	cookiestore,cookies,service-workers	cookies
+src/webidl/*/ExtendableCookieChangeEvent.zig	cookiestore,service-workers	cookies
+src/webidl/*/WebSocket*.zig	websockets,content-security-policy,mixed-content,workers	WebSocket
+src/webidl/*/CloseEvent.zig	websockets	WebSocket
+src/webidl/*/EventSource*.zig	eventsource,cors,content-security-policy,workers	EventSource
+src/webidl/*/Crypto*.zig	WebCryptoAPI	crypto
+src/webidl/*/SubtleCrypto*.zig	WebCryptoAPI	crypto
+src/webidl/*/Trusted*.zig	trusted-types,content-security-policy	trusted types
+src/webidl/*/Sanitizer*.zig	sanitizer-api	sanitizer
+src/webidl/*/Lock*.zig	web-locks	locks
+src/webidl/*/NavigatorLocks.zig	web-locks	locks
+src/webidl/*/Performance*.zig	performance-timeline,user-timing,resource-timing,navigation-timing,event-timing,long-animation-frame,hr-time	timing
+src/webidl/*/EventCounts.zig	event-timing	timing
+src/webidl/*/TaskAttributionTiming.zig	long-animation-frame	timing
+src/webidl/*/Animation*.zig	web-animations,css/css-animations,css/css-transitions,css/motion,css/css-view-transitions	animations
+src/webidl/*/Animatable.zig	web-animations,css/css-animations,css/css-transitions	animations
+src/webidl/*/KeyframeEffect*.zig	web-animations,css/css-animations,css/css-transitions	animations
+src/webidl/*/DocumentTimeline.zig	web-animations,css/css-animations,css/css-transitions	animations
+src/webidl/*/TransitionEvent.zig	css/css-transitions	animations
+src/webidl/*/ViewTransition*.zig	css/css-view-transitions	view transitions
+src/webidl/*/CSS*.zig	css,dom/nodes,html/semantics/document-metadata,shadow-dom	CSSOM
+src/webidl/*/ElementCSSInlineStyle.zig	css,html/dom,dom/nodes	style attribute
+src/webidl/*/MediaList.zig	css	CSSOM
+src/webidl/*/MediaQueryList*.zig	css/mediaqueries,css/cssom-view	media queries
+src/webidl/*/StyleSheet*.zig	css,html/semantics/document-metadata,shadow-dom	CSSOM
+src/webidl/*/StylePropertyMap*.zig	css/css-typed-om	Typed OM
+src/webidl/*/FontFace*.zig	css/css-font-loading,css/css-fonts	fonts
+src/webidl/*/ResizeObserver*.zig	resize-observer	observers
+src/webidl/*/IntersectionObserver*.zig	intersection-observer	observers
+src/webidl/*/DOMMatrix*.zig	css/geometry,css/css-transforms	geometry
+src/webidl/*/DOMPoint*.zig	css/geometry	geometry
+src/webidl/*/DOMQuad.zig	css/geometry	geometry
+src/webidl/*/DOMRect*.zig	css/geometry,css/cssom-view	geometry
+src/webidl/*/XPath*.zig	domxpath	XPath
+src/webidl/*/Geolocation*.zig	geolocation,permissions	geolocation
+src/webidl/*/HTMLGeolocationElement.zig	geolocation	geolocation
+src/webidl/*/Clipboard*.zig	clipboard-apis,editing	clipboard
+src/webidl/*/ScreenOrientation*.zig	screen-orientation	screen
+src/webidl/*/Screen.zig	screen-orientation,css/cssom-view	screen
+src/webidl/*/Credential*.zig	webauthn	credentials
+src/webidl/*/PublicKeyCredential*.zig	webauthn	credentials
+src/webidl/*/Authenticator*.zig	webauthn	credentials
+src/webidl/*/Permission*.zig	permissions,geolocation,clipboard-apis	permissions
+src/webidl/*/Notification*.zig	permissions,service-workers	notifications
+src/webidl/*/Compression*.zig	compression,streams	compression
+src/webidl/*/Decompression*.zig	compression,streams	compression
+src/webidl/*/VTT*.zig	webvtt,html/semantics/embedded-content	text tracks
+src/webidl/*/TextTrack*.zig	webvtt,html/semantics/embedded-content	text tracks
+src/webidl/*/TrackEvent.zig	html/semantics/embedded-content	media
+src/webidl/*/AudioTrack*.zig	html/semantics/embedded-content	media
+src/webidl/*/VideoTrack*.zig	html/semantics/embedded-content	media
+src/webidl/*/MediaError.zig	html/semantics/embedded-content	media
+src/webidl/*/TimeRanges.zig	html/semantics/embedded-content	media
+src/webidl/*/HTMLMedia*.zig	html/semantics/embedded-content,webvtt	media
+src/webidl/*/HTMLVideoElement.zig	html/semantics/embedded-content,webvtt	media
+src/webidl/*/HTMLAudioElement.zig	html/semantics/embedded-content,webvtt	media
+src/webidl/*/HTMLSourceElement.zig	html/semantics/embedded-content	media and pictures
+src/webidl/*/HTMLTrackElement.zig	html/semantics/embedded-content,webvtt	text tracks
+src/webidl/*/HTMLImageElement.zig	html/semantics/embedded-content,html/dom,css/css-images,html/semantics/links,FileAPI	images
+src/webidl/*/HTMLPictureElement.zig	html/semantics/embedded-content	images
+src/webidl/*/Image*.zig	html/semantics/embedded-content,webmessaging,html/webappapis	image bitmaps
+src/webidl/*/HTMLIFrameElement.zig	html/semantics/embedded-content,html/browsers,html/cross-origin-embedder-policy,html/cross-origin-opener-policy,content-security-policy,referrer-policy,mixed-content,navigation-api,webmessaging,dom/nodes,html/dom	iframes
+src/webidl/*/HTMLFrame*.zig	html/semantics/embedded-content,html/browsers	frames
+src/webidl/*/HTMLObjectElement.zig	html/semantics/embedded-content	object
+src/webidl/*/HTMLEmbedElement.zig	html/semantics/embedded-content	embed
+src/webidl/*/HTMLCanvasElement.zig	html/semantics/embedded-content,html/dom,FileAPI	canvas
+src/webidl/*/OffscreenCanvas*.zig	html/semantics/embedded-content,workers,webmessaging	canvas
+src/webidl/*/CanvasRenderingContext2D.zig	html/semantics/embedded-content,html/dom	canvas
+src/webidl/*/HTMLForm*.zig	html/semantics/forms,html/browsers,html/dom,custom-elements	forms
+src/webidl/*/HTMLInputElement.zig	html/semantics/forms,html/semantics/selectors,css/selectors,html/dom,editing,selection,FileAPI,html-aam,accname	forms
+src/webidl/*/HTMLSelect*.zig	html/semantics/forms,html/dom,css/selectors,html-aam	forms
+src/webidl/*/HTMLOption*.zig	html/semantics/forms,html/dom	forms
+src/webidl/*/HTMLOptGroupElement.zig	html/semantics/forms	forms
+src/webidl/*/HTMLTextAreaElement.zig	html/semantics/forms,editing,selection,html/dom	forms
+src/webidl/*/HTMLButtonElement.zig	html/semantics/forms,html/semantics/the-button-element,html/semantics/popovers,html/semantics/interactive-elements	forms
+src/webidl/*/HTMLLabelElement.zig	html/semantics/forms,accname,html-aam	forms
+src/webidl/*/HTMLFieldSetElement.zig	html/semantics/forms,css/selectors	forms
+src/webidl/*/HTMLLegendElement.zig	html/semantics/forms	forms
+src/webidl/*/HTMLOutputElement.zig	html/semantics/forms	forms
+src/webidl/*/HTMLMeterElement.zig	html/semantics/forms	forms
+src/webidl/*/HTMLProgressElement.zig	html/semantics/forms	forms
+src/webidl/*/HTMLDataListElement.zig	html/semantics/forms	forms
+src/webidl/*/HTMLSelectedContentElement.zig	html/semantics/forms	forms
+src/webidl/*/ValidityState.zig	html/semantics/forms,custom-elements	forms
+src/webidl/*/SubmitEvent.zig	html/semantics/forms	forms
+src/webidl/*/HTMLTable*.zig	html/semantics/tabular-data,html/dom	tables
+src/webidl/*/HTMLDialogElement.zig	html/semantics/interactive-elements,html/semantics/popovers,css/selectors,html/interaction	dialog
+src/webidl/*/HTMLDetailsElement.zig	html/semantics/interactive-elements	details
+src/webidl/*/ToggleEvent.zig	html/semantics/popovers,html/semantics/interactive-elements	toggles
+src/webidl/*/CommandEvent.zig	html/semantics/the-button-element,html/semantics/popovers,html/semantics/interactive-elements	commands
+src/webidl/*/CloseWatcher.zig	html/semantics/interactive-elements,html/semantics/popovers,html/interaction	close watchers
+src/webidl/*/HTMLAnchorElement.zig	html/semantics/links,html/browsers,referrer-policy,html/dom	links
+src/webidl/*/HTMLAreaElement.zig	html/semantics/links,html/semantics/embedded-content	links
+src/webidl/*/HTMLHyperlinkElementUtils.zig	html/semantics/links,url,html/dom	links
+src/webidl/*/HTMLLinkElement.zig	html/semantics/document-metadata,css,fetch,referrer-policy,content-security-policy,subresource-integrity,resource-timing	link
+src/webidl/*/HTMLStyleElement.zig	css,html/semantics/document-metadata,shadow-dom,content-security-policy	style
+src/webidl/*/HTMLMetaElement.zig	html/semantics/document-metadata,referrer-policy,content-security-policy	meta
+src/webidl/*/HTMLBaseElement.zig	html/semantics/document-metadata,html/infrastructure,url	base
+src/webidl/*/HTMLTitleElement.zig	html/semantics/document-metadata,html/dom	title
+src/webidl/*/HTMLTemplateElement.zig	html/semantics/scripting-1,shadow-dom,domparsing,dom/nodes	template
+src/webidl/*/HTMLSlotElement.zig	shadow-dom,dom/nodes	slots
+src/webidl/*/Slottable.zig	shadow-dom	slots
+src/webidl/*/MathML*.zig	mathml	MathML
+src/webidl/*/HTMLOrSVGOrMathMLElement.zig	html/dom,mathml,html/interaction	dataset, focus
+src/webidl/*/SVG*.zig	html/dom,html/syntax,dom/nodes,content-security-policy,sanitizer-api,svg-aam,web-animations,css	SVG
+src/webidl/*/TimeEvent.zig	sanitizer-api,web-animations	SMIL
+src/webidl/*/Range*.zig	dom/ranges,selection,editing	ranges
+src/webidl/*/AbstractRange.zig	dom/ranges,selection,editing	ranges
+src/webidl/*/StaticRange.zig	dom/ranges,selection,editing	ranges
+src/webidl/*/Selection*.zig	selection,editing,dom/ranges	selection
+src/webidl/*/Highlight*.zig	css/css-highlight-api	highlights
+src/webidl/*/TreeWalker.zig	dom/traversal	traversal
+src/webidl/*/NodeIterator.zig	dom/traversal	traversal
+src/webidl/*/NodeFilter.zig	dom/traversal	traversal
+src/webidl/*/MutationObserver*.zig	dom/nodes,dom/events,custom-elements,editing	observers
+src/webidl/*/MutationRecord.zig	dom/nodes,dom/events,custom-elements	observers
+src/webidl/*/Abort*.zig	dom/abort,fetch,streams,dom/events,web-locks	abort
+src/webidl/*/CustomElementRegistry.zig	custom-elements,shadow-dom,html/semantics/forms,dom/nodes	custom elements
+src/webidl/*/CustomStateSet.zig	custom-elements,css/selectors	custom elements
+src/webidl/*/ElementInternals.zig	custom-elements,html/semantics/forms,wai-aria,accname	custom elements
+src/webidl/*/ShadowRoot.zig	shadow-dom,dom/nodes,css,custom-elements	shadow DOM
+src/webidl/*/DOMParser.zig	domparsing,trusted-types,dom/nodes	DOMParser
+src/webidl/*/XMLSerializer.zig	domparsing,dom/nodes	serialization
+src/webidl/*/DOMTokenList.zig	dom/nodes,dom/lists,html/dom,shadow-dom	token lists
+src/webidl/*/DOMStringMap.zig	html/dom	dataset
+src/webidl/*/DOMStringList.zig	html/dom,IndexedDB	string lists
+src/webidl/*/DOMImplementation.zig	dom/nodes,domparsing,html/dom	documents
+src/webidl/*/DocumentType.zig	dom/nodes,domparsing,html/syntax	doctypes
+src/webidl/*/DocumentFragment.zig	dom/nodes,shadow-dom,domparsing	fragments
+src/webidl/*/Comment.zig	dom/nodes,domparsing	comments
+src/webidl/*/ProcessingInstruction.zig	dom/nodes,domparsing	PIs
+src/webidl/*/CDATASection.zig	dom/nodes,domparsing	CDATA
+src/webidl/*/Attr.zig	dom/nodes,dom/collections,html/dom	attributes
+src/webidl/*/NamedNodeMap.zig	dom/nodes,dom/collections	attributes
+src/webidl/*/NodeList.zig	dom/nodes,dom/collections,html/dom	collections
+src/webidl/*/HTMLCollection.zig	dom/nodes,dom/collections,html/dom	collections
+src/webidl/*/HTMLAllCollection.zig	html/dom,dom/collections	document.all
+src/webidl/*/HTMLFormControlsCollection.zig	html/semantics/forms,dom/collections	collections
+src/webidl/*/HTMLOptionsCollection.zig	html/semantics/forms,dom/collections	collections
+src/webidl/*/CustomEvent.zig	dom/events	events
+src/webidl/*/UIEvent.zig	dom/events,html/interaction,editing	UI events
+src/webidl/*/FocusEvent.zig	html/interaction,dom/events,shadow-dom	focus
+src/webidl/*/MouseEvent.zig	dom/events,html/interaction,html/semantics,editing	mouse
+src/webidl/*/PointerEvent.zig	dom/events,html/interaction,editing	pointer
+src/webidl/*/KeyboardEvent.zig	dom/events,html/interaction,editing,html/semantics/forms	keyboard
+src/webidl/*/InputEvent.zig	editing,html/semantics/forms,dom/events	input
+src/webidl/*/CompositionEvent.zig	editing,dom/events	composition
+src/webidl/*/WheelEvent.zig	dom/events	wheel
+src/webidl/*/TouchEvent.zig	dom/events	touch
+src/webidl/*/Touch*.zig	dom/events	touch
+src/webidl/*/DragEvent.zig	html/editing,editing,dom/events	drag and drop
+src/webidl/*/DataTransfer*.zig	html/editing,editing,clipboard-apis	drag and drop
+src/webidl/*/HashChangeEvent.zig	html/browsers	navigation events
+src/webidl/*/PopStateEvent.zig	html/browsers,navigation-api	navigation events
+src/webidl/*/PageTransitionEvent.zig	html/browsers	navigation events
+src/webidl/*/PageRevealEvent.zig	html/browsers,navigation-api	navigation events
+src/webidl/*/PageSwapEvent.zig	html/browsers,navigation-api	navigation events
+src/webidl/*/BeforeUnloadEvent.zig	html/browsers	navigation events
+src/webidl/*/Navigation*.zig	navigation-api,html/browsers	the Navigation API
+src/webidl/*/History.zig	html/browsers,navigation-api	history
+src/webidl/*/Location.zig	*	location: every page
+src/webidl/*/ErrorEvent.zig	html/webappapis,workers	errors
+src/webidl/*/PromiseRejectionEvent.zig	html/webappapis	unhandled rejections
+src/webidl/*/MessageEvent.zig	webmessaging,workers,service-workers,websockets,eventsource	messaging
+src/webidl/*/MessageChannel.zig	webmessaging,workers,service-workers,html/webappapis,streams	messaging
+src/webidl/*/MessagePort.zig	webmessaging,workers,service-workers,html/webappapis,streams	messaging
+src/webidl/*/BroadcastChannel.zig	webmessaging,workers,service-workers	messaging
+src/webidl/*/SharedWorker.zig	workers,webmessaging	shared workers
+src/webidl/*/AbstractWorker.zig	workers	workers
+src/webidl/*/ServiceWorker*.zig	service-workers	service workers
+src/webidl/*/Client*.zig	service-workers	service workers
+src/webidl/*/WindowClient.zig	service-workers	service workers
+src/webidl/*/Extendable*.zig	service-workers	service workers
+src/webidl/*/FetchEvent.zig	service-workers	service workers
+src/webidl/*/Cache*.zig	service-workers	the Cache API
+src/webidl/*/NavigationPreloadManager.zig	service-workers	service workers
+src/webidl/*/Fullscreen*.zig	fullscreen	fullscreen
+src/webidl/*/WebAssembly*.zig	wasm	wasm
+src/webidl/*/Console*.zig	console	console
+src/webidl/*/console*.zig	console	console
+src/webidl/*/VisibilityStateEntry.zig	page-visibility,performance-timeline	visibility
+src/webidl/*/UserActivation.zig	html/interaction	user activation
+src/webidl/*/Navigator.zig	html/webappapis,html/dom,geolocation,permissions,clipboard-apis,web-locks,webauthn,service-workers,screen-orientation,beacon,cookies	navigator
+src/webidl/*/Navigator*.zig	html/webappapis,html/dom,geolocation,permissions,clipboard-apis,web-locks,webauthn,service-workers,screen-orientation,beacon,cookies	navigator mixins
+src/webidl/*/BarProp.zig	html/browsers	bars
+src/webidl/*/External.zig	html/webappapis	external
+src/webidl/*/ElementContentEditable.zig	editing,html/editing,html/dom	contenteditable
+src/webidl/*/HTML*Element.zig	html/dom,html/semantics,html/syntax,dom/nodes	the other HTML elements
+src/webidl/*/WEBGL_*.zig	-	WebGL: no worklist directory
+src/webidl/*/WebGL*.zig	-	WebGL: no worklist directory
+src/webidl/*/OES_*.zig	-	WebGL: no worklist directory
+src/webidl/*/EXT_*.zig	-	WebGL: no worklist directory
+src/webidl/*/ANGLE_*.zig	-	WebGL: no worklist directory
+src/webidl/*/GPU*.zig	-	WebGPU: no worklist directory
+src/webidl/*/XR*.zig	-	WebXR: no worklist directory
+src/webidl/*/Bluetooth*.zig	-	Web Bluetooth: no worklist directory
+src/webidl/*/USB*.zig	-	WebUSB: no worklist directory
+src/webidl/*/HID*.zig	-	WebHID: no worklist directory
+src/webidl/*/Serial*.zig	-	Web Serial: no worklist directory
+src/webidl/*/MIDI*.zig	-	Web MIDI: no worklist directory
+src/webidl/*/RTC*.zig	-	WebRTC: no worklist directory
+src/webidl/*/Speech*.zig	-	Web Speech: no worklist directory
+src/webidl/*/Payment*.zig	-	Payment Request: no worklist directory
+src/webidl/*/Gamepad*.zig	-	Gamepad: no worklist directory
+src/webidl/*/Sensor*.zig	-	sensors: no worklist directory
+src/webidl/*/*Sensor.zig	-	sensors: no worklist directory
+src/webidl/*/Presentation*.zig	-	Presentation API: no worklist directory
+src/webidl/**	*	every other interface: its reach is not mapped yet
+#
+# ---- The DOM: its core is WIDE; each other file by its area ----
+src/dom/node_*.zig	*	nodes
+src/dom/tree*.zig	*	trees: insert, remove, scope, teardown
+src/dom/dying_trees.zig	*	tree teardown
+src/dom/teardown_sweeps.zig	*	teardown
+src/dom/refcount*.zig	*	reference counting
+src/dom/handles.zig	*	handles
+src/dom/hook.zig	*	hooks
+src/dom/root.zig	*	the module root
+src/dom/instance_*.zig	*	instances
+src/dom/same_object*.zig	*	wrapper identity
+src/dom/wrapper_tracing.zig	*	the collector's edges
+src/dom/mutation.zig	*	insert and remove
+src/dom/element_*.zig	*	elements: data, attributes, names, tasks
+src/dom/attr*.zig	*	attributes
+src/dom/character_data.zig	*	text
+src/dom/event_dispatch.zig	*	dispatch
+src/dom/event_path.zig	*	dispatch
+src/dom/event_listener_*.zig	*	listeners
+src/dom/event_handlers.zig	*	handlers
+src/dom/event_construction.zig	*	events
+src/dom/fire_event.zig	*	events
+src/dom/local_event_steps.zig	*	events
+src/dom/retarget.zig	*	dispatch
+src/dom/dom_exceptions.zig	*	every thrown error
+src/dom/document_autofocus.zig	html/interaction,html/semantics/forms	autofocus
+src/dom/document_language.zig	html/dom,css/selectors,css	the document's language
+src/dom/document_last_modified.zig	html/dom	lastModified
+src/dom/document_*.zig	*	documents: lifecycle, state, scripts, fetches, origin, rendering
+src/dom/global_settings.zig	*	settings objects
+src/dom/window_*.zig	*	the window
+src/dom/navigables.zig	*	navigables
+src/dom/navigable_container.zig	*	navigables
+src/dom/child_navigables.zig	*	navigables
+src/dom/content_navigables.zig	*	navigables
+src/dom/auxiliary_navigables.zig	*	navigables
+src/dom/top_level_traversables.zig	*	navigables
+src/dom/history_traversal.zig	*	session history
+src/dom/unloading_cleanup.zig	*	unloading
+src/dom/bfcache.zig	*	unloading
+src/dom/update_the_rendering.zig	*	the event loop's rendering step
+src/dom/idle_periods.zig	*	the event loop's idle step
+src/dom/process_start.zig	*	process start
+src/dom/browser_*.zig	*	the browser's state
+src/dom/agent_*.zig	*	agents and agent clusters
+src/dom/origin_record.zig	*	origins
+src/dom/extract_origin.zig	*	origins
+src/dom/policy_containers.zig	*	policy containers
+src/dom/cross_origin.zig	*	cross-origin objects
+src/dom/script_elements.zig	*	script elements: testharness.js
+src/dom/finish_parsing_children.zig	*	the parser's steps
+src/dom/cloning_steps.zig	*	cloning
+src/dom/adopting_steps.zig	*	adoption
+src/dom/live_collections.zig	*	collections
+src/dom/names.zig	*	names
+src/dom/string_lists.zig	*	string lists
+src/dom/reflect*.zig	*	reflected attributes
+src/dom/union_values.zig	*	union values
+src/dom/callback_sequences.zig	*	callbacks
+src/dom/html_mock.zig	*	the html hook's stand-in
+src/dom/orphan_states.zig	*	orphans
+src/dom/template_contents.zig	*	templates
+src/dom/custom_elements.zig	*	custom element reactions run in every DOM operation
+src/dom/shadow_dom_algorithms.zig	*	shadow trees
+src/dom/shadow_hosts.zig	*	shadow trees
+src/dom/slot_helpers.zig	*	slots
+src/dom/designated_elements.zig	*	designated elements
+src/dom/fetch_objects.zig	*	fetch's objects for documents
+src/dom/style/**	css,html,dom,shadow-dom,custom-elements,web-animations,editing,selection,fullscreen,forced-colors-mode,mathml,html-aam,accname,wai-aria	computed style is read everywhere
+src/dom/animations/**	web-animations,css/css-animations,css/css-transitions,css/motion,css/css-view-transitions,css/css-typed-om	animations
+src/dom/smil/**	sanitizer-api,html/dom,web-animations	SMIL
+src/dom/xpath/**	domxpath	XPath
+src/dom/svg_*.zig	html/dom,html/syntax,dom/nodes,content-security-policy,sanitizer-api,svg-aam,web-animations,css,shadow-dom	SVG
+src/dom/accessibility*.zig	accessibility,wai-aria,accname,html-aam,svg-aam,graphics-aria,dpub-aam,core-aam	accessibility
+src/dom/activation.zig	dom/events,html/semantics,html/interaction	activation behaviour
+src/dom/ancestor_revealing.zig	html/dom,html/semantics/interactive-elements,html/browsers	hidden=until-found
+src/dom/bitmap_serialization.zig	html/semantics/embedded-content,webmessaging,html/webappapis	image bitmaps
+src/dom/image_bitmaps.zig	html/semantics/embedded-content,webmessaging,html/webappapis	image bitmaps
+src/dom/blob_*.zig	FileAPI,fetch,xhr,url,IndexedDB,webmessaging,streams	Blob
+src/dom/file_lists.zig	FileAPI,html/semantics/forms	FileList
+src/dom/boundary_points.zig	dom/ranges,selection,editing,html/editing,dom/nodes	ranges
+src/dom/range_*.zig	dom/ranges,selection,editing,html/editing,dom/nodes	ranges
+src/dom/live_range_list.zig	dom/ranges,selection,editing,html/editing,dom/nodes	live ranges
+src/dom/selection.zig	selection,editing,dom/ranges,html/editing,html/semantics/forms	selection
+src/dom/editor_states.zig	editing,html/editing,selection	editing
+src/dom/drag_data_store.zig	html/editing,editing,clipboard-apis	drag and drop
+src/dom/canvas_2d.zig	html/semantics/embedded-content,html/dom	canvas
+src/dom/client_message_queues.zig	webmessaging,workers,service-workers,html/webappapis	messaging
+src/dom/message_ports.zig	webmessaging,workers,service-workers,html/webappapis,streams	messaging
+src/dom/port_channels.zig	webmessaging,workers,service-workers,html/webappapis,streams	messaging
+src/dom/transferables.zig	webmessaging,workers,streams,html/webappapis,html/semantics/embedded-content	transfer
+src/dom/service_worker_clients.zig	service-workers,webmessaging	service workers
+src/dom/close_watcher_manager.zig	html/semantics/interactive-elements,html/semantics/popovers,html/interaction	close watchers
+src/dom/dialog.zig	html/semantics/interactive-elements,html/semantics/popovers,css/selectors,html/interaction	dialog
+src/dom/top_layer.zig	html/semantics/interactive-elements,html/semantics/popovers,fullscreen,css/selectors	the top layer
+src/dom/coep_reporting.zig	html/cross-origin-embedder-policy	COEP
+src/dom/coop_reporting.zig	html/cross-origin-opener-policy	COOP
+src/dom/csp_violations.zig	content-security-policy,trusted-types	CSP reports
+src/dom/nonce_hiding.zig	content-security-policy	nonces
+src/dom/sri_reporting.zig	subresource-integrity,content-security-policy	SRI
+src/dom/reporting.zig	content-security-policy,html/cross-origin-embedder-policy,html/cross-origin-opener-policy	reporting
+src/dom/sandboxing.zig	html/semantics/embedded-content,html/browsers,content-security-policy	sandboxing
+src/dom/cookie_*.zig	cookies,cookiestore,service-workers	cookies
+src/dom/crypto_keys.zig	WebCryptoAPI	crypto keys
+src/dom/developer_console.zig	console	console
+src/dom/inspector_probes.zig	-	DevTools
+src/dom/control_labels.zig	html/semantics/forms,accname,html-aam	labels
+src/dom/form_*.zig	html/semantics/forms,html/semantics/the-button-element,html/browsers,html/dom,custom-elements	forms
+src/dom/saved_form_state.zig	html/semantics/forms,html/browsers	forms
+src/dom/selected_content.zig	html/semantics/forms	select
+src/dom/containing_block.zig	css/cssom-view,css/css-position,intersection-observer,resize-observer	geometry
+src/dom/geometry_storage.zig	css/cssom-view,css/geometry,intersection-observer,resize-observer	geometry
+src/dom/intersection_*.zig	intersection-observer,html/semantics/embedded-content	observers
+src/dom/lazy_load_observer.zig	html/semantics/embedded-content,intersection-observer	lazy loading
+src/dom/resize_observations.zig	resize-observer	observers
+src/dom/mutation_observer_algorithms.zig	dom/nodes,dom/events,custom-elements,editing,html/dom	mutation observers
+src/dom/observer_registrations.zig	dom/nodes,dom/events,custom-elements,editing,intersection-observer,resize-observer	observers
+src/dom/registered_observer.zig	dom/nodes,dom/events,custom-elements,editing	mutation observers
+src/dom/declarative_shadow.zig	shadow-dom,domparsing,html/syntax,html/webappapis/dynamic-markup-insertion	declarative shadow roots
+src/dom/deferred_fetches.zig	fetch,beacon,html/browsers	fetchLater
+src/dom/keepalive_fetch.zig	fetch,beacon,html/browsers	keepalive
+src/dom/encoding_parse.zig	url,html/infrastructure,encoding,html/semantics/links	encoding-parse a URL
+src/dom/event_timing.zig	event-timing	event timing
+src/dom/frame_timing.zig	long-animation-frame,performance-timeline	frame timing
+src/dom/performance_*.zig	performance-timeline,user-timing,resource-timing,navigation-timing,event-timing,long-animation-frame,hr-time	timing
+src/dom/script_timing.zig	long-animation-frame,performance-timeline	script timing
+src/dom/focus_matching.zig	html/interaction,shadow-dom,css/selectors,html/semantics,editing	focus
+src/dom/focused_area.zig	html/interaction,shadow-dom,css/selectors,html/semantics,editing	focus
+src/dom/fragment_scroll.zig	html/browsers,dom/events,css/cssom-view,html/semantics/links,navigation-api	fragments
+src/dom/scroll_*.zig	dom/events,css/cssom-view,html/browsers	scrolling
+src/dom/target_element.zig	css/selectors,html/browsers	:target
+src/dom/heading_offsets.zig	css/selectors,html/semantics,html/dom	headings
+src/dom/html_pseudo_classes.zig	css/selectors,html/semantics,custom-elements,fullscreen	pseudo-classes
+src/dom/selector_matching.zig	css,dom/nodes,dom/collections,shadow-dom,custom-elements,html/semantics,fullscreen,editing	selector matching
+src/dom/style_sheet_owners.zig	css,html/semantics/document-metadata,shadow-dom,dom/nodes	style sheets
+src/dom/image_*.zig	html/semantics/embedded-content,css/css-images,html/dom,FileAPI	images
+src/dom/media_elements.zig	html/semantics/embedded-content,webvtt	media
+src/dom/indexeddb*.zig	IndexedDB	IndexedDB
+src/dom/navigation_*.zig	navigation-api,html/browsers,html/semantics/links,html/semantics/forms,html/semantics/embedded-content,service-workers,navigation-timing	navigation objects
+src/dom/pi_attributes.zig	dom/nodes,domparsing,html/syntax	processing instructions
+src/dom/pointer_*.zig	html/interaction,dom/events,css/selectors,editing,html/semantics/forms	pointers
+src/dom/touch_points.zig	dom/events,html/interaction	touch
+src/dom/streams_*.zig	streams,fetch,encoding,compression,FileAPI,webmessaging,websockets,xhr	streams
+src/dom/text_stream.zig	streams,encoding,fetch	text streams
+src/dom/token_lists.zig	dom/nodes,dom/lists,html/dom,shadow-dom,css	DOMTokenList
+src/dom/traversal.zig	dom/traversal,dom/nodes	traversal
+src/dom/trusted_types.zig	trusted-types,content-security-policy	trusted types
+src/dom/url_patterns.zig	urlpattern	URLPattern
+src/dom/user_activation_state.zig	html/interaction,fullscreen,clipboard-apis,html/browsers,editing,screen-orientation	user activation
+src/dom/view_transitions.zig	css/css-view-transitions	view transitions
+src/dom/visibility_state.zig	page-visibility,html/browsers	visibility
+src/dom/**	*	a DOM file no line names: unknown reach
+#
+# ---- The style system ----
+src/css/**	css,dom/nodes,html/semantics/document-metadata,html/semantics/selectors,html/dom,shadow-dom,custom-elements,web-animations,editing,fullscreen,forced-colors-mode,mathml	parsing and the cascade
+src/selector/**	css,dom/nodes,dom/collections,shadow-dom,custom-elements,html/semantics,fullscreen,editing	selector matching
+src/quirks/**	quirks,css,dom/nodes,html/semantics/selectors	quirks mode
+#
+# ---- Areas outside the DOM core ----
+src/fetch/**	fetch,xhr,cors,beacon,service-workers,resource-timing,navigation-timing,mixed-content,upgrade-insecure-requests,referrer-policy,content-security-policy,subresource-integrity,x-frame-options,html/semantics/scripting-1,html/semantics/embedded-content,html/semantics/document-metadata,html/browsers,html/cross-origin-opener-policy,html/cross-origin-embedder-policy,html/infrastructure,workers,eventsource,websockets,streams,FileAPI,cookies,cookiestore,css/css-fonts,css/css-font-loading,wasm,mimesniff	every request
+src/xhr/**	xhr,cors,content-security-policy,referrer-policy,mixed-content,upgrade-insecure-requests,service-workers,FileAPI,workers,encoding	XMLHttpRequest over fetch
+src/streams/**	streams,fetch,encoding,compression,FileAPI,webmessaging,xhr,service-workers,websockets	streams and bodies
+src/compression/**	compression,streams	CompressionStream
+src/encoding/**	encoding,html/syntax,html/infrastructure,url,xhr,fetch,FileAPI,streams,html/semantics/forms,domparsing,html/webappapis/dynamic-markup-insertion,websockets,eventsource,webmessaging,html/semantics/scripting-1,css/css-syntax	text decoding
+src/file/**	FileAPI,fetch,xhr,html/semantics/forms,html/semantics/embedded-content,url,IndexedDB,webmessaging,workers,streams,service-workers	Blob, File, blob: URLs
+src/mimesniff/**	mimesniff,fetch,xhr,html/semantics/scripting-1,html/semantics/embedded-content,html/browsers,html/semantics/document-metadata,workers,service-workers,css	MIME types
+src/csp/**	content-security-policy,trusted-types,html/semantics/scripting-1,html/browsers,html/webappapis,html/cross-origin-embedder-policy,workers,service-workers,fetch,xhr,websockets,eventsource,wasm,mixed-content,upgrade-insecure-requests	every request and script
+src/referrer_policy/**	referrer-policy,fetch,xhr,html/semantics,html/browsers,service-workers,workers,css,mixed-content	every request
+src/service_worker/**	service-workers,fetch,workers,xhr,cookiestore,resource-timing,navigation-timing,webmessaging,html/cross-origin-embedder-policy,html/cross-origin-opener-policy,mixed-content,referrer-policy,content-security-policy,upgrade-insecure-requests,html/browsers	fetch's controller check
+src/storage/**	IndexedDB,webstorage,cookies,cookiestore,web-locks,service-workers,workers,html/browsers	the stores
+src/cookiestore/**	cookiestore,cookies,service-workers	cookies
+src/credentials/**	webauthn	credentials
+src/webcrypto/**	WebCryptoAPI	crypto
+src/websocket/**	websockets,content-security-policy,mixed-content,cookies,workers	WebSocket
+src/eventsource/**	eventsource,cors,content-security-policy,workers	EventSource
+src/permissions/**	permissions,geolocation,clipboard-apis,screen-orientation,web-locks	permissions
+src/trusted_types/**	trusted-types,content-security-policy,html/webappapis/dynamic-markup-insertion,domparsing,sanitizer-api,html/semantics/scripting-1,dom/nodes,workers	trusted types
+src/console/**	console	console
+src/intl/**	css/css-text,html/dom,editing,selection,console	segmentation, locales
+src/urlpattern/**	urlpattern	URLPattern
+src/xml/**	domparsing,dom/nodes,html/the-xhtml-syntax,xhr,domxpath,html/browsers,editing	XML documents
+src/fs/**	FileAPI,IndexedDB	the file system
+src/devtools/**	-	DevTools: no worklist directory
+src/comprehensive_test.zig	none	a test
+#
+# ---- src/html: the script side, the parser, navigation, the window and workers are WIDE ----
+src/html/forms/**	html/semantics/forms,html/semantics/the-button-element,html/semantics/selectors,html/semantics/popovers,html/semantics/interactive-elements,html/dom,css/selectors,css/css-ui,html-aam,accname,wai-aria,selection,editing	form controls
+src/html/form_*.zig	html/semantics/forms,custom-elements,html/dom	forms
+src/html/autofill.zig	html/semantics/forms	autofill
+src/html/file_selection.zig	html/semantics/forms,FileAPI	file inputs
+src/html/web_storage/**	webstorage,html/browsers	localStorage
+src/html/structured_clone/**	html/webappapis/structured-clone,webmessaging,workers,service-workers,IndexedDB,html/infrastructure,streams,FileAPI,wasm,WebCryptoAPI,webidl	structured clone
+src/html/custom_elements/**	custom-elements,shadow-dom,dom/nodes,html/dom,html/semantics/forms,css/selectors,html/webappapis/dynamic-markup-insertion,domparsing	custom elements
+src/html/custom_elements.zig	custom-elements,shadow-dom,dom/nodes,html/dom,html/semantics/forms,css/selectors,html/webappapis/dynamic-markup-insertion,domparsing	custom elements
+src/html/upgrade.zig	custom-elements,shadow-dom,dom/nodes	custom element upgrades
+src/html/web_locks/**	web-locks	locks
+src/html/editing/**	editing,selection,clipboard-apis,html/editing,html/interaction,html/semantics/forms,dom/ranges	editing
+src/html/execcommand/**	editing,selection,clipboard-apis,html/editing,html/semantics/forms,dom/ranges	execCommand
+src/html/structure_commands.zig	editing,selection	editing commands
+src/html/word_navigation.zig	editing,selection	editing
+src/html/selection_focus.zig	selection,editing,html/interaction	selection
+src/html/media/**	html/semantics/embedded-content,webvtt,html/dom	media elements
+src/html/image_source_selection.zig	html/semantics/embedded-content,html/dom	images
+src/html/embedded_content.zig	html/semantics/embedded-content,html/browsers	embedded content
+src/html/dialog.zig	html/semantics/interactive-elements,html/semantics/popovers,css/selectors,html/interaction	dialog
+src/html/popover.zig	html/semantics/popovers,html/semantics/interactive-elements,css/selectors,html/interaction	popover
+src/html/close_watchers.zig	html/semantics/interactive-elements,html/semantics/popovers,html/interaction	close watchers
+src/html/details.zig	html/semantics/interactive-elements	details
+src/html/fullscreen.zig	fullscreen	fullscreen
+src/html/geolocation.zig	geolocation	geolocation
+src/html/screen_orientation.zig	screen-orientation	screen
+src/html/screen_info.zig	css/mediaqueries,css/cssom-view,screen-orientation	screen
+src/html/async_clipboard.zig	clipboard-apis	clipboard
+src/html/drag_and_drop.zig	html/editing,editing	drag and drop
+src/html/webassembly_streaming.zig	wasm	wasm
+src/html/sanitizer.zig	sanitizer-api	sanitizer
+src/html/tables.zig	html/semantics/tabular-data	tables
+src/html/inner_text.zig	html/dom,editing	innerText
+src/html/access_keys.zig	html/interaction,html/editing	access keys
+src/html/accessibility_host.zig	accessibility,wai-aria,accname,html-aam	accessibility
+src/html/autofocus.zig	html/interaction,html/semantics/forms	autofocus
+src/html/focus*.zig	html/interaction,html/semantics,shadow-dom,css/selectors,editing	focus
+src/html/pseudo_classes.zig	css/selectors,html/semantics	pseudo-classes
+src/html/reading_flow.zig	css,html/interaction	reading flow
+src/html/user_activation.zig	html/interaction,fullscreen,clipboard-apis,html/browsers,editing	user activation
+src/html/user_input.zig	html/interaction,editing,dom/events,html/semantics/forms	user input
+src/html/serialization.zig	domparsing,html/webappapis/dynamic-markup-insertion,html/syntax,dom/nodes,shadow-dom	serialization
+src/html/html_insertion.zig	domparsing,html/webappapis/dynamic-markup-insertion,dom/nodes,shadow-dom,trusted-types	innerHTML
+src/html/dom_parser.zig	domparsing,trusted-types	DOMParser
+src/html/xml_document_*.zig	domparsing,dom/nodes,html/the-xhtml-syntax,xhr,html/browsers	XML documents
+src/html/style_block.zig	css,html/semantics/document-metadata	style blocks
+src/html/style_sheet_loading.zig	css,html/semantics/document-metadata,fetch,referrer-policy,content-security-policy,mixed-content,shadow-dom,subresource-integrity	style sheets
+src/html/link_types.zig	html/semantics/document-metadata,html/semantics/links,fetch,css,subresource-integrity	link types
+src/html/icon_loading.zig	html/semantics/document-metadata	icons
+src/html/hyperlink_auditing.zig	html/semantics/links	ping
+src/html/downloads.zig	html/semantics/links,html/browsers	downloads
+src/html/svg_element_interface.zig	html/dom,html/syntax,dom/nodes,sanitizer-api,svg-aam	SVG elements
+src/html/simple_dialogs.zig	html/webappapis	alert, confirm, prompt
+src/html/base64_utility.zig	html/webappapis	atob, btoa
+src/html/find_in_page.zig	html/dom	find in page
+src/html/origin_domain.zig	html/browsers	document.domain
+src/html/document_abort.zig	html/browsers,html/webappapis,fetch	document abort
+src/html/permissions_policy.zig	html/semantics/embedded-content,html/browsers,permissions,geolocation,clipboard-apis,fullscreen,screen-orientation	permissions policy
+src/html/user_agent_override.zig	html/webappapis,html/dom	the user agent string
+src/html/**	*	script execution, the parser, navigation, the window, workers, the microtask checkpoint: every page
+#
+# ---- The tests/wpt gitlink: merge_gate resolves it to the WPT files it changes; one it cannot is WIDE ----
+tests/wpt	*	the served tree, when the change in it cannot be read
+#
+# ---- Any other source file ----
+src/**	*	a source file no line names: unknown reach
