@@ -1200,11 +1200,16 @@ test "an attribute nothing but selectors reads reaches its element and the selec
 /// author names, each set, changed and removed on the elements it applies
 /// to (and on generic and SVG elements), and after each, every element's
 /// cached style compared with a full recompute. A mismatch names the
-/// attribute: the table lacks a reader, and gets the row.
+/// attribute: the table lacks a reader, and gets the row. Each row is
+/// exercised where the element's own style stays as it was (else the
+/// serial chain re-resolves its subtree whatever the row says), and in a
+/// second variant whose sheets read no form-owner state, so the form
+/// attributes take their own rows. Crane has no cellpadding hint yet
+/// (GitHub #238): the table rows' cellpadding has no reader to find.
 const attribute_oracle_setup =
     \\const oracleCases = [["abbr",null,["th"],"a","b"],["accept",null,["input"],"a","b"],["accept-charset",null,["form"],"a","b"],["accesskey",null,["*"],"a","b"],["action",null,["form"],"a","b"],["alpha",null,["input"],"a","b"],["alt",null,["area"],"a","b"],["autocapitalize",null,["*"],"a","b"],["autocomplete",null,["form","input"],"a","b"],["autocorrect",null,["*"],"a","b"],["autofocus",null,["*"],"a","b"],["checked",null,["input"],"","x"],["cite",null,["blockquote"],"a","b"],["class",null,["*"],"k1","k2"],["closedby",null,["dialog"],"a","b"],["colorspace",null,["input"],"a","b"],["cols",null,["textarea"],"3","9"],["colspan",null,["td"],"2","3"],["command",null,["button"],"a","b"],["commandfor",null,["button"],"a","b"],["content",null,["meta"],"dark","light"],["contenteditable",null,["*"],"true","false"],["coords",null,["area"],"a","b"],["datetime",null,["del","time"],"a","b"],["dir",null,["*","bdo"],"rtl","auto"],["dirname",null,["input"],"a","b"],["disabled",null,["button","fieldset"],"","x"],["draggable",null,["*"],"a","b"],["enctype",null,["form"],"a","b"],["enterkeyhint",null,["*"],"a","b"],["for",null,["label","output"],"in-text","nope"],["form",null,["button","fieldset"],"fm","nope"],["formaction",null,["button"],"a","b"],["formenctype",null,["button"],"a","b"],["formmethod",null,["button"],"a","b"],["formnovalidate",null,["button"],"","x"],["formtarget",null,["button"],"a","b"],["headers",null,["td"],"th1","nope"],["headingoffset",null,["*"],"1","3"],["headingreset",null,["*"],"","x"],["height",null,["canvas"],"10","20"],["hidden",null,["*"],"","until-found"],["high",null,["meter"],"8","2"],["href",null,["a"],"#a","#b"],["http-equiv",null,["meta"],"content-language","refresh"],["id",null,["*"],"i1","i2"],["inert",null,["*"],"","x"],["inputmode",null,["*"],"a","b"],["itemid",null,["*"],"a","b"],["itemprop",null,["*"],"a","b"],["itemref",null,["*"],"a","b"],["itemscope",null,["*"],"a","b"],["itemtype",null,["*"],"a","b"],["label",null,["optgroup"],"l",""],["lang",null,["*"],"fr","ar"],["list",null,["input"],"dl1","nope"],["low",null,["meter"],"2","8"],["max",null,["input","meter"],"4","1"],["maxlength",null,["input"],"1","9"],["method",null,["form"],"a","b"],["min",null,["input","meter"],"3","10"],["minlength",null,["input"],"3","0"],["multiple",null,["input"],"","x"],["name",null,["button","details","fieldset","form"],"g1","g2"],["nonce",null,["*"],"a","b"],["novalidate",null,["form"],"","x"],["open",null,["details","dialog"],"","x"],["optimum",null,["meter"],"5","1"],["pattern",null,["input"],"[0-9]+","x"],["placeholder",null,["input"],"p",""],["popover",null,["*"],"auto","manual"],["popovertarget",null,["button"],"a","b"],["popovertargetaction",null,["button"],"a","b"],["readonly",null,["input"],"","x"],["required",null,["input"],"","x"],["reversed",null,["ol"],"","x"],["rows",null,["textarea"],"3","9"],["rowspan",null,["td"],"2","3"],["scope",null,["th"],"row","col"],["selected",null,["option"],"","x"],["shape",null,["area"],"a","b"],["size",null,["input","select"],"3","1"],["slot",null,["*"],"s1","s2"],["span",null,["col","colgroup"],"2","3"],["spellcheck",null,["*"],"a","b"],["start",null,["ol"],"3","7"],["step",null,["input"],"2","any"],["style",null,["*"],"color: rgb(9, 9, 9)","opacity: 0.5"],["switch",null,["input"],"","x"],["tabindex",null,["*"],"0","-1"],["target",null,["a","form"],"a","b"],["title",null,["*","abbr","dfn","input"],"a","b"],["translate",null,["*"],"no","yes"],["value",null,["button","data","input","li"],"5","x"],["width",null,["canvas"],"10","20"],["wrap",null,["textarea"],"hard","soft"],["writingsuggestions",null,["*"],"a","b"],["name",null,["meta"],"color-scheme","description"],["content",null,["meta"],"dark","light"],["align",null,["div","p","td","table"],"center","right"],["valign",null,["td","tr","tbody"],"top","bottom"],["bgcolor",null,["body","table","td","tr"],"red","blue"],["background",null,["body","td"],"#a","#b"],["border",null,["table","img"],"1","3"],["cellpadding",null,["table"],"5","10"],["cellspacing",null,["table"],"4","8"],["rules",null,["table"],"all","cols"],["frame",null,["table"],"box","void"],["nowrap",null,["td"],"","x"],["text",null,["body"],"red","blue"],["link",null,["body"],"red","blue"],["vlink",null,["body"],"red","blue"],["alink",null,["body"],"red","blue"],["face",null,["font"],"serif","monospace"],["color",null,["font","hr"],"red","blue"],["size",null,["font","hr"],"3","5"],["noshade",null,["hr"],"","x"],["clear",null,["br"],"","x"],["compact",null,["ol","ul"],"","x"],["type",null,["ol","ul","li","input"],"checkbox","radio"],["hspace",null,["img"],"5","9"],["vspace",null,["img"],"5","9"],["char",null,["td"],"","x"],["charoff",null,["td"],"","x"],["abbr",null,["td"],"","x"],["axis",null,["td"],"","x"],["marginwidth",null,["body"],"5","9"],["marginheight",null,["body"],"5","9"],["leftmargin",null,["body"],"5","9"],["topmargin",null,["body"],"5","9"],["value",null,["li"],"5","9"],["alignment-baseline",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["baseline-shift",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["clip",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["clip-path",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["clip-rule",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["color",null,["svg:rect","svg:text","svg:g","svg:a"],"red","blue"],["color-interpolation",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["color-interpolation-filters",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["color-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["cursor",null,["svg:rect","svg:text","svg:g","svg:a"],"pointer","auto"],["cx",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["cy",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["d",null,["svg:rect","svg:text","svg:g","svg:a"],"M0 0 L5 5","M1 1"],["direction",null,["svg:rect","svg:text","svg:g","svg:a"],"rtl","ltr"],["display",null,["svg:rect","svg:text","svg:g","svg:a"],"none","inline"],["dominant-baseline",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["fill",null,["svg:rect","svg:text","svg:g","svg:a"],"red","blue"],["fill-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["fill-rule",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["filter",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["flood-color",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["flood-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-family",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-size",null,["svg:rect","svg:text","svg:g","svg:a"],"20","9"],["font-size-adjust",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-stretch",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-style",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-variant",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-weight",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["glyph-orientation-horizontal",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["glyph-orientation-vertical",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["height",null,["svg:rect","svg:text","svg:g","svg:a"],"10","20"],["image-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["letter-spacing",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["lighting-color",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["marker-end",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["marker-mid",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["marker-start",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["mask",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["mask-type",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"0.5","1"],["overflow",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["paint-order",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["pointer-events",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["r",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["rx",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["ry",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["shape-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stop-color",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stop-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke",null,["svg:rect","svg:text","svg:g","svg:a"],"red","blue"],["stroke-dasharray",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-dashoffset",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-linecap",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-linejoin",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-miterlimit",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-width",null,["svg:rect","svg:text","svg:g","svg:a"],"2","5"],["text-anchor",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["text-decoration",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["text-overflow",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["text-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["transform",null,["svg:rect","svg:text","svg:g","svg:a"],"translate(1)","scale(2)"],["transform-origin",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["unicode-bidi",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["vector-effect",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["visibility",null,["svg:rect","svg:text","svg:g","svg:a"],"hidden","visible"],["white-space",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["width",null,["svg:rect","svg:text","svg:g","svg:a"],"10","20"],["word-spacing",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["writing-mode",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["x",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["y",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["href",null,["svg:rect","svg:text","svg:g","svg:a"],"#a","#b"],["class",null,["svg:rect","svg:text","svg:g","svg:a"],"k1","k2"],["style",null,["svg:rect","svg:text","svg:g","svg:a"],"fill: red","opacity: 0.5"],["viewBox",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["preserveAspectRatio",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["lang",null,["svg:rect","svg:text","svg:g","svg:a"],"fr","ar"],["xmlns","http://www.w3.org/2000/xmlns/",["svg:svg"],"http://www.w3.org/2000/svg","x"],["xmlns:xlink","http://www.w3.org/2000/xmlns/",["svg:svg","svg:g"],"http://www.w3.org/1999/xlink","x"],["xlink:href","http://www.w3.org/1999/xlink",["svg:a","svg:use"],"#a","#b"],["xlink:title","http://www.w3.org/1999/xlink",["svg:a"],"t","u"],["xml:lang","http://www.w3.org/XML/1998/namespace",["svg:g","svg:text","div"],"fr","ar"],["xml:space","http://www.w3.org/XML/1998/namespace",["svg:text"],"preserve","default"],["slot",null,["host-child"],"s2","s1"],["name",null,["slot"],"s2","s3"],["ad-label-text",null,["*"],"x","y"],["data-k",null,["*"],"1","2"],["aria-hidden",null,["*"],"true","false"],["x-y",null,["*","svg:rect"],"a","b"],["foo",null,["*","input"],"a","b"]];
     \\globalThis.oracleCases = oracleCases;
-    \\document.head.innerHTML = `<meta name="color-scheme" content="light"><meta name="description" content="d"><style>
+    \\const oracleHead = `<meta name="color-scheme" content="light"><meta name="description" content="d"><style>
     \\@namespace xml url(http://www.w3.org/XML/1998/namespace);
     \\@namespace xl url(http://www.w3.org/1999/xlink);
     \\.t { transition: opacity 1s; }
@@ -1232,6 +1237,12 @@ const attribute_oracle_setup =
     \\::part(p1) { color: rgb(23, 0, 0); } ::slotted(span) { color: rgb(23, 1, 0); } :defined { border-bottom-color: rgb(24, 0, 0); }
     \\rect, text, g, path, use { fill: rgb(25, 0, 0); } a text { stroke: rgb(25, 1, 0); }
     \\</style>`;
+    \\// The table hints: Crane has no cellpadding hint yet (GitHub #238), so the table rows' cellpadding has no reader to find.
+    \\// Variant 1: no rule reads a form owner's or radio group's state, and no :disabled in an ancestor position,
+    \\// so the form attributes take their own rows (Features.reads_form_aggregate stays false).
+    \\document.head.innerHTML = globalThis.oracleVariant === 1
+    \\  ? oracleHead.split('\n').map((line) => (line.includes('{') && !line.startsWith('@') && !line.includes('<') ? (line.match(/[^{}]+\{[^}]*\}/g) || []).filter((rule) => !/:valid|:invalid|:default|:indeterminate|fieldset:disabled/.test(rule)).join(' ') : line)).join('\n')
+    \\  : oracleHead;
     \\document.body.className = 't';
     \\document.body.innerHTML = `
     \\<div id="o-div" class="t"><span>s</span><b>b</b><i>i</i></div><span id="o-span"><span>s</span><b>b</b></span>
@@ -1303,9 +1314,11 @@ const attribute_oracle_setup =
 
 const oracle_groups = 8;
 
-fn attributeOracle(group: usize) !void {
+fn attributeOracle(group: usize, variant: u8) !void {
     const page = try helpers.Page.open();
     defer page.close();
+    var set_variant: [48]u8 = undefined;
+    try page.run(try std.fmt.bufPrint(&set_variant, "globalThis.oracleVariant = {d};", .{variant}));
     try page.run(attribute_oracle_setup);
     const document = documentOf(page);
     const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
@@ -1343,7 +1356,15 @@ fn attributeOracle(group: usize) !void {
 }
 
 fn attributeOracle1() !void {
-    try attributeOracle(0);
+    try attributeOracle(0, 0);
+}
+
+fn attributeOracleNoFormOwner1() !void {
+    try attributeOracle(0, 1);
+}
+
+test "attribute oracle 1 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner1);
 }
 
 test "attribute oracle 1 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
@@ -1351,7 +1372,15 @@ test "attribute oracle 1 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle2() !void {
-    try attributeOracle(1);
+    try attributeOracle(1, 0);
+}
+
+fn attributeOracleNoFormOwner2() !void {
+    try attributeOracle(1, 1);
+}
+
+test "attribute oracle 2 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner2);
 }
 
 test "attribute oracle 2 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
@@ -1359,7 +1388,15 @@ test "attribute oracle 2 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle3() !void {
-    try attributeOracle(2);
+    try attributeOracle(2, 0);
+}
+
+fn attributeOracleNoFormOwner3() !void {
+    try attributeOracle(2, 1);
+}
+
+test "attribute oracle 3 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner3);
 }
 
 test "attribute oracle 3 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
@@ -1367,7 +1404,15 @@ test "attribute oracle 3 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle4() !void {
-    try attributeOracle(3);
+    try attributeOracle(3, 0);
+}
+
+fn attributeOracleNoFormOwner4() !void {
+    try attributeOracle(3, 1);
+}
+
+test "attribute oracle 4 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner4);
 }
 
 test "attribute oracle 4 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
@@ -1375,7 +1420,15 @@ test "attribute oracle 4 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle5() !void {
-    try attributeOracle(4);
+    try attributeOracle(4, 0);
+}
+
+fn attributeOracleNoFormOwner5() !void {
+    try attributeOracle(4, 1);
+}
+
+test "attribute oracle 5 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner5);
 }
 
 test "attribute oracle 5 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
@@ -1383,7 +1436,15 @@ test "attribute oracle 5 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle6() !void {
-    try attributeOracle(5);
+    try attributeOracle(5, 0);
+}
+
+fn attributeOracleNoFormOwner6() !void {
+    try attributeOracle(5, 1);
+}
+
+test "attribute oracle 6 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner6);
 }
 
 test "attribute oracle 6 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
@@ -1391,7 +1452,15 @@ test "attribute oracle 6 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle7() !void {
-    try attributeOracle(6);
+    try attributeOracle(6, 0);
+}
+
+fn attributeOracleNoFormOwner7() !void {
+    try attributeOracle(6, 1);
+}
+
+test "attribute oracle 7 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner7);
 }
 
 test "attribute oracle 7 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
@@ -1399,7 +1468,15 @@ test "attribute oracle 7 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle8() !void {
-    try attributeOracle(7);
+    try attributeOracle(7, 0);
+}
+
+fn attributeOracleNoFormOwner8() !void {
+    try attributeOracle(7, 1);
+}
+
+test "attribute oracle 8 of 8, with no rule reading a form owner's state: the same" {
+    try helpers.onFreshThread(attributeOracleNoFormOwner8);
 }
 
 test "attribute oracle 8 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
