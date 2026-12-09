@@ -7104,7 +7104,9 @@ fn traceFrameDelay(integration: *IFrameIntegration, what: []const u8, url: []con
 
 /// HTML §4.8.5: a container delays its node document when its active
 /// document is not ready for post-load tasks, its navigable is delaying
-/// load events, or anything delays its active document's load event.
+/// load events, or anything delays its active document's load event - the
+/// last, as the browsers read it, only while that document's own load is
+/// under way, and its child navigables' always (below).
 ///
 /// Every container whose node document is `document`, shadow trees
 /// included: "for each element element of that type, the user agent must
@@ -7135,7 +7137,42 @@ fn iframesDelayLoadEvent(document: *runtime.Instance) bool {
         if (lazyLoaded(integration)) continue;
         if (integration.delaying_load) return true;
         const active = activeDocumentOf(integration) orelse continue;
-        if (!document_lifecycle.isReadyForPostLoadTasks(active) or document_lifecycle.delaysLoadEvent(active)) return true;
+        if (!document_lifecycle.isReadyForPostLoadTasks(active)) return true;
+        // The third condition, "anything that delays the load event of" the
+        // active document, holds only while that document's own load is
+        // under way (Document's lifecycleLoadUnderWay). Once it is over, a
+        // resource it starts - an image, a script, a style sheet, media -
+        // no longer holds this document; a frame it inserts, at any depth,
+        // still does (the same rule, one level down). HTML 4.8.5 read
+        // literally holds this document for those resources too; golden
+        // rule 2, no newer spec (whatwg/html has no issue on it), the
+        // browsers agree on resources and split on frames - lane pages3's
+        // probe, 2026-12-09, a parent held 1.5 s by its own image, the
+        // child's post-load resource held 5 s:
+        // - an img the child appends after its load, an unattached Image,
+        //   one its load handler starts, one a grandchild starts after its
+        //   own load: the parent loads at 1.5-2.2 s in Chrome 157, Firefox
+        //   161 and Safari 27.2 (Crane before: 5.0 s);
+        // - an iframe the child inserts after its load: Chrome (5.1 s) and
+        //   Safari (6.3 s) wait, Firefox (1.5 s) does not - the majority
+        //   waits, and so does Crane;
+        // - an img during the child's parse: all wait.
+        // Blink: Document::ShouldComplete reads AllDescendantsAreComplete,
+        // each descendant frame's Frame::IsLoading, which a finished load
+        // clears (FrameLoader::DidFinishNavigation -> ProgressTracker::
+        // ProgressCompleted) and only a navigation or FrameLoader::
+        // DidExplicitOpen (document.open() while the parent still needs its
+        // load) sets again - an image the frame starts later moves only its
+        // own document's load event delay count. WebKit: FrameLoader::
+        // checkCompleted returns at once once m_isComplete, and the parent's
+        // allChildrenAreComplete reads each child's
+        // preventsParentFromBeingComplete. (crane/pages3-child-resource-
+        // after-load.html; GitHub #119: an ad pixel whose server never
+        // answered, started by a cookie-sync frame after its load, held a
+        // news site's load past 90 s.)
+        if (document_lifecycle.loadUnderWay(active)) {
+            if (document_lifecycle.delaysLoadEvent(active)) return true;
+        } else if (iframesDelayLoadEvent(active)) return true;
     }
     return false;
 }

@@ -41,6 +41,8 @@ pub const Implementation = struct {
     load_delay_may_have_ended: *const fn (document: *runtime.Instance) void,
     script_delivery_discarded: *const fn (document: *runtime.Instance, removed_parser_blocker: bool) void,
     delays_load_event: *const fn (document: *runtime.Instance) bool,
+    /// Whether `document`'s own load is under way (`loadUnderWay`).
+    load_under_way: *const fn (document: *runtime.Instance) bool,
     is_ready_for_post_load_tasks: *const fn (document: *runtime.Instance) bool,
     /// HTML print() step 5: set the document's "print when loaded" flag,
     /// which "the end" step 12 reads.
@@ -207,6 +209,20 @@ pub fn delaysLoadEvent(document: *runtime.Instance) bool {
 pub fn setPrintWhenLoaded(document: *runtime.Instance) void {
     const impl = implementation.get() orelse return;
     impl.set_print_when_loaded(document);
+}
+
+/// Whether `document`'s own load is under way: it is not yet ready for
+/// post-load tasks, its load event's task is queued, or a document.open()
+/// parser's "the end" has not finished. Only then do its own resources -
+/// images, scripts, style sheets, media, anything that delays its load event
+/// - hold its container's document; once its load is over only its child
+/// navigables still do (HTMLIFrameElement's iframesDelayLoadEvent, the
+/// browsers' reading of HTML 4.8.5's third condition). With no
+/// implementation installed a document is loaded, as `isCompletelyLoaded`
+/// answers.
+pub fn loadUnderWay(document: *runtime.Instance) bool {
+    const impl = implementation.get() orelse return false;
+    return impl.load_under_way(document);
 }
 
 /// HTML "ready for post-load tasks", independent of current readiness and
@@ -506,6 +522,7 @@ test "without an installed implementation nothing is asked of a document" {
     try std.testing.expect(isCompletelyLoaded(&document));
     try std.testing.expect(isReadyForPostLoadTasks(&document));
     try std.testing.expect(!delaysLoadEvent(&document));
+    try std.testing.expect(!loadUnderWay(&document));
     try std.testing.expect(!isInitialAboutBlank(&document));
     try std.testing.expect(!isUnloading(&document));
     try std.testing.expect(!fireBeforeUnload(&document).canceled);

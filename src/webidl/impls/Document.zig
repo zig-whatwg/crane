@@ -309,6 +309,7 @@ pub fn installHooks() void {
         .load_delay_may_have_ended = &lifecycleLoadDelayMayHaveEnded,
         .script_delivery_discarded = &lifecycleScriptDeliveryDiscarded,
         .delays_load_event = &lifecycleDelaysLoadEvent,
+        .load_under_way = &lifecycleLoadUnderWay,
         .is_ready_for_post_load_tasks = &lifecycleIsReadyForPostLoadTasks,
         .set_print_when_loaded = &lifecycleSetPrintWhenLoaded,
         .mark_ready_for_post_load_tasks = &lifecycleMarkReadyForPostLoadTasks,
@@ -4688,6 +4689,23 @@ fn lifecycleDelaysLoadEvent(document: *runtime.Instance) bool {
         dom.content_navigables.delaysLoadEvent(document) or
         dom.style_sheet_owners.delaysLoadEvent(document) or
         dom.media_elements.mediaDelaysLoadEvent(document);
+}
+
+/// dom.document_lifecycle.loadUnderWay: `document`'s own load is under
+/// way - its first load until its load event's task runs ("the end" steps
+/// 1-13 and the queued step 9), or the load of a parser document.open() made
+/// (an active parser, or its "the end" waiting at steps 5-8). Blink's
+/// Frame::IsLoading: set as a navigation starts and by
+/// FrameLoader::DidExplicitOpen (a document.open() while the parent still
+/// needs its load event, ProgressTracker::ProgressStarted), cleared once the
+/// frame finished loading (FrameLoader::DidFinishNavigation ->
+/// ProgressCompleted, after the load event); WebKit's FrameLoader
+/// m_isComplete, false from started() until checkCompleted.
+fn lifecycleLoadUnderWay(document: *runtime.Instance) bool {
+    const internal = getInternal(document) orelse return false;
+    return !internal.ready_for_post_load_tasks or internal.pending_load_token != 0 or
+        internal.active_parser != null or internal.parsing_end_waiting_on_scripts or
+        internal.load_waiting_on_delay;
 }
 
 fn lifecycleIsReadyForPostLoadTasks(document: *runtime.Instance) bool {
