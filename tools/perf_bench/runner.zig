@@ -55,6 +55,10 @@ pub const Config = struct {
     profile_root: []const u8,
     round: u32,
     runs: u32,
+    /// The first run's index (`--first-run`): an adaptive pass's extension
+    /// runs `first_run` to `runs - 1` (lane costfast1), each run ordered as
+    /// it would be in one pass of `runs` (`launchOrder` takes the index).
+    first_run: u32 = 0,
     pins: []const engines.Pin,
     host: journal.Host,
     environ: *const std.process.Environ.Map,
@@ -602,7 +606,7 @@ pub const Runner = struct {
         var outcome: Outcome = .complete;
         var order_buf: [max_pins]usize = undefined;
         const order = order_buf[0..pins.len];
-        var r: u32 = 0;
+        var r: u32 = self.config.first_run;
         outer: while (r < self.config.runs) : (r += 1) {
             for (self.config.suite.pages, 0..) |page, pi| {
                 if (!self.selected(page)) continue;

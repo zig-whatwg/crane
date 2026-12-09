@@ -6146,6 +6146,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
             // The bounded fatal path (lane infra1, queue 254).
             .{ .name = "crash_handler", .module = b.createModule(.{ .root_source_file = b.path("tools/crash_handler.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            // The cost-row map and the memory list (lane costfast1), shared
+            // with merge_gate.
+            .{ .name = "cost_rows", .module = b.createModule(.{ .root_source_file = b.path("tools/cost_rows.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
         },
     });
     const perf_bench_exe = b.addExecutable(.{ .name = "perf_bench", .root_module = perf_bench_module });
@@ -6159,7 +6162,11 @@ pub fn build(b: *std.Build) void {
     // suite lists declared by its page and none declared but unlisted.
     const perf_suite_check = b.addRunArtifact(perf_bench_exe);
     perf_suite_check.setCwd(b.path("."));
-    perf_suite_check.addArgs(&.{ "check-suite", "--suite=tests/perf/suite.json", "--root=tests/perf" });
+    // And every workload named by the cost-row map's targeted lines or its
+    // baseline, and the memory list parsed (lane costfast1).
+    perf_suite_check.addArgs(&.{ "check-suite", "--suite=tests/perf/suite.json", "--root=tests/perf", "--cost-rows=tools/merge_gate_cost_rows.txt", "--memory-paths=tools/merge_gate_memory_paths.txt" });
+    perf_suite_check.addFileInput(b.path("tools/merge_gate_cost_rows.txt"));
+    perf_suite_check.addFileInput(b.path("tools/merge_gate_memory_paths.txt"));
     perf_suite_check.has_side_effects = true;
     test_step.dependOn(&perf_suite_check.step);
     // The memory-per-element pages are a suite of their own (one case per
