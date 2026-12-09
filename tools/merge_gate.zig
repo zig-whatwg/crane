@@ -8,7 +8,8 @@
 //! output - never a line a lane typed.
 //!
 //!   merge_gate --lane=<lane> --tip=<sha> [--evidence=<dir>] [--held=<file>]
-//!              [--main=<ref>] [--hot-paths=<file>]
+//!              [--main=<ref>] [--cost-rows=<file> --memory-paths=<file>]
+//!   merge_gate --cost-plan --tip=<sha> [--main=<ref>]
 //!
 //! The evidence directory (default <main checkout>/wpt-results/lanes/<lane>/
 //! evidence/, gitignored: the logs are megabytes, and a committed record
@@ -90,8 +91,16 @@
 //! cannot verify itself; [ruling gatefix2-3]).
 //!
 //! Policy is read at merge-base(T, main), never from the lane's tree: the
-//! hot-path list (tools/merge_gate_hot_paths.txt) a cost pair is required
-//! for.
+//! cost pair's (lane costfast1, [ruling costfast1-1]; tools/cost_rows.zig).
+//! The row map (tools/merge_gate_cost_rows.txt) says which changed paths
+//! need a pair and which workloads it must cover - the window's WINDOW
+//! `workloads=` line must hold every one, or it ran the whole suite - and
+//! the memory list (tools/merge_gate_memory_paths.txt) whether it needs the
+//! memory pass: a path on it, or an allocation call an added or removed line
+//! of src/ names. A window timed on Linux is noted: it counts no
+//! instructions. `--cost-plan` prints the window's --only and --steps for a
+//! tip. A merge base from before the row map reads the hot-path list
+//! (tools/merge_gate_hot_paths.txt), any of whose paths needs a pair.
 //!
 //! A release build's graph (lane infra1, queue 244, [ruling infra1-2]): a
 //! lane that changes a file the release builds' configuration depends on
@@ -209,28 +218,8 @@ pub fn isTestFilePath(p: []const u8) bool {
 }
 
 /// `pattern` against `s`: `**` is any run of characters, `/` included; `*`
-/// any run without `/`; every other character is itself.
-pub fn globMatch(pattern: []const u8, s: []const u8) bool {
-    if (pattern.len == 0) return s.len == 0;
-    if (mem.startsWith(u8, pattern, "**")) {
-        const rest = pattern[2..];
-        // "**/" also matches no directory at all.
-        if (mem.startsWith(u8, rest, "/") and globMatch(rest[1..], s)) return true;
-        var i: usize = 0;
-        while (i <= s.len) : (i += 1) if (globMatch(rest, s[i..])) return true;
-        return false;
-    }
-    if (pattern[0] == '*') {
-        var i: usize = 0;
-        while (i <= s.len) : (i += 1) {
-            if (globMatch(pattern[1..], s[i..])) return true;
-            if (i < s.len and s[i] == '/') return false;
-        }
-        return false;
-    }
-    if (s.len == 0 or s[0] != pattern[0]) return false;
-    return globMatch(pattern[1..], s[1..]);
-}
+/// any run without `/`; every other character is itself (cost_rows.zig's).
+pub const globMatch = cost_rows.globMatch;
 
 /// Evidence kinds by what a tree difference may hide from them.
 pub const Reach = enum {
@@ -2245,6 +2234,12 @@ pub const Options = struct {
     held: []const u8,
     main_ref: []const u8 = "main",
     hot_paths: ?[]const u8 = null,
+    /// `--cost-rows=<file>`, `--memory-paths=<file>`: the cost policy from
+    /// these files instead of the merge base's (lane costfast1).
+    cost_rows: ?[]const u8 = null,
+    memory_paths: ?[]const u8 = null,
+    /// `--cost-plan`: print what the tip's cost window must run, and stop.
+    cost_plan: bool = false,
     /// Where the other lanes' evidence directories are (`<root>/<lane>/
     /// evidence/`): the per-suite floor's references (queue 284). Default:
     /// the main checkout's wpt-results/lanes.
@@ -2707,12 +2702,23 @@ pub const CostPolicy = struct {
 
 /// What a lane's window must run (`merge_gate --cost-plan`).
 pub fn writeCostPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []const u8, main_ref: []const u8, policy: CostPolicy) !void {
-    _ = arena;
-    _ = w;
-    _ = git;
-    _ = tip_rev;
-    _ = main_ref;
-    _ = policy;
+    const tip = (try git.resolve(arena, tip_rev)) orelse return w.print("merge_gate --cost-plan: {s} is no commit here\n", .{tip_rev});
+    const base = (try git.mergeBase(arena, tip, main_ref)) orelse return w.print("merge_gate --cost-plan: {s} has no merge base with {s}\n", .{ tip, main_ref });
+    const paths = try git.names(arena, base, tip, null);
+    try w.print("cost plan: tip {s}, merge base {s} with {s}: {d} paths changed\n", .{ tip[0..10], base[0..10], main_ref, paths.len });
+    switch (try deriveCost(arena, git, base, tip, paths, policy)) {
+        .bad => |why| try w.print("the cost policy at the merge base does not parse: {s}\n", .{why}),
+        .none => try w.print("no cost pair required: no path the row map names changed\n", .{}),
+        .need => |n| {
+            for (n.hits) |h| try w.print("  {s} -> {s} (line {d}): {s}\n", .{ h.path, h.line.pattern, h.line.line_no, try globsText(arena, h.line) });
+            if (n.memory) |m| try w.print("memory pass: required - {s}\n", .{m}) else try w.print("memory pass: not required (no path on the memory list, and no allocation call in the diff)\n", .{});
+            try w.print("rows: {d} workloads on {d} pages ({s})\n", .{ n.workloads.len, n.pages.len, if (n.whole) "the whole suite" else "targeted" });
+            const steps = if (n.memory != null) "D,M,C" else "D,C";
+            if (n.whole) {
+                try w.print("window options: --steps={s}\n", .{steps});
+            } else try w.print("window options: --only={s} --steps={s}\n", .{ try mem.join(arena, ",", n.pages), steps });
+        },
+    }
 }
 
 pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []const u8, policy: CostPolicy) !Report {
@@ -3015,63 +3021,199 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
     } else if (!try ruled(ev.rulings, held, .@"ab-waived", "*", &report))
         try report.missing("A/B: {s}", .{ab_nearest orelse "no wpt_ab output in the evidence directory (a branch that changes nothing a runner runs needs an `ab-waived *` ruling)"});
 
-    // 3. The cost pair, when a hot path changed.
-    var hot_hit: ?[]const u8 = null;
-    if (hot_text) |text| {
-        var lines = mem.splitScalar(u8, text, '\n');
-        outer: while (lines.next()) |raw| {
-            const l = mem.trimEnd(u8, raw, "\r");
-            if (l.len == 0 or l[0] == '#') continue;
-            const pat = if (mem.indexOfScalar(u8, l, '\t')) |t| l[0..t] else mem.trim(u8, l, " ");
-            for (lane_paths) |p| if (globMatch(pat, p)) {
-                hot_hit = try std.fmt.allocPrint(arena, "{s} (pattern {s})", .{ p, pat });
-                break :outer;
-            };
-        }
-    } else try report.refused("cost: no hot-path list (tools/merge_gate_hot_paths.txt at the merge base, or --hot-paths=)", .{});
-    if (hot_hit) |hit| {
-        var cost_ok: ?CostRun = null;
-        var cost_nearest: ?[]const u8 = null;
-        for (ev.costs) |run| {
-            const why: ?[]const u8 = blk: {
-                if (run.verdict == null) break :blk "no VERDICT line";
-                if (run.tip.len == 0) break :blk "no WINDOW file naming the tip";
-                if (run.exit) |e| if (e > 1) break :blk try std.fmt.allocPrint(arena, "perf_bench window exited {d}: no verdict", .{e});
-                const st = try ctx.standing(run.tip, .build);
-                if (st.problem) |p| break :blk p;
-                const base = (try git.resolve(arena, run.base)) orelse break :blk "its base is no commit here";
-                if (!try git.isAncestor(arena, base, opts.main_ref)) break :blk try std.fmt.allocPrint(arena, "its base {s} is not on {s}", .{ run.base, opts.main_ref });
-                break :blk null;
-            };
-            if (why) |w| {
-                if (cost_nearest == null) cost_nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ run.dir, w });
-                continue;
+    // 3. The cost pair: the rows and passes the diff needs, from the row map
+    // and the memory list at the merge base (lane costfast1, [ruling
+    // costfast1-1]); before them, any window when a hot path changed.
+    if (policy.rows != null) {
+        try checkCostRows(arena, &ctx, git, opts, ev, held, tip_base, tip, lane_paths, policy, &report);
+    } else {
+        var hot_hit: ?[]const u8 = null;
+        if (hot_text) |text| {
+            var lines = mem.splitScalar(u8, text, '\n');
+            outer: while (lines.next()) |raw| {
+                const l = mem.trimEnd(u8, raw, "\r");
+                if (l.len == 0 or l[0] == '#') continue;
+                const pat = if (mem.indexOfScalar(u8, l, '\t')) |t| l[0..t] else mem.trim(u8, l, " ");
+                for (lane_paths) |p| if (globMatch(pat, p)) {
+                    hot_hit = try std.fmt.allocPrint(arena, "{s} (pattern {s})", .{ p, pat });
+                    break :outer;
+                };
             }
-            cost_ok = run;
-            break;
-        }
-        if (cost_ok) |run| {
-            const st = try ctx.standing(run.tip, .build);
-            try report.ok("cost pair (hot path {s}): {s}, tip {s} base {s}, {s}", .{ hit, run.dir, run.tip, run.base, st.how });
-            try report.ok("  {s}/cost-tip-vs-base.txt:{d}: {s}", .{ run.dir, run.verdict.?.line_no, run.verdict.?.line });
-            try report.quote(try std.fmt.allocPrint(arena, "cost: {s}", .{run.verdict.?.line}));
-            if (run.only.len > 0 and !try ruled(ev.rulings, held, .@"cost-waived", "only", &report))
-                try report.refused("cost: the window ran only {s} (--only): the whole suite, or a `cost-waived only` ruling", .{run.only});
-            if (!run.within) {
-                if (run.over.len == 0 and !try ruled(ev.rulings, held, .cost, "*", &report))
-                    try report.refused("cost: {s} and no row is named: a `cost *` ruling", .{run.verdict.?.line});
-                for (run.over) |row| if (!try ruled(ev.rulings, held, .cost, row, &report))
-                    try report.refused("cost row over the bar without a ruling: {s}", .{row});
-            }
-        } else if (!try ruled(ev.rulings, held, .@"cost-waived", "*", &report))
-            try report.missing("cost pair: {s} changed, {s}", .{ hit, cost_nearest orelse "and the evidence holds no perf_bench window output" });
-    } else if (hot_text != null) try report.note("cost: not required (no hot-path file changed)", .{});
+        } else try report.refused("cost: no cost policy (tools/merge_gate_cost_rows.txt or tools/merge_gate_hot_paths.txt at the merge base, or --hot-paths=)", .{});
+        if (hot_hit) |hit| {
+            const found = try findCostRun(arena, &ctx, git, opts, ev);
+            if (found.run) |run| {
+                try reportCostRun(arena, &ctx, run, try std.fmt.allocPrint(arena, "hot path {s}", .{hit}), &report);
+                if (run.only.len > 0 and !try ruled(ev.rulings, held, .@"cost-waived", "only", &report))
+                    try report.refused("cost: the window ran only {s} (--only): the whole suite, or a `cost-waived only` ruling", .{run.only});
+                try costVerdict(run, ev, held, &report);
+            } else if (!try ruled(ev.rulings, held, .@"cost-waived", "*", &report))
+                try report.missing("cost pair: {s} changed, {s}", .{ hit, found.nearest orelse "and the evidence holds no perf_bench window output" });
+        } else if (hot_text != null) try report.note("cost: not required (no hot-path file changed)", .{});
+    }
 
     // 4. The lists every addition to which is a ruling.
     try checkRuledFiles(arena, git, tip_base, tip, ev.rulings, held, &report);
 
     for (ev.rulings) |r| if (!r.used) try report.note("rulings.txt:{d}: {s} ({t} {s}) matched no finding", .{ r.line_no, r.id, r.kind, r.key });
     return report;
+}
+
+/// The first cost window in the evidence that is whole and of this tip on a
+/// base of main's, or why the nearest is not.
+const FoundCost = struct { run: ?CostRun, nearest: ?[]const u8 };
+
+fn findCostRun(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: Evidence) !FoundCost {
+    var nearest: ?[]const u8 = null;
+    for (ev.costs) |run| {
+        const why: ?[]const u8 = blk: {
+            if (run.verdict == null) break :blk "no VERDICT line";
+            if (run.tip.len == 0) break :blk "no WINDOW file naming the tip";
+            if (run.exit) |e| if (e > 1) break :blk try std.fmt.allocPrint(arena, "perf_bench window exited {d}: no verdict", .{e});
+            const st = try ctx.standing(run.tip, .build);
+            if (st.problem) |p| break :blk p;
+            const base = (try git.resolve(arena, run.base)) orelse break :blk "its base is no commit here";
+            if (!try git.isAncestor(arena, base, opts.main_ref)) break :blk try std.fmt.allocPrint(arena, "its base {s} is not on {s}", .{ run.base, opts.main_ref });
+            break :blk null;
+        };
+        if (why) |w| {
+            if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ run.dir, w });
+            continue;
+        }
+        return .{ .run = run, .nearest = null };
+    }
+    return .{ .run = null, .nearest = nearest };
+}
+
+/// The window found, and its verdict line, quoted.
+fn reportCostRun(arena: Allocator, ctx: *Context, run: CostRun, why: []const u8, report: *Report) !void {
+    const st = try ctx.standing(run.tip, .build);
+    try report.ok("cost pair ({s}): {s}, tip {s} base {s}, {s}", .{ why, run.dir, run.tip, run.base, st.how });
+    try report.ok("  {s}/cost-tip-vs-base.txt:{d}: {s}", .{ run.dir, run.verdict.?.line_no, run.verdict.?.line });
+    try report.quote(try std.fmt.allocPrint(arena, "cost: {s}", .{run.verdict.?.line}));
+}
+
+/// A verdict over the bar needs a ruling per row it names.
+fn costVerdict(run: CostRun, ev: Evidence, held: []const u8, report: *Report) !void {
+    if (run.within) return;
+    if (run.over.len == 0 and !try ruled(ev.rulings, held, .cost, "*", report))
+        try report.refused("cost: {s} and no row is named: a `cost *` ruling", .{run.verdict.?.line});
+    for (run.over) |row| if (!try ruled(ev.rulings, held, .cost, row, report))
+        try report.refused("cost row over the bar without a ruling: {s}", .{row});
+}
+
+/// What the cost policy at the merge base asks of a lane's diff.
+pub const CostDerived = union(enum) {
+    /// A policy file does not parse: the text says where.
+    bad: []const u8,
+    /// No path the row map names changed.
+    none,
+    need: CostNeed,
+};
+
+pub const CostNeed = struct {
+    hits: []const cost_rows.Hit,
+    whole: bool,
+    /// The suite's workloads the window must cover (every one when `whole`).
+    workloads: []const []const u8,
+    /// The pages that hold them: the window's --only (every page when `whole`).
+    pages: []const []const u8,
+    /// Why the memory pass is needed; null: it is not.
+    memory: ?[]const u8,
+};
+
+/// The rows and passes the diff `base..tip` (its `paths`) needs.
+pub fn deriveCost(arena: Allocator, git: Git, base: []const u8, tip: []const u8, paths: []const []const u8, policy: CostPolicy) !CostDerived {
+    var problem: cost_rows.Problem = .{};
+    const map = cost_rows.parseMap(arena, policy.rows orelse "", &problem) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        error.BadLine => return .{ .bad = try std.fmt.allocPrint(arena, "tools/merge_gate_cost_rows.txt:{d}: {s}", .{ problem.line_no, problem.text }) },
+    };
+    const p = try cost_rows.plan(arena, map, paths);
+    if (!p.required()) return .none;
+    const suite_text = policy.suite orelse return .{ .bad = "tests/perf/suite.json is not at the merge base" };
+    const pages = cost_rows.parseSuite(arena, suite_text) catch return .{ .bad = "tests/perf/suite.json at the merge base does not parse" };
+    var memory: ?[]const u8 = null;
+    if (policy.memory) |text| {
+        const list = cost_rows.parseMemory(arena, text, &problem) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            error.BadLine => return .{ .bad = try std.fmt.allocPrint(arena, "tools/merge_gate_memory_paths.txt:{d}: {s}", .{ problem.line_no, problem.text }) },
+        };
+        for (paths) |path| if (cost_rows.memoryPattern(list, path)) |e| {
+            memory = try std.fmt.allocPrint(arena, "{s} ({s}: {s})", .{ path, e.text, e.why });
+            break;
+        };
+        // Rule (b): a call an added or removed line of Crane's source names.
+        if (memory == null) for (paths) |path| {
+            if (!cost_rows.callRuleReads(path)) continue;
+            const diff = (try git.run(arena, &.{ "diff", "-U0", "--no-color", base, tip, "--", path })) orelse continue;
+            if (cost_rows.callInDiff(list, diff)) |hit| {
+                memory = try std.fmt.allocPrint(arena, "{s} names {s} ({s}): {s}", .{ path, hit.entry.text, hit.entry.why, mem.trim(u8, hit.line[0..@min(hit.line.len, 160)], " ") });
+                break;
+            }
+        };
+    } else memory = "tools/merge_gate_memory_paths.txt is not at the merge base";
+    return .{ .need = .{
+        .hits = p.hits,
+        .whole = p.whole,
+        .workloads = try cost_rows.requiredWorkloads(arena, p, pages),
+        .pages = try cost_rows.pagesFor(arena, p, pages),
+        .memory = memory,
+    } };
+}
+
+/// A line's globs as the report prints them.
+fn globsText(arena: Allocator, line: *const cost_rows.Line) ![]const u8 {
+    if (line.wide) return "the whole suite";
+    return mem.join(arena, ",", line.globs);
+}
+
+/// At most `n` of `items`, comma-separated, and how many more.
+fn someOf(arena: Allocator, items: []const []const u8, n: usize) ![]const u8 {
+    const shown = try mem.join(arena, ", ", items[0..@min(n, items.len)]);
+    if (items.len <= n) return shown;
+    return std.fmt.allocPrint(arena, "{s} and {d} more", .{ shown, items.len - n });
+}
+
+fn checkCostRows(arena: Allocator, ctx: *Context, git: Git, opts: Options, ev: Evidence, held: []const u8, base: []const u8, tip: []const u8, paths: []const []const u8, policy: CostPolicy, report: *Report) !void {
+    const need = switch (try deriveCost(arena, git, base, tip, paths, policy)) {
+        .bad => |why| return report.refused("cost: {s}", .{why}),
+        .none => return report.note("cost: not required (no path the row map names changed)", .{}),
+        .need => |n| n,
+    };
+    for (need.hits) |h| try report.note("cost: {s} -> {s} (line {d}): {s}", .{ h.path, h.line.pattern, h.line.line_no, try globsText(arena, h.line) });
+    if (need.memory == null) try report.note("cost: the memory pass is not required (no path on the memory list, and no allocation call in the diff)", .{});
+    const first = need.hits[0];
+    const why = try std.fmt.allocPrint(arena, "{s}, row map line {d} {s}", .{ first.path, first.line.line_no, first.line.pattern });
+    const found = try findCostRun(arena, ctx, git, opts, ev);
+    const run = found.run orelse {
+        if (!try ruled(ev.rulings, held, .@"cost-waived", "*", report))
+            try report.missing("cost pair: {s} changed, {s}", .{ why, found.nearest orelse "and the evidence holds no perf_bench window output" });
+        return;
+    };
+    try reportCostRun(arena, ctx, run, why, report);
+    // The rows: the whole suite, or every workload the diff needs.
+    if (run.only.len == 0) {
+        try report.ok("cost: the window ran the whole suite", .{});
+    } else if (run.workloads) |measured| {
+        const gone = try cost_rows.missing(arena, need.workloads, measured);
+        if (gone.len == 0) {
+            try report.ok("cost: the window's rows cover the {d} workloads the diff needs (--only={s})", .{ need.workloads.len, run.only });
+        } else if (!try ruled(ev.rulings, held, .@"cost-waived", "only", report))
+            try report.refused("cost: the window's rows do not cover {d} workload(s) the diff needs: {s} (a window over them, or a `cost-waived only` ruling)", .{ gone.len, try someOf(arena, gone, 12) });
+    } else if (!try ruled(ev.rulings, held, .@"cost-waived", "only", report))
+        try report.refused("cost: the window ran only {s} (--only) and names no workloads (a window from before lane costfast1): the whole suite, or a `cost-waived only` ruling", .{run.only});
+    // The memory pass.
+    if (need.memory) |m| {
+        if (run.memory_pass) {
+            try report.ok("cost: the memory pass ran, as {s} needs", .{m});
+        } else if (!try ruled(ev.rulings, held, .@"cost-waived", "memory", report))
+            try report.refused("cost: the memory pass is required ({s}): the window ran none (--steps with M), or a `cost-waived memory` ruling", .{m});
+    }
+    // A Linux window: no instructions.
+    if (mem.eql(u8, run.os, "linux"))
+        try report.note("cost: timed on {s} (Linux): Linux counts no instructions, so an instruction-only regression is left to the daily full run of main on a Mac", .{run.host});
+    try costVerdict(run, ev, held, report);
 }
 
 /// An unstable WPT verify passes only when every unstable entry's test file
@@ -3187,10 +3329,36 @@ pub fn writeReport(w: *Io.Writer, report: *const Report, opts: Options, tip: []c
 // ---------------------------------------------------------------------------
 // The command line.
 
+/// The cost policy: the row map, the memory list and the suite at
+/// merge-base(tip, main), or the files the options name; before the row map
+/// (a merge base from before lane costfast1), the hot-path list.
+fn policyAt(arena: Allocator, io: Io, git: Git, opts: Options, tip: []const u8) !CostPolicy {
+    const file = struct {
+        fn f(a: Allocator, i: Io, path: []const u8) ?[]const u8 {
+            return Io.Dir.cwd().readFileAlloc(i, path, a, .limited(1 << 20)) catch null;
+        }
+    }.f;
+    const mb = try git.mergeBase(arena, tip, opts.main_ref);
+    var p: CostPolicy = .{};
+    if (opts.hot_paths) |path| {
+        // An explicit hot-path list: the policy before the row map.
+        p.hot = file(arena, io, path);
+        return p;
+    }
+    p.rows = if (opts.cost_rows) |path| file(arena, io, path) else if (mb) |b| try git.show(arena, b, "tools/merge_gate_cost_rows.txt") else null;
+    p.memory = if (opts.memory_paths) |path| file(arena, io, path) else if (mb) |b| try git.show(arena, b, "tools/merge_gate_memory_paths.txt") else null;
+    p.suite = if (mb) |b| try git.show(arena, b, "tests/perf/suite.json") else null;
+    if (p.rows == null) p.hot = if (mb) |b| try git.show(arena, b, "tools/merge_gate_hot_paths.txt") else null;
+    return p;
+}
+
 const usage =
     \\usage: merge_gate --lane=<lane> --tip=<sha> [--evidence=<dir>] [--held=<held-files.md>]
-    \\                  [--main=<ref>] [--hot-paths=<file>] [--floor-root=<dir>]
-    \\       (tools/merge_gate.zig says what it checks)
+    \\                  [--main=<ref>] [--cost-rows=<file> --memory-paths=<file> | --hot-paths=<file>]
+    \\                  [--floor-root=<dir>]
+    \\       merge_gate --cost-plan --tip=<sha> [--main=<ref>] [--cost-rows=<file> --memory-paths=<file>]
+    \\       (tools/merge_gate.zig says what it checks; --cost-plan prints the rows and passes a tip's
+    \\       cost window must run, from the row map and the memory list at its merge base)
     \\
 ;
 
@@ -3202,10 +3370,17 @@ pub fn parseArgs(argv: []const []const u8, why: *[]const u8) ?Options {
                 return if (mem.startsWith(u8, a, name ++ "=")) a[name.len + 1 ..] else null;
             }
         }.f;
-        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else if (v(arg, "--floor-root")) |x| o.floor_root = x else {
+        if (v(arg, "--lane")) |x| o.lane = x else if (v(arg, "--tip")) |x| o.tip = x else if (v(arg, "--evidence")) |x| o.evidence = x else if (v(arg, "--held")) |x| o.held = x else if (v(arg, "--main")) |x| o.main_ref = x else if (v(arg, "--hot-paths")) |x| o.hot_paths = x else if (v(arg, "--floor-root")) |x| o.floor_root = x else if (v(arg, "--cost-rows")) |x| o.cost_rows = x else if (v(arg, "--memory-paths")) |x| o.memory_paths = x else if (mem.eql(u8, arg, "--cost-plan")) o.cost_plan = true else {
             why.* = arg;
             return null;
         }
+    }
+    if (o.cost_plan) {
+        if (o.tip.len == 0) {
+            why.* = "--cost-plan needs --tip";
+            return null;
+        }
+        return o;
     }
     if (o.lane.len == 0 or o.tip.len == 0) {
         why.* = "--lane and --tip are required";
@@ -3285,6 +3460,11 @@ pub fn main(init: std.process.Init) !u8 {
         return @backingInt(Exit.input);
     };
     const main_checkout = std.fs.path.dirname(mem.trim(u8, common, " \r\n")) orelse ".";
+    if (opts.cost_plan) {
+        const tip_full = (try git.resolve(arena, opts.tip)) orelse opts.tip;
+        try writeCostPlan(arena, w, git, tip_full, opts.main_ref, try policyAt(arena, io, git, opts, tip_full));
+        return @backingInt(Exit.pass);
+    }
     if (opts.evidence.len == 0) opts.evidence = try std.fs.path.join(arena, &.{ main_checkout, "wpt-results", "lanes", opts.lane, "evidence" });
     if (opts.held.len == 0) opts.held = try std.fs.path.join(arena, &.{ main_checkout, "tmp", "plans", "held-files.md" });
 
@@ -3304,14 +3484,9 @@ pub fn main(init: std.process.Init) !u8 {
     var ev = try readEvidence(arena, files);
     ev.floor = try floorItems(arena, try readFloorFiles(arena, io, opts.floor_root orelse try std.fs.path.join(arena, &.{ main_checkout, "wpt-results", "lanes" }), opts.lane));
     const tip_full = (try git.resolve(arena, opts.tip)) orelse opts.tip;
-    const hot: ?[]const u8 = if (opts.hot_paths) |p|
-        (Io.Dir.cwd().readFileAlloc(io, p, arena, .limited(1 << 20)) catch null)
-    else blk: {
-        const mb = (try git.mergeBase(arena, tip_full, opts.main_ref)) orelse break :blk null;
-        break :blk try git.show(arena, mb, "tools/merge_gate_hot_paths.txt");
-    };
+    const policy = try policyAt(arena, io, git, opts, tip_full);
     try w.print("merge_gate: lane {s} tip {s}; evidence {s} ({d} files); rulings from {s}\n", .{ opts.lane, tip_full, opts.evidence, files.len, opts.held });
-    var report = try check(arena, git, opts, ev, held, .{ .hot = hot });
+    var report = try check(arena, git, opts, ev, held, policy);
     try writeReport(w, &report, opts, tip_full);
     return @backingInt(if (report.problems == 0) Exit.pass else Exit.refuse);
 }
