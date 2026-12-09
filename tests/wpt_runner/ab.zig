@@ -908,6 +908,13 @@ fn fontsHash(arena: Allocator, io: Io) ![]const u8 {
     return arena.dupe(u8, hex[0..16]);
 }
 
+/// The first 16 hex digits of the sha256 of `lines`, sorted and each once,
+/// each followed by a newline: the same set in any order is one digest.
+pub fn linesDigest(arena: Allocator, lines: []const []const u8) ![]const u8 {
+    _ = lines;
+    return arena.dupe(u8, "");
+}
+
 /// One digest of `files` (paths under `root`), each by its name and bytes; a
 /// missing one by its name.
 fn filesDigest(arena: Allocator, io: Io, root: []const u8, files: []const []const u8) ![]const u8 {
@@ -2160,4 +2167,16 @@ test "the command line: a shared base needs its store and is the only base; --sa
 test "the window and the command line compile in the test build (the tests above reach only their parts)" {
     _ = &run;
     _ = &main;
+}
+
+test "a font set's digest: the same lines in any order, each once, are one digest; another line moves it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const one = try linesDigest(a, &.{ "/usr/share/fonts/a.ttf 100", "/usr/share/fonts/b.ttf 200" });
+    try testing.expectEqual(@as(usize, 16), one.len);
+    try testing.expectEqualStrings(one, try linesDigest(a, &.{ "/usr/share/fonts/b.ttf 200", "/usr/share/fonts/a.ttf 100", "/usr/share/fonts/a.ttf 100" }));
+    try testing.expect(!std.mem.eql(u8, one, try linesDigest(a, &.{ "/usr/share/fonts/a.ttf 100", "/usr/share/fonts/b.ttf 201" })));
+    // No font at all is a digest too, not an empty name.
+    try testing.expectEqual(@as(usize, 16), (try linesDigest(a, &.{})).len);
 }
