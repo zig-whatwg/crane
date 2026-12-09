@@ -51,8 +51,9 @@ pub fn assetEntries(a: Allocator, asset: Asset, channel: Channel, layout: Layout
     var list: std.ArrayList(Entry) = .empty;
     switch (asset) {
         .cli => {
+            // The engine's startup snapshot is inside the binary (GitHub
+            // #211): nothing ships beside it.
             try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, name }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{name}) });
-            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" }), .to = "bin/whatwg_snapshot.bin" });
             try list.appendSlice(a, &notices);
         },
         .symbols => {
@@ -63,11 +64,11 @@ pub fn assetEntries(a: Allocator, asset: Asset, channel: Channel, layout: Layout
             try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, file }), .to = try std.fmt.allocPrint(a, "bin/{s}", .{file}) });
         },
         .lib => {
-            // The engine's startup snapshot ships beside the library: an
-            // embedder passes its path (include/crane.h, snapshot_path).
+            // The engine's startup snapshot is inside libcrane.a (GitHub
+            // #211): an embedder passes no path (include/crane.h,
+            // snapshot_path is an optional override).
             try list.append(a, .{ .from = try std.fs.path.join(a, &.{ lib, "libcrane.a" }), .to = "lib/libcrane.a" });
             try list.append(a, .{ .from = try std.fs.path.join(a, &.{ lib, "crane-link.txt" }), .to = "lib/crane-link.txt" });
-            try list.append(a, .{ .from = try std.fs.path.join(a, &.{ bin, "whatwg_snapshot.bin" }), .to = "lib/whatwg_snapshot.bin" });
             try list.append(a, .{ .from = try std.fs.path.join(a, &.{ layout.zig_out, "include", "crane.h" }), .to = "include/crane.h" });
             try list.appendSlice(a, &notices);
         },

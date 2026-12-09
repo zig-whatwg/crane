@@ -11,6 +11,8 @@ const invariant = @import("invariant");
 const Cookie = @import("cookie.zig").Cookie;
 const SameSite = @import("cookie.zig").SameSite;
 const PartitionKey = @import("cookie.zig").PartitionKey;
+const Priority = @import("cookie.zig").Priority;
+const SourceScheme = @import("cookie.zig").SourceScheme;
 const domain_matching = @import("domain_matching.zig");
 const clock = @import("clock");
 const ChangeType = @import("change_observer.zig").ChangeType;
@@ -337,6 +339,53 @@ pub const CookieJar = struct {
             if (existing.hasSameIdentity(cookie)) return index;
         }
         return null;
+    }
+
+    /// A replacement no page observes ("Store a Cookie" step 18.2: the
+    /// same value and web-visible attributes): the stored cookie takes the
+    /// new cookie's priority and source - what no page reads - and no
+    /// change is told (Chromium: CookieMonster's kNotWebObservable
+    /// overwrite).
+    pub fn updateUnobservable(self: *Self, index: usize, priority: Priority, source_scheme: SourceScheme, source_port: i32) void {
+        const stored = &self.cookies.items[index];
+        if (stored.priority == priority and stored.source_scheme == source_scheme and stored.source_port == source_port) return;
+        stored.priority = priority;
+        stored.source_scheme = source_scheme;
+        stored.source_port = source_port;
+        if (self.persistence) |persistence| persistence.recordStored(stored);
+    }
+
+    /// Delete the cookie at `index` from the store, telling the change hook
+    /// it is `deleted` - an explicit deletion (a DevTools client's), as
+    /// Chromium's CookieMonster::DeleteCanonicalCookie dispatches one.
+    pub fn deleteAt(self: *Self, index: usize) void {
+        self.collectAt(index);
+    }
+
+    /// Delete every cookie, telling the change hook of each (Chromium's
+    /// CookieManager::DeleteCookies with an empty filter: each deletion is
+    /// dispatched).
+    pub fn deleteAll(self: *Self) void {
+        while (self.cookies.items.len > 0) self.collectAt(self.cookies.items.len - 1);
+    }
+
+    /// Every cookie in the store, expired ones collected first, sorted as
+    /// retrieval sorts (`sortCookies`) - copies, the list the caller's (with
+    /// the jar's allocator). No last-access-time moves: this is no
+    /// retrieval for a request (Chromium's CookieMonster::GetAllCookies,
+    /// "called to scrape the cookie list for management UI or similar",
+    /// sorts with its CookieSorter and touches none).
+    pub fn snapshot(self: *Self) !std.ArrayListUnmanaged(Cookie) {
+        var result: std.ArrayListUnmanaged(Cookie) = .empty;
+        errdefer {
+            for (result.items) |*c| c.deinit();
+            result.deinit(self.allocator);
+        }
+        self.removeExpired();
+        try result.ensureTotalCapacity(self.allocator, self.cookies.items.len);
+        for (self.cookies.items) |cookie| result.appendAssumeCapacity(try cookie.clone(self.allocator));
+        sortCookies(result.items);
+        return result;
     }
 
     /// Remove and free the cookie at `index`.

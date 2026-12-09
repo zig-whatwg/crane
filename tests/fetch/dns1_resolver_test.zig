@@ -1,0 +1,520 @@
+//! A Browser's network thread never waits for a name lookup (GH #231).
+//!
+//! libcurl resolves a host name inside curl_multi_perform unless it is built
+//! with an asynchronous resolver - its threaded one (lib/asyn-thrdd.c: one
+//! thread per lookup, a pipe that wakes the multi handle) or c-ares. The curl
+//! package left the threaded resolver off on Darwin (its build.zig gated
+//! USE_THREADS_POSIX on `!isBSD()`, and Zig's isBSD() counts Darwin), so on
+//! macOS one slow getaddrinfo held every transfer of the Browser: fetches,
+//! navigations, WebSockets - with no timeout once every handle asked curl for
+//! no signals (GH #228: curl timed a synchronous lookup with alarm()). And
+//! with the threaded resolver, curl_easy_cleanup of a handle whose lookup
+//! still runs waited for the lookup (Curl_async_thrdd_destroy joins the
+//! thread) unless the handle allows curl to leave it (CURLOPT_QUICK_EXIT), so
+//! a cancel, a connect timeout during the lookup or the Browser's end held the
+//! network thread on Linux too.
+//!
+//! Browsers never wait for a lookup on their network loop: Chrome posts
+//! getaddrinfo to a thread-pool worker (net/dns/host_resolver_system_task.cc
+//! PostSystemDnsResolutionTaskAndReply) or uses its own async DNS client, and
+//! a cancelled task's lookup runs on there while its result is dropped
+//! (~HostResolverSystemTask: "Any outstanding resolve attempts cannot be
+//! cancelled, but they will post back ... to find that this task is
+//! cancelled"; chromium 441df8442626); Firefox resolves on nsHostResolver's
+//! thread pool; Safari through CFNetwork.
+//!
+//! THE RESOLVER STUB is a symbol: this file exports `getaddrinfo` for the
+//! tests/fetch executable, which links libcurl statically, so curl's call
+//! binds to it. It is not a testing-adapter control because no platform code
+//! of Crane's resolves the name: curl calls getaddrinfo itself, from inside
+//! the transfer. Chrome's tests replace the system resolver at the same point:
+//! net/dns/host_resolver_proc.h HostResolverProc is "a getaddrinfo()-like
+//! procedure ... used by tests to control the underlying resolutions", whose
+//! chain ends in the system resolver as "the final fallback"
+//! (mock_host_resolver.h RuleBasedHostResolverProc,
+//! ScopedDefaultHostResolverProc; chromium 441df8442626). Every
+//! name but two reserved .test names (RFC 6761: they never resolve in DNS) is
+//! handed unchanged to the system's getaddrinfo, found with dlsym(RTLD_NEXT):
+//! the next definition after this executable's, libc's - or, under
+//! -Dsanitize-thread, the one TSan's runtime puts in front of it, never this
+//! one again. `quick.dns1.test` answers at once; `held.dns1.test` waits until
+//! the test lets it go (or a cap passes), then answers. Both answer with the
+//! system's own answer for 127.0.0.1, so curl frees them with freeaddrinfo.
+//!
+//! The stub's state is the test's: each test begins with `Stub.begin` and
+//! ends with `Stub.end`, which lets every held lookup go and waits until no
+//! thread is inside the stub, so neither the next test of the launcher's
+//! shuffled batch nor the process's end finds a lookup still held.
+//!
+//! Every wait is for a recorded state, with real time only as a guard; the
+//! assertions read what the stub and the transfers recorded, never how long
+//! something took.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const testing = std.testing;
+const clock = @import("clock");
+const fetch = @import("fetch");
+const network = fetch.network;
+const curl = network.curl_ffi;
+const NetworkScheduler = network.NetworkScheduler;
+const NetworkRequest = network.NetworkRequest;
+const NetworkResponse = network.NetworkResponse;
+const NetworkError = network.NetworkError;
+const LoopbackListener = @import("loopback_listener").LoopbackListener;
+const kit = @import("kit_curl_share");
+
+const quick_name = "quick.dns1.test";
+const held_name = "held.dns1.test";
+
+/// The resolver stub's record. One per process, because getaddrinfo is; a
+/// test resets it at its start (`begin`) and leaves it open (`end`).
+const Stub = struct {
+    /// Whether a lookup of `held_name` may answer.
+    open: std.atomic.Value(bool) = .init(true),
+    /// Lookups of `held_name` that came into the stub, and those still in it.
+    began: std.atomic.Value(u32) = .init(0),
+    inside: std.atomic.Value(u32) = .init(0),
+    /// Held lookups the cap let go - the test never did.
+    capped: std.atomic.Value(u32) = .init(0),
+    /// Lookups of the IP literal 127.0.0.1 that came to the stub (forwarded
+    /// unchanged): curl's, not the stub's own answers.
+    literals: std.atomic.Value(u32) = .init(0),
+    /// How long a held lookup waits for the test at most.
+    cap_ms: std.atomic.Value(u32) = .init(default_cap_ms),
+    /// libc's getaddrinfo (dlsym RTLD_NEXT), found on first use.
+    next: std.atomic.Value(usize) = .init(0),
+
+    const default_cap_ms: u32 = 30_000;
+
+    /// A test's start: no lookup of a previous test is in the stub, and
+    /// `held_name` is held until `release`.
+    fn begin(self: *Stub, cap_ms: u32) !void {
+        if (self.inside.load(.acquire) != 0) return error.StubStillHoldsALookup;
+        self.began.store(0, .release);
+        self.capped.store(0, .release);
+        self.cap_ms.store(cap_ms, .release);
+        self.open.store(false, .release);
+    }
+
+    /// Let every held lookup answer.
+    fn release(self: *Stub) void {
+        self.open.store(true, .release);
+    }
+
+    /// A test's end: every held lookup answers, and has left the stub.
+    fn end(self: *Stub) void {
+        self.release();
+        const deadline = clock.monotonicMillis() + 70_000;
+        while (self.inside.load(.acquire) != 0) {
+            if (clock.monotonicMillis() >= deadline) std.debug.panic("a held lookup never left the resolver stub", .{});
+            clock.sleep(std.time.ns_per_ms);
+        }
+        self.cap_ms.store(default_cap_ms, .release);
+    }
+
+    fn hold(self: *Stub) void {
+        _ = self.inside.fetchAdd(1, .acq_rel);
+        defer _ = self.inside.fetchSub(1, .acq_rel);
+        _ = self.began.fetchAdd(1, .acq_rel);
+        const deadline = clock.monotonicMillis() + self.cap_ms.load(.acquire);
+        while (!self.open.load(.acquire)) {
+            if (clock.monotonicMillis() >= deadline) {
+                _ = self.capped.fetchAdd(1, .acq_rel);
+                return;
+            }
+            clock.sleep(std.time.ns_per_ms);
+        }
+    }
+
+    /// The getaddrinfo this executable would call without the stub.
+    /// - Under -Dsanitize-thread on Linux, ThreadSanitizer's runtime is
+    ///   linked into the executable, and its `getaddrinfo` is a weak alias
+    ///   of its interceptor that the stub's strong one replaces; the
+    ///   interceptor itself stays reachable as `__interceptor_getaddrinfo`
+    ///   (compiler-rt interception.h, DECLARE_WRAPPER) and calls libc's
+    ///   (REAL(getaddrinfo), found with dlsym(RTLD_NEXT) from the runtime,
+    ///   which is in this executable: never the stub). It is the one to
+    ///   call: it hides getaddrinfo's own malloc and free from the race
+    ///   detector (tsan_interceptors_posix.cpp), as for any other caller.
+    /// - Otherwise libc's, through dlsym(RTLD_NEXT): the next definition
+    ///   after this executable's. On macOS a sanitizer runtime is a library
+    ///   of its own whose interceptor replaces libSystem's by interposing
+    ///   and calls libSystem's itself; whichever of the two dlsym answers,
+    ///   it is not this executable's.
+    /// Neither path reaches this executable's `getaddrinfo` again.
+    fn nextGetaddrinfo(self: *Stub) *const Getaddrinfo {
+        const known = self.next.load(.acquire);
+        if (known != 0) return @ptrFromInt(known);
+        const found: *const anyopaque = sanitizer: {
+            // Named only in a sanitized build: the linker refuses the name
+            // where no runtime defines it, weak or not.
+            if (builtin.os.tag == .linux and builtin.sanitize_thread) {
+                break :sanitizer @extern(*const Getaddrinfo, .{ .name = "__interceptor_getaddrinfo" });
+            }
+            // RTLD_NEXT: (void *)-1 in glibc's and Darwin's dlfcn.h.
+            const rtld_next: *anyopaque = @ptrFromInt(std.math.maxInt(usize));
+            break :sanitizer std.c.dlsym(rtld_next, "getaddrinfo") orelse std.debug.panic("dlsym(RTLD_NEXT, getaddrinfo) found nothing", .{});
+        };
+        if (@intFromPtr(found) == @intFromPtr(&getaddrinfo)) std.debug.panic("the next getaddrinfo is the stub itself", .{});
+        self.next.store(@intFromPtr(found), .release);
+        return @ptrCast(@alignCast(found));
+    }
+};
+
+const Getaddrinfo = fn (
+    noalias node: ?[*:0]const u8,
+    noalias service: ?[*:0]const u8,
+    noalias hints: ?*const std.c.addrinfo,
+    noalias res: *?*std.c.addrinfo,
+) callconv(.c) std.c.EAI;
+
+// The stub's record: getaddrinfo is one per process, so its record is too.
+// Test-only (this file is built into the tests/fetch executable alone).
+var stub: Stub = .{};
+
+/// The tests/fetch executable's getaddrinfo (see the file's doc comment).
+export fn getaddrinfo(
+    noalias node: ?[*:0]const u8,
+    noalias service: ?[*:0]const u8,
+    noalias hints: ?*const std.c.addrinfo,
+    noalias res: *?*std.c.addrinfo,
+) callconv(.c) std.c.EAI {
+    const next = stub.nextGetaddrinfo();
+    const name = node orelse return next(node, service, hints, res);
+    const host = std.mem.span(name);
+    if (std.ascii.eqlIgnoreCase(host, held_name)) {
+        stub.hold();
+        return next("127.0.0.1", service, hints, res);
+    }
+    if (std.ascii.eqlIgnoreCase(host, quick_name)) return next("127.0.0.1", service, hints, res);
+    if (std.mem.eql(u8, host, "127.0.0.1")) _ = stub.literals.fetchAdd(1, .acq_rel);
+    return next(node, service, hints, res);
+}
+
+/// A loopback HTTP/1.1 server answering "ok" to every request, a thread per
+/// connection (keep-alive).
+const Server = struct {
+    listener: LoopbackListener,
+    accept_thread: ?std.Thread = null,
+    live: std.atomic.Value(u32) = .init(0),
+
+    fn start(self: *Server) !void {
+        self.* = .{ .listener = try LoopbackListener.open(.{}) };
+        errdefer self.listener.close();
+        self.accept_thread = try std.Thread.spawn(.{}, acceptLoop, .{self});
+    }
+
+    fn stop(self: *Server) void {
+        self.listener.stop();
+        if (self.accept_thread) |t| t.join();
+        self.listener.close();
+        var waited: usize = 0;
+        while (self.live.load(.acquire) != 0 and waited < 20_000) : (waited += 1) clock.sleep(std.time.ns_per_ms / 2);
+    }
+
+    /// "http://<host>:<port>/".
+    fn url(self: *Server, buf: []u8, host: []const u8) ![]const u8 {
+        return std.fmt.bufPrint(buf, "http://{s}:{d}/", .{ host, self.listener.port() });
+    }
+
+    fn acceptLoop(self: *Server) void {
+        while (self.listener.accept()) |stream| {
+            _ = self.live.fetchAdd(1, .acq_rel);
+            const t = std.Thread.spawn(.{}, serve, .{ self, stream }) catch {
+                _ = self.live.fetchSub(1, .acq_rel);
+                stream.close(std.testing.io);
+                continue;
+            };
+            t.detach();
+        }
+    }
+
+    fn serve(self: *Server, stream: std.Io.net.Stream) void {
+        const io = std.testing.io;
+        defer _ = self.live.fetchSub(1, .acq_rel);
+        defer stream.close(io);
+        var in_buf: [4096]u8 = undefined;
+        var reader = stream.reader(io, &in_buf);
+        var out_buf: [0]u8 = .{};
+        var writer = stream.writer(io, &out_buf);
+        while (!self.listener.isStopping()) {
+            const end = while (true) {
+                const buffered = reader.interface.buffered();
+                if (std.mem.indexOf(u8, buffered, "\r\n\r\n")) |at| break at + 4;
+                reader.interface.fillMore() catch return;
+            };
+            reader.interface.toss(end);
+            writer.interface.writeAll("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok") catch return;
+            writer.interface.flush() catch return;
+        }
+    }
+};
+
+/// A GET with no proxy (whatever the host's environment says).
+fn get(url: []const u8, context: *network.NetworkContext) NetworkRequest {
+    return .{ .url = url, .method = "GET", .headers = &.{}, .body = null, .proxy = .{ .url = "" }, .network = context };
+}
+
+/// One transfer's end, as its agent heard it, and whether the stub still
+/// held the other lookup at that moment.
+const Outcome = struct {
+    ended: bool = false,
+    err: ?NetworkError = null,
+    body_ok: bool = false,
+    /// Lookups of `held_name` still inside the stub when the end came.
+    held_inside: u32 = 0,
+
+    fn record(context: ?*anyopaque, result: NetworkError!NetworkResponse) void {
+        const self: *Outcome = @ptrCast(@alignCast(context.?));
+        self.held_inside = stub.inside.load(.acquire);
+        self.ended = true;
+        var response = result catch |err| {
+            self.err = err;
+            return;
+        };
+        defer response.deinit();
+        self.body_ok = response.status == 200 and response.body != null and std.mem.eql(u8, response.body.?, "ok");
+    }
+};
+
+/// Deliver the scheduler's news until `outcome` has ended, at most
+/// `guard_ms` (a guard against a hang, not a bound under test).
+fn waitForEnd(scheduler: *NetworkScheduler, outcome: *const Outcome, guard_ms: i64) bool {
+    const deadline = clock.monotonicMillis() + guard_ms;
+    while (!outcome.ended) {
+        if (clock.monotonicMillis() >= deadline) return false;
+        _ = scheduler.pump();
+        scheduler.waitForSockets(5);
+    }
+    return true;
+}
+
+/// Wait until `held_name`'s lookup has come into the stub (10 s guard).
+fn waitForHeldLookup() !void {
+    const deadline = clock.monotonicMillis() + 10_000;
+    while (stub.began.load(.acquire) == 0) {
+        if (clock.monotonicMillis() >= deadline) return error.HeldLookupNeverStarted;
+        clock.sleep(std.time.ns_per_ms / 2);
+    }
+}
+
+/// A transfer to `quick_name` completes while `held_name`'s lookup is still
+/// held: the network thread is not waiting for it.
+fn quickTransferCompletesWhileHeld(scheduler: *NetworkScheduler, context: *network.NetworkContext, server: *Server) !void {
+    var buf: [96]u8 = undefined;
+    const request = get(try server.url(&buf, quick_name), context);
+    var outcome: Outcome = .{};
+    _ = try scheduler.start(testing.allocator, &request, Outcome.record, &outcome);
+    if (!waitForEnd(scheduler, &outcome, 10_000)) return error.NetworkThreadWaitedForAnotherHostsLookup;
+    try testing.expectEqual(@as(?NetworkError, null), outcome.err);
+    try testing.expect(outcome.body_ok);
+    // Answered while the other lookup was still in the stub.
+    try testing.expectEqual(@as(u32, 1), outcome.held_inside);
+    try testing.expectEqual(@as(u32, 0), stub.capped.load(.acquire));
+}
+
+test "a loopback transfer looks its IP literal up on macOS, and only there" {
+    // curl resolves an IP literal through getaddrinfo on Apple systems
+    // (lib/curl_setup.h USE_RESOLVE_ON_IPS: on an IPv6-only network with
+    // NAT64, getaddrinfo synthesizes the IPv6 address of an IPv4 literal);
+    // elsewhere Curl_resolv turns the literal into an address itself
+    // (Curl_str2addr). So on macOS every connection to 127.0.0.1 - every
+    // WPT and perf page - starts a lookup, on a resolver thread since GH
+    // #231, once per Browser and literal while curl's DNS cache keeps it.
+    try network.globalInit();
+    defer network.globalCleanup();
+    var server: Server = undefined;
+    try server.start();
+    defer server.stop();
+    var context = network.NetworkContext.init(testing.allocator);
+    defer context.deinit();
+    var scheduler = NetworkScheduler.init(testing.allocator);
+    defer scheduler.deinit();
+    try stub.begin(Stub.default_cap_ms);
+    defer stub.end();
+
+    const before = stub.literals.load(.acquire);
+    var buf: [96]u8 = undefined;
+    const request = get(try server.url(&buf, "127.0.0.1"), &context);
+    var outcome: Outcome = .{};
+    _ = try scheduler.start(testing.allocator, &request, Outcome.record, &outcome);
+    if (!waitForEnd(&scheduler, &outcome, 10_000)) return error.LoopbackTransferNeverEnded;
+    try testing.expect(outcome.body_ok);
+    const looked_up = stub.literals.load(.acquire) - before;
+    if (builtin.os.tag.isDarwin()) {
+        try testing.expect(looked_up >= 1);
+    } else {
+        try testing.expectEqual(@as(u32, 0), looked_up);
+    }
+}
+
+test "libcurl as Crane builds it resolves names off the thread that drives its transfers (AsynchDNS)" {
+    const info = curl.c.curl_version_info(curl.c.CURLVERSION_NOW);
+    try testing.expect(info != null);
+    try testing.expect(info.*.features & curl.c.CURL_VERSION_ASYNCHDNS != 0);
+}
+
+test "while one host's lookup is held, a transfer to another host completes on the same network thread" {
+    try network.globalInit();
+    defer network.globalCleanup();
+    var server: Server = undefined;
+    try server.start();
+    defer server.stop();
+    var context = network.NetworkContext.init(testing.allocator);
+    defer context.deinit();
+    var scheduler = NetworkScheduler.init(testing.allocator);
+    defer scheduler.deinit();
+    try stub.begin(Stub.default_cap_ms);
+    defer stub.end();
+
+    var held_buf: [96]u8 = undefined;
+    const held = get(try server.url(&held_buf, held_name), &context);
+    var held_outcome: Outcome = .{};
+    _ = try scheduler.start(testing.allocator, &held, Outcome.record, &held_outcome);
+    try waitForHeldLookup();
+
+    try quickTransferCompletesWhileHeld(&scheduler, &context, &server);
+    try testing.expect(!held_outcome.ended);
+
+    // Let it answer: the held transfer completes too.
+    stub.release();
+    if (!waitForEnd(&scheduler, &held_outcome, 10_000)) return error.HeldTransferNeverEnded;
+    try testing.expectEqual(@as(?NetworkError, null), held_outcome.err);
+    try testing.expect(held_outcome.body_ok);
+}
+
+test "a lookup that does not answer fails its transfer at the request's connect timeout, and the network thread goes on" {
+    try network.globalInit();
+    defer network.globalCleanup();
+    var server: Server = undefined;
+    try server.start();
+    defer server.stop();
+    var context = network.NetworkContext.init(testing.allocator);
+    defer context.deinit();
+    var scheduler = NetworkScheduler.init(testing.allocator);
+    defer scheduler.deinit();
+    try stub.begin(Stub.default_cap_ms);
+    defer stub.end();
+
+    var held_buf: [96]u8 = undefined;
+    var held = get(try server.url(&held_buf, held_name), &context);
+    // curl's connect timeout covers the name lookup (CURLOPT_CONNECTTIMEOUT:
+    // "the entire connection phase - name resolves, connect, handshakes").
+    held.connect_timeout_ms = 300;
+    const started_ms = clock.monotonicMillis();
+    var held_outcome: Outcome = .{};
+    _ = try scheduler.start(testing.allocator, &held, Outcome.record, &held_outcome);
+    try waitForHeldLookup();
+    if (!waitForEnd(&scheduler, &held_outcome, 10_000)) return error.LookupHadNoTimeout;
+    try testing.expectEqual(@as(?NetworkError, NetworkError.RequestTimeout), held_outcome.err);
+    // Its end came while the lookup was still in the stub: the timeout, not
+    // the answer, ended it - and no sooner than the timeout (a lower bound).
+    try testing.expectEqual(@as(u32, 1), held_outcome.held_inside);
+    try testing.expect(clock.monotonicMillis() - started_ms >= 300);
+
+    // The timed-out transfer is gone from the thread, its lookup still held:
+    // the thread drives the next transfer.
+    try quickTransferCompletesWhileHeld(&scheduler, &context, &server);
+}
+
+test "a transfer cancelled during its lookup leaves the network thread free while the lookup goes on" {
+    try network.globalInit();
+    defer network.globalCleanup();
+    var server: Server = undefined;
+    try server.start();
+    defer server.stop();
+    var context = network.NetworkContext.init(testing.allocator);
+    defer context.deinit();
+    var scheduler = NetworkScheduler.init(testing.allocator);
+    defer scheduler.deinit();
+    try stub.begin(Stub.default_cap_ms);
+    defer stub.end();
+
+    var held_buf: [96]u8 = undefined;
+    const held = get(try server.url(&held_buf, held_name), &context);
+    var held_outcome: Outcome = .{};
+    const job = try scheduler.start(testing.allocator, &held, Outcome.record, &held_outcome);
+    try waitForHeldLookup();
+    scheduler.cancel(job);
+
+    try quickTransferCompletesWhileHeld(&scheduler, &context, &server);
+    // A cancelled job hears nothing.
+    try testing.expect(!held_outcome.ended);
+}
+
+/// Which of the process's descriptors (below `fd_limit`) are open.
+const fd_limit = 4096;
+const FdSet = std.bit_set.StaticBitSet(fd_limit);
+
+fn openDescriptors() FdSet {
+    var set: FdSet = .empty;
+    for (0..fd_limit) |fd| {
+        if (std.c.fcntl(@intCast(fd), std.c.F.GETFD) != -1) set.set(fd);
+    }
+    return set;
+}
+
+test "a Browser's network ends without waiting for a lookup in flight, and the lookup frees what it holds when it answers" {
+    try network.globalInit();
+    defer network.globalCleanup();
+    var server: Server = undefined;
+    try server.start();
+    defer server.stop();
+    var context = network.NetworkContext.init(testing.allocator);
+    var context_ended = false;
+    defer if (!context_ended) context.deinit();
+    var scheduler = NetworkScheduler.init(testing.allocator);
+    var scheduler_ended = false;
+    defer if (!scheduler_ended) scheduler.deinit();
+    // The cap is this test's guard: the network's end cannot be interrupted,
+    // so a network that waits for the lookup waits until the cap lets it go.
+    try stub.begin(10_000);
+    defer stub.end();
+
+    // The network thread, its multi handle and a kept connection exist
+    // before the held lookup starts: what opens after is the lookup's.
+    var quick_buf: [96]u8 = undefined;
+    const quick = get(try server.url(&quick_buf, quick_name), &context);
+    var quick_outcome: Outcome = .{};
+    _ = try scheduler.start(testing.allocator, &quick, Outcome.record, &quick_outcome);
+    if (!waitForEnd(&scheduler, &quick_outcome, 10_000)) return error.QuickTransferNeverEnded;
+    try testing.expect(quick_outcome.body_ok);
+
+    const before = openDescriptors();
+    var held_buf: [96]u8 = undefined;
+    const held = get(try server.url(&held_buf, held_name), &context);
+    var held_outcome: Outcome = .{};
+    _ = try scheduler.start(testing.allocator, &held, Outcome.record, &held_outcome);
+    try waitForHeldLookup();
+    // The lookup's own descriptors: curl's wakeup pipe (or eventfd) for it.
+    var lookup_fds = openDescriptors();
+    lookup_fds.setIntersection(before.complement());
+
+    // The agent ends, then the Browser's network - with the lookup held.
+    scheduler.deinit();
+    scheduler_ended = true;
+    context.deinit();
+    context_ended = true;
+    try testing.expectEqual(@as(u32, 0), stub.capped.load(.acquire));
+    try testing.expectEqual(@as(u32, 1), stub.inside.load(.acquire));
+    try testing.expect(!held_outcome.ended);
+
+    // The lookup answers after its handle is gone: its thread frees the
+    // lookup's context - and closes its descriptors with it (lib/asyn-thrdd.c
+    // addr_ctx_unlink: the last reference closes the wakeup pipe and frees).
+    try testing.expect(lookup_fds.count() >= 1);
+    stub.release();
+    const deadline = clock.monotonicMillis() + 10_000;
+    while (true) {
+        var still_open = openDescriptors();
+        still_open.setIntersection(lookup_fds);
+        if (still_open.count() == 0) break;
+        if (clock.monotonicMillis() >= deadline) return error.AbandonedLookupKeptItsDescriptors;
+        clock.sleep(std.time.ns_per_ms);
+    }
+}
+
+test "kit/curl's quick-exit option is curl.h's CURLOPT_QUICK_EXIT" {
+    try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_QUICK_EXIT), kit.options.CURLOPT_QUICK_EXIT);
+}

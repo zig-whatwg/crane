@@ -1,7 +1,7 @@
 # Debugging: A build artifact tracked in git shadows the one the build makes
 
 **Date**: 2026-09-26
-**Lesson**: `whatwg_snapshot.bin` in the repo root is tracked in git (an automated sync committed it on 2026-01-13), and `Browser.zig` looks for the snapshot in the current directory before `zig-out/bin/`. So every run started from the repo root - `zig build wpt`, every sweep, every lane's A/B - restored a nine-month-old snapshot, never the one its own build had just generated.
+**Lesson**: `crane_snapshot.bin` in the repo root is tracked in git (an automated sync committed it on 2026-01-13), and `Browser.zig` looks for the snapshot in the current directory before `zig-out/bin/`. So every run started from the repo root - `zig build wpt`, every sweep, every lane's A/B - restored a nine-month-old snapshot, never the one its own build had just generated.
 
 **Why**: V8 serializes each callback in a snapshot as an index into the embedder's external-reference table. A snapshot restored against a different build's table wires its objects' callbacks to whatever sits at those indices now. Pages rebuild every interface object in `registerAllTemplatesOnly`, which is why most of the engine worked: only objects that came from the snapshot itself - the global's own properties, its prototype placeholder, Window.prototype's accessors - were stale.
 
