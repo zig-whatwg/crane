@@ -100,7 +100,7 @@ The debug information is optional: `tar -xzf crane-$tag-$target-symbols.tar.gz` 
 
 ### Embedding Crane from C
 
-The `libcrane-<tag>` release has `libcrane-<tag>-<target>.tar.gz` for each target. `lib/libcrane.a` is one self-contained static library - Crane, its JavaScript engine, the engine's C++ runtime and the C libraries above - so a C program links nothing else of Crane's; it keeps its debug information, so it is large. `lib/crane-link.txt` holds the system libraries and frameworks to link beside it, and `include/crane.h` the API. The engine's startup snapshot is inside `libcrane.a`: `crane_process_init` with no `snapshot_path` starts from it (a path overrides it, [`include/crane.h`](include/crane.h)):
+The `libcrane-<tag>` release has `libcrane-<tag>-<target>.tar.gz` for each target. `lib/libcrane.a` is one self-contained static library - Crane, its JavaScript engine, the engine's C++ runtime and the C libraries above - so a C program links nothing else of Crane's; it keeps its debug information, so it is large. `lib/crane-link.txt` holds the system libraries and frameworks to link beside it (on Linux, glibc's `-lm -lpthread -ldl -lrt` too: a system `cc` links only what it is told), and `include/crane.h` the API. The engine's startup snapshot is inside `libcrane.a`: `crane_process_init` with no `snapshot_path` starts from it (a path overrides it, [`include/crane.h`](include/crane.h)):
 
 ```bash
 tag=libcrane-nightly-2026-12-08 target=linux-x86_64
@@ -108,7 +108,7 @@ tar -xzf $tag-$target.tar.gz
 cc app.c -I$tag-$target/include $tag-$target/lib/libcrane.a $(cat $tag-$target/lib/crane-link.txt) -o app
 ```
 
-[`examples/c-consumer/main.c`](examples/c-consumer/main.c) loads a page and prints `ran 42`; the nightly links and runs it against every library asset before it publishes one.
+[`examples/c-consumer/main.c`](examples/c-consumer/main.c) loads a page and prints `ran 42`; the nightly links and runs it against every library asset before it publishes one, with the system's own `cc` (`linux-arm64`, which the release host has no C toolchain for, with `zig cc`).
 
 #### macOS: "Apple could not verify ... is free of malware"
 

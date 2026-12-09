@@ -1532,7 +1532,19 @@ fn submit(form: *runtime.Instance, submitter: *runtime.Instance, options: Submit
     // 26. The scheme and method pick the behaviour.
     const scheme = parsed_action.scheme();
     const is_get = eql(method, "get");
-    const mutate = is_get and (eql(scheme, "http") or eql(scheme, "https") or eql(scheme, "data") or eql(scheme, "file"));
+    // Stated deviation from step 26's table ([ruling blank1-3], golden rule
+    // 2, no newer spec): the table mutates the action URL only for http,
+    // https and data, leaves ftp and javascript at "get action URL", and
+    // other schemes to be "analogous"; all three browsers set a GET form's
+    // query for every scheme but mailto and javascript - Blink
+    // core/loader/form_submission.cc FormSubmission::Create (SetQuery unless
+    // ProtocolIsJavaScript), Gecko dom/html/HTMLFormSubmission.cpp
+    // FSURLEncoded::GetEncodedSubmission (javascript keeps its URL; an
+    // empty query keeps its "?"), WebKit Source/WebCore/loader/
+    // FormSubmission.cpp FormSubmission::requestURL (unless
+    // protocolIsJavaScript). An empty form aimed at about:blank goes to
+    // about:blank? (Chrome 157 and Firefox 161, lane blank1's probe).
+    const mutate = is_get and !eql(scheme, "javascript") and !eql(scheme, "mailto");
     const entity_body = !is_get and (eql(scheme, "http") or eql(scheme, "https"));
     // "Mail with headers" / "Mail as body": no mail client to hand to, so
     // nothing is planned - and nothing chosen (stated: steps 22-23 would
