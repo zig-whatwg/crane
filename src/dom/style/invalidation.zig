@@ -324,6 +324,11 @@ pub const Features = struct {
     subject_keys: std.StringHashMapUnmanaged(void) = .empty,
     /// The subject feature of the rule being added (`addContents`).
     subject: Subject = .whole,
+    /// Some selector reads a state a form control's presence elsewhere can
+    /// change: a form's or fieldset's :valid/:invalid (or :user-valid,
+    /// :user-invalid), a :default submit button, a radio group's
+    /// :indeterminate (`insertionReachesDocument`).
+    reads_form_aggregate: bool = false,
     /// How many descendant walks (`invalidateDescendants`) changes of this
     /// document have made: a count tests read.
     descendant_walks: u64 = 0,
@@ -601,6 +606,7 @@ pub const Features = struct {
                     self.noteStructural("backward", relation, ctx);
                 },
                 .Empty => self.noteStructural("empty", relation, ctx),
+                .Valid, .Invalid, .UserValid, .UserInvalid, .Default, .Indeterminate => self.reads_form_aggregate = true,
                 // WebKit computeSubSelectorMatchElement: AnySibling.
                 .NthChild, .NthLastChild => |pattern| {
                     if (pseudo.kind == .NthChild) self.noteStructural("forward", relation, ctx) else self.noteStructural("backward", relation, ctx);
@@ -1370,6 +1376,36 @@ fn documentWideElement(element: *runtime.Instance) ?DocumentWide {
     return null;
 }
 
+/// Whether inserting or removing `element` (of `kind`) reaches a style
+/// beyond its own subtree. Form controls: only through a state that reads
+/// their presence elsewhere - a form's or fieldset's validity, the form's
+/// default button, a radio group's indeterminacy (Blink invalidates exactly
+/// those from HTMLFormControlElement::InsertedInto / RemovedFrom and
+/// HTMLFormElement::Associate / Disassociate: PseudoStateChanged(
+/// kPseudoDefault / kPseudoValid / kPseudoInvalid / kPseudoIndeterminate)),
+/// so when no selector reads one, nothing else; a legend: the disabledness
+/// of its fieldset's other descendants (HTMLFieldSetElement::
+/// ChildrenChanged -> InvalidateDisabledStateUnder). A meta: only the
+/// pragma that sets the content language (:lang()) or the meta that names
+/// the color schemes (the root's used color scheme) - Blink
+/// HTMLMetaElement::ProcessContent. A base, a slot and the root elements:
+/// always.
+fn insertionReachesDocument(features: *const Features, element: *runtime.Instance, kind: DocumentWide) bool {
+    const data = element_data.of(element) orelse return true;
+    const name = data.localName();
+    return switch (kind) {
+        .form => features.reads_form_aggregate or std.mem.eql(u8, name, "legend"),
+        .document_metadata => if (std.mem.eql(u8, name, "meta")) metaReachesDocument(data) else true,
+        .slot, .root => true,
+    };
+}
+
+fn metaReachesDocument(data: element_data.View) bool {
+    if (data.findValue(null, "http-equiv")) |pragma| if (std.ascii.eqlIgnoreCase(pragma, "content-language")) return true;
+    if (data.findValue(null, "name")) |meta_name| if (std.ascii.eqlIgnoreCase(meta_name, "color-scheme")) return true;
+    return false;
+}
+
 fn documentWideParent(element: *runtime.Instance) bool {
     const data = element_data.of(element) orelse return true;
     const ns = data.namespaceSlice() orelse return false;
@@ -1381,11 +1417,11 @@ fn documentWideParent(element: *runtime.Instance) bool {
 
 /// Whether `root`'s inclusive light subtree holds an element of
 /// `documentWideElement`.
-fn subtreeIsDocumentWide(root: *NodeBase) bool {
+fn subtreeIsDocumentWide(features: *const Features, root: *NodeBase) bool {
     var at: ?*NodeBase = root;
     while (at) |node| {
         if (node.node_type == NodeBase.ELEMENT_NODE) {
-            if (node.registeredInstance()) |element| if (documentWideElement(element) != null) return true;
+            if (node.registeredInstance()) |element| if (documentWideElement(element)) |kind| if (insertionReachesDocument(features, element, kind)) return true;
             if (node.firstChild()) |child| {
                 at = child;
                 continue;
@@ -1699,7 +1735,7 @@ fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase
     if (!shadow_root and documentWideParent(parent_element)) return false;
     // the elements whose insertion or removal reaches a style outside the
     // selectors (`DocumentWide`);
-    if (node.node_type == NodeBase.ELEMENT_NODE and subtreeIsDocumentWide(node)) return false;
+    if (node.node_type == NodeBase.ELEMENT_NODE and subtreeIsDocumentWide(features, node)) return false;
     // what reads the text and the elements under the parent: a dir=auto
     // element's direction, a textarea's value; a host's light tree, a
     // select's contents.
