@@ -2023,17 +2023,43 @@ pub const AbBaseKey = struct {
     reason: []const u8,
 
     pub fn parse(key: []const u8) ?AbBaseKey {
-        _ = key;
-        return null;
+        var it = mem.splitScalar(u8, key, '\t');
+        const tip = mem.trim(u8, it.next() orelse return null, " ");
+        const base = mem.trim(u8, it.next() orelse return null, " ");
+        const reason = mem.trim(u8, it.rest(), " ");
+        if (tip.len < 7 or base.len < 7 or reason.len == 0) return null;
+        return .{ .tip = tip, .base = base, .reason = reason };
     }
 
-    /// Whether the key names this A/B.
+    /// Whether the key names this A/B: its tip and its base, each by a
+    /// common prefix of at least 7 digits.
     pub fn names(k: AbBaseKey, run: AbRun) bool {
-        _ = k;
-        _ = run;
-        return false;
+        return sameCommitPrefix(k.tip, run.compare.tip) and sameCommitPrefix(k.base, run.compare.base);
     }
 };
+
+/// Two abbreviations of one commit: hex, at least 7 digits each, and the
+/// shorter a prefix of the longer.
+fn sameCommitPrefix(a: []const u8, b: []const u8) bool {
+    if (a.len < 7 or b.len < 7) return false;
+    for (a) |c| if (!std.ascii.isHex(c)) return false;
+    for (b) |c| if (!std.ascii.isHex(c)) return false;
+    const n = @min(a.len, b.len);
+    return mem.eql(u8, a[0..n], b[0..n]);
+}
+
+/// Main's `ab-base` ruling for this A/B, with its held-files line, or null.
+fn abBaseRuling(rulings: []Ruling, held: []const u8, run: AbRun) ?*Ruling {
+    for (rulings) |*r| {
+        if (r.kind != .@"ab-base") continue;
+        const k = AbBaseKey.parse(r.key) orelse continue;
+        if (!k.names(run)) continue;
+        var buf: [256]u8 = undefined;
+        if (rulingSource(held, r.id, &buf) == null) continue;
+        return r;
+    }
+    return null;
+}
 
 /// A `flaky` ruling's key (GitHub #210): a known launcher FLAKY in a native
 /// test run, owned by an open issue -
@@ -3167,7 +3193,7 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
             const st = try ctx.standing(run.compare.tip, .runner);
             if (st.problem) |p| break :blk p;
             if (ab_need == .need) if (try abListProblem(arena, run, ab_need.need)) |p| break :blk p;
-            if ((try abBaseStanding(arena, git, run, opts.main_ref)).problem) |p| break :blk p;
+            if ((try abBaseStanding(arena, git, run, opts.main_ref)).problem) |p| if (abBaseRuling(ev.rulings, held, run) == null) break :blk p;
             break :blk null;
         };
         if (why) |w| {
@@ -3182,7 +3208,12 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         try report.ok("A/B: {s}, tip {s}", .{ run.file, st.how });
         try report.ok("  {s}:{d}: {s}", .{ run.compare_file, run.compare.header.?.line_no, run.compare.header.?.line });
         try report.ok("  {s}:{d}: {s}", .{ run.file, run.end.?.line_no, run.end.?.line });
-        try report.ok("A/B base: {s}", .{(try abBaseStanding(arena, git, run, opts.main_ref)).how});
+        const base_st = try abBaseStanding(arena, git, run, opts.main_ref);
+        if (base_st.problem) |p| {
+            const r = abBaseRuling(ev.rulings, held, run).?;
+            r.used = true;
+            try report.ok("A/B base: {s} stands by [ruling {s}]: {s} (without it: {s})", .{ run.compare.base, r.id, AbBaseKey.parse(r.key).?.reason, p });
+        } else try report.ok("A/B base: {s}", .{base_st.how});
         if (ab_need == .need) try report.ok("A/B list: {s} holds the {d} files the diff needs ({s})", .{ run.list_file, ab_need.need.required.len, try abScope(arena, ab_need.need.plan) });
         try report.quote(try std.fmt.allocPrint(arena, "A/B: {s}", .{run.compare.header.?.line}));
         var lost_files: u32 = 0;
