@@ -7,10 +7,10 @@
 # Two kinds of line:
 #   <path pattern> TAB why   a changed path that matches it needs the memory
 #                            pass (`**` any run with `/`, `*` any run without);
-#   @<call> TAB why          rule (b), the construction-change rule made
+#   @[cpp:]<call> TAB why    rule (b), the construction-change rule made
 #                            mechanical: any other changed file of Crane's own
-#                            source (src/, not a test) whose added or removed
-#                            code - `//` comments not counted - names the call.
+#                            source (src/, not a test) whose ADDED code - `//`
+#                            comments not counted - makes the call.
 #
 # The instrument and the build's flags.
 tests/perf/**	the pages and harness every memory figure reads
@@ -57,21 +57,21 @@ src/cookiestore/**	the jar
 **/*buffer*.zig	a buffer
 **/*store*.zig	a store
 **/*heap*.zig	a heap
-# Rule (b): allocation and ownership calls.
-@alloc	an allocation (alloc, allocator, allocPrint, realloc)
-@create(	an object made
-@destroy(	an object freed
+# Rule (b), [ruling costfast1-3]: an ADDED line that makes an allocation or ownership call. A call that
+# is a bare name (node_holds, new) matches as a whole word; @cpp: calls only in C and C++ source.
+@.alloc(	an allocation
+@.realloc(	a reallocation
+@.create(	an object made
 @dupe(	a copy made
-@free(	memory freed
-@ArrayList	a growing list
-@HashMap	a growing map
-@ensureTotalCapacity	capacity reserved
-@ensureUnusedCapacity	capacity reserved
-@Arena	an arena
+@dupeZ(	a copy made
+@ensureTotalCapacity(	capacity reserved
+@ensureUnusedCapacity(	capacity reserved
+@ArrayList(	a growing list made
+@ArrayListUnmanaged(	a growing list made
+@HashMap(	a growing map made
+@HashMapUnmanaged(	a growing map made
 @.ref(	a reference taken
-@.unref(	a reference dropped
 @node_holds	a node held for script
-@Persistent	a V8 handle kept
-@Global<	a V8 handle kept
-@make_unique	a C++ object made
-@make_shared	a C++ object made
+@cpp:new	a C++ object made
+@cpp:make_unique	a C++ object made
+@cpp:make_shared	a C++ object made

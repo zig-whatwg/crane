@@ -96,7 +96,7 @@
 //! need a pair and which workloads it must cover - the window's WINDOW
 //! `workloads=` line must hold every one, or it ran the whole suite - and
 //! the memory list (tools/merge_gate_memory_paths.txt) whether it needs the
-//! memory pass: a path on it, or an allocation call an added or removed line
+//! memory pass: a path on it, or an allocation call an added line
 //! of src/ names. A window timed on Linux is noted: it counts no
 //! instructions. `--cost-plan` prints the window's --only and --steps for a
 //! tip. A merge base from before the row map reads the hot-path list
@@ -3143,7 +3143,8 @@ pub fn deriveCost(arena: Allocator, git: Git, base: []const u8, tip: []const u8,
             memory = try std.fmt.allocPrint(arena, "{s} ({s}: {s})", .{ path, e.text, e.why });
             break;
         };
-        // Rule (b): a call an added or removed line of Crane's source names.
+        // Rule (b) ([ruling costfast1-3]): a call an added line of Crane's
+        // source makes.
         if (memory == null) for (paths) |path| {
             if (!cost_rows.callRuleReads(path)) continue;
             const diff = (try git.run(arena, &.{ "diff", "-U0", "--no-color", base, tip, "--", path })) orelse continue;

@@ -35,6 +35,87 @@ build.zig	*	optimisation modes and flags
 build.zig.zon	*	dependencies
 **/*_build.zig	*	an adapter's or kit's build flags (V8's young generation, page pool, ...)
 **/*_build_protocol.zig	*	the build protocols
+# src/webidl/impls by interface name ([ruling costfast1-3]): an impl is the one interface's behaviour, so
+# it maps to the rows that call it. The generated interfaces and the codegen stay WIDE (src/webidl/**).
+# The interfaces every page reaches are WIDE here too; an impl no workload reaches gets the baseline.
+src/webidl/impls/Document.zig	*	every page's document
+src/webidl/impls/DocumentOrShadowRoot.zig	*	every page's document
+src/webidl/impls/Window*.zig	*	the global
+src/webidl/impls/GlobalEventHandlers.zig	*	every element's handlers
+src/webidl/impls/Element.zig	*	every element
+src/webidl/impls/HTMLElement.zig	*	every element
+src/webidl/impls/HTMLScriptElement.zig	*	every page's harness script
+src/webidl/impls/Node.zig	*	every node
+src/webidl/impls/ParentNode.zig	*	every node
+src/webidl/impls/ChildNode.zig	*	every node
+src/webidl/impls/NonDocumentTypeChildNode.zig	*	every node
+src/webidl/impls/NonElementParentNode.zig	*	every node
+src/webidl/impls/CharacterData.zig	*	every text node
+src/webidl/impls/Text.zig	*	every text node
+src/webidl/impls/Event.zig	*	every event
+src/webidl/impls/EventTarget.zig	*	every listener
+src/webidl/impls/EventListener.zig	*	every listener
+src/webidl/impls/DOMException.zig	*	every thrown error
+src/webidl/impls/Promise*.zig	*	promises
+src/webidl/impls/Performance.zig	*	performance.now(): every timed sample
+src/webidl/impls/*WorkerGlobalScope.zig	workers.*	worker globals
+src/webidl/impls/Worker.zig	workers.*	workers
+src/webidl/impls/WorkerNavigator.zig	workers.*	workers
+src/webidl/impls/WorkerLocation.zig	workers.*	workers
+src/webidl/impls/XMLHttpRequest*.zig	xhr.*,fetch.*	XHR
+src/webidl/impls/Request.zig	fetch.*,xhr.*,streams.body-pipe-to	fetch's objects
+src/webidl/impls/Response.zig	fetch.*,xhr.*,streams.body-pipe-to,blob.*	fetch's objects
+src/webidl/impls/Headers.zig	fetch.*,xhr.*	fetch's objects
+src/webidl/impls/Body.zig	fetch.*,xhr.*,streams.body-pipe-to,blob.*	bodies
+src/webidl/impls/fetch_*.zig	fetch.*,xhr.*,streams.body-pipe-to,blob.*	bodies
+src/webidl/impls/Blob*.zig	blob.*,fetch.*,streams.blob-stream,streams.body-pipe-to	Blob
+src/webidl/impls/File*.zig	blob.*,fetch.*	File, FileReader, FileList
+src/webidl/impls/Readable*.zig	streams.*,fetch.*,blob.*	streams
+src/webidl/impls/Writable*.zig	streams.*	streams
+src/webidl/impls/Transform*.zig	streams.*	streams
+src/webidl/impls/ByteLengthQueuingStrategy.zig	streams.*	streams
+src/webidl/impls/CountQueuingStrategy.zig	streams.*	streams
+src/webidl/impls/TextDecoder*.zig	streams.*,fetch.*,blob.*	decoding
+src/webidl/impls/TextEncoder*.zig	streams.*,fetch.*	encoding
+src/webidl/impls/Compression*.zig	streams.*	compression streams
+src/webidl/impls/Decompression*.zig	streams.*	compression streams
+src/webidl/impls/URL.zig	url.*,fetch.*,frames.*	URL objects
+src/webidl/impls/URLSearchParams.zig	url.*,fetch.*	URLSearchParams
+src/webidl/impls/HTMLAnchorElement.zig	url.*	reflected URLs
+src/webidl/impls/HTMLHyperlinkElementUtils.zig	url.*	reflected URLs
+src/webidl/impls/Storage*.zig	storage.*	localStorage
+src/webidl/impls/Cookie*.zig	storage.*	cookies
+src/webidl/impls/CSS*.zig	style.*,dom.*	CSSOM
+src/webidl/impls/StyleSheet*.zig	style.*	CSSOM
+src/webidl/impls/MediaList.zig	style.*	CSSOM
+src/webidl/impls/ElementCSSInlineStyle.zig	style.*,dom.*	the style attribute
+src/webidl/impls/HTMLStyleElement.zig	style.*	style sheets
+src/webidl/impls/HTMLLinkElement.zig	style.*,load.*	style sheets
+src/webidl/impls/ShadowRoot.zig	dom.slot-assignment,style.adopted-*	shadow roots
+src/webidl/impls/HTMLSlotElement.zig	dom.slot-assignment	slots
+src/webidl/impls/HTMLTemplateElement.zig	dom.slot-assignment,parser.*	templates
+src/webidl/impls/HTMLDialogElement.zig	dom.dialog-modal	dialogs
+src/webidl/impls/HTMLFormElement.zig	style.*	forms
+src/webidl/impls/HTMLInputElement.zig	style.*	forms
+src/webidl/impls/Attr.zig	dom.*	attributes
+src/webidl/impls/NamedNodeMap.zig	dom.*	attributes
+src/webidl/impls/DOMTokenList.zig	dom.*,style.*	classList
+src/webidl/impls/HTMLCollection.zig	dom.*	live collections
+src/webidl/impls/NodeList.zig	dom.*	node lists
+src/webidl/impls/DocumentFragment.zig	dom.*,parser.*	fragments
+src/webidl/impls/DOMParser.zig	parser.*	DOMParser
+src/webidl/impls/CustomEvent.zig	events.*	events
+src/webidl/impls/MutationObserver.zig	observers.mutation-*	observers
+src/webidl/impls/MutationRecord.zig	observers.mutation-*	observers
+src/webidl/impls/ResizeObserver*.zig	observers.resize-construct	observers
+src/webidl/impls/IntersectionObserver*.zig	observers.intersection-construct	observers
+src/webidl/impls/HTMLIFrameElement.zig	frames.*,storage.local-set-listened,timers.post-message-frame,timers.set-timeout-batch-frame	frames
+src/webidl/impls/Message*.zig	timers.*,workers.*	MessageChannel, postMessage
+src/webidl/impls/HTMLImageElement.zig	images.*	images
+src/webidl/impls/Image*.zig	images.*	images
+src/webidl/impls/AbortSignal.zig	fetch.*,streams.*	abort
+src/webidl/impls/AbortController.zig	fetch.*,streams.*	abort
+src/webidl/impls/**	overhead.empty	an interface no workload reaches: the baseline
 src/webidl/**	*	the bindings and their codegen: every call from script, every wrapper made
 src/js_bindings/**	*	the binding registry
 src/runtime/**	*	the engine adapter: handles, wrappers, the heap, the event loop's engine side

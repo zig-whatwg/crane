@@ -1054,11 +1054,14 @@ pair runs the memory pass (and the pressure pass on demand): a changed path on i
 instrument and build flags; the engine adapter, bindings, Browser and process; the allocators and
 arenas; `src/infra`, `src/base`; all of `src/dom`; the parser's tree construction; streams, fetch,
 file, xhr, encoding, structured clone, workers, storage; any file named like a cache, pool, arena,
-buffer, store or heap), or rule (b), the construction-change rule made mechanical: an added or removed
-line of Crane's own source (`src/`, not a test; `//` comments not counted) that names an allocation or
-ownership call (`alloc`, `create(`, `destroy(`, `dupe(`, `free(`, `ArrayList`, `HashMap`,
-`ensure*Capacity`, `Arena`, `.ref(`, `.unref(`, `node_holds`, `Persistent`, `Global<`, `make_unique`,
-`make_shared`). A pair whose diff matches neither runs the default pass alone (`--steps=D,C`). merge_gate
+buffer, store or heap), or rule (b), the construction-change rule made mechanical ([ruling
+costfast1-3]): an ADDED line of Crane's own source (`src/`, not a test; `//` comments not counted) that
+makes an allocation or ownership call (`.alloc(`, `.realloc(`, `.create(`, `dupe(`, `dupeZ(`,
+`ensureTotalCapacity(`, `ensureUnusedCapacity(`, a new `ArrayList(`, `ArrayListUnmanaged(`, `HashMap(`
+or `HashMapUnmanaged(`, `.ref(`, `node_holds`, and in C and C++ source `new`, `make_unique`,
+`make_shared`; a bare name matches as a whole word). A removed call makes nothing, and the substring
+`alloc` in a name or a parameter is not a call: the first form of the rule (any added or removed line
+naming `alloc`) matched every one of the 84 replayed pairs. A pair whose diff matches neither runs the default pass alone (`--steps=D,C`). merge_gate
 refuses a memory-relevant pair with no memory pass unless main rules `cost-waived memory`; a lane that
 knows its change builds objects differently runs M anyway, and merge_gate accepts more than it asks.
 

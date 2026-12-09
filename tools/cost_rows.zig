@@ -18,7 +18,9 @@
 //! The MEMORY LIST (tools/merge_gate_memory_paths.txt): `<path pattern> TAB
 //! why` lines - a changed path matching any needs the memory pass (and the
 //! pressure pass on demand) - and `@<call> TAB why` lines: a changed file
-//! under src/ whose added or removed code names the call needs it too, the
+//! under src/ whose ADDED code makes the call needs it too ([ruling
+//! costfast1-3]: a removed call makes nothing; a bare name matches as a whole
+//! word, a `@cpp:` call only in C and C++ source), the
 //! construction-change rule made mechanical (`callInDiff`).
 
 const std = @import("std");
@@ -180,7 +182,13 @@ pub fn parseMemory(arena: Allocator, text: []const u8, problem: *Problem) (Alloc
                 problem.* = .{ .line_no = n, .text = "an empty call: @<text> TAB why" };
                 return error.BadLine;
             }
-            try calls.append(arena, .{ .line_no = n, .text = head[1..], .why = why });
+            const cpp = std.mem.startsWith(u8, head[1..], "cpp:");
+            const call = if (cpp) head["@cpp:".len..] else head[1..];
+            if (call.len == 0) {
+                problem.* = .{ .line_no = n, .text = "an empty call: @[cpp:]<text> TAB why" };
+                return error.BadLine;
+            }
+            try calls.append(arena, .{ .line_no = n, .text = call, .why = why, .cpp_only = cpp });
         } else if (head.len > 0) {
             try patterns.append(arena, .{ .line_no = n, .text = head, .why = why });
         } else {
@@ -213,22 +221,48 @@ pub fn codeOf(line: []const u8) []const u8 {
     return if (mem.indexOf(u8, line, "//")) |at| line[0..at] else line;
 }
 
-/// The first added or removed line of a unified diff whose code names one of
+/// The first ADDED line of a unified diff whose code makes one of
 /// the list's calls, and that call.
 pub const CallHit = struct { line: []const u8, entry: *const Entry };
 
 pub fn callInDiff(list: MemoryList, path: []const u8, diff: []const u8) ?CallHit {
-    _ = path;
+    const cpp = isCpp(path);
     var it = mem.splitScalar(u8, diff, '\n');
     while (it.next()) |raw| {
         const l = mem.trimEnd(u8, raw, "\r");
-        if (l.len == 0 or (l[0] != '+' and l[0] != '-')) continue;
-        // The file headers, not lines of code.
-        if (mem.startsWith(u8, l, "+++") or mem.startsWith(u8, l, "---")) continue;
+        // Added lines only ([ruling costfast1-3]): a removed call makes nothing.
+        if (l.len == 0 or l[0] != '+' or mem.startsWith(u8, l, "+++")) continue;
         const code = codeOf(l[1..]);
-        for (list.calls) |*e| if (mem.indexOf(u8, code, e.text) != null) return .{ .line = l, .entry = e };
+        for (list.calls) |*e| {
+            if (e.cpp_only and !cpp) continue;
+            if (namesCall(code, e.text)) return .{ .line = l, .entry = e };
+        }
     }
     return null;
+}
+
+/// A C or C++ source file (C++'s `new` is a call there only).
+fn isCpp(path: []const u8) bool {
+    for ([_][]const u8{ ".cpp", ".cc", ".c", ".h", ".hpp", ".mm" }) |ext| if (mem.endsWith(u8, path, ext)) return true;
+    return false;
+}
+
+/// Whether `code` names `call`: a call that is a bare name (`node_holds`,
+/// `new`) as a whole word, any other (`.alloc(`, `ArrayList(`) as written.
+fn namesCall(code: []const u8, call: []const u8) bool {
+    const word = for (call) |c| {
+        if (!(std.ascii.isAlphanumeric(c) or c == '_')) break false;
+    } else true;
+    var from: usize = 0;
+    while (mem.indexOfPos(u8, code, from, call)) |at| {
+        from = at + 1;
+        if (!word) return true;
+        const before_ok = at == 0 or !(std.ascii.isAlphanumeric(code[at - 1]) or code[at - 1] == '_');
+        const end = at + call.len;
+        const after_ok = end == code.len or !(std.ascii.isAlphanumeric(code[end]) or code[end] == '_');
+        if (before_ok and after_ok) return true;
+    }
+    return false;
 }
 
 /// A page of the suite and its workloads.
