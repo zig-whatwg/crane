@@ -1139,7 +1139,8 @@ test "changes of an ancestor-position class walk each root's descendants once wh
 /// invalidation sets and walks them at the next update). As
 /// css/selectors/invalidation/has-complexity.html: a document declaring no
 /// transition, so no read runs a step-16 update, with a read of the subject
-/// between the loops (it resolves the anchor through the lineage).
+/// before and between the loops (it resolves the anchor through the
+/// lineage, and records it as the subject's anchor).
 fn hasAnchorWalksOncePerUpdate() !void {
     const page = try helpers.Page.open();
     defer page.close();
@@ -1147,7 +1148,7 @@ fn hasAnchorWalksOncePerUpdate() !void {
         \\document.head.innerHTML = '<style>main:has(span) .subject { color: rgb(90, 91, 92); } main:has(span) span { color: rgb(93, 94, 95); }</style>';
         \\document.body.innerHTML = '<main id="m"><div id="box"><span></span></div><div id="subj" class="subject"></div></main>';
         \\globalThis.$ = (id) => document.getElementById(id);
-        \\document.body.clientHeight;
+        \\if (getComputedStyle($('subj')).color !== 'rgb(90, 91, 92)') throw new Error('before: ' + getComputedStyle($('subj')).color);
     );
     try expectWalks(page, "200 spans appended under the anchor", "for (let i = 0; i < 200; i++) $('box').append(document.createElement('span'));", 1);
     try page.run(
