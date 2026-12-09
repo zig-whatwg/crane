@@ -1835,7 +1835,11 @@ fn markInserted(node: *NodeBase) bool {
     var at = node;
     while (shadowIncludingParentElement(at)) |parent| {
         const parent_element = parent.registeredInstance() orelse return false;
-        const parent_state = element_style.existingOf(parent_element) orelse return false;
+        // An ancestor never styled gets a style state to carry the mark (an
+        // element inserted under one - batch 6 (E) - is still resolved by
+        // the next update, as Blink marks ChildNeedsStyleRecalc on every
+        // ancestor: Node::MarkAncestorsWithChildNeedsStyleRecalc).
+        const parent_state = element_style.of(parent_element) orelse return false;
         if (parent_state.walk.descendants) break;
         parent_state.walk.descendants = true;
         at = parent;
