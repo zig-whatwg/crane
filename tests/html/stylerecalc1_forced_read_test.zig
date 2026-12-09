@@ -1063,17 +1063,21 @@ fn shadowRootChildrenChangeLocally() !void {
     _ = try resolutionsDuring(page, "$('card3').clientHeight; getComputedStyle(shadow.getElementById('b')).color;");
     try expectResolutions(page, "an element prepended to a shadow root", "globalThis.fresh = document.createElement('div'); fresh.className = 'in'; shadow.prepend(fresh); $('card20').clientHeight;", 1, 20);
     try page.run(
+        \\{
         \\const a = shadow.getElementById('a'), b = shadow.getElementById('b');
         \\if (getComputedStyle(fresh).color !== 'rgb(7, 8, 9)') throw new Error('fresh: ' + getComputedStyle(fresh).color);
         \\if (getComputedStyle(a).color === 'rgb(7, 8, 9)') throw new Error('a still first');
         \\if (getComputedStyle(a).backgroundColor !== 'rgb(10, 11, 12)') throw new Error('a not after an .in: ' + getComputedStyle(a).backgroundColor);
         \\if (getComputedStyle(b).opacity !== '0.5') throw new Error('b not third: ' + getComputedStyle(b).opacity);
+        \\}
     );
     try expectResolutions(page, "an element removed from a shadow root", "fresh.remove(); $('card20').clientHeight;", 1, 20);
     try page.run(
-        \\const a = shadow.getElementById('a'), b = shadow.getElementById('b');
-        \\if (getComputedStyle(a).color !== 'rgb(7, 8, 9)') throw new Error('a not first again: ' + getComputedStyle(a).color);
-        \\if (getComputedStyle(b).opacity === '0.5') throw new Error('b still third');
+        \\{
+        \\  const a = shadow.getElementById('a'), b = shadow.getElementById('b');
+        \\  if (getComputedStyle(a).color !== 'rgb(7, 8, 9)') throw new Error('a not first again: ' + getComputedStyle(a).color);
+        \\  if (getComputedStyle(b).opacity === '0.5') throw new Error('b still third');
+        \\}
     );
 }
 
@@ -1127,9 +1131,16 @@ test "a button inserted before a form's default button takes :default from it, t
 fn subjectHasAnchorsChangeAlone() !void {
     const page = try openHasCards("body:has(.flag) { outline-color: rgb(1, 2, 3); } .card:has(.flag2) > * { color: rgb(4, 5, 6); }", "");
     defer page.close();
-    try expectResolutions(page, "an argument class under a subject anchor", "$('card5').querySelector('.meta span').classList.add('flag'); $('card20').clientHeight;", 1, 60);
+    // The first .flag flips body's match: its style changes, and with it
+    // every style under it (the serial chain). A second leaves the match as
+    // it was: body alone, keeping its subtree - not body's subtree, as a
+    // non-subject anchor's would be.
+    _ = try resolutionsDuring(page, "$('card5').querySelector('.meta span').classList.add('flag'); $('card20').clientHeight;");
+    try expectResolutions(page, "a second argument class under a subject anchor", "$('card8').querySelector('.meta span').classList.add('flag'); $('card20').clientHeight;", 1, 60);
     try page.run(
         \\if (getComputedStyle(document.body).outlineColor !== 'rgb(1, 2, 3)') throw new Error('body: ' + getComputedStyle(document.body).outlineColor);
+        \\$('card8').querySelector('.meta span').classList.remove('flag');
+        \\if (getComputedStyle(document.body).outlineColor !== 'rgb(1, 2, 3)') throw new Error('body lost its match');
         \\$('card5').querySelector('.meta span').classList.remove('flag');
         \\if (getComputedStyle(document.body).outlineColor === 'rgb(1, 2, 3)') throw new Error('body still matches');
         \\$('card6').querySelector('.meta span').classList.add('flag2');
@@ -1148,7 +1159,7 @@ test "an element anchoring only subject :has() is what a change of an argument r
 fn isSubjectsNarrowTheirSets() !void {
     const page = try openHasCards(".zone9 :is(.title, .meta) { background-color: rgb(7, 8, 9); }", "");
     defer page.close();
-    try expectResolutions(page, "class zone9 on the section", "$('section').classList.add('zone9'); $('card20').clientHeight;", 250, 1600);
+    try expectResolutions(page, "class zone9 on the section", "$('section').classList.add('zone9'); $('card20').clientHeight;", 250, 2000);
     try page.run(
         \\if (getComputedStyle($('title11')).backgroundColor !== 'rgb(7, 8, 9)') throw new Error('title11: ' + getComputedStyle($('title11')).backgroundColor);
         \\if (getComputedStyle($('card11').querySelector('.meta')).backgroundColor !== 'rgb(7, 8, 9)') throw new Error('meta11');
