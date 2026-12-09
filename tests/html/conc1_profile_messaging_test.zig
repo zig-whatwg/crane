@@ -250,8 +250,12 @@ test "a shared Profile: a Blob sent in a BroadcastChannel message to another Bro
     // [ruling conc1-28]: the Blob's BlobData is made with its sender's
     // allocator; it outlives the sender's Browser once BlobData is the
     // Profile's (tmp/plans/conc1-design.md section 9, batch B5). Written in
-    // B4, run from B5.
-    if (true) return error.SkipZigTest;
+    // B4, run from B5 (which deletes the skip).
+    _ = &blobOutlivesItsSender;
+    return error.SkipZigTest;
+}
+
+fn blobOutlivesItsSender() !void {
     const profile = try Profile.create(testing.allocator, .{});
     defer profile.release();
     const b = try start(testing.allocator, profile);
