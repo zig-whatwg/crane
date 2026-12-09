@@ -1054,6 +1054,7 @@ A lane brief now carries the lessons chosen for its batch.
 - [A paused request's resourceType is the interceptor's, not the Network type](spec-compliance-a-paused-requests-resource-type-is-the-interceptors-not-the-network-type.md) - When you change a protocol field to match Chrome, find every consumer that used it as a stand-in for another field and the matching rules built on it, and probe the matching as well as the report.
 
 - [A navigable's first navigation to about:blank commits synchronously](spec-compliance-a-navigables-first-navigation-to-about-blank-commits-synchronously.md) - When a test reads a fresh popup or frame "immediately", ask whether the browsers' synchronous first about:blank load is what it sees, and probe each browser by when its window first becomes reachable.
+- [std.json reads a string as a number](spec-compliance-std-json-reads-a-string-as-a-number.md) - A typed JSON decode is only as strict as its library: when the reference refuses a wrong type, probe a wrong type, and check the type yourself where the library converts it.
 
 ### Codegen
 - [Unforgeable accessors must be installed on derived instances](codegen-unforgeable-accessors-must-be-installed-on-derived-instances.md) - An inherited WebIDL member still needs explicit instance installation when the engine template does not inherit that property representation.

@@ -398,6 +398,9 @@ pub fn call_set(instance: *runtime.Instance, name: runtime.USVString, value: run
     cookiestore.setCookie(internal.allocator, jar, if (url) |u| u.host else "", .{
         .name = name,
         .value = value,
+        // Its source scheme and port: the client's URL, as a script's cookie
+        // records them (cookiestore.CookieSource `script`).
+        .source = if (url) |u| u.source(.script) else null,
     }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         else => cookie_values.rejectedInTaskWithTypeError(realm, "Invalid cookie name or value"),
@@ -579,6 +582,9 @@ pub fn call_set__1(instance: *runtime.Instance, options: dictionaries.CookieInit
             ._none_ => .none,
         } else .strict,
         .partitioned = options.partitioned orelse false,
+        // Its source scheme and port: the client's URL, as a script's cookie
+        // records them (cookiestore.CookieSource `script`).
+        .source = if (url) |u| u.source(.script) else null,
     }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         // Step 6.2: failure rejects with a TypeError.
