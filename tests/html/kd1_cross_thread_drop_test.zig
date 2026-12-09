@@ -278,6 +278,85 @@ test "kd1 RED: a SharedWorker of a frame removed while its start is reported is 
     }.f);
 }
 
+/// `source`, evaluated in the page, is true.
+fn pageIs(browser: *browser_mod.Browser, source: []const u8) !bool {
+    const realm = browser.getRealm() orelse return error.NoRealm;
+    const wrapped = try std.fmt.allocPrint(testing.allocator, "String({s})", .{source});
+    defer testing.allocator.free(wrapped);
+    const text = try engine.evaluateClassicScriptToString(realm, .{ .utf8 = wrapped }, "", null, testing.allocator, .{ .report = logReporter });
+    defer testing.allocator.free(text);
+    return std.mem.eql(u8, text, "true");
+}
+
+/// Turn the page's loop until `source` is true: the condition, real time
+/// only as the guard. Not `settle`: a running worker is pending work, and
+/// the loop never goes idle while one lives.
+fn turnUntil(browser: *browser_mod.Browser, source: []const u8) !void {
+    const deadline = clock.monotonicMillis() + @as(i64, @intCast(loop_settle.bound_ms));
+    while (!try pageIs(browser, source)) {
+        if (clock.monotonicMillis() >= deadline) return error.TimedOut;
+        _ = try browser.runEventLoopBlocking(10);
+    }
+}
+
+/// Collect, and turn the page's loop, until `source` is true or the guard
+/// (real time) has passed; the caller then asserts `source`.
+fn collectUntil(browser: *browser_mod.Browser, source: []const u8) !void {
+    const deadline = clock.monotonicMillis() + @as(i64, @intCast(loop_settle.bound_ms));
+    while (clock.monotonicMillis() < deadline) {
+        try run(browser, "TestUtils.gc(); TestUtils.gc();");
+        _ = try browser.runEventLoopBlocking(10);
+        if (try pageIs(browser, source)) return;
+    }
+}
+
+/// A shared worker that counts its connections back to each new port.
+const counting_worker = "'data:text/javascript,let n = 0; onconnect = (e) => { n++; e.ports[0].postMessage(n); };'";
+
+/// GUARD for the document-destruction step alone (SharedWorker.zig
+/// `endKeepsIn`, [ruling flk2-2]): when the frame was the worker's only
+/// owner, removing it closes the worker, and the worker's end releases the
+/// keep too (worker_host OwnerEnd.ended, since GH #197) - so the RED above
+/// passes with that step gone. Here the parent joins the same worker, which
+/// outlives the frame: the frame's start report is dropped with its Window,
+/// no worker end comes, and only the destruction of the frame's document
+/// can end its SharedWorker's keep.
+///
+/// Counted through WeakRefs, not the slab: the worker still runs on its own
+/// thread, which makes and frees objects of this Browser, and a walk of the
+/// slab is only for when no other thread does (SlabAllocator.forEachLive).
+fn sharedWorkerOutlivingRemovedFrame() !void {
+    const browser = try openPage();
+    defer browser.deinit();
+    // The frame's SharedWorker starts the worker; the parent's constructor,
+    // its manager steps queued second, finds that worker and joins it - the
+    // parent's Document joins its owner set before the frame goes.
+    try run(browser, comptime frameScript(true) ++
+        "globalThis.got = 0;" ++
+        "{ const s = new w0.SharedWorker(" ++ counting_worker ++ "); s.onerror = () => { heard++; };" ++
+        "  globalThis.frameWorker = new WeakRef(s); globalThis.framePort = new WeakRef(s.port); }" ++
+        "globalThis.ps = new SharedWorker(" ++ counting_worker ++ ");" ++
+        "ps.port.onmessage = (e) => { got = e.data; };" ++
+        "w0 = null;");
+    var removal: RemoveWhenReported = .{ .browser = browser };
+    try removal.queue();
+    // The parent's port hears its connection: the second the worker
+    // counted, so the frame's worker lived on past the frame.
+    try turnUntil(browser, "got !== 0");
+    try removal.result();
+    try expectPage(browser, "got", "2");
+    try collectUntil(browser, "frameWorker.deref() === undefined && framePort.deref() === undefined");
+    try expectPage(browser, "heard", "0");
+    // The frame's SharedWorker and its port were collected; the parent's
+    // are still there.
+    try expectPage(browser, "String(frameWorker.deref() === undefined) + ' ' + String(framePort.deref() === undefined)", "true true");
+    try expectPage(browser, "String(ps.port instanceof MessagePort)", "true");
+}
+
+test "kd1 GUARD: a SharedWorker of a frame removed while its start is reported, whose worker lives on for the parent, is collected - only its document's destruction ends its keep" {
+    try helpers.onFreshThread(sharedWorkerOutlivingRemovedFrame);
+}
+
 fn portMessageToRemovedFrame() !void {
     const browser = try openPage();
     defer browser.deinit();
