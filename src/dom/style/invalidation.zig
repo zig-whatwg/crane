@@ -149,10 +149,28 @@ pub const Relation = packed struct(u8) {
     }
 };
 
-/// One rule's subject compound: a key (`Kind` and name) every element it
-/// matches carries - an id, a class, an attribute name or a local name - or
-/// `whole` when it names none of them.
-const Subject = union(enum) { whole, key: []const u8 };
+/// One rule's subject compound: keys (`Kind` and name) one of which every
+/// element it matches carries - an id, a class, an attribute name or a
+/// local name; or, when it names none, one of each argument's of an :is()
+/// or :where() in it whose every argument's subject compound has one
+/// (Blink's ExtractInvalidationSetFeaturesFromSelectorList: NarrowToFeatures
+/// when all_sub_selectors_have_features) - or `whole` when there are none.
+const Subject = union(enum) { whole, keys: SubjectKeys };
+
+const SubjectKeys = struct {
+    items: [capacity][]const u8 = undefined,
+    len: u8 = 0,
+
+    const capacity = 8;
+
+    fn add(self: *SubjectKeys, key: []const u8) bool {
+        for (self.items[0..self.len]) |known| if (known.ptr == key.ptr) return true;
+        if (self.len == capacity) return false;
+        self.items[self.len] = key;
+        self.len += 1;
+        return true;
+    }
+};
 
 /// A descendant invalidation set (Blink's DescendantInvalidationSet): the
 /// subject features (`Subject`) of the rules that name something in
@@ -702,7 +720,7 @@ pub const Features = struct {
                 set.whole = true;
                 set.keys.clearAndFree(self.allocator);
             },
-            .key => |key| {
+            .keys => |keys| for (keys.items[0..keys.len]) |key| {
                 try set.keys.put(self.allocator, key, {});
                 set.kinds.include(key);
             },
@@ -715,6 +733,14 @@ pub const Features = struct {
     /// a local name - each one every element the compound matches carries;
     /// `whole` when it names none (`*`, a pseudo-class alone).
     fn subjectOf(self: *Features, compound: *const selector.CompoundSelector) Allocator.Error!Subject {
+        var keys: SubjectKeys = .{};
+        if (!try self.addSubjectKeys(compound, &keys, 0)) return .whole;
+        return .{ .keys = keys };
+    }
+
+    /// The keys of `compound` (`Subject`) into `keys`; false when it names
+    /// none, or more than `keys` holds.
+    fn addSubjectKeys(self: *Features, compound: *const selector.CompoundSelector, keys: *SubjectKeys, depth: u8) Allocator.Error!bool {
         var best: ?struct { kind: Kind, name: []const u8 } = null;
         for (compound.simple_selectors) |*simple| switch (simple.*) {
             .Id => |id| best = .{ .kind = .id, .name = id.id },
@@ -732,9 +758,38 @@ pub const Features = struct {
             },
             else => {},
         };
-        const found = best orelse return .whole;
+        if (best) |found| {
+            const key = try self.internSubjectKey(found.kind, found.name) orelse return false;
+            return keys.add(key);
+        }
+        // An :is() or :where() whose every argument's subject compound names
+        // something: one of theirs (NarrowToFeatures). Bounded in depth.
+        if (depth == 4) return false;
+        for (compound.simple_selectors) |*simple| switch (simple.*) {
+            .PseudoClass => |pseudo| switch (pseudo.kind) {
+                .Is, .Where => |list| {
+                    const mark = keys.len;
+                    var all = list.selectors.len != 0;
+                    for (list.selectors) |*complex| {
+                        if (!try self.addSubjectKeys(&complex.compound, keys, depth + 1)) {
+                            all = false;
+                            break;
+                        }
+                    }
+                    if (all) return true;
+                    keys.len = mark;
+                },
+                else => {},
+            },
+            else => {},
+        };
+        return false;
+    }
+
+    /// `kind`:`name` interned in `subject_keys`; null when too long to key.
+    fn internSubjectKey(self: *Features, kind: Kind, name: []const u8) Allocator.Error!?[]const u8 {
         var buffer: [key_capacity]u8 = undefined;
-        const key = keyOf(&buffer, found.kind, found.name) orelse return .whole;
+        const key = keyOf(&buffer, kind, name) orelse return null;
         const entry = try self.subject_keys.getOrPut(self.allocator, key);
         if (!entry.found_existing) {
             entry.key_ptr.* = self.allocator.dupe(u8, key) catch |err| {
@@ -742,7 +797,7 @@ pub const Features = struct {
                 return err;
             };
         }
-        return .{ .key = entry.key_ptr.* };
+        return entry.key_ptr.*;
     }
 
     fn lookup(self: *const Features, kind: Kind, name: []const u8) Relation {
@@ -1643,10 +1698,10 @@ fn walkHasAnchors(features: *Features, from: *NodeBase, before: ?*NodeBase) bool
             while (at) |sibling| : (at = elementSibling(sibling, false)) {
                 const sibling_element = sibling.registeredInstance() orelse return false;
                 const sibling_state = element_style.existingOf(sibling_element) orelse continue;
-                if (sibling_state.structure.has_anchor and !invalidateHasAnchor(features, sibling)) return false;
+                if (!invalidateHasAnchor(features, sibling, sibling_state.structure)) return false;
             }
         };
-        if (holder_state.structure.has_anchor and !invalidateHasAnchor(features, holder)) return false;
+        if (!invalidateHasAnchor(features, holder, holder_state.structure)) return false;
         if (host != null) return true;
         scan = elementSibling(parent, false);
         parent = parent.parent_node orelse return true;
@@ -1668,7 +1723,16 @@ fn shadowHostOf(node: *NodeBase) ?*NodeBase {
 /// subtree (through its serial), its next or later siblings (Blink's
 /// StyleEngine::InvalidateElementAffectedByHas: SetNeedsStyleRecalc for a
 /// subject :has(), the :has() invalidation sets for a non-subject one).
-fn invalidateHasAnchor(features: *Features, anchor: *NodeBase) bool {
+fn invalidateHasAnchor(features: *Features, anchor: *NodeBase, structure: element_style.ElementStyle.Structure) bool {
+    // An anchor of :has() in subject compounds only: itself, keeping its
+    // serial when its style comes out equal (Blink's
+    // StyleEngine::InvalidateElementAffectedByHas: SetNeedsStyleRecalc
+    // with kLocalStyleChange for AffectedBySubjectHas). The sheets'
+    // has_outer is what matches on a non-subject anchor.
+    if (!structure.has_non_subject_anchor) {
+        if (!structure.has_anchor) return true;
+        return invalidate(anchor, !anchor.is_shadow_host);
+    }
     const outer = features.has_outer;
     // A :has() in an ancestor position: the anchor as a subject, and the
     // descendants its rules' subjects can match (queue 233), unless one of
