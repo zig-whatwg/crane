@@ -81,6 +81,10 @@ pub const Options = struct {
     base: ?[]const u8 = null,
     base_commit: ?[]const u8 = null,
     base_generation: ?[]const u8 = null,
+    /// `--base-shared=<main sha>`: the base is this host's shared store for
+    /// that main commit, under `--store` (lane abfast1, [ruling abfast1-1]).
+    base_shared: ?[]const u8 = null,
+    store: ?[]const u8 = null,
     out: []const u8,
     move_aside: bool = false,
     dirs: []const []const u8 = &.{},
@@ -88,6 +92,8 @@ pub const Options = struct {
     extra_dirs: []const []const u8 = &.{},
     files: ?[]const u8 = null,
     crane_tests: []const []const u8 = &.{},
+    /// `--sample`: the fixed 1-in-4 sample of the tip's worklist joins the list.
+    sample: bool = false,
     steps: []const Step = &.{ .ab, .bug, .rerun, .timers, .verify },
     runners: u32 = 16,
     reruns: u32 = 3,
@@ -556,6 +562,162 @@ pub fn generationCommit(dir: []const u8) ?[]const u8 {
     if (sha.len < 7) return null;
     for (sha) |c| if (!common.isHex(c)) return null;
     return sha;
+}
+
+// ---------------------------------------------------------------------------
+// The 1-in-4 sample and the shared base store (lane abfast1; the user's
+// decision of 2026-12-09 8:42 AM ET, "go 1+2"; [rulings abfast1-1..4]).
+
+/// The fixed 1-in-4 sample every targeted A/B carries for side effects: every
+/// `sample_every`th path of the worklist from the first, the lanes'
+/// `awk 'NR%4==1'` (tools/ab_dirs.zig `sample`, which merge_gate holds the
+/// list to).
+pub const sample_every = 4;
+
+pub fn sampleOf(arena: Allocator, worklist: []const []const u8) ![]const []const u8 {
+    _ = arena;
+    _ = worklist;
+    return &.{};
+}
+
+/// A store's runs are of one class: the runner count they ran at.
+pub fn storeClass(arena: Allocator, runners: u32) ![]const u8 {
+    return std.fmt.allocPrint(arena, "r{d}", .{runners});
+}
+
+/// A store's MANIFEST: which part holds each file's run on the store's one
+/// frozen runner. Lines (tab-separated):
+///
+///   commit  <sha>
+///   host    <host>                       the host the runs are of
+///   runner  <sha256 of frozen wpt_runner>
+///   part    <NNN> <class> <made, ET> <files> <the window's --out>
+///   file    <path> <class> <NNN> <sha256 of the served test file> <fingerprint>
+///
+/// A later `file` line for the same path and class replaces an earlier one.
+pub const Manifest = struct {
+    commit: []const u8 = "",
+    host: []const u8 = "",
+    runner: []const u8 = "",
+    parts: []const Part = &.{},
+    files: []const FileEntry = &.{},
+
+    pub const Part = struct { id: []const u8, class: []const u8, made: []const u8, files: u32, out: []const u8 };
+    pub const FileEntry = struct { path: []const u8, class: []const u8, part: []const u8, sha256: []const u8, fingerprint: []const u8 };
+
+    pub fn parse(arena: Allocator, text: []const u8, bad_line: *usize) (Allocator.Error || error{BadManifest})!Manifest {
+        _ = arena;
+        bad_line.* = 0;
+        if (text.len == 0) return error.BadManifest;
+        return .{};
+    }
+
+    pub fn format(m: Manifest, w: *Io.Writer) !void {
+        _ = m;
+        _ = w;
+    }
+
+    /// The current entry of `path` at `class`: the last one.
+    pub fn current(m: Manifest, path: []const u8, class: []const u8) ?FileEntry {
+        _ = m;
+        _ = path;
+        _ = class;
+        return null;
+    }
+
+    /// The next part's id: one past the highest, three digits.
+    pub fn nextPart(m: Manifest, arena: Allocator) ![]const u8 {
+        _ = m;
+        return arena.dupe(u8, "000");
+    }
+
+    pub fn part(m: Manifest, id: []const u8) ?Part {
+        _ = m;
+        _ = id;
+        return null;
+    }
+};
+
+/// What a listed file is served as now: its bytes' sha256 and the
+/// fingerprint of what else its run depends on.
+pub const Served = struct { sha256: []const u8, fingerprint: []const u8 };
+
+/// A file's fingerprint: the host's font set and the harness every test
+/// loads, and for a Crane test the Crane tests' shared helpers too.
+pub fn fingerprintOf(arena: Allocator, path: []const u8, fonts: []const u8, harness: []const u8, crane_support: []const u8) ![]const u8 {
+    _ = arena;
+    _ = path;
+    _ = fonts;
+    _ = harness;
+    _ = crane_support;
+    return "";
+}
+
+/// The listed files the store can stand for (each with its part) and the
+/// ones the window runs on the base: a file is read from the store only when
+/// its current entry at `class` matches its served bytes and fingerprint.
+pub const Coverage = struct {
+    covered: []const Covered,
+    lacking: []const []const u8,
+    /// Of `lacking`, the files whose entry exists but no longer matches.
+    changed: u32,
+
+    pub const Covered = struct { path: []const u8, part: []const u8 };
+};
+
+pub fn coverage(arena: Allocator, m: Manifest, list: []const []const u8, class: []const u8, served: []const Served) !Coverage {
+    _ = arena;
+    _ = m;
+    _ = list;
+    _ = class;
+    _ = served;
+    return .{ .covered = &.{}, .lacking = &.{}, .changed = 0 };
+}
+
+/// Why a store may not stand for this window's base, or null: its runs are
+/// of another host, or of another runner than its frozen one.
+pub fn storeProblem(arena: Allocator, m: Manifest, this_host: []const u8, frozen_runner: []const u8) !?[]const u8 {
+    _ = arena;
+    _ = m;
+    _ = this_host;
+    _ = frozen_runner;
+    return null;
+}
+
+/// The drift guard ([ruling abfast1-2]): a changed file whose stored base
+/// record EVERY in-window base rerun contradicts (status or passed count) is
+/// STALE; the first rerun's record stands in for it. `reruns[i]` is the i-th
+/// in-window base run's records.
+pub const Stale = struct { path: []const u8, stored: journal.Record, first: journal.Record, reruns: []const journal.Record };
+
+pub fn staleRecords(arena: Allocator, changed: []const []const u8, stored: []const journal.Record, reruns: []const []const journal.Record) ![]const Stale {
+    _ = arena;
+    _ = changed;
+    _ = stored;
+    _ = reruns;
+    return &.{};
+}
+
+/// The SHARED BASE section after THE A/B block (and its ADDED section): its
+/// first line is not indented, so merge_gate's reader of the block stops
+/// before it.
+pub const SharedReport = struct {
+    commit: []const u8,
+    store: []const u8,
+    host: []const u8,
+    runner: []const u8,
+    read: u32,
+    read_parts: []const Manifest.Part,
+    ran: u32,
+    ran_part: ?[]const u8,
+    changed: u32,
+    reruns: u32,
+    stale: []const Stale,
+};
+
+pub fn writeShared(w: *Io.Writer, r: SharedReport) !void {
+    _ = w;
+    _ = r;
 }
 
 // ---------------------------------------------------------------------------
@@ -1357,4 +1519,182 @@ test "the command line: required options, steps, and what is refused" {
     try testing.expectEqual(@as(?Options, null), try parseArgs(a, &.{ "--tip=/t", "--tip-commit=x", "--out=/o", "--steps=ab,cost" }, &why));
     try testing.expectEqual(@as(?Options, null), try parseArgs(a, &.{ "--tip=/t", "--tip-commit=x", "--out=/o", "--bogus" }, &why));
     try testing.expectEqualStrings("unknown argument --bogus", why);
+}
+
+test "the 1-in-4 sample is the lanes' awk 'NR%4==1': every fourth worklist path from the first" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const wl = try worklistPaths(a, "# c\na/1.html\na/2.html\na/3.html\na/4.html\nb/5.html\nb/6.html\n\nb/7.html\nb/8.html\nc/9.html\n");
+    const s = try sampleOf(a, wl);
+    try testing.expectEqual(@as(usize, 3), s.len);
+    try testing.expectEqualStrings("a/1.html", s[0]);
+    try testing.expectEqualStrings("b/5.html", s[1]);
+    try testing.expectEqualStrings("c/9.html", s[2]);
+    try testing.expectEqual(@as(usize, 0), (try sampleOf(a, &.{})).len);
+}
+
+const manifest_text = "# wpt_ab shared base store\n" ++
+    "commit\t5a4bfd4a7\n" ++
+    "host\tserver1\n" ++
+    "runner\tcac9096ae8f817dcc92c50dbc666bb9be87d74d3cb8292a1ee2313ae31107cf4\n" ++
+    "part\t001\tr16\t8:34 AM ET 2026-12-09\t3\t/w/conc1/ab\n" ++
+    "file\tdom/a.html\tr16\t001\taaaa\tfp1\n" ++
+    "file\tdom/b.html\tr16\t001\tbbbb\tfp1\n" ++
+    "file\turl/c.html\tr16\t001\tcccc\tfp1\n" ++
+    "part\t002\tr16\t9:40 AM ET 2026-12-09\t1\t/w/restore1/ab\n" ++
+    "file\tdom/b.html\tr16\t002\tbbb2\tfp1\n" ++
+    "file\tdom/a.html\tr8\t003\taaaa\tfp1\n";
+
+test "a store's manifest: its parts and files, a file's later run replaces its earlier one, a line it cannot read refused" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var bad: usize = 0;
+    const m = try Manifest.parse(a, manifest_text, &bad);
+    try testing.expectEqualStrings("server1", m.host);
+    try testing.expectEqualStrings("5a4bfd4a7", m.commit);
+    try testing.expectEqual(@as(usize, 2), m.parts.len);
+    try testing.expectEqual(@as(usize, 5), m.files.len);
+    try testing.expectEqualStrings("002", m.current("dom/b.html", "r16").?.part);
+    try testing.expectEqualStrings("bbb2", m.current("dom/b.html", "r16").?.sha256);
+    try testing.expectEqualStrings("001", m.current("dom/a.html", "r16").?.part);
+    try testing.expectEqualStrings("003", m.current("dom/a.html", "r8").?.part);
+    try testing.expect(m.current("dom/z.html", "r16") == null);
+    try testing.expectEqualStrings("9:40 AM ET 2026-12-09", m.part("002").?.made);
+    try testing.expectEqualStrings("003", try m.nextPart(a));
+    try testing.expectEqualStrings("001", try (Manifest{}).nextPart(a));
+    // It writes back what it read.
+    var out: Io.Writer.Allocating = .init(a);
+    try m.format(&out.writer);
+    const again = try Manifest.parse(a, out.written(), &bad);
+    try testing.expectEqual(m.files.len, again.files.len);
+    try testing.expectEqualStrings("002", again.current("dom/b.html", "r16").?.part);
+    try testing.expectEqualStrings(m.runner, again.runner);
+    // A line it does not know, or a file line short of a field.
+    try testing.expectError(error.BadManifest, Manifest.parse(a, "commit\tx\nwhat\ty\n", &bad));
+    try testing.expectEqual(@as(usize, 2), bad);
+    try testing.expectError(error.BadManifest, Manifest.parse(a, "file\tdom/a.html\tr16\t001\taaaa\n", &bad));
+}
+
+test "a file's fingerprint: fonts and harness for every file; the Crane helpers for a Crane test only" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const dom1 = try fingerprintOf(a, "dom/a.html", "f1", "h1", "c1");
+    const dom2 = try fingerprintOf(a, "dom/a.html", "f1", "h1", "c2");
+    try testing.expectEqual(@as(usize, 16), dom1.len);
+    // A change to crane/resources/ does not touch an upstream file's.
+    try testing.expectEqualStrings(dom1, dom2);
+    try testing.expect(!std.mem.eql(u8, dom1, try fingerprintOf(a, "dom/a.html", "f2", "h1", "c1")));
+    try testing.expect(!std.mem.eql(u8, dom1, try fingerprintOf(a, "dom/a.html", "f1", "h2", "c1")));
+    const crane1 = try fingerprintOf(a, "crane/x.html", "f1", "h1", "c1");
+    try testing.expect(!std.mem.eql(u8, crane1, try fingerprintOf(a, "crane/x.html", "f1", "h1", "c2")));
+}
+
+test "coverage: a file is read from the store only when its last run is this class and its served bytes and fingerprint match" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var bad: usize = 0;
+    const m = try Manifest.parse(a, manifest_text, &bad);
+    const list = [_][]const u8{ "dom/a.html", "dom/b.html", "url/c.html", "url/new.html" };
+    const served = [_]Served{
+        .{ .sha256 = "aaaa", .fingerprint = "fp1" },
+        // dom/b.html's later run (part 002) is the one that counts.
+        .{ .sha256 = "bbb2", .fingerprint = "fp1" },
+        // url/c.html's bytes changed since its run.
+        .{ .sha256 = "cc22", .fingerprint = "fp1" },
+        .{ .sha256 = "nnnn", .fingerprint = "fp1" },
+    };
+    const c = try coverage(a, m, &list, "r16", &served);
+    try testing.expectEqual(@as(usize, 2), c.covered.len);
+    try testing.expectEqualStrings("dom/a.html", c.covered[0].path);
+    try testing.expectEqualStrings("001", c.covered[0].part);
+    try testing.expectEqualStrings("002", c.covered[1].part);
+    try testing.expectEqual(@as(usize, 2), c.lacking.len);
+    try testing.expectEqualStrings("url/c.html", c.lacking[0]);
+    try testing.expectEqualStrings("url/new.html", c.lacking[1]);
+    try testing.expectEqual(@as(u32, 1), c.changed);
+    // Another class (8 runners) reads only what ran at 8.
+    const c8 = try coverage(a, m, &list, "r8", &served);
+    try testing.expectEqual(@as(usize, 1), c8.covered.len);
+    // A new fingerprint (the fonts or the harness moved): nothing is read.
+    const moved = [_]Served{ .{ .sha256 = "aaaa", .fingerprint = "fp2" }, .{ .sha256 = "bbb2", .fingerprint = "fp2" }, .{ .sha256 = "cccc", .fingerprint = "fp2" }, .{ .sha256 = "nnnn", .fingerprint = "fp2" } };
+    try testing.expectEqual(@as(usize, 0), (try coverage(a, m, &list, "r16", &moved)).covered.len);
+}
+
+test "a store stands for this host's runs on its own frozen runner only" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var bad: usize = 0;
+    const m = try Manifest.parse(a, manifest_text, &bad);
+    try testing.expectEqual(@as(?[]const u8, null), try storeProblem(a, m, "server1", m.runner));
+    try testing.expect(std.mem.indexOf(u8, (try storeProblem(a, m, "server2", m.runner)).?, "server1") != null);
+    try testing.expect(std.mem.indexOf(u8, (try storeProblem(a, m, "server1", "0000000000000000000000000000000000000000000000000000000000000000")).?, "runner") != null);
+    // A new store (no runs yet) stands for any host.
+    try testing.expectEqual(@as(?[]const u8, null), try storeProblem(a, .{}, "server2", m.runner));
+}
+
+test "the drift guard: a stored record every in-window base rerun contradicts is STALE, and the first rerun stands in; one agreeing rerun keeps it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const changed = [_][]const u8{ "sw/nav.html", "dom/a.html", "url/b.html" };
+    const stored = [_]journal.Record{ rec("sw/nav.html", .ok, 1, 0), rec("dom/a.html", .ok, 5, 0), rec("url/b.html", .ok, 3, 0), rec("x/other.html", .ok, 1, 0) };
+    const r1 = [_]journal.Record{ rec("sw/nav.html", .ok, 0, 1), rec("dom/a.html", .ok, 4, 1), rec("url/b.html", .timeout, 0, 0) };
+    const r2 = [_]journal.Record{ rec("sw/nav.html", .ok, 1, 0), rec("dom/a.html", .ok, 4, 1), rec("url/b.html", .timeout, 0, 0) };
+    const r3 = [_]journal.Record{ rec("sw/nav.html", .ok, 0, 1), rec("dom/a.html", .ok, 4, 1), rec("url/b.html", .ok, 2, 1) };
+    const stale = try staleRecords(a, &changed, &stored, &.{ &r1, &r2, &r3 });
+    // sw/nav.html: rerun 2 agrees with the store - kept. dom/a.html: every
+    // rerun says 4, the store 5 - STALE. url/b.html: no rerun says OK 3 - STALE.
+    try testing.expectEqual(@as(usize, 2), stale.len);
+    try testing.expectEqualStrings("dom/a.html", stale[0].path);
+    try testing.expectEqual(@as(usize, 4), stale[0].first.passed);
+    try testing.expectEqual(@as(usize, 5), stale[0].stored.passed);
+    try testing.expectEqual(@as(usize, 3), stale[0].reruns.len);
+    try testing.expectEqualStrings("url/b.html", stale[1].path);
+    try testing.expectEqual(journal.Status.timeout, stale[1].first.status);
+    // No rerun, no verdict on the store.
+    try testing.expectEqual(@as(usize, 0), (try staleRecords(a, &changed, &stored, &.{})).len);
+}
+
+test "the SHARED BASE section: after the block, unindented first line, every STALE file named" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var out: Io.Writer.Allocating = .init(a);
+    const parts = [_]Manifest.Part{.{ .id = "001", .class = "r16", .made = "8:34 AM ET 2026-12-09", .files = 15158, .out = "/w/conc1/ab" }};
+    const stale = [_]Stale{.{ .path = "dom/a.html", .stored = rec("dom/a.html", .ok, 5, 0), .first = rec("dom/a.html", .ok, 4, 1), .reruns = &.{ rec("dom/a.html", .ok, 4, 1), rec("dom/a.html", .ok, 4, 1), rec("dom/a.html", .ok, 4, 1) } }};
+    try writeShared(&out.writer, .{ .commit = "5a4bfd4a7", .store = "/h/crane-abbase/5a4bfd4a7", .host = "server1", .runner = "cac9096ae8f817dcc92c50dbc666bb9be87d74d3cb8292a1ee2313ae31107cf4", .read = 4100, .read_parts = &parts, .ran = 41, .ran_part = "002", .changed = 2, .reruns = 3, .stale = &stale });
+    const text = out.written();
+    try testing.expect(std.mem.startsWith(u8, text, "==== SHARED BASE: main 5a4bfd4a7 from /h/crane-abbase/5a4bfd4a7 on server1, runner cac9096ae8f8"));
+    try testing.expect(std.mem.indexOf(u8, text, "  read from the store: 4100 files (part 001, r16, run 8:34 AM ET 2026-12-09, 15158 files)") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "  run in this window and added as part 002: 41 files") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "  the 2 changed files rerun on both sides in this window, 3 times") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "  STALE dom/a.html: stored OK 5, in-window base OK 4, OK 4, OK 4: compared with the first") != null);
+    // merge_gate's reader of the block: THE A/B ends at the first unindented line.
+    const both = ab_compare_fixture ++ text;
+    try testing.expect(both[ab_compare_fixture.len] != ' ');
+}
+
+const ab_compare_fixture = "==== THE A/B 9:44 AM ET: base 5a4bfd4a7 against tip 4757838a5\n  files: base 1 tip 1; OK 1 -> 1; ERROR 0 -> 0; TIMEOUT 0 -> 0; CRASH 0 -> 0\n";
+
+test "the command line: a shared base needs its store and is the only base; --sample" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var why: []const u8 = "";
+    const o = (try parseArgs(a, &.{ "--tip=/t", "--tip-commit=4757838a5", "--base-shared=5a4bfd4a7", "--store=/h/crane-abbase", "--out=/o", "--dirs=url", "--sample" }, &why)).?;
+    try testing.expectEqualStrings("5a4bfd4a7", o.base_shared.?);
+    try testing.expectEqualStrings("/h/crane-abbase", o.store.?);
+    try testing.expect(o.sample);
+    try testing.expectEqual(@as(?Options, null), try parseArgs(a, &.{ "--tip=/t", "--tip-commit=x", "--base-shared=5a4bfd4a7", "--out=/o" }, &why));
+    try testing.expectEqualStrings("--base-shared needs --store=<the host's store root>", why);
+    try testing.expectEqual(@as(?Options, null), try parseArgs(a, &.{ "--tip=/t", "--tip-commit=x", "--base-shared=5a4bfd4a7", "--store=/s", "--base=/b", "--base-commit=y", "--out=/o" }, &why));
+    try testing.expectEqualStrings("one base: --base, --base-generation or --base-shared", why);
+    // The drift guard needs its reruns.
+    try testing.expectEqual(@as(?Options, null), try parseArgs(a, &.{ "--tip=/t", "--tip-commit=x", "--base-shared=5a4bfd4a7", "--store=/s", "--out=/o", "--reruns=0" }, &why));
+    try testing.expectEqualStrings("--base-shared reruns every changed file on both sides in the window: --reruns of at least 1", why);
 }
