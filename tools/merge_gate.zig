@@ -113,8 +113,14 @@
 //! reference run on its OS - the newest (by commit time) passing random-seed
 //! `zig build test` in another lane's evidence directory (`--floor-root`,
 //! default <main checkout>/wpt-results/lanes) whose tree is an ancestor of the
-//! merge base - each with no more than max(3, 5%) fewer tests (`floorAllows`).
-//! With no reference on an OS the floor is noted and not checked.
+//! RUN's own merge base with main - each with no more than max(3, 5%) fewer
+//! tests (`floorAllows`). The run's base, not the tip's (queue 336,
+//! [ruling infra2-17]): a run that stands for a later tip across a merge of
+//! main (MAIN-ONLY) never ran the tests main added after its base, and held to
+//! the tip's base it was refused until the lane ran the whole test step again
+//! after every merge of main (net2, conc1: 1-2 h each, 2026-12-08). The delta
+//! comes from git alone, so no ruling is asked for. With no reference on an
+//! OS the floor is noted and not checked.
 //!
 //! A known flake (GitHub #210): a `zig build test` or test-browser run
 //! whose only failures are the launcher's FLAKY verdicts (`flakyVerdicts`:
@@ -2549,14 +2555,15 @@ pub const Context = struct {
 /// Whether an item from `got` meets a need for `want` (null: any OS).
 /// The per-suite floor's reference on `os` (queue 284): of `floor` (other
 /// lanes' passing random-seed test runs), the newest by commit time whose
-/// tree is an ancestor of the tip's merge base - what main's tree last ran.
+/// tree is an ancestor of `run_base` - the run's own merge base with main
+/// (queue 336): what main's tree had run when the lane's run was made.
 /// Null when there is none.
-fn floorReference(arena: Allocator, git: Git, tip_base: []const u8, floor: []const Item, os: Os) !?Item {
+fn floorReference(arena: Allocator, git: Git, run_base: []const u8, floor: []const Item, os: Os) !?Item {
     var best: ?Item = null;
     var best_time: i64 = 0;
     for (floor) |c| {
         if (c.os == null or c.os.? != os) continue;
-        if (!try git.isAncestor(arena, c.tree, tip_base)) continue;
+        if (!try git.isAncestor(arena, c.tree, run_base)) continue;
         const t = (try git.commitTime(arena, c.tree)) orelse continue;
         if (best == null or t > best_time) {
             best = c;
@@ -2707,12 +2714,6 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
         try report.note("verify needs: {s}", .{try mem.join(arena, ",", changed_tests.items)});
         for ([_]Os{ .macos, .linux }) |os| for ([_]NativeKind{ .verify_plain, .verify_tsan }) |k| try needs.append(arena, .{ .kind = k, .os = os });
     } else try report.note("verify: the branch adds or changes no test file (tests/**/*_test.zig, or a tools/**/*.zig or tests/wpt_runner/*.zig with test blocks)", .{});
-    // Queue 284: the per-suite floor's reference on each OS.
-    var floor_refs: [2]?Item = .{ null, null };
-    for ([_]Os{ .macos, .linux }, 0..) |os, i| {
-        floor_refs[i] = try floorReference(arena, git, tip_base, ev.floor, os);
-        if (floor_refs[i] == null) try report.note("per-suite floor on {s}: no reference run (another lane's passing `zig build test -Dlaunch-seed=random` at an ancestor of the merge base): not checked", .{@tagName(os)});
-    }
     for (needs.items) |need| {
         var nearest: ?[]const u8 = null;
         var accepted = false;
@@ -2755,12 +2756,17 @@ pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []co
                 }
             }
             var floor_line: ?[]const u8 = null;
-            if (need.kind == .test_all) if (need.os) |os| if (floor_refs[@backingInt(os)]) |ref| {
-                if (try floorProblem(arena, it, ref)) |p| {
-                    if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
-                    continue;
-                }
-                floor_line = try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] });
+            if (need.kind == .test_all) if (need.os) |os| {
+                // Queue 284's per-suite floor, against what main's tree had run
+                // at this run's own merge base (queue 336).
+                const run_base = (try git.mergeBase(arena, it.tree, opts.main_ref)) orelse tip_base;
+                if (try floorReference(arena, git, run_base, ev.floor, os)) |ref| {
+                    if (try floorProblem(arena, it, ref)) |p| {
+                        if (nearest == null) nearest = try std.fmt.allocPrint(arena, "{s}: {s}", .{ it.file, p });
+                        continue;
+                    }
+                    floor_line = try std.fmt.allocPrint(arena, "per-suite floor: {d} suites of {s} (tree {s}) all ran here, each within max(3, 5%) of its count", .{ ref.suites.len, ref.file, ref.tree[0..@min(10, ref.tree.len)] });
+                } else try report.note("per-suite floor on {s}: no reference run (another lane's passing random-seed test run at an ancestor of {s}'s merge base {s}): not checked", .{ @tagName(os), it.file, run_base[0..@min(10, run_base.len)] });
             };
             accepted = true;
             try report.ok("{s} on {s}: {s}, {s}", .{ kindName(need.kind), if (need.os) |o| @tagName(o) else "any", it.file, st.how });
@@ -4743,7 +4749,15 @@ fn floorRepo(ar: Allocator, g: *FakeGit) !void {
     try g.put(ar, "merge-base --is-ancestor " ++ sha_n ++ " " ++ sha_n, "");
     try g.put(ar, "log -1 --format=%ct " ++ sha_m, "100\n");
     try g.put(ar, "log -1 --format=%ct " ++ sha_n, "200\n");
+    // The lane's runs are at sha_a, whose merge base is sha_m (queue 336):
+    // sha_m and an older main commit, sha_o, are ancestors of it.
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_m ++ " " ++ sha_m, "");
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_o ++ " " ++ sha_m, "");
+    try g.put(ar, "log -1 --format=%ct " ++ sha_o, "50\n");
 }
+
+/// An older main commit than sha_m (queue 336's floor tests).
+const sha_o = "3333333333333333333333333333333333333333";
 
 /// The lane's evidence with every `zig build test` given -Dlaunch-seed=random
 /// and `body` as its run.
@@ -4781,8 +4795,9 @@ test "the check: a test run must hold every suite the newest reference run held 
     const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
 
     // The reference ran tests-dom and tests-css; the lane's run only tests-dom.
+    // The reference is at the run's own merge base, sha_m (queue 336).
     var ev = try randomEvidence(ar, test_body);
-    ev.floor = try floorFiles(ar, sha_n, floor_body);
+    ev.floor = try floorFiles(ar, sha_m, floor_body);
     try testing.expectEqual(@as(usize, 2), ev.floor.len);
     const r1 = try check(ar, g.git(), opts, ev, held_text, "src/dom/**\twhy\n");
     try testing.expect(reportHas(&r1, "MISSING zig build test on macos", "tests-css"));
@@ -4811,11 +4826,11 @@ test "the check: a test run must hold every suite the newest reference run held 
     const r3 = try check(ar, g.git(), opts, ev3, held_text, "src/dom/**\twhy\n");
     try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "tests-css ran 1000 tests, the reference 1872"));
 
-    // The newest reference wins: an older one (sha_m) with a suite main has
+    // The newest reference wins: an older one (sha_o) with a suite main has
     // since removed does not hold the lane to it.
     var ev4 = try randomEvidence(ar, floor_body);
     var refs: std.ArrayList(Item) = .empty;
-    try refs.appendSlice(ar, try floorFiles(ar, sha_m,
+    try refs.appendSlice(ar, try floorFiles(ar, sha_o,
         \\test_launcher: tests-gone: seed 0x9, batch 10: PASS 5 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
         \\global state: 219 variables, none above the baseline (214).
         \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
@@ -4844,7 +4859,6 @@ test "a run made before a merge of main is held to the reference at its own merg
     const ar = arena.allocator();
     var g: FakeGit = .{};
     try floorRepo(ar, &g);
-    try g.put(ar, "merge-base --is-ancestor " ++ sha_m ++ " " ++ sha_m, "");
     const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
     // The lane's run is at sha_a (merge base sha_m), and its tip merges main's
     // sha_n, by which main had added 200 tests to tests-css.
