@@ -1,4 +1,4 @@
-//! MEASUREMENT (GitHub #151, lane leak1): does a native read of an
+//! MEASUREMENT (GitHub #151, lane leak1; [ruling leak1-3]): does a native read of an
 //! SVGAnimated* child on an element no script world wrapped hold the
 //! element's document until the realm ends, as live collections did until
 //! GitHub #83?
@@ -223,8 +223,20 @@ test "leak1 MEASURE (#151): extract-an-origin's native read of an unwrapped SVG 
     try testing.expectEqual(@as(i64, 0), try measure(.origin));
 }
 
-test "leak1 MEASURE (#151): the generated SVGAnimated* getters read natively on an unwrapped element (numbers only)" {
+/// What a direct native read of a generated getter keeps today: the
+/// document's whole tree - the document, its html, head and body, the svg
+/// and its children, the text, and the animated child - 14 platform objects
+/// until the realm ends (measured 2026-12-09, lane leak1).
+const latent_getter_hold = 14;
+
+test "leak1 PIN (#151, #282): the generated SVGAnimated* getters read natively on an unwrapped element keep its document - latent, no production caller" {
+    // [ruling leak1-3]: #151 closed as measured - the production native path
+    // (above) keeps nothing. A DIRECT native read of the generated
+    // [SameObject] getter still makes #83's cycle (traceChild's waiting
+    // strong edge + the child's MemberHold on its element); no Crane code
+    // makes one. GitHub #282 (0.2, the codegen batch) gives these children
+    // #83's weak keep; this pin then reads 0 and changes with it.
     inline for (.{ Read.href, Read.target, Read.className, Read.rect_x, Read.gradientUnits }) |read| {
-        _ = try measure(read);
+        try testing.expectEqual(@as(i64, latent_getter_hold), try measure(read));
     }
 }
