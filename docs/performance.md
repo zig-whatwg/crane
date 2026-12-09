@@ -1171,7 +1171,7 @@ that found #208, as a tool: one CDP client loading real sites `--concurrency` at
 Crane's daemon or Chrome:
 
 ```bash
-perf_bench load --engine=crane  --bin=<dir>/crane --out=<dir> --concurrency=5 --pages=40 [--ctx] [--net]
+perf_bench load --engine=crane  --bin=<dir>/crane --out=<dir> --concurrency=5 --pages=40 [--ctx] [--net] [--renderer-process-limit=<n>]
 perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concurrency=5 --pages=40
 ```
 
@@ -1197,6 +1197,15 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
   script before this tool; tmp/plans/conc1-design.md section 1): Crane c=1 1,595 ms median; c=5 in the default context 3,571-4,610 ms with the Browser thread
   79-87% busy (style recalculation 63-72% of its samples); c=5 with a context per page 1,531-1,627
   ms; Chrome 157 288 ms at c=1 and 347 ms at c=5.
+- **`--renderer-process-limit=<n>`** starts the browser with Chrome's switch of that name: how
+  many renderers a browser context's tabs may run on (docs/instances.md, "Profiles and the renderer
+  pool"; Crane's default is 1 until every state a context's tabs share is the Profile's).
+- **The renderer pool's first measure** (lane conc1 B2, chat3, 10:42-10:44 PM ET 2026-12-08, the
+  release CLI at 0d678c788, 20 pages at c=5, the two limits interleaved twice): in the default
+  context, a limit of 1 (the default) 4,682 and 3,680 ms median (wall 30.5 and 20.7 s, process CPU
+  median 115%, footprint peak 474 and 379 MB); a limit of 5 1,618 and 1,193 ms (wall 11.5 and 9.4 s,
+  CPU median 344% and 256%, peak 653 and 486 MB); a context per page 1,764 ms; Chrome 157 403 ms
+  (peak 1,531 MB). The rest of the gap to Chrome is each page's own cost (style recalculation).
 
 ## /performance/
 
