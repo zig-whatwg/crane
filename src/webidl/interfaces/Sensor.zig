@@ -41,10 +41,6 @@ pub const Sensor = struct {
             .Window = true,
         };
 
-        /// Globals with no interface object for this interface (golden rule 2:
-        /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
-        pub const no_interface_object_in = .{"DedicatedWorker"};
-
         /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
         /// and only those implemented (GH #216: webidl.exposure)
         pub const properties = webidl.exposure.attributes("Sensor", implemented, .{
