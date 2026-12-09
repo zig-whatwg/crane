@@ -246,16 +246,17 @@ pub fn canvasUsability(canvas: *runtime.Instance) Usability {
 }
 
 /// "Check the usability of the image argument" (4.12.5.1.9) for a
-/// CanvasImageSource, switching on its type; null for the two types no
-/// owner answers yet - an SVG image element and a VideoFrame (TODO: an
-/// SVG image is an img's twin, a VideoFrame its display size and
-/// [[Detached]]; neither is wired). A video's readyState is not modelled
-/// past HAVE_NOTHING: bad.
+/// CanvasImageSource, switching on its type; null for a VideoFrame, which no
+/// owner answers yet (TODO: its display size and [[Detached]]). An SVG image
+/// element is "not fully decodable" - Crane does not fetch its href yet
+/// (TODO: SVG image loading, an img's twin), so its image never becomes
+/// available - and is bad, as an img not yet loaded is. A video's
+/// readyState is not modelled past HAVE_NOTHING: bad.
 pub fn canvasImageUsability(image: typedefs.CanvasImageSource) ?Usability {
     return switch (image) {
         .htmlor_svgimage_element => |element| switch (element) {
             .htmlimage_element => |img| imageUsability(img),
-            .svgimage_element => null,
+            .svgimage_element => .bad,
         },
         .htmlcanvas_element => |canvas| canvasUsability(canvas),
         .image_bitmap => |image_bitmap| imageBitmapUsability(image_bitmap),

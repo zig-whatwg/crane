@@ -139,11 +139,15 @@ pub fn parseRepetition(text: []const u8) ?Repetition {
     return null;
 }
 
-/// The 2D context creation algorithm's step 1 (and the offscreen one's):
-/// "Let settings be the result of converting options to the dictionary
-/// type CanvasRenderingContext2DSettings. (This can throw an exception.)" -
-/// in `realm`, with what it throws rethrown there (error.ExceptionPending).
+/// getContext()'s step 1 - "If options is not an object, then set options
+/// to null" (HTMLCanvasElement's and OffscreenCanvas's alike) - then the 2D
+/// context creation algorithm's step 1 (and the offscreen one's): "Let
+/// settings be the result of converting options to the dictionary type
+/// CanvasRenderingContext2DSettings. (This can throw an exception.)" - in
+/// `realm`, with what it throws rethrown there (error.ExceptionPending). A
+/// null options converts to every member's default.
 pub fn convertSettings(realm: runtime.Context, options: runtime.JSValue, allocator: Allocator) (engine.Error || error{ExceptionPending})!Settings {
+    if (engine.typeOf(realm, options) != .object) return .{};
     const result = try engine.convertFromJS(dictionaries.CanvasRenderingContext2DSettings, .{}, realm, options, allocator);
     switch (result) {
         .normal => |held| {
