@@ -178,8 +178,8 @@ pub const GamepadButton = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_pressed = @hasDecl(GamepadButtonImpl, "get_pressed"),
-        .get_touched = @hasDecl(GamepadButtonImpl, "get_touched"),
-        .get_value = @hasDecl(GamepadButtonImpl, "get_value"),
+        .get_pressed = false, // GamepadButtonImpl.get_pressed is a NotImplemented stub
+        .get_touched = false, // GamepadButtonImpl.get_touched is a NotImplemented stub
+        .get_value = false, // GamepadButtonImpl.get_value is a NotImplemented stub
     };
 };

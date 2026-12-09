@@ -164,6 +164,6 @@ pub const Scheduling = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_isInputPending = @hasDecl(SchedulingImpl, "call_isInputPending"),
+        .call_isInputPending = false, // SchedulingImpl.call_isInputPending is a NotImplemented stub
     };
 };

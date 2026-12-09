@@ -207,7 +207,7 @@ pub const BluetoothLEScanPermissionResult = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_scans = @hasDecl(BluetoothLEScanPermissionResultImpl, "get_scans"),
-        .set_scans = @hasDecl(BluetoothLEScanPermissionResultImpl, "set_scans"),
+        .get_scans = false, // BluetoothLEScanPermissionResultImpl.get_scans is a NotImplemented stub
+        .set_scans = false, // BluetoothLEScanPermissionResultImpl.set_scans is a NotImplemented stub
     };
 };

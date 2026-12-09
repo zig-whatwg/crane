@@ -218,22 +218,22 @@ pub const SerialPort = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onconnect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SerialPortImpl, "get_onconnect")) return try SerialPortImpl.get_onconnect(instance);
+        if (comptime !@hasDecl(SerialPortImpl, "get_onconnect")) @compileError("SerialPortImpl.get_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onconnect");
     }
 
     pub fn set_onconnect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SerialPortImpl, "set_onconnect")) return try SerialPortImpl.set_onconnect(instance, value);
+        if (comptime !@hasDecl(SerialPortImpl, "set_onconnect")) @compileError("SerialPortImpl.set_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onconnect", value);
     }
 
     pub fn get_ondisconnect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SerialPortImpl, "get_ondisconnect")) return try SerialPortImpl.get_ondisconnect(instance);
+        if (comptime !@hasDecl(SerialPortImpl, "get_ondisconnect")) @compileError("SerialPortImpl.get_ondisconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondisconnect");
     }
 
     pub fn set_ondisconnect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SerialPortImpl, "set_ondisconnect")) return try SerialPortImpl.set_ondisconnect(instance, value);
+        if (comptime !@hasDecl(SerialPortImpl, "set_ondisconnect")) @compileError("SerialPortImpl.set_ondisconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondisconnect", value);
     }
 
@@ -306,14 +306,14 @@ pub const SerialPort = struct {
         .set_onconnect = true,
         .get_ondisconnect = true,
         .set_ondisconnect = true,
-        .get_connected = @hasDecl(SerialPortImpl, "get_connected"),
-        .get_readable = @hasDecl(SerialPortImpl, "get_readable"),
-        .get_writable = @hasDecl(SerialPortImpl, "get_writable"),
-        .call_setSignals = @hasDecl(SerialPortImpl, "call_setSignals"),
-        .call_getSignals = @hasDecl(SerialPortImpl, "call_getSignals"),
-        .call_close = @hasDecl(SerialPortImpl, "call_close"),
-        .call_forget = @hasDecl(SerialPortImpl, "call_forget"),
-        .call_getInfo = @hasDecl(SerialPortImpl, "call_getInfo"),
-        .call_open = @hasDecl(SerialPortImpl, "call_open"),
+        .get_connected = false, // SerialPortImpl.get_connected is a NotImplemented stub
+        .get_readable = false, // SerialPortImpl.get_readable is a NotImplemented stub
+        .get_writable = false, // SerialPortImpl.get_writable is a NotImplemented stub
+        .call_setSignals = false, // SerialPortImpl.call_setSignals is a NotImplemented stub
+        .call_getSignals = false, // SerialPortImpl.call_getSignals is a NotImplemented stub
+        .call_close = false, // SerialPortImpl.call_close is a NotImplemented stub
+        .call_forget = false, // SerialPortImpl.call_forget is a NotImplemented stub
+        .call_getInfo = false, // SerialPortImpl.call_getInfo is a NotImplemented stub
+        .call_open = false, // SerialPortImpl.call_open is a NotImplemented stub
     };
 };

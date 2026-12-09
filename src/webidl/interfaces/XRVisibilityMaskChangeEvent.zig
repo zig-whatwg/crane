@@ -256,11 +256,11 @@ pub const XRVisibilityMaskChangeEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_session = @hasDecl(XRVisibilityMaskChangeEventImpl, "get_session"),
-        .get_eye = @hasDecl(XRVisibilityMaskChangeEventImpl, "get_eye"),
-        .get_index = @hasDecl(XRVisibilityMaskChangeEventImpl, "get_index"),
-        .get_vertices = @hasDecl(XRVisibilityMaskChangeEventImpl, "get_vertices"),
-        .get_indices = @hasDecl(XRVisibilityMaskChangeEventImpl, "get_indices"),
+        .get_session = false, // XRVisibilityMaskChangeEventImpl.get_session is a NotImplemented stub
+        .get_eye = false, // XRVisibilityMaskChangeEventImpl.get_eye is a NotImplemented stub
+        .get_index = false, // XRVisibilityMaskChangeEventImpl.get_index is a NotImplemented stub
+        .get_vertices = false, // XRVisibilityMaskChangeEventImpl.get_vertices is a NotImplemented stub
+        .get_indices = false, // XRVisibilityMaskChangeEventImpl.get_indices is a NotImplemented stub
         .call_constructor = @hasDecl(XRVisibilityMaskChangeEventImpl, "call_constructor"),
     };
 };

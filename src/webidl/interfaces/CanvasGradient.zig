@@ -174,6 +174,6 @@ pub const CanvasGradient = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_addColorStop = @hasDecl(CanvasGradientImpl, "call_addColorStop"),
+        .call_addColorStop = false, // CanvasGradientImpl.call_addColorStop is a NotImplemented stub
     };
 };

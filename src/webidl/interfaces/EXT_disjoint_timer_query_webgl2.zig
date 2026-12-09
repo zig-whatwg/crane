@@ -214,6 +214,6 @@ pub const EXT_disjoint_timer_query_webgl2 = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_queryCounterEXT = @hasDecl(EXT_disjoint_timer_query_webgl2Impl, "call_queryCounterEXT"),
+        .call_queryCounterEXT = false, // EXT_disjoint_timer_query_webgl2Impl.call_queryCounterEXT is a NotImplemented stub
     };
 };

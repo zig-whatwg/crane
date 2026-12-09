@@ -226,8 +226,8 @@ pub const PerformanceSoftNavigation = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_navigationType = @hasDecl(PerformanceSoftNavigationImpl, "get_navigationType"),
-        .get_interactionId = @hasDecl(PerformanceSoftNavigationImpl, "get_interactionId"),
+        .get_navigationType = false, // PerformanceSoftNavigationImpl.get_navigationType is a NotImplemented stub
+        .get_interactionId = false, // PerformanceSoftNavigationImpl.get_interactionId is a NotImplemented stub
         .get_paintTime = mixins.PaintTimingMixin.implemented.get_paintTime,
         .get_presentationTime = mixins.PaintTimingMixin.implemented.get_presentationTime,
         .call_getLargestInteractionContentfulPaint = @hasDecl(PerformanceSoftNavigationImpl, "call_getLargestInteractionContentfulPaint"),

@@ -135,16 +135,33 @@ test "the [HTMLConstructor] table is the 77 interfaces HTML and its applicable s
 /// vspace), HTMLInstallElement 8 -> 7 (oninstallresult moved out; isValid,
 /// invalidReason and onvalidationstatuschange its own), HTMLScriptElement 18
 /// (webref's member order for src, innerText, textContent and text).
+/// Thirteen re-recorded when a whole-body NotImplemented stub stopped being
+/// exposed (GH #216, lane expose1): each lost exactly its stub members, and
+/// every other property kept its kind, attributes and order (full shapes
+/// compared at main 00399988d and at the lane's tip). HTMLAnchorElement
+/// attributionSourceId; HTMLCameraElement, HTMLMicrophoneElement and
+/// HTMLUserMediaElement setConstraints(); HTMLCanvasElement
+/// transferControlToOffscreen() and captureStream(); HTMLFencedFrameElement
+/// config, width, height, sandbox and allow; HTMLGeolocationElement isValid,
+/// invalidReason (ActivationBlockersMixin), initialPermissionStatus and
+/// permissionStatus (PowerfulFeatureObserver); HTMLIFrameElement
+/// connectionAllowlist and permissionsPolicy; HTMLImageElement x and y;
+/// HTMLInputElement webkitdirectory and webkitEntries; HTMLInstallElement
+/// isValid and invalidReason; HTMLMarqueeElement start() and stop();
+/// HTMLVideoElement disablePictureInPicture, getVideoPlaybackQuality(),
+/// requestPictureInPicture(), requestVideoFrameCallback() and
+/// cancelVideoFrameCallback(). Implementing one brings its member back and
+/// changes its pin again.
 const prototype_shapes = "{" ++
-    "'HTMLAnchorElement':'a0797347/29'," ++
+    "'HTMLAnchorElement':'1a15d3f7/28'," ++
     "'HTMLAreaElement':'3727badd/26'," ++
     "'HTMLAudioElement':'79735475/2'," ++
     "'HTMLBRElement':'2ccffcf1/3'," ++
     "'HTMLBaseElement':'096988c1/4'," ++
     "'HTMLBodyElement':'2e86dadf/30'," ++
     "'HTMLButtonElement':'1946241d/23'," ++
-    "'HTMLCameraElement':'c5c0dbfa/8'," ++
-    "'HTMLCanvasElement':'20368582/9'," ++
+    "'HTMLCameraElement':'1781070d/7'," ++
+    "'HTMLCanvasElement':'760e9fb8/7'," ++
     "'HTMLDListElement':'1f1b9d0d/3'," ++
     "'HTMLDataElement':'187007e9/3'," ++
     "'HTMLDataListElement':'924d8fd1/3'," ++
@@ -154,31 +171,31 @@ const prototype_shapes = "{" ++
     "'HTMLDivElement':'8c4c7915/3'," ++
     "'HTMLElement':'1c88c0a5/153'," ++
     "'HTMLEmbedElement':'770c2ddc/9'," ++
-    "'HTMLFencedFrameElement':'88e1bb07/7'," ++
+    "'HTMLFencedFrameElement':'79735475/2'," ++
     "'HTMLFieldSetElement':'8e103add/13'," ++
     "'HTMLFontElement':'96aad77f/5'," ++
     "'HTMLFormElement':'1851c40a/21'," ++
     "'HTMLFrameElement':'c04f88c4/12'," ++
     "'HTMLFrameSetElement':'b5c477f9/25'," ++
-    "'HTMLGeolocationElement':'d5f58ced/14'," ++
+    "'HTMLGeolocationElement':'d95231d2/10'," ++
     "'HTMLHRElement':'6802175b/7'," ++
     "'HTMLHeadElement':'79735475/2'," ++
     "'HTMLHeadingElement':'8c4c7915/3'," ++
     "'HTMLHtmlElement':'a4a8752e/3'," ++
-    "'HTMLIFrameElement':'1c33c66b/26'," ++
-    "'HTMLImageElement':'0bc3edcf/30'," ++
-    "'HTMLInputElement':'1fd084b2/65'," ++
-    "'HTMLInstallElement':'f9fc7a6c/7'," ++
+    "'HTMLIFrameElement':'2bc1d5c3/24'," ++
+    "'HTMLImageElement':'4198592a/28'," ++
+    "'HTMLInputElement':'04b835a6/63'," ++
+    "'HTMLInstallElement':'b559e791/5'," ++
     "'HTMLLIElement':'9d39cf04/4'," ++
     "'HTMLLabelElement':'acfbbe3d/5'," ++
     "'HTMLLegendElement':'0ae285cb/4'," ++
     "'HTMLLinkElement':'c712f6c4/22'," ++
     "'HTMLMapElement':'eea01ff9/4'," ++
-    "'HTMLMarqueeElement':'23b0a376/15'," ++
+    "'HTMLMarqueeElement':'c66c51a2/13'," ++
     "'HTMLMenuElement':'1f1b9d0d/3'," ++
     "'HTMLMetaElement':'41c6aefb/7'," ++
     "'HTMLMeterElement':'b72c1f80/9'," ++
-    "'HTMLMicrophoneElement':'c5c0dbfa/8'," ++
+    "'HTMLMicrophoneElement':'1781070d/7'," ++
     "'HTMLModElement':'1a213433/4'," ++
     "'HTMLOListElement':'5376bf30/6'," ++
     "'HTMLObjectElement':'2fe75145/28'," ++
@@ -210,8 +227,8 @@ const prototype_shapes = "{" ++
     "'HTMLTitleElement':'c0629175/3'," ++
     "'HTMLTrackElement':'484ba327/13'," ++
     "'HTMLUListElement':'328916e8/4'," ++
-    "'HTMLUserMediaElement':'3bee1e00/8'," ++
-    "'HTMLVideoElement':'b3ed224b/15'," ++
+    "'HTMLUserMediaElement':'b6554603/7'," ++
+    "'HTMLVideoElement':'b5d9498f/10'," ++
     "}";
 
 /// The interface objects' own properties (keys, kinds and attributes) on

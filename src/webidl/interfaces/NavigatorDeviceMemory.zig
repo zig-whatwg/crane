@@ -84,6 +84,6 @@ pub const NavigatorDeviceMemory = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_deviceMemory = @hasDecl(NavigatorDeviceMemoryImpl, "get_deviceMemory"),
+        .get_deviceMemory = false, // NavigatorDeviceMemoryImpl.get_deviceMemory is a NotImplemented stub
     };
 };

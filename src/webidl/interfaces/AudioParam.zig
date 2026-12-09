@@ -288,19 +288,19 @@ pub const AudioParam = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_value = @hasDecl(AudioParamImpl, "get_value"),
-        .set_value = @hasDecl(AudioParamImpl, "set_value"),
-        .get_automationRate = @hasDecl(AudioParamImpl, "get_automationRate"),
-        .set_automationRate = @hasDecl(AudioParamImpl, "set_automationRate"),
-        .get_defaultValue = @hasDecl(AudioParamImpl, "get_defaultValue"),
-        .get_minValue = @hasDecl(AudioParamImpl, "get_minValue"),
-        .get_maxValue = @hasDecl(AudioParamImpl, "get_maxValue"),
-        .call_setValueAtTime = @hasDecl(AudioParamImpl, "call_setValueAtTime"),
-        .call_setTargetAtTime = @hasDecl(AudioParamImpl, "call_setTargetAtTime"),
-        .call_cancelScheduledValues = @hasDecl(AudioParamImpl, "call_cancelScheduledValues"),
-        .call_exponentialRampToValueAtTime = @hasDecl(AudioParamImpl, "call_exponentialRampToValueAtTime"),
-        .call_cancelAndHoldAtTime = @hasDecl(AudioParamImpl, "call_cancelAndHoldAtTime"),
-        .call_linearRampToValueAtTime = @hasDecl(AudioParamImpl, "call_linearRampToValueAtTime"),
-        .call_setValueCurveAtTime = @hasDecl(AudioParamImpl, "call_setValueCurveAtTime"),
+        .get_value = false, // AudioParamImpl.get_value is a NotImplemented stub
+        .set_value = false, // AudioParamImpl.set_value is a NotImplemented stub
+        .get_automationRate = false, // AudioParamImpl.get_automationRate is a NotImplemented stub
+        .set_automationRate = false, // AudioParamImpl.set_automationRate is a NotImplemented stub
+        .get_defaultValue = false, // AudioParamImpl.get_defaultValue is a NotImplemented stub
+        .get_minValue = false, // AudioParamImpl.get_minValue is a NotImplemented stub
+        .get_maxValue = false, // AudioParamImpl.get_maxValue is a NotImplemented stub
+        .call_setValueAtTime = false, // AudioParamImpl.call_setValueAtTime is a NotImplemented stub
+        .call_setTargetAtTime = false, // AudioParamImpl.call_setTargetAtTime is a NotImplemented stub
+        .call_cancelScheduledValues = false, // AudioParamImpl.call_cancelScheduledValues is a NotImplemented stub
+        .call_exponentialRampToValueAtTime = false, // AudioParamImpl.call_exponentialRampToValueAtTime is a NotImplemented stub
+        .call_cancelAndHoldAtTime = false, // AudioParamImpl.call_cancelAndHoldAtTime is a NotImplemented stub
+        .call_linearRampToValueAtTime = false, // AudioParamImpl.call_linearRampToValueAtTime is a NotImplemented stub
+        .call_setValueCurveAtTime = false, // AudioParamImpl.call_setValueCurveAtTime is a NotImplemented stub
     };
 };

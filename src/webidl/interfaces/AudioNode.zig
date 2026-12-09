@@ -351,16 +351,16 @@ pub const AudioNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_context = @hasDecl(AudioNodeImpl, "get_context"),
-        .get_numberOfInputs = @hasDecl(AudioNodeImpl, "get_numberOfInputs"),
-        .get_numberOfOutputs = @hasDecl(AudioNodeImpl, "get_numberOfOutputs"),
-        .get_channelCount = @hasDecl(AudioNodeImpl, "get_channelCount"),
-        .set_channelCount = @hasDecl(AudioNodeImpl, "set_channelCount"),
-        .get_channelCountMode = @hasDecl(AudioNodeImpl, "get_channelCountMode"),
-        .set_channelCountMode = @hasDecl(AudioNodeImpl, "set_channelCountMode"),
-        .get_channelInterpretation = @hasDecl(AudioNodeImpl, "get_channelInterpretation"),
-        .set_channelInterpretation = @hasDecl(AudioNodeImpl, "set_channelInterpretation"),
-        .call_connect = webidl.exposure.overloadSet("AudioNode", "connect", .{ @hasDecl(AudioNodeImpl, "call_connect"), @hasDecl(AudioNodeImpl, "call_connect__1") }),
-        .call_disconnect = webidl.exposure.overloadSet("AudioNode", "disconnect", .{ @hasDecl(AudioNodeImpl, "call_disconnect"), @hasDecl(AudioNodeImpl, "call_disconnect__1"), @hasDecl(AudioNodeImpl, "call_disconnect__2"), @hasDecl(AudioNodeImpl, "call_disconnect__3"), @hasDecl(AudioNodeImpl, "call_disconnect__4"), @hasDecl(AudioNodeImpl, "call_disconnect__5"), @hasDecl(AudioNodeImpl, "call_disconnect__6") }),
+        .get_context = false, // AudioNodeImpl.get_context is a NotImplemented stub
+        .get_numberOfInputs = false, // AudioNodeImpl.get_numberOfInputs is a NotImplemented stub
+        .get_numberOfOutputs = false, // AudioNodeImpl.get_numberOfOutputs is a NotImplemented stub
+        .get_channelCount = false, // AudioNodeImpl.get_channelCount is a NotImplemented stub
+        .set_channelCount = false, // AudioNodeImpl.set_channelCount is a NotImplemented stub
+        .get_channelCountMode = false, // AudioNodeImpl.get_channelCountMode is a NotImplemented stub
+        .set_channelCountMode = false, // AudioNodeImpl.set_channelCountMode is a NotImplemented stub
+        .get_channelInterpretation = false, // AudioNodeImpl.get_channelInterpretation is a NotImplemented stub
+        .set_channelInterpretation = false, // AudioNodeImpl.set_channelInterpretation is a NotImplemented stub
+        .call_connect = webidl.exposure.overloadSet("AudioNode", "connect", .{ false, @hasDecl(AudioNodeImpl, "call_connect__1") }),
+        .call_disconnect = webidl.exposure.overloadSet("AudioNode", "disconnect", .{ false, @hasDecl(AudioNodeImpl, "call_disconnect__1"), @hasDecl(AudioNodeImpl, "call_disconnect__2"), @hasDecl(AudioNodeImpl, "call_disconnect__3"), @hasDecl(AudioNodeImpl, "call_disconnect__4"), @hasDecl(AudioNodeImpl, "call_disconnect__5"), @hasDecl(AudioNodeImpl, "call_disconnect__6") }),
     };
 };

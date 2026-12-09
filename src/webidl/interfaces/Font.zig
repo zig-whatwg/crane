@@ -175,7 +175,7 @@ pub const Font = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(FontImpl, "get_name"),
-        .get_glyphsRendered = @hasDecl(FontImpl, "get_glyphsRendered"),
+        .get_name = false, // FontImpl.get_name is a NotImplemented stub
+        .get_glyphsRendered = false, // FontImpl.get_glyphsRendered is a NotImplemented stub
     };
 };

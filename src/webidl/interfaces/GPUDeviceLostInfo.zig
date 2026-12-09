@@ -176,7 +176,7 @@ pub const GPUDeviceLostInfo = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_reason = @hasDecl(GPUDeviceLostInfoImpl, "get_reason"),
-        .get_message = @hasDecl(GPUDeviceLostInfoImpl, "get_message"),
+        .get_reason = false, // GPUDeviceLostInfoImpl.get_reason is a NotImplemented stub
+        .get_message = false, // GPUDeviceLostInfoImpl.get_message is a NotImplemented stub
     };
 };

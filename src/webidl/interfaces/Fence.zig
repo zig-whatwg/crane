@@ -215,10 +215,10 @@ pub const Fence = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_reportEvent = @hasDecl(FenceImpl, "call_reportEvent"),
-        .call_notifyEvent = @hasDecl(FenceImpl, "call_notifyEvent"),
-        .call_getNestedConfigs = @hasDecl(FenceImpl, "call_getNestedConfigs"),
-        .call_setReportEventDataForAutomaticBeacons = @hasDecl(FenceImpl, "call_setReportEventDataForAutomaticBeacons"),
-        .call_disableUntrustedNetwork = @hasDecl(FenceImpl, "call_disableUntrustedNetwork"),
+        .call_reportEvent = false, // FenceImpl.call_reportEvent is a NotImplemented stub
+        .call_notifyEvent = false, // FenceImpl.call_notifyEvent is a NotImplemented stub
+        .call_getNestedConfigs = false, // FenceImpl.call_getNestedConfigs is a NotImplemented stub
+        .call_setReportEventDataForAutomaticBeacons = false, // FenceImpl.call_setReportEventDataForAutomaticBeacons is a NotImplemented stub
+        .call_disableUntrustedNetwork = false, // FenceImpl.call_disableUntrustedNetwork is a NotImplemented stub
     };
 };

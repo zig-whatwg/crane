@@ -224,13 +224,13 @@ pub const LayoutFragment = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_inlineSize = @hasDecl(LayoutFragmentImpl, "get_inlineSize"),
-        .get_blockSize = @hasDecl(LayoutFragmentImpl, "get_blockSize"),
-        .get_inlineOffset = @hasDecl(LayoutFragmentImpl, "get_inlineOffset"),
-        .set_inlineOffset = @hasDecl(LayoutFragmentImpl, "set_inlineOffset"),
-        .get_blockOffset = @hasDecl(LayoutFragmentImpl, "get_blockOffset"),
-        .set_blockOffset = @hasDecl(LayoutFragmentImpl, "set_blockOffset"),
-        .get_data = @hasDecl(LayoutFragmentImpl, "get_data"),
+        .get_inlineSize = false, // LayoutFragmentImpl.get_inlineSize is a NotImplemented stub
+        .get_blockSize = false, // LayoutFragmentImpl.get_blockSize is a NotImplemented stub
+        .get_inlineOffset = false, // LayoutFragmentImpl.get_inlineOffset is a NotImplemented stub
+        .set_inlineOffset = false, // LayoutFragmentImpl.set_inlineOffset is a NotImplemented stub
+        .get_blockOffset = false, // LayoutFragmentImpl.get_blockOffset is a NotImplemented stub
+        .set_blockOffset = false, // LayoutFragmentImpl.set_blockOffset is a NotImplemented stub
+        .get_data = false, // LayoutFragmentImpl.get_data is a NotImplemented stub
         .get_breakToken = @hasDecl(LayoutFragmentImpl, "get_breakToken"),
     };
 };

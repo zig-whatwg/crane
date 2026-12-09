@@ -210,11 +210,11 @@ pub const FileSystemEntry = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_isFile = @hasDecl(FileSystemEntryImpl, "get_isFile"),
-        .get_isDirectory = @hasDecl(FileSystemEntryImpl, "get_isDirectory"),
-        .get_name = @hasDecl(FileSystemEntryImpl, "get_name"),
-        .get_fullPath = @hasDecl(FileSystemEntryImpl, "get_fullPath"),
-        .get_filesystem = @hasDecl(FileSystemEntryImpl, "get_filesystem"),
-        .call_getParent = @hasDecl(FileSystemEntryImpl, "call_getParent"),
+        .get_isFile = false, // FileSystemEntryImpl.get_isFile is a NotImplemented stub
+        .get_isDirectory = false, // FileSystemEntryImpl.get_isDirectory is a NotImplemented stub
+        .get_name = false, // FileSystemEntryImpl.get_name is a NotImplemented stub
+        .get_fullPath = false, // FileSystemEntryImpl.get_fullPath is a NotImplemented stub
+        .get_filesystem = false, // FileSystemEntryImpl.get_filesystem is a NotImplemented stub
+        .call_getParent = false, // FileSystemEntryImpl.call_getParent is a NotImplemented stub
     };
 };

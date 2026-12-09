@@ -119,14 +119,15 @@ fn expectKinds(comptime cases: []const u8, expected: []const u8) !void {
 
 test "an operation's argument of another interface is a TypeError" {
     defer test_agent.close();
-    // Path2D.addPath(Path2D path, ...): a Blob, a plain object and null are
-    // no Path2D; a Path2D reaches the operation.
+    // EventTarget.dispatchEvent(Event event): a Blob, a plain object and
+    // null are no Event; an Event reaches the operation. (Path2D.addPath was
+    // the case until GH #216 hid it: its impl is a NotImplemented stub.)
     try expectKinds(
         \\[
-        \\  () => new Path2D().addPath(new Blob()),
-        \\  () => new Path2D().addPath({}),
-        \\  () => new Path2D().addPath(null),
-        \\  () => new Path2D().addPath(new Path2D()),
+        \\  () => new EventTarget().dispatchEvent(new Blob()),
+        \\  () => new EventTarget().dispatchEvent({}),
+        \\  () => new EventTarget().dispatchEvent(null),
+        \\  () => new EventTarget().dispatchEvent(new Event('x')),
         \\]
     , "TypeError TypeError TypeError !TypeError");
 }
@@ -160,12 +161,14 @@ test "an overloaded constructor chosen by its argument count checks the argument
 
 test "an attribute's value of another interface is a TypeError; null is a nullable's value" {
     defer test_agent.close();
-    // SpeechSynthesisUtterance.voice: SpeechSynthesisVoice?.
+    // KeyframeEffect.target: Element?. (SpeechSynthesisUtterance's voice was
+    // the case until GH #216 hid it: its setter is a NotImplemented stub, so
+    // the attribute is hidden whole.)
     try expectKinds(
         \\[
-        \\  () => { new SpeechSynthesisUtterance().voice = new Blob(); },
-        \\  () => { new SpeechSynthesisUtterance().voice = {}; },
-        \\  () => { new SpeechSynthesisUtterance().voice = null; },
+        \\  () => { new KeyframeEffect(null, null).target = new Blob(); },
+        \\  () => { new KeyframeEffect(null, null).target = {}; },
+        \\  () => { new KeyframeEffect(null, null).target = null; },
         \\]
     , "TypeError TypeError !TypeError");
 }

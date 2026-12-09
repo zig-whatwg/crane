@@ -337,19 +337,19 @@ pub const PaymentRequestEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_topOrigin = @hasDecl(PaymentRequestEventImpl, "get_topOrigin"),
-        .get_paymentRequestOrigin = @hasDecl(PaymentRequestEventImpl, "get_paymentRequestOrigin"),
-        .get_paymentRequestId = @hasDecl(PaymentRequestEventImpl, "get_paymentRequestId"),
-        .get_methodData = @hasDecl(PaymentRequestEventImpl, "get_methodData"),
-        .get_total = @hasDecl(PaymentRequestEventImpl, "get_total"),
-        .get_modifiers = @hasDecl(PaymentRequestEventImpl, "get_modifiers"),
+        .get_topOrigin = false, // PaymentRequestEventImpl.get_topOrigin is a NotImplemented stub
+        .get_paymentRequestOrigin = false, // PaymentRequestEventImpl.get_paymentRequestOrigin is a NotImplemented stub
+        .get_paymentRequestId = false, // PaymentRequestEventImpl.get_paymentRequestId is a NotImplemented stub
+        .get_methodData = false, // PaymentRequestEventImpl.get_methodData is a NotImplemented stub
+        .get_total = false, // PaymentRequestEventImpl.get_total is a NotImplemented stub
+        .get_modifiers = false, // PaymentRequestEventImpl.get_modifiers is a NotImplemented stub
         .get_paymentOptions = @hasDecl(PaymentRequestEventImpl, "get_paymentOptions"),
         .get_shippingOptions = @hasDecl(PaymentRequestEventImpl, "get_shippingOptions"),
-        .call_respondWith = @hasDecl(PaymentRequestEventImpl, "call_respondWith"),
-        .call_openWindow = @hasDecl(PaymentRequestEventImpl, "call_openWindow"),
-        .call_changeShippingOption = @hasDecl(PaymentRequestEventImpl, "call_changeShippingOption"),
-        .call_changeShippingAddress = @hasDecl(PaymentRequestEventImpl, "call_changeShippingAddress"),
-        .call_changePaymentMethod = @hasDecl(PaymentRequestEventImpl, "call_changePaymentMethod"),
+        .call_respondWith = false, // PaymentRequestEventImpl.call_respondWith is a NotImplemented stub
+        .call_openWindow = false, // PaymentRequestEventImpl.call_openWindow is a NotImplemented stub
+        .call_changeShippingOption = false, // PaymentRequestEventImpl.call_changeShippingOption is a NotImplemented stub
+        .call_changeShippingAddress = false, // PaymentRequestEventImpl.call_changeShippingAddress is a NotImplemented stub
+        .call_changePaymentMethod = false, // PaymentRequestEventImpl.call_changePaymentMethod is a NotImplemented stub
         .call_constructor = @hasDecl(PaymentRequestEventImpl, "call_constructor"),
     };
 };

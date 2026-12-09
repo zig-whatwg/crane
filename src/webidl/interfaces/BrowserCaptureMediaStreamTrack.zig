@@ -235,8 +235,8 @@ pub const BrowserCaptureMediaStreamTrack = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_cropTo = @hasDecl(BrowserCaptureMediaStreamTrackImpl, "call_cropTo"),
-        .call_restrictTo = @hasDecl(BrowserCaptureMediaStreamTrackImpl, "call_restrictTo"),
-        .call_clone = @hasDecl(BrowserCaptureMediaStreamTrackImpl, "call_clone"),
+        .call_cropTo = false, // BrowserCaptureMediaStreamTrackImpl.call_cropTo is a NotImplemented stub
+        .call_restrictTo = false, // BrowserCaptureMediaStreamTrackImpl.call_restrictTo is a NotImplemented stub
+        .call_clone = false, // BrowserCaptureMediaStreamTrackImpl.call_clone is a NotImplemented stub
     };
 };

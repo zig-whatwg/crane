@@ -205,10 +205,10 @@ pub const FontData = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_postscriptName = @hasDecl(FontDataImpl, "get_postscriptName"),
-        .get_fullName = @hasDecl(FontDataImpl, "get_fullName"),
-        .get_family = @hasDecl(FontDataImpl, "get_family"),
-        .get_style = @hasDecl(FontDataImpl, "get_style"),
-        .call_blob = @hasDecl(FontDataImpl, "call_blob"),
+        .get_postscriptName = false, // FontDataImpl.get_postscriptName is a NotImplemented stub
+        .get_fullName = false, // FontDataImpl.get_fullName is a NotImplemented stub
+        .get_family = false, // FontDataImpl.get_family is a NotImplemented stub
+        .get_style = false, // FontDataImpl.get_style is a NotImplemented stub
+        .call_blob = false, // FontDataImpl.call_blob is a NotImplemented stub
     };
 };

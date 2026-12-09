@@ -188,8 +188,8 @@ pub const Presentation = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_defaultRequest = @hasDecl(PresentationImpl, "get_defaultRequest"),
-        .set_defaultRequest = @hasDecl(PresentationImpl, "set_defaultRequest"),
+        .get_defaultRequest = false, // hidden: PresentationImpl.set_defaultRequest is a NotImplemented stub
+        .set_defaultRequest = false, // PresentationImpl.set_defaultRequest is a NotImplemented stub
         .get_receiver = @hasDecl(PresentationImpl, "get_receiver"),
     };
 };

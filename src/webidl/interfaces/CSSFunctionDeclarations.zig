@@ -45,9 +45,9 @@ pub const CSSFunctionDeclarations = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "style", "cssText" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_style, .{ "style", "cssText" } },
+        });
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
         /// and only those implemented (GH #216: webidl.exposure)
@@ -205,7 +205,7 @@ pub const CSSFunctionDeclarations = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_style = @hasDecl(CSSFunctionDeclarationsImpl, "get_style"),
-        .set_style = @hasDecl(CSSFunctionDeclarationsImpl, "get_style"),
+        .get_style = false, // CSSFunctionDeclarationsImpl.get_style is a NotImplemented stub
+        .set_style = false, // hidden: CSSFunctionDeclarationsImpl.get_style is a NotImplemented stub
     };
 };

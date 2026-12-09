@@ -163,6 +163,6 @@ pub const XRTransientInputHitTestSource = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_cancel = @hasDecl(XRTransientInputHitTestSourceImpl, "call_cancel"),
+        .call_cancel = false, // XRTransientInputHitTestSourceImpl.call_cancel is a NotImplemented stub
     };
 };

@@ -335,9 +335,9 @@ pub const Window = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "location", "href" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_location, .{ "location", "href" } },
+        });
 
         /// [LegacyLenientThis] attributes: do NOT throw TypeError on invalid this
         /// Getters return undefined, setters silently return
@@ -670,7 +670,7 @@ pub const Window = struct {
         pub const lazy_properties = webidl.exposure.attributes("Window", implemented, .{});
 
         pub const has_constructor = false;
-        pub const unforgeable_members = .{ "window", "document", "location", "top" };
+        pub const unforgeable_members = webidl.exposure.rows(.{ .{ implemented.get_window, "window" }, .{ implemented.get_document, "document" }, .{ implemented.get_location, "location" }, .{ implemented.get_top, "top" } });
 
         /// WebIDL 2.5.6 special operations, own or inherited (the derived-most):
         /// the function that runs each. The binding installs indexed and named
@@ -2829,14 +2829,14 @@ pub const Window = struct {
         .get_clientInformation = @hasDecl(WindowImpl, "get_clientInformation"),
         .set_clientInformation = @hasDecl(WindowImpl, "get_clientInformation"),
         .get_originAgentCluster = @hasDecl(WindowImpl, "get_originAgentCluster"),
-        .get_credentialless = @hasDecl(WindowImpl, "get_credentialless"),
-        .get_orientation = @hasDecl(WindowImpl, "get_orientation"),
+        .get_credentialless = false, // WindowImpl.get_credentialless is a NotImplemented stub
+        .get_orientation = false, // WindowImpl.get_orientation is a NotImplemented stub
         .get_onorientationchange = true,
         .set_onorientationchange = true,
         .get_cookieStore = @hasDecl(WindowImpl, "get_cookieStore"),
-        .get_crashReport = @hasDecl(WindowImpl, "get_crashReport"),
-        .get_viewport = @hasDecl(WindowImpl, "get_viewport"),
-        .set_viewport = @hasDecl(WindowImpl, "get_viewport"),
+        .get_crashReport = false, // WindowImpl.get_crashReport is a NotImplemented stub
+        .get_viewport = false, // WindowImpl.get_viewport is a NotImplemented stub
+        .set_viewport = false, // hidden: WindowImpl.get_viewport is a NotImplemented stub
         .get_screen = @hasDecl(WindowImpl, "get_screen"),
         .set_screen = @hasDecl(WindowImpl, "get_screen"),
         .get_visualViewport = @hasDecl(WindowImpl, "get_visualViewport"),
@@ -2867,7 +2867,7 @@ pub const Window = struct {
         .set_outerHeight = @hasDecl(WindowImpl, "get_outerHeight"),
         .get_devicePixelRatio = @hasDecl(WindowImpl, "get_devicePixelRatio"),
         .set_devicePixelRatio = @hasDecl(WindowImpl, "get_devicePixelRatio"),
-        .get_documentPictureInPicture = @hasDecl(WindowImpl, "get_documentPictureInPicture"),
+        .get_documentPictureInPicture = false, // WindowImpl.get_documentPictureInPicture is a NotImplemented stub
         .get_event = @hasDecl(WindowImpl, "get_event"),
         .set_event = @hasDecl(WindowImpl, "get_event"),
         .get_fence = @hasDecl(WindowImpl, "get_fence"),
@@ -2884,8 +2884,8 @@ pub const Window = struct {
         .get_ondevicemotion = true,
         .set_ondevicemotion = true,
         .get_portalHost = @hasDecl(WindowImpl, "get_portalHost"),
-        .get_speechSynthesis = @hasDecl(WindowImpl, "get_speechSynthesis"),
-        .get_launchQueue = @hasDecl(WindowImpl, "get_launchQueue"),
+        .get_speechSynthesis = false, // WindowImpl.get_speechSynthesis is a NotImplemented stub
+        .get_launchQueue = false, // WindowImpl.get_launchQueue is a NotImplemented stub
         .get_onabort = mixins.GlobalEventHandlers.implemented.get_onabort,
         .set_onabort = mixins.GlobalEventHandlers.implemented.set_onabort,
         .get_onauxclick = mixins.GlobalEventHandlers.implemented.get_onauxclick,
@@ -3156,7 +3156,7 @@ pub const Window = struct {
         .get_localStorage = mixins.WindowLocalStorage.implemented.get_localStorage,
         .get_pushManager = mixins.PushManagerAttribute.implemented.get_pushManager,
         .call_structuredClone = mixins.WindowOrWorkerGlobalScope.implemented.call_structuredClone,
-        .call_requestResize = @hasDecl(WindowImpl, "call_requestResize"),
+        .call_requestResize = false, // WindowImpl.call_requestResize is a NotImplemented stub
         .call_atob = mixins.WindowOrWorkerGlobalScope.implemented.call_atob,
         .call_open = @hasDecl(WindowImpl, "call_open"),
         .call_moveTo = @hasDecl(WindowImpl, "call_moveTo"),
@@ -3164,21 +3164,21 @@ pub const Window = struct {
         .call_requestIdleCallback = @hasDecl(WindowImpl, "call_requestIdleCallback"),
         .call_cancelIdleCallback = @hasDecl(WindowImpl, "call_cancelIdleCallback"),
         .call_clearInterval = mixins.WindowOrWorkerGlobalScope.implemented.call_clearInterval,
-        .call_getScreenDetails = @hasDecl(WindowImpl, "call_getScreenDetails"),
+        .call_getScreenDetails = false, // WindowImpl.call_getScreenDetails is a NotImplemented stub
         .call_clearTimeout = mixins.WindowOrWorkerGlobalScope.implemented.call_clearTimeout,
         .call_prompt = @hasDecl(WindowImpl, "call_prompt"),
         .call_matchMedia = @hasDecl(WindowImpl, "call_matchMedia"),
         .call_alert = webidl.exposure.overloadSet("Window", "alert", .{ @hasDecl(WindowImpl, "call_alert"), @hasDecl(WindowImpl, "call_alert__1") }),
         .call_close = @hasDecl(WindowImpl, "call_close"),
         .call_moveBy = @hasDecl(WindowImpl, "call_moveBy"),
-        .call_maximize = @hasDecl(WindowImpl, "call_maximize"),
+        .call_maximize = false, // WindowImpl.call_maximize is a NotImplemented stub
         .call_setInterval = mixins.WindowOrWorkerGlobalScope.implemented.call_setInterval,
         .call_createImageBitmap = mixins.WindowOrWorkerGlobalScope.implemented.call_createImageBitmap,
         .call_print = @hasDecl(WindowImpl, "call_print"),
-        .call_navigate = @hasDecl(WindowImpl, "call_navigate"),
+        .call_navigate = false, // WindowImpl.call_navigate is a NotImplemented stub
         .call_showOpenFilePicker = @hasDecl(WindowImpl, "call_showOpenFilePicker"),
         .call_fetchLater = @hasDecl(WindowImpl, "call_fetchLater"),
-        .call_minimize = @hasDecl(WindowImpl, "call_minimize"),
+        .call_minimize = false, // WindowImpl.call_minimize is a NotImplemented stub
         .call_scroll = webidl.exposure.overloadSet("Window", "scroll", .{ @hasDecl(WindowImpl, "call_scroll"), @hasDecl(WindowImpl, "call_scroll__1") }),
         .call_btoa = mixins.WindowOrWorkerGlobalScope.implemented.call_btoa,
         .call_reportError = mixins.WindowOrWorkerGlobalScope.implemented.call_reportError,
@@ -3186,14 +3186,14 @@ pub const Window = struct {
         .call_queueMicrotask = mixins.WindowOrWorkerGlobalScope.implemented.call_queueMicrotask,
         .call_requestAnimationFrame = mixins.AnimationFrameProvider.implemented.call_requestAnimationFrame,
         .call_focus = @hasDecl(WindowImpl, "call_focus"),
-        .call_getDigitalGoodsService = @hasDecl(WindowImpl, "call_getDigitalGoodsService"),
-        .call_setResizable = @hasDecl(WindowImpl, "call_setResizable"),
+        .call_getDigitalGoodsService = false, // WindowImpl.call_getDigitalGoodsService is a NotImplemented stub
+        .call_setResizable = false, // WindowImpl.call_setResizable is a NotImplemented stub
         .call_find = @hasDecl(WindowImpl, "call_find"),
         .call_blur = @hasDecl(WindowImpl, "call_blur"),
         .call_captureEvents = @hasDecl(WindowImpl, "call_captureEvents"),
         .call_postMessage = webidl.exposure.overloadSet("Window", "postMessage", .{ @hasDecl(WindowImpl, "call_postMessage"), @hasDecl(WindowImpl, "call_postMessage__1") }),
         .call_scrollBy = webidl.exposure.overloadSet("Window", "scrollBy", .{ @hasDecl(WindowImpl, "call_scrollBy"), @hasDecl(WindowImpl, "call_scrollBy__1") }),
-        .call_queryLocalFonts = @hasDecl(WindowImpl, "call_queryLocalFonts"),
+        .call_queryLocalFonts = false, // WindowImpl.call_queryLocalFonts is a NotImplemented stub
         .call_releaseEvents = @hasDecl(WindowImpl, "call_releaseEvents"),
         .call_showDirectoryPicker = @hasDecl(WindowImpl, "call_showDirectoryPicker"),
         .call_setTimeout = mixins.WindowOrWorkerGlobalScope.implemented.call_setTimeout,
@@ -3203,7 +3203,7 @@ pub const Window = struct {
         .call_resizeBy = @hasDecl(WindowImpl, "call_resizeBy"),
         .call_getComputedStyle = @hasDecl(WindowImpl, "call_getComputedStyle"),
         .call_getSelection = @hasDecl(WindowImpl, "call_getSelection"),
-        .call_restore = @hasDecl(WindowImpl, "call_restore"),
+        .call_restore = false, // WindowImpl.call_restore is a NotImplemented stub
         .call_stop = @hasDecl(WindowImpl, "call_stop"),
         .call_cancelAnimationFrame = mixins.AnimationFrameProvider.implemented.call_cancelAnimationFrame,
     };

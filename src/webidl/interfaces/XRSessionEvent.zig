@@ -219,7 +219,7 @@ pub const XRSessionEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_session = @hasDecl(XRSessionEventImpl, "get_session"),
+        .get_session = false, // XRSessionEventImpl.get_session is a NotImplemented stub
         .call_constructor = @hasDecl(XRSessionEventImpl, "call_constructor"),
     };
 };

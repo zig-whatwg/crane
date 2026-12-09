@@ -415,6 +415,6 @@ pub const WEBGL_draw_buffers = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_drawBuffersWEBGL = @hasDecl(WEBGL_draw_buffersImpl, "call_drawBuffersWEBGL"),
+        .call_drawBuffersWEBGL = false, // WEBGL_draw_buffersImpl.call_drawBuffersWEBGL is a NotImplemented stub
     };
 };

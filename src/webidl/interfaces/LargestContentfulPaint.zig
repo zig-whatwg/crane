@@ -251,11 +251,11 @@ pub const LargestContentfulPaint = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_loadTime = @hasDecl(LargestContentfulPaintImpl, "get_loadTime"),
-        .get_renderTime = @hasDecl(LargestContentfulPaintImpl, "get_renderTime"),
-        .get_size = @hasDecl(LargestContentfulPaintImpl, "get_size"),
-        .get_id = @hasDecl(LargestContentfulPaintImpl, "get_id"),
-        .get_url = @hasDecl(LargestContentfulPaintImpl, "get_url"),
+        .get_loadTime = false, // LargestContentfulPaintImpl.get_loadTime is a NotImplemented stub
+        .get_renderTime = false, // LargestContentfulPaintImpl.get_renderTime is a NotImplemented stub
+        .get_size = false, // LargestContentfulPaintImpl.get_size is a NotImplemented stub
+        .get_id = false, // LargestContentfulPaintImpl.get_id is a NotImplemented stub
+        .get_url = false, // LargestContentfulPaintImpl.get_url is a NotImplemented stub
         .get_element = @hasDecl(LargestContentfulPaintImpl, "get_element"),
         .get_paintTime = mixins.PaintTimingMixin.implemented.get_paintTime,
         .get_presentationTime = mixins.PaintTimingMixin.implemented.get_presentationTime,

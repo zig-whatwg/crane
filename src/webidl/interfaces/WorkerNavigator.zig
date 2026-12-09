@@ -597,12 +597,12 @@ pub const WorkerNavigator = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_hid = @hasDecl(WorkerNavigatorImpl, "get_hid"),
-        .get_mediaCapabilities = @hasDecl(WorkerNavigatorImpl, "get_mediaCapabilities"),
+        .get_hid = false, // WorkerNavigatorImpl.get_hid is a NotImplemented stub
+        .get_mediaCapabilities = false, // WorkerNavigatorImpl.get_mediaCapabilities is a NotImplemented stub
         .get_permissions = @hasDecl(WorkerNavigatorImpl, "get_permissions"),
-        .get_serial = @hasDecl(WorkerNavigatorImpl, "get_serial"),
+        .get_serial = false, // WorkerNavigatorImpl.get_serial is a NotImplemented stub
         .get_serviceWorker = @hasDecl(WorkerNavigatorImpl, "get_serviceWorker"),
-        .get_usb = @hasDecl(WorkerNavigatorImpl, "get_usb"),
+        .get_usb = false, // WorkerNavigatorImpl.get_usb is a NotImplemented stub
         .get_crossOriginStorage = mixins.NavigatorCrossOriginStorage.implemented.get_crossOriginStorage,
         .get_deviceMemory = mixins.NavigatorDeviceMemory.implemented.get_deviceMemory,
         .get_globalPrivacyControl = mixins.GlobalPrivacyControl.implemented.get_globalPrivacyControl,

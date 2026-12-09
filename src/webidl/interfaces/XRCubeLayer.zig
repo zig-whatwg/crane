@@ -207,12 +207,12 @@ pub const XRCubeLayer = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onredraw(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRCubeLayerImpl, "get_onredraw")) return try XRCubeLayerImpl.get_onredraw(instance);
+        if (comptime !@hasDecl(XRCubeLayerImpl, "get_onredraw")) @compileError("XRCubeLayerImpl.get_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onredraw");
     }
 
     pub fn set_onredraw(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRCubeLayerImpl, "set_onredraw")) return try XRCubeLayerImpl.set_onredraw(instance, value);
+        if (comptime !@hasDecl(XRCubeLayerImpl, "set_onredraw")) @compileError("XRCubeLayerImpl.set_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onredraw", value);
     }
 
@@ -233,10 +233,10 @@ pub const XRCubeLayer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_space = @hasDecl(XRCubeLayerImpl, "get_space"),
-        .set_space = @hasDecl(XRCubeLayerImpl, "set_space"),
-        .get_orientation = @hasDecl(XRCubeLayerImpl, "get_orientation"),
-        .set_orientation = @hasDecl(XRCubeLayerImpl, "set_orientation"),
+        .get_space = false, // XRCubeLayerImpl.get_space is a NotImplemented stub
+        .set_space = false, // XRCubeLayerImpl.set_space is a NotImplemented stub
+        .get_orientation = false, // XRCubeLayerImpl.get_orientation is a NotImplemented stub
+        .set_orientation = false, // XRCubeLayerImpl.set_orientation is a NotImplemented stub
         .get_onredraw = true,
         .set_onredraw = true,
     };

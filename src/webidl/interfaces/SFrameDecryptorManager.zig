@@ -123,7 +123,7 @@ pub const SFrameDecryptorManager = struct {
     pub const implemented = .{
         .get_onerror = true,
         .set_onerror = true,
-        .call_addDecryptionKey = @hasDecl(SFrameDecryptorManagerImpl, "call_addDecryptionKey"),
-        .call_removeDecryptionKey = @hasDecl(SFrameDecryptorManagerImpl, "call_removeDecryptionKey"),
+        .call_addDecryptionKey = false, // SFrameDecryptorManagerImpl.call_addDecryptionKey is a NotImplemented stub
+        .call_removeDecryptionKey = false, // SFrameDecryptorManagerImpl.call_removeDecryptionKey is a NotImplemented stub
     };
 };

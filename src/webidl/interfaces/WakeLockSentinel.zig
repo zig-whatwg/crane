@@ -200,12 +200,12 @@ pub const WakeLockSentinel = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onrelease(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(WakeLockSentinelImpl, "get_onrelease")) return try WakeLockSentinelImpl.get_onrelease(instance);
+        if (comptime !@hasDecl(WakeLockSentinelImpl, "get_onrelease")) @compileError("WakeLockSentinelImpl.get_onrelease was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onrelease");
     }
 
     pub fn set_onrelease(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(WakeLockSentinelImpl, "set_onrelease")) return try WakeLockSentinelImpl.set_onrelease(instance, value);
+        if (comptime !@hasDecl(WakeLockSentinelImpl, "set_onrelease")) @compileError("WakeLockSentinelImpl.set_onrelease was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onrelease", value);
     }
 
@@ -228,10 +228,10 @@ pub const WakeLockSentinel = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_released = @hasDecl(WakeLockSentinelImpl, "get_released"),
-        .get_type = @hasDecl(WakeLockSentinelImpl, "get_type"),
+        .get_released = false, // WakeLockSentinelImpl.get_released is a NotImplemented stub
+        .get_type = false, // WakeLockSentinelImpl.get_type is a NotImplemented stub
         .get_onrelease = true,
         .set_onrelease = true,
-        .call_release = @hasDecl(WakeLockSentinelImpl, "call_release"),
+        .call_release = false, // WakeLockSentinelImpl.call_release is a NotImplemented stub
     };
 };

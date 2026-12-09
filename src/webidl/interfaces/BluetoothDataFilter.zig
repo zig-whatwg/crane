@@ -199,8 +199,8 @@ pub const BluetoothDataFilter = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_dataPrefix = @hasDecl(BluetoothDataFilterImpl, "get_dataPrefix"),
-        .get_mask = @hasDecl(BluetoothDataFilterImpl, "get_mask"),
+        .get_dataPrefix = false, // BluetoothDataFilterImpl.get_dataPrefix is a NotImplemented stub
+        .get_mask = false, // BluetoothDataFilterImpl.get_mask is a NotImplemented stub
         .call_constructor = @hasDecl(BluetoothDataFilterImpl, "call_constructor"),
     };
 };

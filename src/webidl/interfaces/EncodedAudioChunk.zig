@@ -265,11 +265,11 @@ pub const EncodedAudioChunk = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(EncodedAudioChunkImpl, "get_type"),
-        .get_timestamp = @hasDecl(EncodedAudioChunkImpl, "get_timestamp"),
+        .get_type = false, // EncodedAudioChunkImpl.get_type is a NotImplemented stub
+        .get_timestamp = false, // EncodedAudioChunkImpl.get_timestamp is a NotImplemented stub
         .get_duration = @hasDecl(EncodedAudioChunkImpl, "get_duration"),
-        .get_byteLength = @hasDecl(EncodedAudioChunkImpl, "get_byteLength"),
-        .call_copyTo = @hasDecl(EncodedAudioChunkImpl, "call_copyTo"),
+        .get_byteLength = false, // EncodedAudioChunkImpl.get_byteLength is a NotImplemented stub
+        .call_copyTo = false, // EncodedAudioChunkImpl.call_copyTo is a NotImplemented stub
         .call_constructor = @hasDecl(EncodedAudioChunkImpl, "call_constructor"),
     };
 };

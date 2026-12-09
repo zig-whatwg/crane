@@ -5,6 +5,8 @@
 pub const config = @import("config.zig");
 pub const cli = @import("cli.zig");
 pub const drift = @import("drift.zig");
+/// GH #216: which impl functions are whole-body NotImplemented stubs.
+pub const stubs = @import("stubs.zig");
 pub const format = @import("format.zig");
 pub const types = @import("types.zig");
 pub const parser = @import("parser.zig");

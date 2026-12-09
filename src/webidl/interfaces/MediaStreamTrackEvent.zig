@@ -218,7 +218,7 @@ pub const MediaStreamTrackEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_track = @hasDecl(MediaStreamTrackEventImpl, "get_track"),
+        .get_track = false, // MediaStreamTrackEventImpl.get_track is a NotImplemented stub
         .call_constructor = @hasDecl(MediaStreamTrackEventImpl, "call_constructor"),
     };
 };

@@ -223,9 +223,9 @@ pub const GamepadHapticActuator = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_effects = @hasDecl(GamepadHapticActuatorImpl, "get_effects"),
-        .call_reset = @hasDecl(GamepadHapticActuatorImpl, "call_reset"),
-        .call_playEffect = @hasDecl(GamepadHapticActuatorImpl, "call_playEffect"),
-        .call_pulse = @hasDecl(GamepadHapticActuatorImpl, "call_pulse"),
+        .get_effects = false, // GamepadHapticActuatorImpl.get_effects is a NotImplemented stub
+        .call_reset = false, // GamepadHapticActuatorImpl.call_reset is a NotImplemented stub
+        .call_playEffect = false, // GamepadHapticActuatorImpl.call_playEffect is a NotImplemented stub
+        .call_pulse = false, // GamepadHapticActuatorImpl.call_pulse is a NotImplemented stub
     };
 };

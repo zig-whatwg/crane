@@ -202,7 +202,7 @@ pub const CanMakePaymentEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_respondWith = @hasDecl(CanMakePaymentEventImpl, "call_respondWith"),
+        .call_respondWith = false, // CanMakePaymentEventImpl.call_respondWith is a NotImplemented stub
         .call_constructor = @hasDecl(CanMakePaymentEventImpl, "call_constructor"),
     };
 };

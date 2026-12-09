@@ -204,12 +204,12 @@ pub const RTCRtpScriptTransformer = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onkeyframerequest(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCRtpScriptTransformerImpl, "get_onkeyframerequest")) return try RTCRtpScriptTransformerImpl.get_onkeyframerequest(instance);
+        if (comptime !@hasDecl(RTCRtpScriptTransformerImpl, "get_onkeyframerequest")) @compileError("RTCRtpScriptTransformerImpl.get_onkeyframerequest was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onkeyframerequest");
     }
 
     pub fn set_onkeyframerequest(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCRtpScriptTransformerImpl, "set_onkeyframerequest")) return try RTCRtpScriptTransformerImpl.set_onkeyframerequest(instance, value);
+        if (comptime !@hasDecl(RTCRtpScriptTransformerImpl, "set_onkeyframerequest")) @compileError("RTCRtpScriptTransformerImpl.set_onkeyframerequest was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onkeyframerequest", value);
     }
 
@@ -244,12 +244,12 @@ pub const RTCRtpScriptTransformer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_readable = @hasDecl(RTCRtpScriptTransformerImpl, "get_readable"),
-        .get_writable = @hasDecl(RTCRtpScriptTransformerImpl, "get_writable"),
+        .get_readable = false, // RTCRtpScriptTransformerImpl.get_readable is a NotImplemented stub
+        .get_writable = false, // RTCRtpScriptTransformerImpl.get_writable is a NotImplemented stub
         .get_onkeyframerequest = true,
         .set_onkeyframerequest = true,
-        .get_options = @hasDecl(RTCRtpScriptTransformerImpl, "get_options"),
-        .call_generateKeyFrame = @hasDecl(RTCRtpScriptTransformerImpl, "call_generateKeyFrame"),
-        .call_sendKeyFrameRequest = @hasDecl(RTCRtpScriptTransformerImpl, "call_sendKeyFrameRequest"),
+        .get_options = false, // RTCRtpScriptTransformerImpl.get_options is a NotImplemented stub
+        .call_generateKeyFrame = false, // RTCRtpScriptTransformerImpl.call_generateKeyFrame is a NotImplemented stub
+        .call_sendKeyFrameRequest = false, // RTCRtpScriptTransformerImpl.call_sendKeyFrameRequest is a NotImplemented stub
     };
 };

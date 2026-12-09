@@ -227,7 +227,9 @@ pub fn V8Namespace(comptime Namespace: type) type {
         @setEvalBranchQuota(100_000);
         var method_list: []const MethodInfo = &.{};
         for (ns_info.@"struct".decl_names) |decl_name| {
-            if (std.mem.startsWith(u8, decl_name, "call_") and !isFurtherOverload(decl_name)) {
+            // GH #216: an operation whose impl function is a whole-body
+            // NotImplemented stub is not exposed (`implemented`).
+            if (std.mem.startsWith(u8, decl_name, "call_") and !isFurtherOverload(decl_name) and interface.exposes(Namespace, decl_name)) {
                 const method_name = decl_name[5..]; // Remove "call_" prefix
                 const method_fn = @field(Namespace, decl_name);
                 const fn_info = @typeInfo(@TypeOf(method_fn));

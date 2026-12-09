@@ -13,3 +13,5 @@
 3. At `--batch=1` each test is a process of its own, so the seed sets only the launch order: a failure that does not repeat in a replay did not depend on what ran before it in its process. Say that to the flake's owner instead of "no reproducer".
 
 **Takeaway**: **A launcher that ran nothing exits 0. Read `NOT-RUN` and the timeout on the replay's own lines before you read anything else.**
+
+**See also** (2026-12-09, GH #228): with no `replay:` line to copy (a run that passed), `find <cache>/o -name test_launcher` finds two executables - the launcher and its own unit-test binary, which panics "unrecognized command line argument" when given a suite. Take the launcher path from the step's "failed command" line, or the match that does not embed `compiler/test_runner.zig`.

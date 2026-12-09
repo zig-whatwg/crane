@@ -257,14 +257,14 @@ pub const CSSLCH = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_l = @hasDecl(CSSLCHImpl, "get_l"),
-        .set_l = @hasDecl(CSSLCHImpl, "set_l"),
-        .get_c = @hasDecl(CSSLCHImpl, "get_c"),
-        .set_c = @hasDecl(CSSLCHImpl, "set_c"),
-        .get_h = @hasDecl(CSSLCHImpl, "get_h"),
-        .set_h = @hasDecl(CSSLCHImpl, "set_h"),
-        .get_alpha = @hasDecl(CSSLCHImpl, "get_alpha"),
-        .set_alpha = @hasDecl(CSSLCHImpl, "set_alpha"),
+        .get_l = false, // CSSLCHImpl.get_l is a NotImplemented stub
+        .set_l = false, // CSSLCHImpl.set_l is a NotImplemented stub
+        .get_c = false, // CSSLCHImpl.get_c is a NotImplemented stub
+        .set_c = false, // CSSLCHImpl.set_c is a NotImplemented stub
+        .get_h = false, // CSSLCHImpl.get_h is a NotImplemented stub
+        .set_h = false, // CSSLCHImpl.set_h is a NotImplemented stub
+        .get_alpha = false, // CSSLCHImpl.get_alpha is a NotImplemented stub
+        .set_alpha = false, // CSSLCHImpl.set_alpha is a NotImplemented stub
         .call_constructor = @hasDecl(CSSLCHImpl, "call_constructor"),
     };
 };

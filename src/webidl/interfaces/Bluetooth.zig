@@ -249,12 +249,12 @@ pub const Bluetooth = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onavailabilitychanged(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(BluetoothImpl, "get_onavailabilitychanged")) return try BluetoothImpl.get_onavailabilitychanged(instance);
+        if (comptime !@hasDecl(BluetoothImpl, "get_onavailabilitychanged")) @compileError("BluetoothImpl.get_onavailabilitychanged was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onavailabilitychanged");
     }
 
     pub fn set_onavailabilitychanged(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(BluetoothImpl, "set_onavailabilitychanged")) return try BluetoothImpl.set_onavailabilitychanged(instance, value);
+        if (comptime !@hasDecl(BluetoothImpl, "set_onavailabilitychanged")) @compileError("BluetoothImpl.set_onavailabilitychanged was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onavailabilitychanged", value);
     }
 
@@ -351,9 +351,9 @@ pub const Bluetooth = struct {
         .set_onservicechanged = mixins.ServiceEventHandlers.implemented.set_onservicechanged,
         .get_onserviceremoved = mixins.ServiceEventHandlers.implemented.get_onserviceremoved,
         .set_onserviceremoved = mixins.ServiceEventHandlers.implemented.set_onserviceremoved,
-        .call_requestLEScan = @hasDecl(BluetoothImpl, "call_requestLEScan"),
-        .call_getAvailability = @hasDecl(BluetoothImpl, "call_getAvailability"),
-        .call_getDevices = @hasDecl(BluetoothImpl, "call_getDevices"),
-        .call_requestDevice = @hasDecl(BluetoothImpl, "call_requestDevice"),
+        .call_requestLEScan = false, // BluetoothImpl.call_requestLEScan is a NotImplemented stub
+        .call_getAvailability = false, // BluetoothImpl.call_getAvailability is a NotImplemented stub
+        .call_getDevices = false, // BluetoothImpl.call_getDevices is a NotImplemented stub
+        .call_requestDevice = false, // BluetoothImpl.call_requestDevice is a NotImplemented stub
     };
 };

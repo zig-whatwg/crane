@@ -253,17 +253,17 @@ pub const TextMetrics = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_width = @hasDecl(TextMetricsImpl, "get_width"),
-        .get_actualBoundingBoxLeft = @hasDecl(TextMetricsImpl, "get_actualBoundingBoxLeft"),
-        .get_actualBoundingBoxRight = @hasDecl(TextMetricsImpl, "get_actualBoundingBoxRight"),
-        .get_fontBoundingBoxAscent = @hasDecl(TextMetricsImpl, "get_fontBoundingBoxAscent"),
-        .get_fontBoundingBoxDescent = @hasDecl(TextMetricsImpl, "get_fontBoundingBoxDescent"),
-        .get_actualBoundingBoxAscent = @hasDecl(TextMetricsImpl, "get_actualBoundingBoxAscent"),
-        .get_actualBoundingBoxDescent = @hasDecl(TextMetricsImpl, "get_actualBoundingBoxDescent"),
-        .get_emHeightAscent = @hasDecl(TextMetricsImpl, "get_emHeightAscent"),
-        .get_emHeightDescent = @hasDecl(TextMetricsImpl, "get_emHeightDescent"),
-        .get_hangingBaseline = @hasDecl(TextMetricsImpl, "get_hangingBaseline"),
-        .get_alphabeticBaseline = @hasDecl(TextMetricsImpl, "get_alphabeticBaseline"),
-        .get_ideographicBaseline = @hasDecl(TextMetricsImpl, "get_ideographicBaseline"),
+        .get_width = false, // TextMetricsImpl.get_width is a NotImplemented stub
+        .get_actualBoundingBoxLeft = false, // TextMetricsImpl.get_actualBoundingBoxLeft is a NotImplemented stub
+        .get_actualBoundingBoxRight = false, // TextMetricsImpl.get_actualBoundingBoxRight is a NotImplemented stub
+        .get_fontBoundingBoxAscent = false, // TextMetricsImpl.get_fontBoundingBoxAscent is a NotImplemented stub
+        .get_fontBoundingBoxDescent = false, // TextMetricsImpl.get_fontBoundingBoxDescent is a NotImplemented stub
+        .get_actualBoundingBoxAscent = false, // TextMetricsImpl.get_actualBoundingBoxAscent is a NotImplemented stub
+        .get_actualBoundingBoxDescent = false, // TextMetricsImpl.get_actualBoundingBoxDescent is a NotImplemented stub
+        .get_emHeightAscent = false, // TextMetricsImpl.get_emHeightAscent is a NotImplemented stub
+        .get_emHeightDescent = false, // TextMetricsImpl.get_emHeightDescent is a NotImplemented stub
+        .get_hangingBaseline = false, // TextMetricsImpl.get_hangingBaseline is a NotImplemented stub
+        .get_alphabeticBaseline = false, // TextMetricsImpl.get_alphabeticBaseline is a NotImplemented stub
+        .get_ideographicBaseline = false, // TextMetricsImpl.get_ideographicBaseline is a NotImplemented stub
     };
 };

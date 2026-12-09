@@ -101,8 +101,8 @@ pub const ActivationBlockersMixin = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_isValid = @hasDecl(ActivationBlockersMixinImpl, "get_isValid"),
-        .get_invalidReason = @hasDecl(ActivationBlockersMixinImpl, "get_invalidReason"),
+        .get_isValid = false, // ActivationBlockersMixinImpl.get_isValid is a NotImplemented stub
+        .get_invalidReason = false, // ActivationBlockersMixinImpl.get_invalidReason is a NotImplemented stub
         .get_onvalidationstatuschange = true,
         .set_onvalidationstatuschange = true,
     };

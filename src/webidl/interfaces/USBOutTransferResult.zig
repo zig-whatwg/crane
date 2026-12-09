@@ -202,8 +202,8 @@ pub const USBOutTransferResult = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_bytesWritten = @hasDecl(USBOutTransferResultImpl, "get_bytesWritten"),
-        .get_status = @hasDecl(USBOutTransferResultImpl, "get_status"),
+        .get_bytesWritten = false, // USBOutTransferResultImpl.get_bytesWritten is a NotImplemented stub
+        .get_status = false, // USBOutTransferResultImpl.get_status is a NotImplemented stub
         .call_constructor = @hasDecl(USBOutTransferResultImpl, "call_constructor"),
     };
 };

@@ -206,7 +206,7 @@ pub const BeforeInstallPromptEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_prompt = @hasDecl(BeforeInstallPromptEventImpl, "call_prompt"),
+        .call_prompt = false, // BeforeInstallPromptEventImpl.call_prompt is a NotImplemented stub
         .call_constructor = @hasDecl(BeforeInstallPromptEventImpl, "call_constructor"),
     };
 };

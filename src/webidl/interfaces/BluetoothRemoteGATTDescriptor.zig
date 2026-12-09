@@ -226,10 +226,10 @@ pub const BluetoothRemoteGATTDescriptor = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_characteristic = @hasDecl(BluetoothRemoteGATTDescriptorImpl, "get_characteristic"),
-        .get_uuid = @hasDecl(BluetoothRemoteGATTDescriptorImpl, "get_uuid"),
+        .get_characteristic = false, // BluetoothRemoteGATTDescriptorImpl.get_characteristic is a NotImplemented stub
+        .get_uuid = false, // BluetoothRemoteGATTDescriptorImpl.get_uuid is a NotImplemented stub
         .get_value = @hasDecl(BluetoothRemoteGATTDescriptorImpl, "get_value"),
-        .call_writeValue = @hasDecl(BluetoothRemoteGATTDescriptorImpl, "call_writeValue"),
-        .call_readValue = @hasDecl(BluetoothRemoteGATTDescriptorImpl, "call_readValue"),
+        .call_writeValue = false, // BluetoothRemoteGATTDescriptorImpl.call_writeValue is a NotImplemented stub
+        .call_readValue = false, // BluetoothRemoteGATTDescriptorImpl.call_readValue is a NotImplemented stub
     };
 };

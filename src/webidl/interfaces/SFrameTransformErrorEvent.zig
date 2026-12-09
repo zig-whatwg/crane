@@ -226,9 +226,9 @@ pub const SFrameTransformErrorEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_errorType = @hasDecl(SFrameTransformErrorEventImpl, "get_errorType"),
+        .get_errorType = false, // SFrameTransformErrorEventImpl.get_errorType is a NotImplemented stub
         .get_keyID = @hasDecl(SFrameTransformErrorEventImpl, "get_keyID"),
-        .get_frame = @hasDecl(SFrameTransformErrorEventImpl, "get_frame"),
+        .get_frame = false, // SFrameTransformErrorEventImpl.get_frame is a NotImplemented stub
         .call_constructor = @hasDecl(SFrameTransformErrorEventImpl, "call_constructor"),
     };
 };

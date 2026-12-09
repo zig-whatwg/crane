@@ -189,8 +189,8 @@ pub const ChapterInformation = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_title = @hasDecl(ChapterInformationImpl, "get_title"),
-        .get_startTime = @hasDecl(ChapterInformationImpl, "get_startTime"),
-        .get_artwork = @hasDecl(ChapterInformationImpl, "get_artwork"),
+        .get_title = false, // ChapterInformationImpl.get_title is a NotImplemented stub
+        .get_startTime = false, // ChapterInformationImpl.get_startTime is a NotImplemented stub
+        .get_artwork = false, // ChapterInformationImpl.get_artwork is a NotImplemented stub
     };
 };

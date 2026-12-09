@@ -215,8 +215,8 @@ pub const Attribution = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_aggregationServices = @hasDecl(AttributionImpl, "get_aggregationServices"),
-        .call_measureConversion = @hasDecl(AttributionImpl, "call_measureConversion"),
-        .call_saveImpression = @hasDecl(AttributionImpl, "call_saveImpression"),
+        .get_aggregationServices = false, // AttributionImpl.get_aggregationServices is a NotImplemented stub
+        .call_measureConversion = false, // AttributionImpl.call_measureConversion is a NotImplemented stub
+        .call_saveImpression = false, // AttributionImpl.call_saveImpression is a NotImplemented stub
     };
 };

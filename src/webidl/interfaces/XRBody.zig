@@ -186,8 +186,8 @@ pub const XRBody = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_size = @hasDecl(XRBodyImpl, "get_size"),
-        .call_get = @hasDecl(XRBodyImpl, "call_get"),
+        .get_size = false, // XRBodyImpl.get_size is a NotImplemented stub
+        .call_get = false, // XRBodyImpl.call_get is a NotImplemented stub
     };
 
     /// Get entries for pair iterable support (used by V8 for iteration)

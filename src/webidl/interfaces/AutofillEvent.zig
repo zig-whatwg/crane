@@ -220,7 +220,7 @@ pub const AutofillEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_autofillValues = @hasDecl(AutofillEventImpl, "get_autofillValues"),
+        .get_autofillValues = false, // AutofillEventImpl.get_autofillValues is a NotImplemented stub
         .get_refill = @hasDecl(AutofillEventImpl, "get_refill"),
         .call_constructor = @hasDecl(AutofillEventImpl, "call_constructor"),
     };

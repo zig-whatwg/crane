@@ -76,6 +76,7 @@ teardown order are engine concerns — read the code, not `specs/`.
    test, a refactor — commit it. Do not accumulate changes.
 5. **Handle dependencies correctly.** Check `src/` for the real implementation.
    If it doesn't exist, mock it with a clear `TODO` marker — never skip it.
+   That covers internal dependencies, never a member exposed to script: an unimplemented member is never exposed (src/webidl/AGENTS.md, "Names are the binding map").
 
 ## Doing a task
 

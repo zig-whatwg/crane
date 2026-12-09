@@ -163,6 +163,6 @@ pub const WorkletGroupEffect = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getChildren = @hasDecl(WorkletGroupEffectImpl, "call_getChildren"),
+        .call_getChildren = false, // WorkletGroupEffectImpl.call_getChildren is a NotImplemented stub
     };
 };

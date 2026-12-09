@@ -178,7 +178,7 @@ pub const HandwritingRecognizer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_finish = @hasDecl(HandwritingRecognizerImpl, "call_finish"),
-        .call_startDrawing = @hasDecl(HandwritingRecognizerImpl, "call_startDrawing"),
+        .call_finish = false, // HandwritingRecognizerImpl.call_finish is a NotImplemented stub
+        .call_startDrawing = false, // HandwritingRecognizerImpl.call_startDrawing is a NotImplemented stub
     };
 };

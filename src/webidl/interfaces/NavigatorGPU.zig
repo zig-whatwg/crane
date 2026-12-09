@@ -93,6 +93,6 @@ pub const NavigatorGPU = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_gpu = @hasDecl(NavigatorGPUImpl, "get_gpu"),
+        .get_gpu = false, // NavigatorGPUImpl.get_gpu is a NotImplemented stub
     };
 };

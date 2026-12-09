@@ -210,7 +210,7 @@ pub const PointerTimeline = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_source = @hasDecl(PointerTimelineImpl, "get_source"),
-        .get_axis = @hasDecl(PointerTimelineImpl, "get_axis"),
+        .get_axis = false, // PointerTimelineImpl.get_axis is a NotImplemented stub
         .call_constructor = @hasDecl(PointerTimelineImpl, "call_constructor"),
     };
 };

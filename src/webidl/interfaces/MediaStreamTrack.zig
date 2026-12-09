@@ -299,22 +299,22 @@ pub const MediaStreamTrack = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onmute(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaStreamTrackImpl, "get_onmute")) return try MediaStreamTrackImpl.get_onmute(instance);
+        if (comptime !@hasDecl(MediaStreamTrackImpl, "get_onmute")) @compileError("MediaStreamTrackImpl.get_onmute was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onmute");
     }
 
     pub fn set_onmute(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaStreamTrackImpl, "set_onmute")) return try MediaStreamTrackImpl.set_onmute(instance, value);
+        if (comptime !@hasDecl(MediaStreamTrackImpl, "set_onmute")) @compileError("MediaStreamTrackImpl.set_onmute was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onmute", value);
     }
 
     pub fn get_onunmute(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaStreamTrackImpl, "get_onunmute")) return try MediaStreamTrackImpl.get_onunmute(instance);
+        if (comptime !@hasDecl(MediaStreamTrackImpl, "get_onunmute")) @compileError("MediaStreamTrackImpl.get_onunmute was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onunmute");
     }
 
     pub fn set_onunmute(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaStreamTrackImpl, "set_onunmute")) return try MediaStreamTrackImpl.set_onunmute(instance, value);
+        if (comptime !@hasDecl(MediaStreamTrackImpl, "set_onunmute")) @compileError("MediaStreamTrackImpl.set_onunmute was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onunmute", value);
     }
 
@@ -324,22 +324,22 @@ pub const MediaStreamTrack = struct {
     }
 
     pub fn get_onended(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaStreamTrackImpl, "get_onended")) return try MediaStreamTrackImpl.get_onended(instance);
+        if (comptime !@hasDecl(MediaStreamTrackImpl, "get_onended")) @compileError("MediaStreamTrackImpl.get_onended was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onended");
     }
 
     pub fn set_onended(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaStreamTrackImpl, "set_onended")) return try MediaStreamTrackImpl.set_onended(instance, value);
+        if (comptime !@hasDecl(MediaStreamTrackImpl, "set_onended")) @compileError("MediaStreamTrackImpl.set_onended was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onended", value);
     }
 
     pub fn get_oncapturehandlechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaStreamTrackImpl, "get_oncapturehandlechange")) return try MediaStreamTrackImpl.get_oncapturehandlechange(instance);
+        if (comptime !@hasDecl(MediaStreamTrackImpl, "get_oncapturehandlechange")) @compileError("MediaStreamTrackImpl.get_oncapturehandlechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncapturehandlechange");
     }
 
     pub fn set_oncapturehandlechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaStreamTrackImpl, "set_oncapturehandlechange")) return try MediaStreamTrackImpl.set_oncapturehandlechange(instance, value);
+        if (comptime !@hasDecl(MediaStreamTrackImpl, "set_oncapturehandlechange")) @compileError("MediaStreamTrackImpl.set_oncapturehandlechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncapturehandlechange", value);
     }
 
@@ -382,12 +382,12 @@ pub const MediaStreamTrack = struct {
     }
 
     pub fn get_onisolationchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaStreamTrackImpl, "get_onisolationchange")) return try MediaStreamTrackImpl.get_onisolationchange(instance);
+        if (comptime !@hasDecl(MediaStreamTrackImpl, "get_onisolationchange")) @compileError("MediaStreamTrackImpl.get_onisolationchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onisolationchange");
     }
 
     pub fn set_onisolationchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaStreamTrackImpl, "set_onisolationchange")) return try MediaStreamTrackImpl.set_onisolationchange(instance, value);
+        if (comptime !@hasDecl(MediaStreamTrackImpl, "set_onisolationchange")) @compileError("MediaStreamTrackImpl.set_onisolationchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onisolationchange", value);
     }
 
@@ -453,37 +453,37 @@ pub const MediaStreamTrack = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_kind = @hasDecl(MediaStreamTrackImpl, "get_kind"),
-        .get_id = @hasDecl(MediaStreamTrackImpl, "get_id"),
-        .get_label = @hasDecl(MediaStreamTrackImpl, "get_label"),
-        .get_enabled = @hasDecl(MediaStreamTrackImpl, "get_enabled"),
-        .set_enabled = @hasDecl(MediaStreamTrackImpl, "set_enabled"),
-        .get_muted = @hasDecl(MediaStreamTrackImpl, "get_muted"),
+        .get_kind = false, // MediaStreamTrackImpl.get_kind is a NotImplemented stub
+        .get_id = false, // MediaStreamTrackImpl.get_id is a NotImplemented stub
+        .get_label = false, // MediaStreamTrackImpl.get_label is a NotImplemented stub
+        .get_enabled = false, // MediaStreamTrackImpl.get_enabled is a NotImplemented stub
+        .set_enabled = false, // MediaStreamTrackImpl.set_enabled is a NotImplemented stub
+        .get_muted = false, // MediaStreamTrackImpl.get_muted is a NotImplemented stub
         .get_onmute = true,
         .set_onmute = true,
         .get_onunmute = true,
         .set_onunmute = true,
-        .get_readyState = @hasDecl(MediaStreamTrackImpl, "get_readyState"),
+        .get_readyState = false, // MediaStreamTrackImpl.get_readyState is a NotImplemented stub
         .get_onended = true,
         .set_onended = true,
         .get_oncapturehandlechange = true,
         .set_oncapturehandlechange = true,
-        .get_stats = @hasDecl(MediaStreamTrackImpl, "get_stats"),
+        .get_stats = false, // MediaStreamTrackImpl.get_stats is a NotImplemented stub
         .get_onconfigurationchange = true,
         .set_onconfigurationchange = true,
-        .get_contentHint = @hasDecl(MediaStreamTrackImpl, "get_contentHint"),
-        .set_contentHint = @hasDecl(MediaStreamTrackImpl, "set_contentHint"),
-        .get_isolated = @hasDecl(MediaStreamTrackImpl, "get_isolated"),
+        .get_contentHint = false, // MediaStreamTrackImpl.get_contentHint is a NotImplemented stub
+        .set_contentHint = false, // MediaStreamTrackImpl.set_contentHint is a NotImplemented stub
+        .get_isolated = false, // MediaStreamTrackImpl.get_isolated is a NotImplemented stub
         .get_onisolationchange = true,
         .set_onisolationchange = true,
-        .call_sendCaptureAction = @hasDecl(MediaStreamTrackImpl, "call_sendCaptureAction"),
-        .call_getCapabilities = @hasDecl(MediaStreamTrackImpl, "call_getCapabilities"),
-        .call_stop = @hasDecl(MediaStreamTrackImpl, "call_stop"),
-        .call_getSettings = @hasDecl(MediaStreamTrackImpl, "call_getSettings"),
-        .call_applyConstraints = @hasDecl(MediaStreamTrackImpl, "call_applyConstraints"),
+        .call_sendCaptureAction = false, // MediaStreamTrackImpl.call_sendCaptureAction is a NotImplemented stub
+        .call_getCapabilities = false, // MediaStreamTrackImpl.call_getCapabilities is a NotImplemented stub
+        .call_stop = false, // MediaStreamTrackImpl.call_stop is a NotImplemented stub
+        .call_getSettings = false, // MediaStreamTrackImpl.call_getSettings is a NotImplemented stub
+        .call_applyConstraints = false, // MediaStreamTrackImpl.call_applyConstraints is a NotImplemented stub
         .call_getCaptureHandle = @hasDecl(MediaStreamTrackImpl, "call_getCaptureHandle"),
-        .call_getSupportedCaptureActions = @hasDecl(MediaStreamTrackImpl, "call_getSupportedCaptureActions"),
-        .call_clone = @hasDecl(MediaStreamTrackImpl, "call_clone"),
-        .call_getConstraints = @hasDecl(MediaStreamTrackImpl, "call_getConstraints"),
+        .call_getSupportedCaptureActions = false, // MediaStreamTrackImpl.call_getSupportedCaptureActions is a NotImplemented stub
+        .call_clone = false, // MediaStreamTrackImpl.call_clone is a NotImplemented stub
+        .call_getConstraints = false, // MediaStreamTrackImpl.call_getConstraints is a NotImplemented stub
     };
 };

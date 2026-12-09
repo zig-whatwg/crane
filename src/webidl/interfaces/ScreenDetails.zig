@@ -202,22 +202,22 @@ pub const ScreenDetails = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onscreenschange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(ScreenDetailsImpl, "get_onscreenschange")) return try ScreenDetailsImpl.get_onscreenschange(instance);
+        if (comptime !@hasDecl(ScreenDetailsImpl, "get_onscreenschange")) @compileError("ScreenDetailsImpl.get_onscreenschange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onscreenschange");
     }
 
     pub fn set_onscreenschange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(ScreenDetailsImpl, "set_onscreenschange")) return try ScreenDetailsImpl.set_onscreenschange(instance, value);
+        if (comptime !@hasDecl(ScreenDetailsImpl, "set_onscreenschange")) @compileError("ScreenDetailsImpl.set_onscreenschange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onscreenschange", value);
     }
 
     pub fn get_oncurrentscreenchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(ScreenDetailsImpl, "get_oncurrentscreenchange")) return try ScreenDetailsImpl.get_oncurrentscreenchange(instance);
+        if (comptime !@hasDecl(ScreenDetailsImpl, "get_oncurrentscreenchange")) @compileError("ScreenDetailsImpl.get_oncurrentscreenchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncurrentscreenchange");
     }
 
     pub fn set_oncurrentscreenchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(ScreenDetailsImpl, "set_oncurrentscreenchange")) return try ScreenDetailsImpl.set_oncurrentscreenchange(instance, value);
+        if (comptime !@hasDecl(ScreenDetailsImpl, "set_oncurrentscreenchange")) @compileError("ScreenDetailsImpl.set_oncurrentscreenchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncurrentscreenchange", value);
     }
 
@@ -229,8 +229,8 @@ pub const ScreenDetails = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_screens = @hasDecl(ScreenDetailsImpl, "get_screens"),
-        .get_currentScreen = @hasDecl(ScreenDetailsImpl, "get_currentScreen"),
+        .get_screens = false, // ScreenDetailsImpl.get_screens is a NotImplemented stub
+        .get_currentScreen = false, // ScreenDetailsImpl.get_currentScreen is a NotImplemented stub
         .get_onscreenschange = true,
         .set_onscreenschange = true,
         .get_oncurrentscreenchange = true,

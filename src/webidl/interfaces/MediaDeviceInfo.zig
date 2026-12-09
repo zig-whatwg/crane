@@ -202,10 +202,10 @@ pub const MediaDeviceInfo = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_deviceId = @hasDecl(MediaDeviceInfoImpl, "get_deviceId"),
-        .get_kind = @hasDecl(MediaDeviceInfoImpl, "get_kind"),
-        .get_label = @hasDecl(MediaDeviceInfoImpl, "get_label"),
-        .get_groupId = @hasDecl(MediaDeviceInfoImpl, "get_groupId"),
+        .get_deviceId = false, // MediaDeviceInfoImpl.get_deviceId is a NotImplemented stub
+        .get_kind = false, // MediaDeviceInfoImpl.get_kind is a NotImplemented stub
+        .get_label = false, // MediaDeviceInfoImpl.get_label is a NotImplemented stub
+        .get_groupId = false, // MediaDeviceInfoImpl.get_groupId is a NotImplemented stub
         .call_toJSON = true,
     };
 };

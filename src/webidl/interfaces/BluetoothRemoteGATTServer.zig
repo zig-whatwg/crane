@@ -236,11 +236,11 @@ pub const BluetoothRemoteGATTServer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_device = @hasDecl(BluetoothRemoteGATTServerImpl, "get_device"),
-        .get_connected = @hasDecl(BluetoothRemoteGATTServerImpl, "get_connected"),
-        .call_getPrimaryService = @hasDecl(BluetoothRemoteGATTServerImpl, "call_getPrimaryService"),
-        .call_connect = @hasDecl(BluetoothRemoteGATTServerImpl, "call_connect"),
-        .call_disconnect = @hasDecl(BluetoothRemoteGATTServerImpl, "call_disconnect"),
-        .call_getPrimaryServices = @hasDecl(BluetoothRemoteGATTServerImpl, "call_getPrimaryServices"),
+        .get_device = false, // BluetoothRemoteGATTServerImpl.get_device is a NotImplemented stub
+        .get_connected = false, // BluetoothRemoteGATTServerImpl.get_connected is a NotImplemented stub
+        .call_getPrimaryService = false, // BluetoothRemoteGATTServerImpl.call_getPrimaryService is a NotImplemented stub
+        .call_connect = false, // BluetoothRemoteGATTServerImpl.call_connect is a NotImplemented stub
+        .call_disconnect = false, // BluetoothRemoteGATTServerImpl.call_disconnect is a NotImplemented stub
+        .call_getPrimaryServices = false, // BluetoothRemoteGATTServerImpl.call_getPrimaryServices is a NotImplemented stub
     };
 };

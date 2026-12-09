@@ -177,7 +177,7 @@ pub const PushSubscriptionOptions = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_userVisibleOnly = @hasDecl(PushSubscriptionOptionsImpl, "get_userVisibleOnly"),
+        .get_userVisibleOnly = false, // PushSubscriptionOptionsImpl.get_userVisibleOnly is a NotImplemented stub
         .get_applicationServerKey = @hasDecl(PushSubscriptionOptionsImpl, "get_applicationServerKey"),
     };
 };

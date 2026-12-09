@@ -489,16 +489,16 @@ pub const HTMLPortalElement = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_src = @hasDecl(HTMLPortalElementImpl, "get_src"),
-        .set_src = @hasDecl(HTMLPortalElementImpl, "set_src"),
-        .get_referrerPolicy = @hasDecl(HTMLPortalElementImpl, "get_referrerPolicy"),
-        .set_referrerPolicy = @hasDecl(HTMLPortalElementImpl, "set_referrerPolicy"),
+        .get_src = false, // HTMLPortalElementImpl.get_src is a NotImplemented stub
+        .set_src = false, // HTMLPortalElementImpl.set_src is a NotImplemented stub
+        .get_referrerPolicy = false, // HTMLPortalElementImpl.get_referrerPolicy is a NotImplemented stub
+        .set_referrerPolicy = false, // HTMLPortalElementImpl.set_referrerPolicy is a NotImplemented stub
         .get_onmessage = true,
         .set_onmessage = true,
         .get_onmessageerror = true,
         .set_onmessageerror = true,
-        .call_postMessage = @hasDecl(HTMLPortalElementImpl, "call_postMessage"),
-        .call_activate = @hasDecl(HTMLPortalElementImpl, "call_activate"),
+        .call_postMessage = false, // HTMLPortalElementImpl.call_postMessage is a NotImplemented stub
+        .call_activate = false, // HTMLPortalElementImpl.call_activate is a NotImplemented stub
         .call_constructor = @hasDecl(HTMLPortalElementImpl, "call_constructor"),
     };
 };

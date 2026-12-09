@@ -273,14 +273,14 @@ pub const GPUComputePassEncoder = struct {
     pub const implemented = .{
         .get_label = mixins.GPUObjectBase.implemented.get_label,
         .set_label = mixins.GPUObjectBase.implemented.set_label,
-        .call_dispatchWorkgroupsIndirect = @hasDecl(GPUComputePassEncoderImpl, "call_dispatchWorkgroupsIndirect"),
+        .call_dispatchWorkgroupsIndirect = false, // GPUComputePassEncoderImpl.call_dispatchWorkgroupsIndirect is a NotImplemented stub
         .call_setBindGroup = mixins.GPUBindingCommandsMixin.implemented.call_setBindGroup,
-        .call_dispatchWorkgroups = @hasDecl(GPUComputePassEncoderImpl, "call_dispatchWorkgroups"),
+        .call_dispatchWorkgroups = false, // GPUComputePassEncoderImpl.call_dispatchWorkgroups is a NotImplemented stub
         .call_setImmediates = mixins.GPUBindingCommandsMixin.implemented.call_setImmediates,
         .call_insertDebugMarker = mixins.GPUDebugCommandsMixin.implemented.call_insertDebugMarker,
         .call_pushDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_pushDebugGroup,
-        .call_setPipeline = @hasDecl(GPUComputePassEncoderImpl, "call_setPipeline"),
+        .call_setPipeline = false, // GPUComputePassEncoderImpl.call_setPipeline is a NotImplemented stub
         .call_popDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_popDebugGroup,
-        .call_end = @hasDecl(GPUComputePassEncoderImpl, "call_end"),
+        .call_end = false, // GPUComputePassEncoderImpl.call_end is a NotImplemented stub
     };
 };
