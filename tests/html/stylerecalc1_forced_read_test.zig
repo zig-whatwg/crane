@@ -1047,6 +1047,51 @@ test "a change under a parent whose style was never resolved reaches no cached s
     try helpers.onFreshThread(unstyledParentsChangeLocally);
 }
 
+/// [ruling stylerecalc1-18]: an insertion marks only the ancestors that
+/// already have a style state - it makes no ElementStyle, not for the
+/// inserted element nor for an ancestor never styled. A control's first
+/// ElementStyle is its first style (its style-state-created hook;
+/// font_loading.controlValueChanged reads it, and
+/// tests/html/style_font_set_state_test.zig pins it). The next update
+/// still resolves what was inserted: the marked update takes a state-less
+/// element it reaches under a marked ancestor as a whole subtree (Blink:
+/// the inserted node's own NeedsStyleRecalc flag, Node::SetNeedsStyleRecalc,
+/// and Node::MarkAncestorsWithChildNeedsStyleRecalc on its ancestors - a
+/// flag, no ComputedStyle).
+fn insertionMakesNoStyleState() !void {
+    const page = try openHasCards("", "");
+    defer page.close();
+    try page.run(
+        \\globalThis.bare = document.createElement('div');
+        \\bare.id = 'bare';
+        \\bare.innerHTML = '<p id="inner"></p>';
+        \\$('feed').append(bare);
+        \\globalThis.control = document.createElement('input');
+        \\control.id = 'control';
+        \\$('feed').append(control);
+        \\globalThis.deep = document.createElement('i');
+        \\deep.id = 'deep';
+        \\$('inner').append(deep);
+    );
+    const ids = [_][]const u8{ "bare", "inner", "control", "deep" };
+    for (ids) |id| {
+        if (dom.style.element_style.existingOf(try element(page, id)) != null) {
+            std.debug.print("insertion made a style state for #{s}\n", .{id});
+            return error.StyleStateAtInsertion;
+        }
+    }
+    // The update resolves the four, and nothing else.
+    try expectResolutions(page, "four inserted elements at the next update", "$('card20').clientHeight;", 4, 8);
+    for (ids) |id| {
+        const state = dom.style.element_style.existingOf(try element(page, id)) orelse return error.NotResolvedByTheUpdate;
+        if (state.cached == null) return error.NotResolvedByTheUpdate;
+    }
+}
+
+test "an insertion makes no style state - the next update resolves what was inserted" {
+    try helpers.onFreshThread(insertionMakesNoStyleState);
+}
+
 /// Batch 6 (D): a shadow root's children change - an element prepended or
 /// removed - reaching the positions and sibling relations of the shadow
 /// root's other children, not the document. The shadow root records no
