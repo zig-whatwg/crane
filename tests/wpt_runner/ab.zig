@@ -421,7 +421,43 @@ pub fn writeSides(w: *Io.Writer, base: Side, tip: Side) !void {
     try w.print("  passed subtests: base {d} tip {d} ({s}{d}); blocking files: base {d} tip {d} ({s}{d})\n", .{ base.passed, tip.passed, sign(tp - bp), tp - bp, base.blocking, tip.blocking, sign(tb - bb), tb - bb });
 }
 
-/// "+" before a delta that is not negative (a negative one prints its own).
+/// The A/B's list against the base generation's worklist (GH #240): the
+/// files the generation also lists, compared with its run, and the ones it
+/// does not - files the tip's worklist ADDED since (a suite joining the
+/// worklist, Crane's own tests in 2026-12). The generation never ran an
+/// added file, so its run cannot be complete over the whole list; the tip
+/// runs every listed file, added ones among the rest as the next generation
+/// will, and the added ones are reported on their own, never as losses or
+/// gains.
+pub fn splitAdded(arena: Allocator, list: []const []const u8, base_worklist: []const []const u8) !struct { compared: []const []const u8, added: []const []const u8 } {
+    var in_base: std.StringHashMapUnmanaged(void) = .empty;
+    for (base_worklist) |p| try in_base.put(arena, p, {});
+    var compared: std.ArrayList([]const u8) = .empty;
+    var added: std.ArrayList([]const u8) = .empty;
+    for (list) |p| try (if (in_base.contains(p)) &compared else &added).append(arena, p);
+    return .{ .compared = compared.items, .added = added.items };
+}
+
+/// The ADDED section after THE A/B block: the tip's figures over the added
+/// files and every one of them that blocks or crashed. Its first line is not
+/// indented, so a reader of the block (tools/merge_gate.zig parseCompare)
+/// stops before it: an added file is the worklist's change, not a loss for
+/// a wpt-loss ruling. Returns how many added files crashed (a finding).
+pub fn writeAdded(arena: Allocator, w: *Io.Writer, added: []const []const u8, tip: []const journal.Record, base_name: []const u8) !u32 {
+    const side = (try countSide(arena, tip, added, true)).side;
+    try w.print("==== ADDED: {d} listed files that the base generation {s}'s worklist does not hold, run by the tip alone (no base to compare)\n", .{ added.len, base_name });
+    try w.print("  added files: OK {d}, ERROR {d}, TIMEOUT {d}, CRASH {d}; blocking {d}; passed subtests {d}\n", .{ side.ok, side.@"error", side.timeout, side.crash, side.blocking, side.passed });
+    var by_path: std.StringHashMapUnmanaged(journal.Record) = .empty;
+    for (tip) |r| if (!by_path.contains(r.path)) try by_path.put(arena, r.path, r);
+    for (added) |p| {
+        const r = by_path.get(p) orelse continue;
+        if (!blocks(r)) continue;
+        try w.print("  {s} {s}: {s} {d} passed, {d} failed\n", .{ if (r.status == .crash) "ADDED-CRASH" else "ADDED-BLOCKING", p, r.status.toString(), r.passed, r.failed });
+    }
+    return side.crash;
+}
+
+/// "+" before a delta that is not negative (a negative one prints its own)./// "+" before a delta that is not negative (a negative one prints its own).
 fn sign(d: i64) []const u8 {
     return if (d >= 0) "+" else "";
 }
@@ -645,6 +681,7 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
     w.say("check: tip {s} OK: {s}", .{ tip.dir, tip.build_info[0..@min(tip.build_info.len, 200)] });
     var base: ?Frozen = null;
     var generation: ?[]const u8 = null;
+    var generation_worklist: ?[]const u8 = null;
     if (opts.base) |dir| {
         if (opts.base_generation != null) return input(&w, "--base and --base-generation: one or the other", .{});
         const commit = opts.base_commit orelse return input(&w, "--base needs --base-commit=<sha>", .{});
@@ -657,8 +694,8 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
         w.say("check: two different runners", .{});
     } else if (opts.base_generation) |dir| {
         const commit = generationCommit(dir) orelse return input(&w, "--base-generation={s}: a frozen generation is ~/crane-frozen/main-<sha>", .{dir});
-        _ = switch (try checkFrozen(arena, io, dir, commit, false)) {
-            .ok => |f| f,
+        generation_worklist = switch (try checkFrozen(arena, io, dir, commit, false)) {
+            .ok => |f| f.worklist,
             .problem => |p| return input(&w, "{s}", .{p}),
         };
         const j = try std.fs.path.join(arena, &.{ dir, "full", "journal.jsonl" });
@@ -693,6 +730,17 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
     if (try emptyListProblem(arena, "the A/B", list, "no worklist file under --dirs, and no --files, --crane-tests or --extra-dirs file")) |p| return input(&w, "{s}", .{p});
     const timers = try timerFiles(arena, worklist);
     w.say("check: list {d} files ({s}{s}; {d} outside the worklist from --extra-dirs); timers {d} files of the whole worklist", .{ list.len, if (opts.full) "the whole worklist" else "--dirs", if (opts.files != null) " + --files" else "", extra.len, timers.len });
+    // Against a generation: the listed files its worklist does not hold were
+    // ADDED since; the generation's run is compared over the rest.
+    var compared: []const []const u8 = list;
+    var added: []const []const u8 = &.{};
+    if (generation_worklist) |gw| {
+        const gw_text = Io.Dir.cwd().readFileAlloc(io, gw, arena, .limited(16 << 20)) catch |err| return input(&w, "{s}: {t}", .{ gw, err });
+        const split = try splitAdded(arena, list, try worklistPaths(arena, gw_text));
+        compared = split.compared;
+        added = split.added;
+        if (added.len > 0) w.say("check: {d} listed files are not in the base generation's worklist ({s}): ADDED - the tip runs them with the rest, the base is compared over the other {d}", .{ added.len, gw, compared.len });
+    }
 
     // A fresh out.
     if (exists(io, opts.out)) {
@@ -742,7 +790,7 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
                     try build_compare.loadRun(arena, &base_run, r.dir);
                 } else {
                     base_records = try w.readRecords(generation.?);
-                    const counted = try countSide(arena, base_records, list, true);
+                    const counted = try countSide(arena, base_records, compared, true);
                     var line: Io.Writer.Allocating = .init(arena);
                     try counted.count.write(&line.writer);
                     w.say("-- ab-base (the generation's full run): {s}", .{line.written()});
@@ -759,18 +807,24 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
                 tip_ab_dir = r.dir;
                 var tip_run: build_compare.Run = .{};
                 try build_compare.loadRun(arena, &tip_run, r.dir);
-                const base_side = (try countSide(arena, base_records, list, true)).side;
-                const files = try fileChanges(arena, base_records, tip_records, list);
-                const subs = try subtestChanges(arena, &base_run, &tip_run, list);
+                const base_side = (try countSide(arena, base_records, compared, true)).side;
+                // The tip over the files the base has too; the added ones go to their own section.
+                const tip_side = if (added.len > 0) (try countSide(arena, tip_records, compared, true)).side else e.side;
+                const files = try fileChanges(arena, base_records, tip_records, compared);
+                const subs = try subtestChanges(arena, &base_run, &tip_run, compared);
                 changed = try changedFiles(arena, files, subs);
                 _ = try w.writeList("changed.txt", changed);
                 const findings = Findings.of(files, subs);
                 var report: Io.Writer.Allocating = .init(arena);
                 try report.writer.print("==== THE A/B {s}: base {s} against tip {s}\n", .{ w.when(false), if (base) |b| b.commit else generationCommit(opts.base_generation.?).?, tip.commit });
-                try writeSides(&report.writer, base_side, e.side);
+                try writeSides(&report.writer, base_side, tip_side);
                 try report.writer.print("  files whose record changed: {d} ({d} lost subtests, {d} newly blocking, {d} new crashes); tests and subtests that differ: {d}; changed files: {d}; subtests that lost their PASS: {d}\n", .{ files.len, findings.lost_files, findings.newly_blocking, findings.new_crashes, subs.len, changed.len, findings.lost_subtests });
                 for (files) |f| try report.writer.print("  {s}{s} {s}: {s} {d} -> {s} {d}\n", .{ if (f.lost()) "LOST " else if (f.tip_passed > f.base_passed) "GAINED " else "", if (f.newlyBlocking()) "NEWLY-BLOCKING" else "", f.path, f.base_status, f.base_passed, f.tip_status, f.tip_passed });
                 for (subs) |s| try report.writer.print("    {s} :: {s}  {s} -> {s}\n", .{ s.test_id, if (s.subtest.len > 0) s.subtest[0..@min(s.subtest.len, 160)] else "<test>", s.base, s.tip });
+                if (added.len > 0) {
+                    const added_crashes = try writeAdded(arena, &report.writer, added, tip_records, std.fs.path.basename(opts.base_generation.?));
+                    if (added_crashes > 0) w.findings = true;
+                }
                 const text = report.written();
                 try Io.Dir.cwd().writeFile(io, .{ .sub_path = try w.path("ab-compare.txt"), .data = text });
                 // The whole comparison is in ab-compare.txt; the log takes its head.
@@ -1145,6 +1199,50 @@ test "the A/B's summary lines" {
         \\  passed subtests: base 15 tip 13 (-2); blocking files: base 0 tip 2 (+2)
         \\
     , w.buffered());
+}
+
+test "against a generation, a listed file its worklist lacks is ADDED, not missing: the base is compared on the rest" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The tip's worklist gained crane/ (GH #240); the generation's did not have it.
+    const list = [_][]const u8{ "crane/a.html", "crane/b.html", "url/a.any.js", "url/b.html" };
+    const generation_worklist = [_][]const u8{ "url/a.any.js", "url/b.html", "url/gone.html" };
+    const s = try splitAdded(a, &list, &generation_worklist);
+    try testing.expectEqual(@as(usize, 2), s.compared.len);
+    try testing.expectEqualStrings("url/a.any.js", s.compared[0]);
+    try testing.expectEqualStrings("url/b.html", s.compared[1]);
+    try testing.expectEqual(@as(usize, 2), s.added.len);
+    try testing.expectEqualStrings("crane/a.html", s.added[0]);
+    // The generation's run has no record of an added file, and is complete over the rest.
+    const generation_run = [_]journal.Record{ rec("url/a.any.js", .ok, 10, 0), rec("url/b.html", .ok, 3, 0), rec("url/gone.html", .ok, 1, 0) };
+    try testing.expect(!(try countSide(a, &generation_run, &list, true)).count.complete());
+    try testing.expect((try countSide(a, &generation_run, s.compared, true)).count.complete());
+    // A list with nothing added compares every file.
+    const same = try splitAdded(a, s.compared, &generation_worklist);
+    try testing.expectEqual(@as(usize, 0), same.added.len);
+    try testing.expectEqual(@as(usize, 2), same.compared.len);
+}
+
+test "the ADDED section: the tip's figures over the added files, each blocking one named, a crash counted" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const added = [_][]const u8{ "crane/a.html", "crane/b.html", "crane/c.html", "crane/d.html" };
+    const tip = [_]journal.Record{ rec("crane/a.html", .ok, 4, 0), rec("crane/b.html", .ok, 0, 2), rec("crane/c.html", .timeout, 1, 0), rec("crane/d.html", .crash, 0, 0), rec("url/a.any.js", .ok, 10, 0) };
+    var out: Io.Writer.Allocating = .init(a);
+    const crashes = try writeAdded(a, &out.writer, &added, &tip, "main-0e1dc1c717");
+    try testing.expectEqual(@as(u32, 1), crashes);
+    try testing.expectEqualStrings(
+        \\==== ADDED: 4 listed files that the base generation main-0e1dc1c717's worklist does not hold, run by the tip alone (no base to compare)
+        \\  added files: OK 2, ERROR 0, TIMEOUT 1, CRASH 1; blocking 3; passed subtests 5
+        \\  ADDED-BLOCKING crane/b.html: OK 0 passed, 2 failed
+        \\  ADDED-BLOCKING crane/c.html: TIMEOUT 1 passed, 0 failed
+        \\  ADDED-CRASH crane/d.html: CRASH 0 passed, 0 failed
+        \\
+    , out.written());
+    // The section begins with a line that is not indented: a reader of THE A/B block (merge_gate parseCompare) ends there.
+    try testing.expect(out.written()[0] != ' ');
 }
 
 test "a verify run is stable only when it exited 0 and its tally says so" {

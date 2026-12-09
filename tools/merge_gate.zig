@@ -3750,6 +3750,24 @@ test "wpt_ab's comparison: file lines, subtest lines, and losses the per-file co
     try testing.expectEqualStrings("url/b.html", nb.files[0].path);
 }
 
+test "wpt_ab's ADDED section after the block (an A/B against a generation whose worklist lacked the files, GH #240) is not read as file lines" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    // tests/wpt_runner/ab.zig writeAdded: its first line is not indented, so the block ends there.
+    const text = ab_compare_text ++
+        \\==== ADDED: 2 listed files that the base generation main-0e1dc1c717's worklist does not hold, run by the tip alone (no base to compare)
+        \\  added files: OK 1, ERROR 0, TIMEOUT 1, CRASH 0; blocking 1; passed subtests 4
+        \\  ADDED-BLOCKING crane/c.html: TIMEOUT 1 passed, 0 failed
+        \\
+    ;
+    const c = try parseCompare(ar, text, 1);
+    try testing.expect(c.reconciled());
+    try testing.expectEqual(@as(usize, 2), c.files.len);
+    try testing.expectEqual(@as(usize, 4), c.subs.len);
+    for (c.files) |f| try testing.expect(!mem.startsWith(u8, f.path, "crane/"));
+}
+
 const bug_text =
     \\build compare: production 3 files, bug-finding 3 files
     \\bug-finding gate: PASS - crashes 0, ownership violations 0, leaks 0, bad frees 0, panics 0, poison reads 0, refcount 0, heap leaks 0, unexpected rungs 0, handle leaks 0 (and 0 node(s) swept at Browser ends, not counted)
