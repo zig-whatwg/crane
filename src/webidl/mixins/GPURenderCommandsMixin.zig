@@ -30,30 +30,44 @@ pub fn installHooks() void {
 }
 
 pub fn call_setVertexBuffer(instance: *runtime.Instance, slot: GPUIndex32, buffer: ?*runtime.Instance, offset: webidl.Opt(GPUSize64), size: webidl.Opt(GPUSize64)) anyerror!void {
+    if (comptime !implemented.call_setVertexBuffer) @compileError("GPURenderCommandsMixinImpl declares no call_setVertexBuffer: GPURenderCommandsMixin.setVertexBuffer is not implemented");
+
     return try GPURenderCommandsMixinImpl.call_setVertexBuffer(instance, slot, buffer, offset, size);
 }
 
 pub fn call_setIndexBuffer(instance: *runtime.Instance, buffer: *runtime.Instance, indexFormat: GPUIndexFormat, offset: webidl.Opt(GPUSize64), size: webidl.Opt(GPUSize64)) anyerror!void {
+    if (comptime !implemented.call_setIndexBuffer) @compileError("GPURenderCommandsMixinImpl declares no call_setIndexBuffer: GPURenderCommandsMixin.setIndexBuffer is not implemented");
+
     return try GPURenderCommandsMixinImpl.call_setIndexBuffer(instance, buffer, indexFormat, offset, size);
 }
 
 pub fn call_drawIndexedIndirect(instance: *runtime.Instance, indirectBuffer: *runtime.Instance, indirectOffset: GPUSize64) anyerror!void {
+    if (comptime !implemented.call_drawIndexedIndirect) @compileError("GPURenderCommandsMixinImpl declares no call_drawIndexedIndirect: GPURenderCommandsMixin.drawIndexedIndirect is not implemented");
+
     return try GPURenderCommandsMixinImpl.call_drawIndexedIndirect(instance, indirectBuffer, indirectOffset);
 }
 
 pub fn call_draw(instance: *runtime.Instance, vertexCount: GPUSize32, instanceCount: webidl.Opt(GPUSize32), firstVertex: webidl.Opt(GPUSize32), firstInstance: webidl.Opt(GPUSize32)) anyerror!void {
+    if (comptime !implemented.call_draw) @compileError("GPURenderCommandsMixinImpl declares no call_draw: GPURenderCommandsMixin.draw is not implemented");
+
     return try GPURenderCommandsMixinImpl.call_draw(instance, vertexCount, instanceCount, firstVertex, firstInstance);
 }
 
 pub fn call_drawIndexed(instance: *runtime.Instance, indexCount: GPUSize32, instanceCount: webidl.Opt(GPUSize32), firstIndex: webidl.Opt(GPUSize32), baseVertex: webidl.Opt(GPUSignedOffset32), firstInstance: webidl.Opt(GPUSize32)) anyerror!void {
+    if (comptime !implemented.call_drawIndexed) @compileError("GPURenderCommandsMixinImpl declares no call_drawIndexed: GPURenderCommandsMixin.drawIndexed is not implemented");
+
     return try GPURenderCommandsMixinImpl.call_drawIndexed(instance, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
 }
 
 pub fn call_drawIndirect(instance: *runtime.Instance, indirectBuffer: *runtime.Instance, indirectOffset: GPUSize64) anyerror!void {
+    if (comptime !implemented.call_drawIndirect) @compileError("GPURenderCommandsMixinImpl declares no call_drawIndirect: GPURenderCommandsMixin.drawIndirect is not implemented");
+
     return try GPURenderCommandsMixinImpl.call_drawIndirect(instance, indirectBuffer, indirectOffset);
 }
 
 pub fn call_setPipeline(instance: *runtime.Instance, pipeline: *runtime.Instance) anyerror!void {
+    if (comptime !implemented.call_setPipeline) @compileError("GPURenderCommandsMixinImpl declares no call_setPipeline: GPURenderCommandsMixin.setPipeline is not implemented");
+
     return try GPURenderCommandsMixinImpl.call_setPipeline(instance, pipeline);
 }
 
@@ -67,4 +81,18 @@ pub const interface_arguments = .{
     .{ "call_drawIndexedIndirect", 0, "GPUBuffer" },
     .{ "call_drawIndirect", 0, "GPUBuffer" },
     .{ "call_setPipeline", 0, "GPURenderPipeline" },
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .call_setVertexBuffer = false, // GPURenderCommandsMixinImpl.call_setVertexBuffer is a NotImplemented stub
+    .call_setIndexBuffer = false, // GPURenderCommandsMixinImpl.call_setIndexBuffer is a NotImplemented stub
+    .call_drawIndexedIndirect = false, // GPURenderCommandsMixinImpl.call_drawIndexedIndirect is a NotImplemented stub
+    .call_draw = false, // GPURenderCommandsMixinImpl.call_draw is a NotImplemented stub
+    .call_drawIndexed = false, // GPURenderCommandsMixinImpl.call_drawIndexed is a NotImplemented stub
+    .call_drawIndirect = false, // GPURenderCommandsMixinImpl.call_drawIndirect is a NotImplemented stub
+    .call_setPipeline = false, // GPURenderCommandsMixinImpl.call_setPipeline is a NotImplemented stub
 };

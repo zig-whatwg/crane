@@ -23,5 +23,14 @@ pub fn installHooks() void {
 }
 
 pub fn get_deviceMemory(instance: *runtime.Instance) anyerror!f64 {
+    if (comptime !implemented.get_deviceMemory) @compileError("NavigatorDeviceMemoryImpl declares no get_deviceMemory: NavigatorDeviceMemory.deviceMemory is not implemented");
     return try NavigatorDeviceMemoryImpl.get_deviceMemory(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_deviceMemory = false, // NavigatorDeviceMemoryImpl.get_deviceMemory is a NotImplemented stub
+};

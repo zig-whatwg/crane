@@ -86,7 +86,7 @@
 //!       the pages alone, for a person to open in a browser
 //!   perf_bench load --engine=crane|chrome --bin=<path> --out=<dir> [--ctx]
 //!                   [--concurrency=5] [--pages=40] [--timeout-ms=20000]
-//!                   [--urls=<file>] [--net] [--port=9410] [--no-warmup]
+//!                   [--urls=<file>] [--net] [--port=9410] [--no-warmup] [--renderer-process-limit=<n>]
 //!       concurrent page loads over CDP, the external stress harness of GH
 //!       #208 (load.zig): <concurrency> pages at once until <pages> loaded,
 //!       in the default browser context or (--ctx) a context per page;
@@ -306,6 +306,7 @@ pub fn main(init: std.process.Init) !void {
             .timeout_ms = args.int(u32, "timeout-ms", 20_000),
             .net = args.get("net") != null,
             .port = args.int(u16, "port", 9410),
+            .renderer_limit = if (args.get("renderer-process-limit") != null) args.int(u32, "renderer-process-limit", 1) else null,
             .urls = urls,
             .warmup_url = if (args.get("no-warmup") != null) null else "https://example.com/",
         };

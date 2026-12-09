@@ -33,16 +33,18 @@ pub const RTCEncodedVideoFrame = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCEncodedVideoFrame", implemented, .{
             .{ "type", "get_type", null },
             .{ "data", "get_data", "set_data" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getMetadata", "call_getMetadata", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,15 +55,15 @@ pub const RTCEncodedVideoFrame = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCEncodedVideoFrame", implemented, .{
             .{ "type", "get_type", null },
             .{ "data", "get_data", "set_data" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCEncodedVideoFrame", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -73,12 +75,12 @@ pub const RTCEncodedVideoFrame = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
-        .get_type = &get_type,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_data = &set_data,
+        .set_data = if (implemented.set_data) &set_data else null,
 
-        .call_getMetadata = &call_getMetadata,
+        .call_getMetadata = if (implemented.call_getMetadata) &call_getMetadata else null,
 
         .deinit = &deinit,
     };
@@ -211,6 +213,7 @@ pub const RTCEncodedVideoFrame = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, originalFrame: *runtime.Instance, options: webidl.Opt(RTCEncodedVideoFrameOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RTCEncodedVideoFrameImpl declares no call_constructor: RTCEncodedVideoFrame's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RTCEncodedVideoFrameImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -235,18 +238,34 @@ pub const RTCEncodedVideoFrame = struct {
     };
 
     pub fn get_type(instance: *runtime.Instance) anyerror!EncodedVideoChunkType {
+        if (comptime !implemented.get_type) @compileError("RTCEncodedVideoFrameImpl declares no get_type: RTCEncodedVideoFrame.type is not implemented");
         return try RTCEncodedVideoFrameImpl.get_type(instance);
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_data) @compileError("RTCEncodedVideoFrameImpl declares no get_data: RTCEncodedVideoFrame.data is not implemented");
         return try RTCEncodedVideoFrameImpl.get_data(instance);
     }
 
     pub fn set_data(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_data) @compileError("RTCEncodedVideoFrameImpl declares no set_data: RTCEncodedVideoFrame.data is not implemented");
         try RTCEncodedVideoFrameImpl.set_data(instance, value);
     }
 
     pub fn call_getMetadata(instance: *runtime.Instance) anyerror!RTCEncodedVideoFrameMetadata {
+        if (comptime !implemented.call_getMetadata) @compileError("RTCEncodedVideoFrameImpl declares no call_getMetadata: RTCEncodedVideoFrame.getMetadata is not implemented");
         return try RTCEncodedVideoFrameImpl.call_getMetadata(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = false, // RTCEncodedVideoFrameImpl.get_type is a NotImplemented stub
+        .get_data = false, // RTCEncodedVideoFrameImpl.get_data is a NotImplemented stub
+        .set_data = false, // RTCEncodedVideoFrameImpl.set_data is a NotImplemented stub
+        .call_getMetadata = false, // RTCEncodedVideoFrameImpl.call_getMetadata is a NotImplemented stub
+        .call_constructor = @hasDecl(RTCEncodedVideoFrameImpl, "call_constructor"),
+    };
 };

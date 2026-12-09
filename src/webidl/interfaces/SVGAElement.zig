@@ -104,8 +104,9 @@ pub const SVGAElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGAElement", implemented, .{
             .{ "target", "get_target", null },
             .{ "download", "get_download", "set_download" },
             .{ "ping", "get_ping", "set_ping" },
@@ -125,7 +126,7 @@ pub const SVGAElement = struct {
             .{ "hash", "get_hash", "set_hash" },
             .{ "hreflang", "get_hreflang", "set_hreflang" },
             .{ "type", "get_type", "set_type" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -137,12 +138,13 @@ pub const SVGAElement = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "relList", "value" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_relList, .{ "relList", "value" } },
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -266,7 +268,7 @@ pub const SVGAElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGAElement", implemented, .{
             .{ "target", "get_target", null },
             .{ "download", "get_download", "set_download" },
             .{ "ping", "get_ping", "set_ping" },
@@ -286,10 +288,10 @@ pub const SVGAElement = struct {
             .{ "hash", "get_hash", "set_hash" },
             .{ "hreflang", "get_hreflang", "set_hreflang" },
             .{ "type", "get_type", "set_type" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGAElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -306,42 +308,42 @@ pub const SVGAElement = struct {
     );
 
     const delegates = .{
-        .get_download = &get_download,
-        .get_hash = &get_hash,
-        .get_host = &get_host,
-        .get_hostname = &get_hostname,
-        .get_href = &get_href,
-        .get_hreflang = &get_hreflang,
-        .get_origin = &get_origin,
-        .get_password = &get_password,
-        .get_pathname = &get_pathname,
-        .get_ping = &get_ping,
-        .get_port = &get_port,
-        .get_protocol = &get_protocol,
-        .get_referrerPolicy = &get_referrerPolicy,
-        .get_rel = &get_rel,
-        .get_relList = &get_relList,
-        .get_search = &get_search,
-        .get_target = &get_target,
-        .get_type = &get_type,
-        .get_username = &get_username,
+        .get_download = if (implemented.get_download) &get_download else null,
+        .get_hash = if (implemented.get_hash) &get_hash else null,
+        .get_host = if (implemented.get_host) &get_host else null,
+        .get_hostname = if (implemented.get_hostname) &get_hostname else null,
+        .get_href = if (implemented.get_href) &get_href else null,
+        .get_hreflang = if (implemented.get_hreflang) &get_hreflang else null,
+        .get_origin = if (implemented.get_origin) &get_origin else null,
+        .get_password = if (implemented.get_password) &get_password else null,
+        .get_pathname = if (implemented.get_pathname) &get_pathname else null,
+        .get_ping = if (implemented.get_ping) &get_ping else null,
+        .get_port = if (implemented.get_port) &get_port else null,
+        .get_protocol = if (implemented.get_protocol) &get_protocol else null,
+        .get_referrerPolicy = if (implemented.get_referrerPolicy) &get_referrerPolicy else null,
+        .get_rel = if (implemented.get_rel) &get_rel else null,
+        .get_relList = if (implemented.get_relList) &get_relList else null,
+        .get_search = if (implemented.get_search) &get_search else null,
+        .get_target = if (implemented.get_target) &get_target else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_username = if (implemented.get_username) &get_username else null,
 
-        .set_download = &set_download,
-        .set_hash = &set_hash,
-        .set_host = &set_host,
-        .set_hostname = &set_hostname,
-        .set_hreflang = &set_hreflang,
-        .set_password = &set_password,
-        .set_pathname = &set_pathname,
-        .set_ping = &set_ping,
-        .set_port = &set_port,
-        .set_protocol = &set_protocol,
-        .set_referrerPolicy = &set_referrerPolicy,
-        .set_rel = &set_rel,
-        .set_relList = &set_relList,
-        .set_search = &set_search,
-        .set_type = &set_type,
-        .set_username = &set_username,
+        .set_download = if (implemented.set_download) &set_download else null,
+        .set_hash = if (implemented.set_hash) &set_hash else null,
+        .set_host = if (implemented.set_host) &set_host else null,
+        .set_hostname = if (implemented.set_hostname) &set_hostname else null,
+        .set_hreflang = if (implemented.set_hreflang) &set_hreflang else null,
+        .set_password = if (implemented.set_password) &set_password else null,
+        .set_pathname = if (implemented.set_pathname) &set_pathname else null,
+        .set_ping = if (implemented.set_ping) &set_ping else null,
+        .set_port = if (implemented.set_port) &set_port else null,
+        .set_protocol = if (implemented.set_protocol) &set_protocol else null,
+        .set_referrerPolicy = if (implemented.set_referrerPolicy) &set_referrerPolicy else null,
+        .set_rel = if (implemented.set_rel) &set_rel else null,
+        .set_relList = if (implemented.set_relList) &set_relList else null,
+        .set_search = if (implemented.set_search) &set_search else null,
+        .set_type = if (implemented.set_type) &set_type else null,
+        .set_username = if (implemented.set_username) &set_username else null,
 
         .deinit = &deinit,
     };
@@ -436,6 +438,7 @@ pub const SVGAElement = struct {
 
     /// Extended attributes: [Reflect], [SameObject]
     pub fn get_target(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_target) @compileError("SVGAElementImpl declares no get_target: SVGAElement.target is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_target) |cached| {
@@ -451,25 +454,25 @@ pub const SVGAElement = struct {
 
     /// Extended attributes: [Reflect]
     pub fn get_download(instance: *runtime.Instance) anyerror!runtime.DOMString {
-        if (comptime @hasDecl(SVGAElementImpl, "get_download")) return try SVGAElementImpl.get_download(instance);
+        if (comptime !@hasDecl(SVGAElementImpl, "get_download")) @compileError("SVGAElementImpl.get_download was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return try reflection.get(runtime.DOMString, instance, .{ .name = "download" });
     }
 
     /// Extended attributes: [Reflect]
     pub fn set_download(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
-        if (comptime @hasDecl(SVGAElementImpl, "set_download")) return try SVGAElementImpl.set_download(instance, value);
+        if (comptime !@hasDecl(SVGAElementImpl, "set_download")) @compileError("SVGAElementImpl.set_download was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try reflection.set(runtime.DOMString, instance, .{ .name = "download" }, value);
     }
 
     /// Extended attributes: [Reflect]
     pub fn get_ping(instance: *runtime.Instance) anyerror!runtime.USVString {
-        if (comptime @hasDecl(SVGAElementImpl, "get_ping")) return try SVGAElementImpl.get_ping(instance);
+        if (comptime !@hasDecl(SVGAElementImpl, "get_ping")) @compileError("SVGAElementImpl.get_ping was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return try reflection.get(runtime.USVString, instance, .{ .name = "ping" });
     }
 
     /// Extended attributes: [Reflect]
     pub fn set_ping(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
-        if (comptime @hasDecl(SVGAElementImpl, "set_ping")) return try SVGAElementImpl.set_ping(instance, value);
+        if (comptime !@hasDecl(SVGAElementImpl, "set_ping")) @compileError("SVGAElementImpl.set_ping was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try reflection.set(runtime.USVString, instance, .{ .name = "ping" }, value);
     }
 
@@ -510,10 +513,12 @@ pub const SVGAElement = struct {
     }
 
     pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_referrerPolicy) @compileError("SVGAElementImpl declares no get_referrerPolicy: SVGAElement.referrerPolicy is not implemented");
         return try SVGAElementImpl.get_referrerPolicy(instance);
     }
 
     pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_referrerPolicy) @compileError("SVGAElementImpl declares no set_referrerPolicy: SVGAElement.referrerPolicy is not implemented");
         try SVGAElementImpl.set_referrerPolicy(instance, value);
     }
 
@@ -592,5 +597,47 @@ pub const SVGAElement = struct {
         "set_hash",
         "set_hreflang",
         "set_type",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_target = @hasDecl(SVGAElementImpl, "get_target"),
+        .get_download = true,
+        .set_download = true,
+        .get_ping = true,
+        .set_ping = true,
+        .get_rel = true,
+        .set_rel = true,
+        .get_relList = true,
+        .set_relList = true,
+        .get_referrerPolicy = @hasDecl(SVGAElementImpl, "get_referrerPolicy"),
+        .set_referrerPolicy = @hasDecl(SVGAElementImpl, "set_referrerPolicy"),
+        .get_href = mixins.SVGURIReference.implemented.get_href,
+        .get_origin = mixins.HyperlinkElementUtils.implemented.get_origin,
+        .get_protocol = mixins.HyperlinkElementUtils.implemented.get_protocol,
+        .set_protocol = mixins.HyperlinkElementUtils.implemented.set_protocol,
+        .get_username = mixins.HyperlinkElementUtils.implemented.get_username,
+        .set_username = mixins.HyperlinkElementUtils.implemented.set_username,
+        .get_password = mixins.HyperlinkElementUtils.implemented.get_password,
+        .set_password = mixins.HyperlinkElementUtils.implemented.set_password,
+        .get_host = mixins.HyperlinkElementUtils.implemented.get_host,
+        .set_host = mixins.HyperlinkElementUtils.implemented.set_host,
+        .get_hostname = mixins.HyperlinkElementUtils.implemented.get_hostname,
+        .set_hostname = mixins.HyperlinkElementUtils.implemented.set_hostname,
+        .get_port = mixins.HyperlinkElementUtils.implemented.get_port,
+        .set_port = mixins.HyperlinkElementUtils.implemented.set_port,
+        .get_pathname = mixins.HyperlinkElementUtils.implemented.get_pathname,
+        .set_pathname = mixins.HyperlinkElementUtils.implemented.set_pathname,
+        .get_search = mixins.HyperlinkElementUtils.implemented.get_search,
+        .set_search = mixins.HyperlinkElementUtils.implemented.set_search,
+        .get_hash = mixins.HyperlinkElementUtils.implemented.get_hash,
+        .set_hash = mixins.HyperlinkElementUtils.implemented.set_hash,
+        .get_hreflang = mixins.HyperlinkElementUtils.implemented.get_hreflang,
+        .set_hreflang = mixins.HyperlinkElementUtils.implemented.set_hreflang,
+        .get_type = mixins.HyperlinkElementUtils.implemented.get_type,
+        .set_type = mixins.HyperlinkElementUtils.implemented.set_type,
     };
 };

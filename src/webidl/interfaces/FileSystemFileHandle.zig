@@ -41,15 +41,17 @@ pub const FileSystemFileHandle = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FileSystemFileHandle", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getFile", "call_getFile", 0 },
             .{ "createWritable", "call_createWritable", 0 },
             .{ "createSyncAccessHandle", "call_createSyncAccessHandle", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -66,10 +68,10 @@ pub const FileSystemFileHandle = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("FileSystemFileHandle", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FileSystemFileHandle", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -87,9 +89,9 @@ pub const FileSystemFileHandle = struct {
     );
 
     const delegates = .{
-        .call_createSyncAccessHandle = &call_createSyncAccessHandle,
-        .call_createWritable = &call_createWritable,
-        .call_getFile = &call_getFile,
+        .call_createSyncAccessHandle = if (implemented.call_createSyncAccessHandle) &call_createSyncAccessHandle else null,
+        .call_createWritable = if (implemented.call_createWritable) &call_createWritable else null,
+        .call_getFile = if (implemented.call_getFile) &call_getFile else null,
 
         .deinit = &deinit,
     };
@@ -220,14 +222,18 @@ pub const FileSystemFileHandle = struct {
 
     /// Extended attributes: [Exposed=DedicatedWorker]
     pub fn call_createSyncAccessHandle(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_createSyncAccessHandle) @compileError("FileSystemFileHandleImpl declares no call_createSyncAccessHandle: FileSystemFileHandle.createSyncAccessHandle is not implemented");
         return try FileSystemFileHandleImpl.call_createSyncAccessHandle(instance);
     }
 
     pub fn call_getFile(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getFile) @compileError("FileSystemFileHandleImpl declares no call_getFile: FileSystemFileHandle.getFile is not implemented");
         return try FileSystemFileHandleImpl.call_getFile(instance);
     }
 
     pub fn call_createWritable(instance: *runtime.Instance, options: webidl.Opt(FileSystemCreateWritableOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_createWritable) @compileError("FileSystemFileHandleImpl declares no call_createWritable: FileSystemFileHandle.createWritable is not implemented");
+
         return try FileSystemFileHandleImpl.call_createWritable(instance, options);
     }
 
@@ -237,5 +243,15 @@ pub const FileSystemFileHandle = struct {
         "call_createSyncAccessHandle",
         "call_getFile",
         "call_createWritable",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_createSyncAccessHandle = false, // FileSystemFileHandleImpl.call_createSyncAccessHandle is a NotImplemented stub
+        .call_getFile = false, // FileSystemFileHandleImpl.call_getFile is a NotImplemented stub
+        .call_createWritable = false, // FileSystemFileHandleImpl.call_createWritable is a NotImplemented stub
     };
 };

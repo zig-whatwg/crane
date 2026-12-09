@@ -30,6 +30,9 @@ const CURLOPT_SSL_VERIFYHOST: c_uint = 81;
 const CURLOPT_NOPROXY: c_uint = 10177;
 const CURLOPT_FRESH_CONNECT: c_uint = 74;
 const CURLOPT_FORBID_REUSE: c_uint = 75;
+/// CURLOPTTYPE_LONG + 99 (tests/fetch/sig1_curl_signals_test.zig checks it
+/// against curl.h).
+pub const CURLOPT_NOSIGNAL: c_uint = 99;
 /// CURLOPTTYPE_FUNCTIONPOINT + 108 and CURLOPTTYPE_CBPOINT + 109: the SSL
 /// context callback and its data (tests/fetch/trust_store_test.zig checks
 /// them against curl.h).
@@ -48,6 +51,53 @@ pub const CURLOPT_SSL_FUNCTION: c_uint = 20340;
 /// system libcurl may give 329 to another option, so it is never set there.
 pub const CURLOPT_HTTP_LENIENT: c_uint = 329;
 pub const http_lenient_all: c_long = (1 << 0) | (1 << 1);
+/// The fork's HTTP/2 options (queue 248-H2; tests/fetch/
+/// net2_h2_fingerprint_test checks them against curl.h):
+/// CURLOPT_HTTP2_SETTINGS (CURLOPTTYPE_STRINGPOINT + 330),
+/// CURLOPT_HTTP2_CONNECTION_WINDOW (CURLOPTTYPE_LONG + 331),
+/// CURLOPT_HTTP2_PSEUDO_HEADER_ORDER (STRINGPOINT + 332),
+/// CURLOPT_STREAM_URGENCY (LONG + 333, ORed with CURLURGENCY_INCREMENTAL)
+/// and CURLOPT_HTTP1_CONNECTION_IN_PLACE (LONG + 334). Like
+/// CURLOPT_HTTP_LENIENT, set only on the bundled libcurl.
+pub const CURLOPT_HTTP2_SETTINGS: c_uint = 10330;
+pub const CURLOPT_HTTP2_CONNECTION_WINDOW: c_uint = 331;
+pub const CURLOPT_HTTP2_PSEUDO_HEADER_ORDER: c_uint = 10332;
+pub const CURLOPT_STREAM_URGENCY: c_uint = 333;
+pub const CURLURGENCY_INCREMENTAL: c_long = 1 << 8;
+pub const CURLOPT_HTTP1_CONNECTION_IN_PLACE: c_uint = 334;
+
+/// Chrome 157's HTTP/2 connection, as a server reads it (measured:
+/// wpt-results/lanes/net2/probes/fingerprint-248; [ruling net2-13]):
+/// - its SETTINGS, in order: HEADER_TABLE_SIZE 65536, ENABLE_PUSH 0,
+///   INITIAL_WINDOW_SIZE 6291456, MAX_HEADER_LIST_SIZE 262144
+///   (net/http/http_network_session.cc AddDefaultHttp2Settings:
+///   kSpdyMaxHeaderTableSize, kSpdyDisablePush,
+///   kSpdyStreamMaxRecvWindowSize, kSpdyMaxHeaderListSize, in a
+///   spdy::SettingsMap - ordered by id);
+/// - its connection receive window, kSpdySessionMaxRecvWindowSize, 15 MiB:
+///   the WINDOW_UPDATE after the preface is 15728640 - 65535 = 15663105
+///   (net/spdy/spdy_session.h kDefaultInitialWindowSize);
+/// - its pseudo-header order, :method :authority :scheme :path
+///   (net/spdy/spdy_http_utils.cc CreateSpdyHeadersFromHttpRequest).
+/// The same three for the WebSocket's own connection (websocket_h2.zig).
+pub const Http2Setting = struct { id: u16, value: u32 };
+pub const chrome_http2_settings_list = [_]Http2Setting{
+    .{ .id = 1, .value = 65536 }, // SETTINGS_HEADER_TABLE_SIZE
+    .{ .id = 2, .value = 0 }, // SETTINGS_ENABLE_PUSH
+    .{ .id = 4, .value = 6291456 }, // SETTINGS_INITIAL_WINDOW_SIZE
+    .{ .id = 6, .value = 262144 }, // SETTINGS_MAX_HEADER_LIST_SIZE
+};
+/// The list as CURLOPT_HTTP2_SETTINGS takes it: "1:65536;2:0;4:6291456;6:262144"
+/// (tests/fetch/net2_h2_fingerprint_test.zig reads it off the wire).
+pub const chrome_http2_settings: [:0]const u8 = blk: {
+    var text: []const u8 = "";
+    for (chrome_http2_settings_list, 0..) |setting, i| {
+        text = text ++ std.fmt.comptimePrint("{s}{d}:{d}", .{ if (i == 0) "" else ";", setting.id, setting.value });
+    }
+    break :blk std.fmt.comptimePrint("{s}", .{text});
+};
+pub const chrome_http2_connection_window: c_long = 15728640;
+pub const chrome_http2_pseudo_header_order = "masp";
 /// CURLOPTTYPE_OFF_T (30000) + 145 / 146: transfer speed caps in bytes/sec
 /// (CDP Network.emulateNetworkConditions*).
 pub const CURLOPT_MAX_SEND_SPEED_LARGE: c_uint = 30145;
@@ -91,6 +141,21 @@ pub const HandleOptions = struct {
 
 /// Apply `options` to the curl easy handle `handle`.
 pub fn apply(handle: *anyopaque, allocator: Allocator, options: HandleOptions) Allocator.Error!void {
+    // No signals (GH #228): curl changes no signal's disposition for this
+    // handle and arms no alarm. A signal's disposition belongs to the
+    // process, set once at its start - std's Io.Threaded's SIGPIPE and SIGIO
+    // handlers, as Chrome sets SIGPIPE once (content/app/content_main.cc
+    // SetupSignalHandlers) - because the network thread is one of many
+    // (libcurl-thread(3): "set the CURLOPT_NOSIGNAL option to 1L for all
+    // handles"). Without it, curl's synchronous resolver (macOS: the package
+    // builds no resolver thread on Darwin) timed each name resolve with
+    // alarm() and a SIGALRM handler that siglongjmps (lib/hostip.c
+    // Curl_resolv_timeout), whichever thread took the signal. curl's sockets
+    // raise no SIGPIPE either way (lib/cf-socket.c nosigpipe: SO_NOSIGPIPE
+    // where the system has it; curl_setup_once.h SEND_4TH_ARG: MSG_NOSIGNAL
+    // on each send); its SIGPIPE switching around each call is not built at
+    // all (curl_build.zig, HAVE_SIGACTION).
+    _ = curl_easy_setopt(handle, CURLOPT_NOSIGNAL, @as(c_long, 1));
     // An HTTP/1 response is read the way the browsers read it: a header
     // line with no colon is skipped (Chrome net/http/http_util.cc
     // HttpUtil::HeadersIterator::GetNext; Firefox nsHttpHeaderArray::
@@ -101,6 +166,17 @@ pub fn apply(handle: *anyopaque, allocator: Allocator, options: HandleOptions) A
     // with CURLE_WEIRD_SERVER_REPLY. The bundled libcurl is the fork that has
     // the option (build.zig.zon); `trust_store.enabled` is "bundled".
     if (trust_store.enabled) _ = curl_easy_setopt(handle, CURLOPT_HTTP_LENIENT, http_lenient_all);
+    // An HTTP/2 connection opens as Chrome 157's (chrome_http2_settings
+    // says what and why), and on HTTP/1.1 the request's Connection field
+    // goes out where the list has it - after Host, where Chrome's
+    // BuildRequestHeaders puts it - not in curl's last slot ([ruling
+    // net2-10]). The bundled libcurl is the fork that has the options.
+    if (trust_store.enabled) {
+        _ = curl_easy_setopt(handle, CURLOPT_HTTP2_SETTINGS, chrome_http2_settings.ptr);
+        _ = curl_easy_setopt(handle, CURLOPT_HTTP2_CONNECTION_WINDOW, chrome_http2_connection_window);
+        _ = curl_easy_setopt(handle, CURLOPT_HTTP2_PSEUDO_HEADER_ORDER, chrome_http2_pseudo_header_order.ptr);
+        _ = curl_easy_setopt(handle, CURLOPT_HTTP1_CONNECTION_IN_PLACE, @as(c_long, 1));
+    }
     _ = curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, @as(c_long, if (options.verify_peer) 1 else 0));
     _ = curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, @as(c_long, if (options.verify_host) 2 else 0));
     if (trust_store.enabled) {
@@ -156,6 +232,16 @@ fn setString(handle: *anyopaque, allocator: Allocator, option: c_uint, value: []
 /// ends, not kept for another (CURLOPT_FORBID_REUSE). curl reads it when the
 /// transfer is done (multi_done), so a header callback may set it for the
 /// response it is reading.
+/// A transfer's priority on HTTP/2 (CURLOPT_STREAM_URGENCY): RFC 9218's
+/// `priority` field, last, and the HEADERS frame's exclusive dependency and
+/// weight from its urgency, as Chrome sends them (the fork's lib/http2.c,
+/// after net/spdy/http2_priority_dependencies.cc). Nothing on HTTP/1.1.
+pub fn setStreamUrgency(handle: *anyopaque, urgency: u3, incremental: bool) void {
+    if (!trust_store.enabled) return;
+    const value: c_long = @as(c_long, urgency) | (if (incremental) CURLURGENCY_INCREMENTAL else 0);
+    _ = curl_easy_setopt(handle, CURLOPT_STREAM_URGENCY, value);
+}
+
 pub fn forbidReuse(handle: *anyopaque) void {
     _ = curl_easy_setopt(handle, CURLOPT_FORBID_REUSE, @as(c_long, 1));
 }

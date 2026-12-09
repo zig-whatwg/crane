@@ -25,6 +25,7 @@ pub fn installHooks() void {
 
 /// Extended attributes: [NewObject]
 pub fn call_getBindGroupLayout(instance: *runtime.Instance, index: u32) anyerror!*runtime.Instance {
+    if (comptime !implemented.call_getBindGroupLayout) @compileError("GPUPipelineBaseImpl declares no call_getBindGroupLayout: GPUPipelineBase.getBindGroupLayout is not implemented");
     // [NewObject] - Caller owns the returned object
 
     return try GPUPipelineBaseImpl.call_getBindGroupLayout(instance, index);
@@ -34,4 +35,12 @@ pub fn call_getBindGroupLayout(instance: *runtime.Instance, index: u32) anyerror
 /// the binding frees itself when it cannot wrap it.
 pub const new_object_operations = .{
     "call_getBindGroupLayout",
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .call_getBindGroupLayout = false, // GPUPipelineBaseImpl.call_getBindGroupLayout is a NotImplemented stub
 };

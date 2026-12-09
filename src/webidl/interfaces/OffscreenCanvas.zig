@@ -45,20 +45,22 @@ pub const OffscreenCanvas = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("OffscreenCanvas", implemented, .{
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
             .{ "oncontextlost", "get_oncontextlost", "set_oncontextlost" },
             .{ "oncontextrestored", "get_oncontextrestored", "set_oncontextrestored" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getContext", "call_getContext", 1 },
             .{ "transferToImageBitmap", "call_transferToImageBitmap", 0 },
             .{ "convertToBlob", "call_convertToBlob", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -76,17 +78,17 @@ pub const OffscreenCanvas = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("OffscreenCanvas", implemented, .{
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
             .{ "oncontextlost", "get_oncontextlost", "set_oncontextlost" },
             .{ "oncontextrestored", "get_oncontextrestored", "set_oncontextrestored" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("OffscreenCanvas", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -98,19 +100,19 @@ pub const OffscreenCanvas = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_oncontextlost = &get_oncontextlost,
-        .get_oncontextrestored = &get_oncontextrestored,
-        .get_width = &get_width,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_oncontextlost = if (implemented.get_oncontextlost) &get_oncontextlost else null,
+        .get_oncontextrestored = if (implemented.get_oncontextrestored) &get_oncontextrestored else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_height = &set_height,
-        .set_oncontextlost = &set_oncontextlost,
-        .set_oncontextrestored = &set_oncontextrestored,
-        .set_width = &set_width,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_oncontextlost = if (implemented.set_oncontextlost) &set_oncontextlost else null,
+        .set_oncontextrestored = if (implemented.set_oncontextrestored) &set_oncontextrestored else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
-        .call_convertToBlob = &call_convertToBlob,
-        .call_getContext = &call_getContext,
-        .call_transferToImageBitmap = &call_transferToImageBitmap,
+        .call_convertToBlob = if (implemented.call_convertToBlob) &call_convertToBlob else null,
+        .call_getContext = if (implemented.call_getContext) &call_getContext else null,
+        .call_transferToImageBitmap = if (implemented.call_transferToImageBitmap) &call_transferToImageBitmap else null,
 
         .deinit = &deinit,
     };
@@ -208,6 +210,7 @@ pub const OffscreenCanvas = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, width: u64, height: u64) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("OffscreenCanvasImpl declares no call_constructor: OffscreenCanvas's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(OffscreenCanvasImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -229,21 +232,25 @@ pub const OffscreenCanvas = struct {
 
     /// Extended attributes: [EnforceRange]
     pub fn get_width(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_width) @compileError("OffscreenCanvasImpl declares no get_width: OffscreenCanvas.width is not implemented");
         return try OffscreenCanvasImpl.get_width(instance);
     }
 
     /// Extended attributes: [EnforceRange]
     pub fn set_width(instance: *runtime.Instance, value: u64) anyerror!void {
+        if (comptime !implemented.set_width) @compileError("OffscreenCanvasImpl declares no set_width: OffscreenCanvas.width is not implemented");
         try OffscreenCanvasImpl.set_width(instance, value);
     }
 
     /// Extended attributes: [EnforceRange]
     pub fn get_height(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_height) @compileError("OffscreenCanvasImpl declares no get_height: OffscreenCanvas.height is not implemented");
         return try OffscreenCanvasImpl.get_height(instance);
     }
 
     /// Extended attributes: [EnforceRange]
     pub fn set_height(instance: *runtime.Instance, value: u64) anyerror!void {
+        if (comptime !implemented.set_height) @compileError("OffscreenCanvasImpl declares no set_height: OffscreenCanvas.height is not implemented");
         try OffscreenCanvasImpl.set_height(instance, value);
     }
 
@@ -270,14 +277,19 @@ pub const OffscreenCanvas = struct {
     }
 
     pub fn call_transferToImageBitmap(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_transferToImageBitmap) @compileError("OffscreenCanvasImpl declares no call_transferToImageBitmap: OffscreenCanvas.transferToImageBitmap is not implemented");
         return try OffscreenCanvasImpl.call_transferToImageBitmap(instance);
     }
 
     pub fn call_getContext(instance: *runtime.Instance, contextId: OffscreenRenderingContextId, options: webidl.Opt(runtime.JSValue)) anyerror!?OffscreenRenderingContext {
+        if (comptime !implemented.call_getContext) @compileError("OffscreenCanvasImpl declares no call_getContext: OffscreenCanvas.getContext is not implemented");
+
         return try OffscreenCanvasImpl.call_getContext(instance, contextId, options);
     }
 
     pub fn call_convertToBlob(instance: *runtime.Instance, options: webidl.Opt(ImageEncodeOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_convertToBlob) @compileError("OffscreenCanvasImpl declares no call_convertToBlob: OffscreenCanvas.convertToBlob is not implemented");
+
         return try OffscreenCanvasImpl.call_convertToBlob(instance, options);
     }
 
@@ -296,5 +308,24 @@ pub const OffscreenCanvas = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_convertToBlob",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_width = @hasDecl(OffscreenCanvasImpl, "get_width"),
+        .set_width = @hasDecl(OffscreenCanvasImpl, "set_width"),
+        .get_height = @hasDecl(OffscreenCanvasImpl, "get_height"),
+        .set_height = @hasDecl(OffscreenCanvasImpl, "set_height"),
+        .get_oncontextlost = true,
+        .set_oncontextlost = true,
+        .get_oncontextrestored = true,
+        .set_oncontextrestored = true,
+        .call_transferToImageBitmap = @hasDecl(OffscreenCanvasImpl, "call_transferToImageBitmap"),
+        .call_getContext = @hasDecl(OffscreenCanvasImpl, "call_getContext"),
+        .call_convertToBlob = @hasDecl(OffscreenCanvasImpl, "call_convertToBlob"),
+        .call_constructor = @hasDecl(OffscreenCanvasImpl, "call_constructor"),
     };
 };

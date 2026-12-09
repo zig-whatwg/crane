@@ -39,13 +39,15 @@ pub const AudioDestinationNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioDestinationNode", implemented, .{
             .{ "maxChannelCount", "get_maxChannelCount", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -68,12 +70,12 @@ pub const AudioDestinationNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioDestinationNode", implemented, .{
             .{ "maxChannelCount", "get_maxChannelCount", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioDestinationNode", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -87,7 +89,7 @@ pub const AudioDestinationNode = struct {
     );
 
     const delegates = .{
-        .get_maxChannelCount = &get_maxChannelCount,
+        .get_maxChannelCount = if (implemented.get_maxChannelCount) &get_maxChannelCount else null,
 
         .deinit = &deinit,
     };
@@ -180,6 +182,15 @@ pub const AudioDestinationNode = struct {
     }
 
     pub fn get_maxChannelCount(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxChannelCount) @compileError("AudioDestinationNodeImpl declares no get_maxChannelCount: AudioDestinationNode.maxChannelCount is not implemented");
         return try AudioDestinationNodeImpl.get_maxChannelCount(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_maxChannelCount = false, // AudioDestinationNodeImpl.get_maxChannelCount is a NotImplemented stub
+    };
 };

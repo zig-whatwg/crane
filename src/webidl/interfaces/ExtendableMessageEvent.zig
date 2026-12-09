@@ -37,14 +37,15 @@ pub const ExtendableMessageEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .ServiceWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ExtendableMessageEvent", implemented, .{
             .{ "data", "get_data", null },
             .{ "origin", "get_origin", null },
             .{ "lastEventId", "get_lastEventId", null },
             .{ "source", "get_source", null },
             .{ "ports", "get_ports", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -58,8 +59,9 @@ pub const ExtendableMessageEvent = struct {
             "ports",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -75,18 +77,18 @@ pub const ExtendableMessageEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ExtendableMessageEvent", implemented, .{
             .{ "data", "get_data", null },
             .{ "origin", "get_origin", null },
             .{ "lastEventId", "get_lastEventId", null },
             .{ "source", "get_source", null },
             .{ "ports", "get_ports", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ExtendableMessageEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -99,11 +101,11 @@ pub const ExtendableMessageEvent = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
-        .get_lastEventId = &get_lastEventId,
-        .get_origin = &get_origin,
-        .get_ports = &get_ports,
-        .get_source = &get_source,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_lastEventId = if (implemented.get_lastEventId) &get_lastEventId else null,
+        .get_origin = if (implemented.get_origin) &get_origin else null,
+        .get_ports = if (implemented.get_ports) &get_ports else null,
+        .get_source = if (implemented.get_source) &get_source else null,
 
         .deinit = &deinit,
     };
@@ -202,6 +204,7 @@ pub const ExtendableMessageEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(ExtendableMessageEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ExtendableMessageEventImpl declares no call_constructor: ExtendableMessageEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ExtendableMessageEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -219,19 +222,23 @@ pub const ExtendableMessageEvent = struct {
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_data) @compileError("ExtendableMessageEventImpl declares no get_data: ExtendableMessageEvent.data is not implemented");
         return try ExtendableMessageEventImpl.get_data(instance);
     }
 
     pub fn get_origin(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_origin) @compileError("ExtendableMessageEventImpl declares no get_origin: ExtendableMessageEvent.origin is not implemented");
         return try ExtendableMessageEventImpl.get_origin(instance);
     }
 
     pub fn get_lastEventId(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_lastEventId) @compileError("ExtendableMessageEventImpl declares no get_lastEventId: ExtendableMessageEvent.lastEventId is not implemented");
         return try ExtendableMessageEventImpl.get_lastEventId(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_source(instance: *runtime.Instance) anyerror!?ClientOrServiceWorkerOrMessagePort {
+        if (comptime !implemented.get_source) @compileError("ExtendableMessageEventImpl declares no get_source: ExtendableMessageEvent.source is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_source) |cached| {
@@ -243,6 +250,20 @@ pub const ExtendableMessageEvent = struct {
     }
 
     pub fn get_ports(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_ports) @compileError("ExtendableMessageEventImpl declares no get_ports: ExtendableMessageEvent.ports is not implemented");
         return try ExtendableMessageEventImpl.get_ports(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_data = @hasDecl(ExtendableMessageEventImpl, "get_data"),
+        .get_origin = @hasDecl(ExtendableMessageEventImpl, "get_origin"),
+        .get_lastEventId = @hasDecl(ExtendableMessageEventImpl, "get_lastEventId"),
+        .get_source = @hasDecl(ExtendableMessageEventImpl, "get_source"),
+        .get_ports = @hasDecl(ExtendableMessageEventImpl, "get_ports"),
+        .call_constructor = @hasDecl(ExtendableMessageEventImpl, "call_constructor"),
+    };
 };

@@ -33,8 +33,9 @@ pub const XRInputSource = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRInputSource", implemented, .{
             .{ "handedness", "get_handedness", null },
             .{ "targetRayMode", "get_targetRayMode", null },
             .{ "targetRaySpace", "get_targetRaySpace", null },
@@ -43,7 +44,7 @@ pub const XRInputSource = struct {
             .{ "skipRendering", "get_skipRendering", null },
             .{ "gamepad", "get_gamepad", null },
             .{ "hand", "get_hand", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -60,8 +61,9 @@ pub const XRInputSource = struct {
             "profiles",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -70,7 +72,7 @@ pub const XRInputSource = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRInputSource", implemented, .{
             .{ "handedness", "get_handedness", null },
             .{ "targetRayMode", "get_targetRayMode", null },
             .{ "targetRaySpace", "get_targetRaySpace", null },
@@ -79,10 +81,10 @@ pub const XRInputSource = struct {
             .{ "skipRendering", "get_skipRendering", null },
             .{ "gamepad", "get_gamepad", null },
             .{ "hand", "get_hand", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRInputSource", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -101,14 +103,14 @@ pub const XRInputSource = struct {
     );
 
     const delegates = .{
-        .get_gamepad = &get_gamepad,
-        .get_gripSpace = &get_gripSpace,
-        .get_hand = &get_hand,
-        .get_handedness = &get_handedness,
-        .get_profiles = &get_profiles,
-        .get_skipRendering = &get_skipRendering,
-        .get_targetRayMode = &get_targetRayMode,
-        .get_targetRaySpace = &get_targetRaySpace,
+        .get_gamepad = if (implemented.get_gamepad) &get_gamepad else null,
+        .get_gripSpace = if (implemented.get_gripSpace) &get_gripSpace else null,
+        .get_hand = if (implemented.get_hand) &get_hand else null,
+        .get_handedness = if (implemented.get_handedness) &get_handedness else null,
+        .get_profiles = if (implemented.get_profiles) &get_profiles else null,
+        .get_skipRendering = if (implemented.get_skipRendering) &get_skipRendering else null,
+        .get_targetRayMode = if (implemented.get_targetRayMode) &get_targetRayMode else null,
+        .get_targetRaySpace = if (implemented.get_targetRaySpace) &get_targetRaySpace else null,
 
         .deinit = &deinit,
     };
@@ -200,15 +202,18 @@ pub const XRInputSource = struct {
     }
 
     pub fn get_handedness(instance: *runtime.Instance) anyerror!XRHandedness {
+        if (comptime !implemented.get_handedness) @compileError("XRInputSourceImpl declares no get_handedness: XRInputSource.handedness is not implemented");
         return try XRInputSourceImpl.get_handedness(instance);
     }
 
     pub fn get_targetRayMode(instance: *runtime.Instance) anyerror!XRTargetRayMode {
+        if (comptime !implemented.get_targetRayMode) @compileError("XRInputSourceImpl declares no get_targetRayMode: XRInputSource.targetRayMode is not implemented");
         return try XRInputSourceImpl.get_targetRayMode(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_targetRaySpace(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_targetRaySpace) @compileError("XRInputSourceImpl declares no get_targetRaySpace: XRInputSource.targetRaySpace is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_targetRaySpace) |cached| {
@@ -222,6 +227,7 @@ pub const XRInputSource = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_gripSpace(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_gripSpace) @compileError("XRInputSourceImpl declares no get_gripSpace: XRInputSource.gripSpace is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_gripSpace) |cached| {
@@ -235,15 +241,18 @@ pub const XRInputSource = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_profiles(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_profiles) @compileError("XRInputSourceImpl declares no get_profiles: XRInputSource.profiles is not implemented");
         return try XRInputSourceImpl.get_profiles(instance);
     }
 
     pub fn get_skipRendering(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_skipRendering) @compileError("XRInputSourceImpl declares no get_skipRendering: XRInputSource.skipRendering is not implemented");
         return try XRInputSourceImpl.get_skipRendering(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_gamepad(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_gamepad) @compileError("XRInputSourceImpl declares no get_gamepad: XRInputSource.gamepad is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_gamepad) |cached| {
@@ -257,6 +266,7 @@ pub const XRInputSource = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_hand(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_hand) @compileError("XRInputSourceImpl declares no get_hand: XRInputSource.hand is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_hand) |cached| {
@@ -267,4 +277,19 @@ pub const XRInputSource = struct {
         state.own.cached_hand = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_handedness = false, // XRInputSourceImpl.get_handedness is a NotImplemented stub
+        .get_targetRayMode = false, // XRInputSourceImpl.get_targetRayMode is a NotImplemented stub
+        .get_targetRaySpace = false, // XRInputSourceImpl.get_targetRaySpace is a NotImplemented stub
+        .get_gripSpace = @hasDecl(XRInputSourceImpl, "get_gripSpace"),
+        .get_profiles = false, // XRInputSourceImpl.get_profiles is a NotImplemented stub
+        .get_skipRendering = false, // XRInputSourceImpl.get_skipRendering is a NotImplemented stub
+        .get_gamepad = @hasDecl(XRInputSourceImpl, "get_gamepad"),
+        .get_hand = @hasDecl(XRInputSourceImpl, "get_hand"),
+    };
 };

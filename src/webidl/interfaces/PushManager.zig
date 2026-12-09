@@ -34,20 +34,22 @@ pub const PushManager = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PushManager", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "subscribe", "call_subscribe", 0 },
             .{ "getSubscription", "call_getSubscription", 0 },
             .{ "permissionState", "call_permissionState", 0 },
-        };
+        });
 
         /// Static attribute binding hints for V8Interface (JS name, getter fn name, setter fn name or null)
-        pub const static_properties = .{
+        pub const static_properties = webidl.exposure.attributes("PushManager", implemented, .{
             .{ "supportedContentEncodings", "get_static_supportedContentEncodings", null },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,10 +62,10 @@ pub const PushManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("PushManager", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PushManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -77,9 +79,9 @@ pub const PushManager = struct {
     );
 
     const delegates = .{
-        .call_getSubscription = &call_getSubscription,
-        .call_permissionState = &call_permissionState,
-        .call_subscribe = &call_subscribe,
+        .call_getSubscription = if (implemented.call_getSubscription) &call_getSubscription else null,
+        .call_permissionState = if (implemented.call_permissionState) &call_permissionState else null,
+        .call_subscribe = if (implemented.call_subscribe) &call_subscribe else null,
 
         .deinit = &deinit,
     };
@@ -171,18 +173,24 @@ pub const PushManager = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_static_supportedContentEncodings(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_static_supportedContentEncodings) @compileError("PushManagerImpl declares no get_static_supportedContentEncodings: PushManager.supportedContentEncodings is not implemented");
         return try PushManagerImpl.get_static_supportedContentEncodings(instance);
     }
 
     pub fn call_subscribe(instance: *runtime.Instance, options: webidl.Opt(PushSubscriptionOptionsInit)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_subscribe) @compileError("PushManagerImpl declares no call_subscribe: PushManager.subscribe is not implemented");
+
         return try PushManagerImpl.call_subscribe(instance, options);
     }
 
     pub fn call_getSubscription(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getSubscription) @compileError("PushManagerImpl declares no call_getSubscription: PushManager.getSubscription is not implemented");
         return try PushManagerImpl.call_getSubscription(instance);
     }
 
     pub fn call_permissionState(instance: *runtime.Instance, options: webidl.Opt(PushSubscriptionOptionsInit)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_permissionState) @compileError("PushManagerImpl declares no call_permissionState: PushManager.permissionState is not implemented");
+
         return try PushManagerImpl.call_permissionState(instance, options);
     }
 
@@ -192,5 +200,16 @@ pub const PushManager = struct {
         "call_subscribe",
         "call_getSubscription",
         "call_permissionState",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_static_supportedContentEncodings = false, // PushManagerImpl.get_static_supportedContentEncodings is a NotImplemented stub
+        .call_subscribe = false, // PushManagerImpl.call_subscribe is a NotImplemented stub
+        .call_getSubscription = false, // PushManagerImpl.call_getSubscription is a NotImplemented stub
+        .call_permissionState = false, // PushManagerImpl.call_permissionState is a NotImplemented stub
     };
 };

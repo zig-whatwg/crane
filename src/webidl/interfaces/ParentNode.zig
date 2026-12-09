@@ -26,23 +26,25 @@ pub const ParentNode = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ParentNode", implemented, .{
             .{ "children", "get_children", null },
             .{ "firstElementChild", "get_firstElementChild", null },
             .{ "lastElementChild", "get_lastElementChild", null },
             .{ "childElementCount", "get_childElementCount", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "prepend", "call_prepend", 0 },
             .{ "append", "call_append", 0 },
             .{ "replaceChildren", "call_replaceChildren", 0 },
             .{ "moveBefore", "call_moveBefore", 2 },
             .{ "querySelector", "call_querySelector", 1 },
             .{ "querySelectorAll", "call_querySelectorAll", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,15 +60,15 @@ pub const ParentNode = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ParentNode", implemented, .{
             .{ "children", "get_children", null },
             .{ "firstElementChild", "get_firstElementChild", null },
             .{ "lastElementChild", "get_lastElementChild", null },
             .{ "childElementCount", "get_childElementCount", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ParentNode", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -99,6 +101,7 @@ pub const ParentNode = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_children(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_children) @compileError("ParentNodeImpl declares no get_children: ParentNode.children is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_children) |cached| {
@@ -112,23 +115,29 @@ pub const ParentNode = struct {
     }
 
     pub fn get_firstElementChild(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_firstElementChild) @compileError("ParentNodeImpl declares no get_firstElementChild: ParentNode.firstElementChild is not implemented");
         return try ParentNodeImpl.get_firstElementChild(instance);
     }
 
     pub fn get_lastElementChild(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_lastElementChild) @compileError("ParentNodeImpl declares no get_lastElementChild: ParentNode.lastElementChild is not implemented");
         return try ParentNodeImpl.get_lastElementChild(instance);
     }
 
     pub fn get_childElementCount(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_childElementCount) @compileError("ParentNodeImpl declares no get_childElementCount: ParentNode.childElementCount is not implemented");
         return try ParentNodeImpl.get_childElementCount(instance);
     }
 
     pub fn call_querySelector(instance: *runtime.Instance, selectors: runtime.DOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_querySelector) @compileError("ParentNodeImpl declares no call_querySelector: ParentNode.querySelector is not implemented");
+
         return try ParentNodeImpl.call_querySelector(instance, selectors);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_querySelectorAll(instance: *runtime.Instance, selectors: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_querySelectorAll) @compileError("ParentNodeImpl declares no call_querySelectorAll: ParentNode.querySelectorAll is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try ParentNodeImpl.call_querySelectorAll(instance, selectors);
@@ -136,6 +145,7 @@ pub const ParentNode = struct {
 
     /// Extended attributes: [CEReactions], [Unscopable]
     pub fn call_prepend(instance: *runtime.Instance, nodes: []const mixins.ParentNode.NodeOrString) anyerror!void {
+        if (comptime !implemented.call_prepend) @compileError("ParentNodeImpl declares no call_prepend: ParentNode.prepend is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -145,6 +155,7 @@ pub const ParentNode = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_moveBefore(instance: *runtime.Instance, node: *runtime.Instance, child: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_moveBefore) @compileError("ParentNodeImpl declares no call_moveBefore: ParentNode.moveBefore is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -154,6 +165,7 @@ pub const ParentNode = struct {
 
     /// Extended attributes: [CEReactions], [Unscopable]
     pub fn call_append(instance: *runtime.Instance, nodes: []const mixins.ParentNode.NodeOrString) anyerror!void {
+        if (comptime !implemented.call_append) @compileError("ParentNodeImpl declares no call_append: ParentNode.append is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -163,6 +175,7 @@ pub const ParentNode = struct {
 
     /// Extended attributes: [CEReactions], [Unscopable]
     pub fn call_replaceChildren(instance: *runtime.Instance, nodes: []const mixins.ParentNode.NodeOrString) anyerror!void {
+        if (comptime !implemented.call_replaceChildren) @compileError("ParentNodeImpl declares no call_replaceChildren: ParentNode.replaceChildren is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -194,5 +207,22 @@ pub const ParentNode = struct {
         "call_moveBefore",
         "call_append",
         "call_replaceChildren",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_children = @hasDecl(ParentNodeImpl, "get_children"),
+        .get_firstElementChild = @hasDecl(ParentNodeImpl, "get_firstElementChild"),
+        .get_lastElementChild = @hasDecl(ParentNodeImpl, "get_lastElementChild"),
+        .get_childElementCount = @hasDecl(ParentNodeImpl, "get_childElementCount"),
+        .call_querySelector = @hasDecl(ParentNodeImpl, "call_querySelector"),
+        .call_querySelectorAll = @hasDecl(ParentNodeImpl, "call_querySelectorAll"),
+        .call_prepend = @hasDecl(ParentNodeImpl, "call_prepend"),
+        .call_moveBefore = @hasDecl(ParentNodeImpl, "call_moveBefore"),
+        .call_append = @hasDecl(ParentNodeImpl, "call_append"),
+        .call_replaceChildren = @hasDecl(ParentNodeImpl, "call_replaceChildren"),
     };
 };

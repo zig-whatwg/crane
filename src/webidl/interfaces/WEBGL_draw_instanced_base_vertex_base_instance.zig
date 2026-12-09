@@ -35,14 +35,16 @@ pub const WEBGL_draw_instanced_base_vertex_base_instance = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WEBGL_draw_instanced_base_vertex_base_instance", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "drawArraysInstancedBaseInstanceWEBGL", "call_drawArraysInstancedBaseInstanceWEBGL", 5 },
             .{ "drawElementsInstancedBaseVertexBaseInstanceWEBGL", "call_drawElementsInstancedBaseVertexBaseInstanceWEBGL", 7 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,10 +56,10 @@ pub const WEBGL_draw_instanced_base_vertex_base_instance = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("WEBGL_draw_instanced_base_vertex_base_instance", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WEBGL_draw_instanced_base_vertex_base_instance", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,8 +73,8 @@ pub const WEBGL_draw_instanced_base_vertex_base_instance = struct {
     );
 
     const delegates = .{
-        .call_drawArraysInstancedBaseInstanceWEBGL = &call_drawArraysInstancedBaseInstanceWEBGL,
-        .call_drawElementsInstancedBaseVertexBaseInstanceWEBGL = &call_drawElementsInstancedBaseVertexBaseInstanceWEBGL,
+        .call_drawArraysInstancedBaseInstanceWEBGL = if (implemented.call_drawArraysInstancedBaseInstanceWEBGL) &call_drawArraysInstancedBaseInstanceWEBGL else null,
+        .call_drawElementsInstancedBaseVertexBaseInstanceWEBGL = if (implemented.call_drawElementsInstancedBaseVertexBaseInstanceWEBGL) &call_drawElementsInstancedBaseVertexBaseInstanceWEBGL else null,
 
         .deinit = &deinit,
     };
@@ -163,10 +165,23 @@ pub const WEBGL_draw_instanced_base_vertex_base_instance = struct {
     }
 
     pub fn call_drawElementsInstancedBaseVertexBaseInstanceWEBGL(instance: *runtime.Instance, mode: GLenum, count: GLsizei, @"type": GLenum, offset: GLintptr, instanceCount: GLsizei, baseVertex: GLint, baseInstance: GLuint) anyerror!void {
+        if (comptime !implemented.call_drawElementsInstancedBaseVertexBaseInstanceWEBGL) @compileError("WEBGL_draw_instanced_base_vertex_base_instanceImpl declares no call_drawElementsInstancedBaseVertexBaseInstanceWEBGL: WEBGL_draw_instanced_base_vertex_base_instance.drawElementsInstancedBaseVertexBaseInstanceWEBGL is not implemented");
+
         return try WEBGL_draw_instanced_base_vertex_base_instanceImpl.call_drawElementsInstancedBaseVertexBaseInstanceWEBGL(instance, mode, count, @"type", offset, instanceCount, baseVertex, baseInstance);
     }
 
     pub fn call_drawArraysInstancedBaseInstanceWEBGL(instance: *runtime.Instance, mode: GLenum, first: GLint, count: GLsizei, instanceCount: GLsizei, baseInstance: GLuint) anyerror!void {
+        if (comptime !implemented.call_drawArraysInstancedBaseInstanceWEBGL) @compileError("WEBGL_draw_instanced_base_vertex_base_instanceImpl declares no call_drawArraysInstancedBaseInstanceWEBGL: WEBGL_draw_instanced_base_vertex_base_instance.drawArraysInstancedBaseInstanceWEBGL is not implemented");
+
         return try WEBGL_draw_instanced_base_vertex_base_instanceImpl.call_drawArraysInstancedBaseInstanceWEBGL(instance, mode, first, count, instanceCount, baseInstance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_drawElementsInstancedBaseVertexBaseInstanceWEBGL = false, // WEBGL_draw_instanced_base_vertex_base_instanceImpl.call_drawElementsInstancedBaseVertexBaseInstanceWEBGL is a NotImplemented stub
+        .call_drawArraysInstancedBaseInstanceWEBGL = false, // WEBGL_draw_instanced_base_vertex_base_instanceImpl.call_drawArraysInstancedBaseInstanceWEBGL is a NotImplemented stub
+    };
 };

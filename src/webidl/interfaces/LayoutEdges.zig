@@ -26,18 +26,20 @@ pub const LayoutEdges = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .LayoutWorklet = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LayoutEdges", implemented, .{
             .{ "inlineStart", "get_inlineStart", null },
             .{ "inlineEnd", "get_inlineEnd", null },
             .{ "blockStart", "get_blockStart", null },
             .{ "blockEnd", "get_blockEnd", null },
             .{ "inline", "get_inline", null },
             .{ "block", "get_block", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -46,17 +48,17 @@ pub const LayoutEdges = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LayoutEdges", implemented, .{
             .{ "inlineStart", "get_inlineStart", null },
             .{ "inlineEnd", "get_inlineEnd", null },
             .{ "blockStart", "get_blockStart", null },
             .{ "blockEnd", "get_blockEnd", null },
             .{ "inline", "get_inline", null },
             .{ "block", "get_block", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LayoutEdges", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,12 +72,12 @@ pub const LayoutEdges = struct {
     );
 
     const delegates = .{
-        .get_block = &get_block,
-        .get_blockEnd = &get_blockEnd,
-        .get_blockStart = &get_blockStart,
-        .get_inline = &get_inline,
-        .get_inlineEnd = &get_inlineEnd,
-        .get_inlineStart = &get_inlineStart,
+        .get_block = if (implemented.get_block) &get_block else null,
+        .get_blockEnd = if (implemented.get_blockEnd) &get_blockEnd else null,
+        .get_blockStart = if (implemented.get_blockStart) &get_blockStart else null,
+        .get_inline = if (implemented.get_inline) &get_inline else null,
+        .get_inlineEnd = if (implemented.get_inlineEnd) &get_inlineEnd else null,
+        .get_inlineStart = if (implemented.get_inlineStart) &get_inlineStart else null,
 
         .deinit = &deinit,
     };
@@ -166,26 +168,45 @@ pub const LayoutEdges = struct {
     }
 
     pub fn get_inlineStart(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inlineStart) @compileError("LayoutEdgesImpl declares no get_inlineStart: LayoutEdges.inlineStart is not implemented");
         return try LayoutEdgesImpl.get_inlineStart(instance);
     }
 
     pub fn get_inlineEnd(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inlineEnd) @compileError("LayoutEdgesImpl declares no get_inlineEnd: LayoutEdges.inlineEnd is not implemented");
         return try LayoutEdgesImpl.get_inlineEnd(instance);
     }
 
     pub fn get_blockStart(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_blockStart) @compileError("LayoutEdgesImpl declares no get_blockStart: LayoutEdges.blockStart is not implemented");
         return try LayoutEdgesImpl.get_blockStart(instance);
     }
 
     pub fn get_blockEnd(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_blockEnd) @compileError("LayoutEdgesImpl declares no get_blockEnd: LayoutEdges.blockEnd is not implemented");
         return try LayoutEdgesImpl.get_blockEnd(instance);
     }
 
     pub fn get_inline(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inline) @compileError("LayoutEdgesImpl declares no get_inline: LayoutEdges.inline is not implemented");
         return try LayoutEdgesImpl.get_inline(instance);
     }
 
     pub fn get_block(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_block) @compileError("LayoutEdgesImpl declares no get_block: LayoutEdges.block is not implemented");
         return try LayoutEdgesImpl.get_block(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_inlineStart = false, // LayoutEdgesImpl.get_inlineStart is a NotImplemented stub
+        .get_inlineEnd = false, // LayoutEdgesImpl.get_inlineEnd is a NotImplemented stub
+        .get_blockStart = false, // LayoutEdgesImpl.get_blockStart is a NotImplemented stub
+        .get_blockEnd = false, // LayoutEdgesImpl.get_blockEnd is a NotImplemented stub
+        .get_inline = false, // LayoutEdgesImpl.get_inline is a NotImplemented stub
+        .get_block = false, // LayoutEdgesImpl.get_block is a NotImplemented stub
+    };
 };

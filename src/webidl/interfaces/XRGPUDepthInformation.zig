@@ -35,10 +35,11 @@ pub const XRGPUDepthInformation = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRGPUDepthInformation", implemented, .{
             .{ "texture", "get_texture", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -46,10 +47,11 @@ pub const XRGPUDepthInformation = struct {
             "texture",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getViewDescriptor", "call_getViewDescriptor", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,12 +62,12 @@ pub const XRGPUDepthInformation = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRGPUDepthInformation", implemented, .{
             .{ "texture", "get_texture", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRGPUDepthInformation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -80,9 +82,9 @@ pub const XRGPUDepthInformation = struct {
     );
 
     const delegates = .{
-        .get_texture = &get_texture,
+        .get_texture = if (implemented.get_texture) &get_texture else null,
 
-        .call_getViewDescriptor = &call_getViewDescriptor,
+        .call_getViewDescriptor = if (implemented.call_getViewDescriptor) &call_getViewDescriptor else null,
 
         .deinit = &deinit,
     };
@@ -177,6 +179,7 @@ pub const XRGPUDepthInformation = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_texture(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_texture) @compileError("XRGPUDepthInformationImpl declares no get_texture: XRGPUDepthInformation.texture is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_texture) |cached| {
@@ -189,6 +192,16 @@ pub const XRGPUDepthInformation = struct {
     }
 
     pub fn call_getViewDescriptor(instance: *runtime.Instance) anyerror!GPUTextureViewDescriptor {
+        if (comptime !implemented.call_getViewDescriptor) @compileError("XRGPUDepthInformationImpl declares no call_getViewDescriptor: XRGPUDepthInformation.getViewDescriptor is not implemented");
         return try XRGPUDepthInformationImpl.call_getViewDescriptor(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_texture = false, // XRGPUDepthInformationImpl.get_texture is a NotImplemented stub
+        .call_getViewDescriptor = false, // XRGPUDepthInformationImpl.call_getViewDescriptor is a NotImplemented stub
+    };
 };

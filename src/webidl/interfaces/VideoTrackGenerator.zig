@@ -28,15 +28,17 @@ pub const VideoTrackGenerator = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .DedicatedWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("VideoTrackGenerator", implemented, .{
             .{ "writable", "get_writable", null },
             .{ "muted", "get_muted", "set_muted" },
             .{ "track", "get_track", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -45,16 +47,16 @@ pub const VideoTrackGenerator = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("VideoTrackGenerator", implemented, .{
             .{ "writable", "get_writable", null },
             .{ "muted", "get_muted", "set_muted" },
             .{ "track", "get_track", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("VideoTrackGenerator", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -66,11 +68,11 @@ pub const VideoTrackGenerator = struct {
     );
 
     const delegates = .{
-        .get_muted = &get_muted,
-        .get_track = &get_track,
-        .get_writable = &get_writable,
+        .get_muted = if (implemented.get_muted) &get_muted else null,
+        .get_track = if (implemented.get_track) &get_track else null,
+        .get_writable = if (implemented.get_writable) &get_writable else null,
 
-        .set_muted = &set_muted,
+        .set_muted = if (implemented.set_muted) &set_muted else null,
 
         .deinit = &deinit,
     };
@@ -166,6 +168,7 @@ pub const VideoTrackGenerator = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("VideoTrackGeneratorImpl declares no call_constructor: VideoTrackGenerator's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(VideoTrackGeneratorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -183,18 +186,34 @@ pub const VideoTrackGenerator = struct {
     }
 
     pub fn get_writable(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_writable) @compileError("VideoTrackGeneratorImpl declares no get_writable: VideoTrackGenerator.writable is not implemented");
         return try VideoTrackGeneratorImpl.get_writable(instance);
     }
 
     pub fn get_muted(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_muted) @compileError("VideoTrackGeneratorImpl declares no get_muted: VideoTrackGenerator.muted is not implemented");
         return try VideoTrackGeneratorImpl.get_muted(instance);
     }
 
     pub fn set_muted(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_muted) @compileError("VideoTrackGeneratorImpl declares no set_muted: VideoTrackGenerator.muted is not implemented");
         try VideoTrackGeneratorImpl.set_muted(instance, value);
     }
 
     pub fn get_track(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_track) @compileError("VideoTrackGeneratorImpl declares no get_track: VideoTrackGenerator.track is not implemented");
         return try VideoTrackGeneratorImpl.get_track(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_writable = false, // VideoTrackGeneratorImpl.get_writable is a NotImplemented stub
+        .get_muted = false, // VideoTrackGeneratorImpl.get_muted is a NotImplemented stub
+        .set_muted = false, // VideoTrackGeneratorImpl.set_muted is a NotImplemented stub
+        .get_track = false, // VideoTrackGeneratorImpl.get_track is a NotImplemented stub
+        .call_constructor = @hasDecl(VideoTrackGeneratorImpl, "call_constructor"),
+    };
 };

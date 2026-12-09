@@ -106,10 +106,11 @@ pub const SVGPathElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGPathElement", implemented, .{
             .{ "pathLength", "get_pathLength", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -117,14 +118,15 @@ pub const SVGPathElement = struct {
             "pathLength",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getTotalLength", "call_getTotalLength", 0 },
             .{ "getPointAtLength", "call_getPointAtLength", 1 },
             .{ "getPathSegmentAtLength", "call_getPathSegmentAtLength", 1 },
             .{ "getPathData", "call_getPathData", 0 },
             .{ "setPathData", "call_setPathData", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -256,12 +258,12 @@ pub const SVGPathElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGPathElement", implemented, .{
             .{ "pathLength", "get_pathLength", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGPathElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -276,13 +278,13 @@ pub const SVGPathElement = struct {
     );
 
     const delegates = .{
-        .get_pathLength = &get_pathLength,
+        .get_pathLength = if (implemented.get_pathLength) &get_pathLength else null,
 
-        .call_getPathData = &call_getPathData,
-        .call_getPathSegmentAtLength = &call_getPathSegmentAtLength,
-        .call_getPointAtLength = &call_getPointAtLength,
-        .call_getTotalLength = &call_getTotalLength,
-        .call_setPathData = &call_setPathData,
+        .call_getPathData = if (implemented.call_getPathData) &call_getPathData else null,
+        .call_getPathSegmentAtLength = if (implemented.call_getPathSegmentAtLength) &call_getPathSegmentAtLength else null,
+        .call_getPointAtLength = if (implemented.call_getPointAtLength) &call_getPointAtLength else null,
+        .call_getTotalLength = if (implemented.call_getTotalLength) &call_getTotalLength else null,
+        .call_setPathData = if (implemented.call_setPathData) &call_setPathData else null,
 
         .deinit = &deinit,
     };
@@ -377,6 +379,7 @@ pub const SVGPathElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_pathLength(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_pathLength) @compileError("SVGPathElementImpl declares no get_pathLength: SVGPathElement.pathLength is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_pathLength) |cached| {
@@ -389,18 +392,23 @@ pub const SVGPathElement = struct {
     }
 
     pub fn call_getTotalLength(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.call_getTotalLength) @compileError("SVGPathElementImpl declares no call_getTotalLength: SVGPathElement.getTotalLength is not implemented");
         return try SVGPathElementImpl.call_getTotalLength(instance);
     }
 
     pub const call_setPathData = mixins.SVGPathData.call_setPathData;
 
     pub fn call_getPathSegmentAtLength(instance: *runtime.Instance, distance: f32) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getPathSegmentAtLength) @compileError("SVGPathElementImpl declares no call_getPathSegmentAtLength: SVGPathElement.getPathSegmentAtLength is not implemented");
+
         return try SVGPathElementImpl.call_getPathSegmentAtLength(instance, distance);
     }
 
     pub const call_getPathData = mixins.SVGPathData.call_getPathData;
 
     pub fn call_getPointAtLength(instance: *runtime.Instance, distance: f32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getPointAtLength) @compileError("SVGPathElementImpl declares no call_getPointAtLength: SVGPathElement.getPointAtLength is not implemented");
+
         return try SVGPathElementImpl.call_getPointAtLength(instance, distance);
     }
 
@@ -418,5 +426,18 @@ pub const SVGPathElement = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_setPathData", 0, "SVGPathSegment" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_pathLength = @hasDecl(SVGPathElementImpl, "get_pathLength"),
+        .call_getTotalLength = false, // SVGPathElementImpl.call_getTotalLength is a NotImplemented stub
+        .call_setPathData = mixins.SVGPathData.implemented.call_setPathData,
+        .call_getPathSegmentAtLength = @hasDecl(SVGPathElementImpl, "call_getPathSegmentAtLength"),
+        .call_getPathData = mixins.SVGPathData.implemented.call_getPathData,
+        .call_getPointAtLength = false, // SVGPathElementImpl.call_getPointAtLength is a NotImplemented stub
     };
 };

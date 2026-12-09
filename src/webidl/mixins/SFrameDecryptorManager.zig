@@ -38,10 +38,14 @@ pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!vo
 }
 
 pub fn call_addDecryptionKey(instance: *runtime.Instance, key: *runtime.Instance, keyId: CryptoKeyID) anyerror!runtime.JSValue {
+    if (comptime !implemented.call_addDecryptionKey) @compileError("SFrameDecryptorManagerImpl declares no call_addDecryptionKey: SFrameDecryptorManager.addDecryptionKey is not implemented");
+
     return try SFrameDecryptorManagerImpl.call_addDecryptionKey(instance, key, keyId);
 }
 
 pub fn call_removeDecryptionKey(instance: *runtime.Instance, keyId: CryptoKeyID) anyerror!runtime.JSValue {
+    if (comptime !implemented.call_removeDecryptionKey) @compileError("SFrameDecryptorManagerImpl declares no call_removeDecryptionKey: SFrameDecryptorManager.removeDecryptionKey is not implemented");
+
     return try SFrameDecryptorManagerImpl.call_removeDecryptionKey(instance, keyId);
 }
 
@@ -61,4 +65,15 @@ pub const interface_arguments = .{
 pub const promise_returning = .{
     "call_addDecryptionKey",
     "call_removeDecryptionKey",
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_onerror = true,
+    .set_onerror = true,
+    .call_addDecryptionKey = false, // SFrameDecryptorManagerImpl.call_addDecryptionKey is a NotImplemented stub
+    .call_removeDecryptionKey = false, // SFrameDecryptorManagerImpl.call_removeDecryptionKey is a NotImplemented stub
 };

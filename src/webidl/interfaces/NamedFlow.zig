@@ -42,19 +42,21 @@ pub const NamedFlow = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NamedFlow", implemented, .{
             .{ "name", "get_name", null },
             .{ "overset", "get_overset", null },
             .{ "firstEmptyRegionIndex", "get_firstEmptyRegionIndex", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getRegions", "call_getRegions", 0 },
             .{ "getContent", "call_getContent", 0 },
             .{ "getRegionsByContent", "call_getRegionsByContent", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -72,14 +74,14 @@ pub const NamedFlow = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NamedFlow", implemented, .{
             .{ "name", "get_name", null },
             .{ "overset", "get_overset", null },
             .{ "firstEmptyRegionIndex", "get_firstEmptyRegionIndex", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NamedFlow", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -93,13 +95,13 @@ pub const NamedFlow = struct {
     );
 
     const delegates = .{
-        .get_firstEmptyRegionIndex = &get_firstEmptyRegionIndex,
-        .get_name = &get_name,
-        .get_overset = &get_overset,
+        .get_firstEmptyRegionIndex = if (implemented.get_firstEmptyRegionIndex) &get_firstEmptyRegionIndex else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_overset = if (implemented.get_overset) &get_overset else null,
 
-        .call_getContent = &call_getContent,
-        .call_getRegions = &call_getRegions,
-        .call_getRegionsByContent = &call_getRegionsByContent,
+        .call_getContent = if (implemented.call_getContent) &call_getContent else null,
+        .call_getRegions = if (implemented.call_getRegions) &call_getRegions else null,
+        .call_getRegionsByContent = if (implemented.call_getRegionsByContent) &call_getRegionsByContent else null,
 
         .deinit = &deinit,
     };
@@ -192,26 +194,33 @@ pub const NamedFlow = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_name) @compileError("NamedFlowImpl declares no get_name: NamedFlow.name is not implemented");
         return try NamedFlowImpl.get_name(instance);
     }
 
     pub fn get_overset(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_overset) @compileError("NamedFlowImpl declares no get_overset: NamedFlow.overset is not implemented");
         return try NamedFlowImpl.get_overset(instance);
     }
 
     pub fn get_firstEmptyRegionIndex(instance: *runtime.Instance) anyerror!i16 {
+        if (comptime !implemented.get_firstEmptyRegionIndex) @compileError("NamedFlowImpl declares no get_firstEmptyRegionIndex: NamedFlow.firstEmptyRegionIndex is not implemented");
         return try NamedFlowImpl.get_firstEmptyRegionIndex(instance);
     }
 
     pub fn call_getRegions(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getRegions) @compileError("NamedFlowImpl declares no call_getRegions: NamedFlow.getRegions is not implemented");
         return try NamedFlowImpl.call_getRegions(instance);
     }
 
     pub fn call_getRegionsByContent(instance: *runtime.Instance, node: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getRegionsByContent) @compileError("NamedFlowImpl declares no call_getRegionsByContent: NamedFlow.getRegionsByContent is not implemented");
+
         return try NamedFlowImpl.call_getRegionsByContent(instance, node);
     }
 
     pub fn call_getContent(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getContent) @compileError("NamedFlowImpl declares no call_getContent: NamedFlow.getContent is not implemented");
         return try NamedFlowImpl.call_getContent(instance);
     }
 
@@ -221,5 +230,18 @@ pub const NamedFlow = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_getRegionsByContent", 0, "Node" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = false, // NamedFlowImpl.get_name is a NotImplemented stub
+        .get_overset = false, // NamedFlowImpl.get_overset is a NotImplemented stub
+        .get_firstEmptyRegionIndex = false, // NamedFlowImpl.get_firstEmptyRegionIndex is a NotImplemented stub
+        .call_getRegions = false, // NamedFlowImpl.call_getRegions is a NotImplemented stub
+        .call_getRegionsByContent = false, // NamedFlowImpl.call_getRegionsByContent is a NotImplemented stub
+        .call_getContent = false, // NamedFlowImpl.call_getContent is a NotImplemented stub
     };
 };

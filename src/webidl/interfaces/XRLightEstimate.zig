@@ -28,15 +28,17 @@ pub const XRLightEstimate = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRLightEstimate", implemented, .{
             .{ "sphericalHarmonicsCoefficients", "get_sphericalHarmonicsCoefficients", null },
             .{ "primaryLightDirection", "get_primaryLightDirection", null },
             .{ "primaryLightIntensity", "get_primaryLightIntensity", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -45,14 +47,14 @@ pub const XRLightEstimate = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRLightEstimate", implemented, .{
             .{ "sphericalHarmonicsCoefficients", "get_sphericalHarmonicsCoefficients", null },
             .{ "primaryLightDirection", "get_primaryLightDirection", null },
             .{ "primaryLightIntensity", "get_primaryLightIntensity", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRLightEstimate", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -66,9 +68,9 @@ pub const XRLightEstimate = struct {
     );
 
     const delegates = .{
-        .get_primaryLightDirection = &get_primaryLightDirection,
-        .get_primaryLightIntensity = &get_primaryLightIntensity,
-        .get_sphericalHarmonicsCoefficients = &get_sphericalHarmonicsCoefficients,
+        .get_primaryLightDirection = if (implemented.get_primaryLightDirection) &get_primaryLightDirection else null,
+        .get_primaryLightIntensity = if (implemented.get_primaryLightIntensity) &get_primaryLightIntensity else null,
+        .get_sphericalHarmonicsCoefficients = if (implemented.get_sphericalHarmonicsCoefficients) &get_sphericalHarmonicsCoefficients else null,
 
         .deinit = &deinit,
     };
@@ -159,14 +161,27 @@ pub const XRLightEstimate = struct {
     }
 
     pub fn get_sphericalHarmonicsCoefficients(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_sphericalHarmonicsCoefficients) @compileError("XRLightEstimateImpl declares no get_sphericalHarmonicsCoefficients: XRLightEstimate.sphericalHarmonicsCoefficients is not implemented");
         return try XRLightEstimateImpl.get_sphericalHarmonicsCoefficients(instance);
     }
 
     pub fn get_primaryLightDirection(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_primaryLightDirection) @compileError("XRLightEstimateImpl declares no get_primaryLightDirection: XRLightEstimate.primaryLightDirection is not implemented");
         return try XRLightEstimateImpl.get_primaryLightDirection(instance);
     }
 
     pub fn get_primaryLightIntensity(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_primaryLightIntensity) @compileError("XRLightEstimateImpl declares no get_primaryLightIntensity: XRLightEstimate.primaryLightIntensity is not implemented");
         return try XRLightEstimateImpl.get_primaryLightIntensity(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_sphericalHarmonicsCoefficients = false, // XRLightEstimateImpl.get_sphericalHarmonicsCoefficients is a NotImplemented stub
+        .get_primaryLightDirection = false, // XRLightEstimateImpl.get_primaryLightDirection is a NotImplemented stub
+        .get_primaryLightIntensity = false, // XRLightEstimateImpl.get_primaryLightIntensity is a NotImplemented stub
+    };
 };

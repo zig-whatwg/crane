@@ -40,8 +40,9 @@ pub const VideoFrame = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("VideoFrame", implemented, .{
             .{ "format", "get_format", null },
             .{ "codedWidth", "get_codedWidth", null },
             .{ "codedHeight", "get_codedHeight", null },
@@ -54,16 +55,17 @@ pub const VideoFrame = struct {
             .{ "duration", "get_duration", null },
             .{ "timestamp", "get_timestamp", null },
             .{ "colorSpace", "get_colorSpace", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "metadata", "call_metadata", 0 },
             .{ "allocationSize", "call_allocationSize", 0 },
             .{ "copyTo", "call_copyTo", 1 },
             .{ "clone", "call_clone", 0 },
             .{ "close", "call_close", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -78,7 +80,7 @@ pub const VideoFrame = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("VideoFrame", implemented, .{
             .{ "format", "get_format", null },
             .{ "codedWidth", "get_codedWidth", null },
             .{ "codedHeight", "get_codedHeight", null },
@@ -91,12 +93,12 @@ pub const VideoFrame = struct {
             .{ "duration", "get_duration", null },
             .{ "timestamp", "get_timestamp", null },
             .{ "colorSpace", "get_colorSpace", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("VideoFrame", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -108,24 +110,24 @@ pub const VideoFrame = struct {
     );
 
     const delegates = .{
-        .get_codedHeight = &get_codedHeight,
-        .get_codedRect = &get_codedRect,
-        .get_codedWidth = &get_codedWidth,
-        .get_colorSpace = &get_colorSpace,
-        .get_displayHeight = &get_displayHeight,
-        .get_displayWidth = &get_displayWidth,
-        .get_duration = &get_duration,
-        .get_flip = &get_flip,
-        .get_format = &get_format,
-        .get_rotation = &get_rotation,
-        .get_timestamp = &get_timestamp,
-        .get_visibleRect = &get_visibleRect,
+        .get_codedHeight = if (implemented.get_codedHeight) &get_codedHeight else null,
+        .get_codedRect = if (implemented.get_codedRect) &get_codedRect else null,
+        .get_codedWidth = if (implemented.get_codedWidth) &get_codedWidth else null,
+        .get_colorSpace = if (implemented.get_colorSpace) &get_colorSpace else null,
+        .get_displayHeight = if (implemented.get_displayHeight) &get_displayHeight else null,
+        .get_displayWidth = if (implemented.get_displayWidth) &get_displayWidth else null,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_flip = if (implemented.get_flip) &get_flip else null,
+        .get_format = if (implemented.get_format) &get_format else null,
+        .get_rotation = if (implemented.get_rotation) &get_rotation else null,
+        .get_timestamp = if (implemented.get_timestamp) &get_timestamp else null,
+        .get_visibleRect = if (implemented.get_visibleRect) &get_visibleRect else null,
 
-        .call_allocationSize = &call_allocationSize,
-        .call_clone = &call_clone,
-        .call_close = &call_close,
-        .call_copyTo = &call_copyTo,
-        .call_metadata = &call_metadata,
+        .call_allocationSize = if (implemented.call_allocationSize) &call_allocationSize else null,
+        .call_clone = if (implemented.call_clone) &call_clone else null,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_copyTo = if (implemented.call_copyTo) &call_copyTo else null,
+        .call_metadata = if (implemented.call_metadata) &call_metadata else null,
 
         .deinit = &deinit,
     };
@@ -282,6 +284,7 @@ pub const VideoFrame = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, args: ConstructorArgs) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("VideoFrameImpl declares no call_constructor: VideoFrame's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(VideoFrameImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -299,70 +302,89 @@ pub const VideoFrame = struct {
     }
 
     pub fn get_format(instance: *runtime.Instance) anyerror!?VideoPixelFormat {
+        if (comptime !implemented.get_format) @compileError("VideoFrameImpl declares no get_format: VideoFrame.format is not implemented");
         return try VideoFrameImpl.get_format(instance);
     }
 
     pub fn get_codedWidth(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_codedWidth) @compileError("VideoFrameImpl declares no get_codedWidth: VideoFrame.codedWidth is not implemented");
         return try VideoFrameImpl.get_codedWidth(instance);
     }
 
     pub fn get_codedHeight(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_codedHeight) @compileError("VideoFrameImpl declares no get_codedHeight: VideoFrame.codedHeight is not implemented");
         return try VideoFrameImpl.get_codedHeight(instance);
     }
 
     pub fn get_codedRect(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_codedRect) @compileError("VideoFrameImpl declares no get_codedRect: VideoFrame.codedRect is not implemented");
         return try VideoFrameImpl.get_codedRect(instance);
     }
 
     pub fn get_visibleRect(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_visibleRect) @compileError("VideoFrameImpl declares no get_visibleRect: VideoFrame.visibleRect is not implemented");
         return try VideoFrameImpl.get_visibleRect(instance);
     }
 
     pub fn get_rotation(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_rotation) @compileError("VideoFrameImpl declares no get_rotation: VideoFrame.rotation is not implemented");
         return try VideoFrameImpl.get_rotation(instance);
     }
 
     pub fn get_flip(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_flip) @compileError("VideoFrameImpl declares no get_flip: VideoFrame.flip is not implemented");
         return try VideoFrameImpl.get_flip(instance);
     }
 
     pub fn get_displayWidth(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_displayWidth) @compileError("VideoFrameImpl declares no get_displayWidth: VideoFrame.displayWidth is not implemented");
         return try VideoFrameImpl.get_displayWidth(instance);
     }
 
     pub fn get_displayHeight(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_displayHeight) @compileError("VideoFrameImpl declares no get_displayHeight: VideoFrame.displayHeight is not implemented");
         return try VideoFrameImpl.get_displayHeight(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!?u64 {
+        if (comptime !implemented.get_duration) @compileError("VideoFrameImpl declares no get_duration: VideoFrame.duration is not implemented");
         return try VideoFrameImpl.get_duration(instance);
     }
 
     pub fn get_timestamp(instance: *runtime.Instance) anyerror!i64 {
+        if (comptime !implemented.get_timestamp) @compileError("VideoFrameImpl declares no get_timestamp: VideoFrame.timestamp is not implemented");
         return try VideoFrameImpl.get_timestamp(instance);
     }
 
     pub fn get_colorSpace(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_colorSpace) @compileError("VideoFrameImpl declares no get_colorSpace: VideoFrame.colorSpace is not implemented");
         return try VideoFrameImpl.get_colorSpace(instance);
     }
 
     pub fn call_allocationSize(instance: *runtime.Instance, options: webidl.Opt(VideoFrameCopyToOptions)) anyerror!u32 {
+        if (comptime !implemented.call_allocationSize) @compileError("VideoFrameImpl declares no call_allocationSize: VideoFrame.allocationSize is not implemented");
+
         return try VideoFrameImpl.call_allocationSize(instance, options);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("VideoFrameImpl declares no call_close: VideoFrame.close is not implemented");
         return try VideoFrameImpl.call_close(instance);
     }
 
     pub fn call_metadata(instance: *runtime.Instance) anyerror!VideoFrameMetadata {
+        if (comptime !implemented.call_metadata) @compileError("VideoFrameImpl declares no call_metadata: VideoFrame.metadata is not implemented");
         return try VideoFrameImpl.call_metadata(instance);
     }
 
     pub fn call_copyTo(instance: *runtime.Instance, destination: AllowSharedBufferSource, options: webidl.Opt(VideoFrameCopyToOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_copyTo) @compileError("VideoFrameImpl declares no call_copyTo: VideoFrame.copyTo is not implemented");
+
         return try VideoFrameImpl.call_copyTo(instance, destination, options);
     }
 
     pub fn call_clone(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_clone) @compileError("VideoFrameImpl declares no call_clone: VideoFrame.clone is not implemented");
         return try VideoFrameImpl.call_clone(instance);
     }
 
@@ -370,5 +392,30 @@ pub const VideoFrame = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_copyTo",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_format = @hasDecl(VideoFrameImpl, "get_format"),
+        .get_codedWidth = false, // VideoFrameImpl.get_codedWidth is a NotImplemented stub
+        .get_codedHeight = false, // VideoFrameImpl.get_codedHeight is a NotImplemented stub
+        .get_codedRect = @hasDecl(VideoFrameImpl, "get_codedRect"),
+        .get_visibleRect = @hasDecl(VideoFrameImpl, "get_visibleRect"),
+        .get_rotation = false, // VideoFrameImpl.get_rotation is a NotImplemented stub
+        .get_flip = false, // VideoFrameImpl.get_flip is a NotImplemented stub
+        .get_displayWidth = false, // VideoFrameImpl.get_displayWidth is a NotImplemented stub
+        .get_displayHeight = false, // VideoFrameImpl.get_displayHeight is a NotImplemented stub
+        .get_duration = @hasDecl(VideoFrameImpl, "get_duration"),
+        .get_timestamp = false, // VideoFrameImpl.get_timestamp is a NotImplemented stub
+        .get_colorSpace = false, // VideoFrameImpl.get_colorSpace is a NotImplemented stub
+        .call_allocationSize = false, // VideoFrameImpl.call_allocationSize is a NotImplemented stub
+        .call_close = false, // VideoFrameImpl.call_close is a NotImplemented stub
+        .call_metadata = false, // VideoFrameImpl.call_metadata is a NotImplemented stub
+        .call_copyTo = false, // VideoFrameImpl.call_copyTo is a NotImplemented stub
+        .call_clone = false, // VideoFrameImpl.call_clone is a NotImplemented stub
+        .call_constructor = @hasDecl(VideoFrameImpl, "call_constructor"),
     };
 };

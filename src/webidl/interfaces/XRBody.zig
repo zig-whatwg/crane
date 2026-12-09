@@ -32,15 +32,17 @@ pub const XRBody = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRBody", implemented, .{
             .{ "size", "get_size", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "get", "call_get", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,12 +53,12 @@ pub const XRBody = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRBody", implemented, .{
             .{ "size", "get_size", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRBody", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -76,9 +78,9 @@ pub const XRBody = struct {
     );
 
     const delegates = .{
-        .get_size = &get_size,
+        .get_size = if (implemented.get_size) &get_size else null,
 
-        .call_get = &call_get,
+        .call_get = if (implemented.call_get) &call_get else null,
 
         .deinit = &deinit,
     };
@@ -169,12 +171,24 @@ pub const XRBody = struct {
     }
 
     pub fn get_size(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_size) @compileError("XRBodyImpl declares no get_size: XRBody.size is not implemented");
         return try XRBodyImpl.get_size(instance);
     }
 
     pub fn call_get(instance: *runtime.Instance, key: XRBodyJoint) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_get) @compileError("XRBodyImpl declares no call_get: XRBody.get is not implemented");
+
         return try XRBodyImpl.call_get(instance, key);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_size = false, // XRBodyImpl.get_size is a NotImplemented stub
+        .call_get = false, // XRBodyImpl.call_get is a NotImplemented stub
+    };
 
     /// Get entries for pair iterable support (used by V8 for iteration)
     /// Returns slice of entries with .name and .value fields

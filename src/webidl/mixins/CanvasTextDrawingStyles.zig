@@ -31,89 +31,140 @@ pub fn installHooks() void {
 }
 
 pub fn get_lang(instance: *runtime.Instance) anyerror!runtime.DOMString {
+    if (comptime !implemented.get_lang) @compileError("CanvasTextDrawingStylesImpl declares no get_lang: CanvasTextDrawingStyles.lang is not implemented");
     return try CanvasTextDrawingStylesImpl.get_lang(instance);
 }
 
 pub fn set_lang(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+    if (comptime !implemented.set_lang) @compileError("CanvasTextDrawingStylesImpl declares no set_lang: CanvasTextDrawingStyles.lang is not implemented");
     try CanvasTextDrawingStylesImpl.set_lang(instance, value);
 }
 
 pub fn get_font(instance: *runtime.Instance) anyerror!runtime.DOMString {
+    if (comptime !implemented.get_font) @compileError("CanvasTextDrawingStylesImpl declares no get_font: CanvasTextDrawingStyles.font is not implemented");
     return try CanvasTextDrawingStylesImpl.get_font(instance);
 }
 
 pub fn set_font(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+    if (comptime !implemented.set_font) @compileError("CanvasTextDrawingStylesImpl declares no set_font: CanvasTextDrawingStyles.font is not implemented");
     try CanvasTextDrawingStylesImpl.set_font(instance, value);
 }
 
 pub fn get_textAlign(instance: *runtime.Instance) anyerror!CanvasTextAlign {
+    if (comptime !implemented.get_textAlign) @compileError("CanvasTextDrawingStylesImpl declares no get_textAlign: CanvasTextDrawingStyles.textAlign is not implemented");
     return try CanvasTextDrawingStylesImpl.get_textAlign(instance);
 }
 
 pub fn set_textAlign(instance: *runtime.Instance, value: CanvasTextAlign) anyerror!void {
+    if (comptime !implemented.set_textAlign) @compileError("CanvasTextDrawingStylesImpl declares no set_textAlign: CanvasTextDrawingStyles.textAlign is not implemented");
     try CanvasTextDrawingStylesImpl.set_textAlign(instance, value);
 }
 
 pub fn get_textBaseline(instance: *runtime.Instance) anyerror!CanvasTextBaseline {
+    if (comptime !implemented.get_textBaseline) @compileError("CanvasTextDrawingStylesImpl declares no get_textBaseline: CanvasTextDrawingStyles.textBaseline is not implemented");
     return try CanvasTextDrawingStylesImpl.get_textBaseline(instance);
 }
 
 pub fn set_textBaseline(instance: *runtime.Instance, value: CanvasTextBaseline) anyerror!void {
+    if (comptime !implemented.set_textBaseline) @compileError("CanvasTextDrawingStylesImpl declares no set_textBaseline: CanvasTextDrawingStyles.textBaseline is not implemented");
     try CanvasTextDrawingStylesImpl.set_textBaseline(instance, value);
 }
 
 pub fn get_direction(instance: *runtime.Instance) anyerror!CanvasDirection {
+    if (comptime !implemented.get_direction) @compileError("CanvasTextDrawingStylesImpl declares no get_direction: CanvasTextDrawingStyles.direction is not implemented");
     return try CanvasTextDrawingStylesImpl.get_direction(instance);
 }
 
 pub fn set_direction(instance: *runtime.Instance, value: CanvasDirection) anyerror!void {
+    if (comptime !implemented.set_direction) @compileError("CanvasTextDrawingStylesImpl declares no set_direction: CanvasTextDrawingStyles.direction is not implemented");
     try CanvasTextDrawingStylesImpl.set_direction(instance, value);
 }
 
 pub fn get_letterSpacing(instance: *runtime.Instance) anyerror!runtime.DOMString {
+    if (comptime !implemented.get_letterSpacing) @compileError("CanvasTextDrawingStylesImpl declares no get_letterSpacing: CanvasTextDrawingStyles.letterSpacing is not implemented");
     return try CanvasTextDrawingStylesImpl.get_letterSpacing(instance);
 }
 
 pub fn set_letterSpacing(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+    if (comptime !implemented.set_letterSpacing) @compileError("CanvasTextDrawingStylesImpl declares no set_letterSpacing: CanvasTextDrawingStyles.letterSpacing is not implemented");
     try CanvasTextDrawingStylesImpl.set_letterSpacing(instance, value);
 }
 
 pub fn get_fontKerning(instance: *runtime.Instance) anyerror!CanvasFontKerning {
+    if (comptime !implemented.get_fontKerning) @compileError("CanvasTextDrawingStylesImpl declares no get_fontKerning: CanvasTextDrawingStyles.fontKerning is not implemented");
     return try CanvasTextDrawingStylesImpl.get_fontKerning(instance);
 }
 
 pub fn set_fontKerning(instance: *runtime.Instance, value: CanvasFontKerning) anyerror!void {
+    if (comptime !implemented.set_fontKerning) @compileError("CanvasTextDrawingStylesImpl declares no set_fontKerning: CanvasTextDrawingStyles.fontKerning is not implemented");
     try CanvasTextDrawingStylesImpl.set_fontKerning(instance, value);
 }
 
 pub fn get_fontStretch(instance: *runtime.Instance) anyerror!CanvasFontStretch {
+    if (comptime !implemented.get_fontStretch) @compileError("CanvasTextDrawingStylesImpl declares no get_fontStretch: CanvasTextDrawingStyles.fontStretch is not implemented");
     return try CanvasTextDrawingStylesImpl.get_fontStretch(instance);
 }
 
 pub fn set_fontStretch(instance: *runtime.Instance, value: CanvasFontStretch) anyerror!void {
+    if (comptime !implemented.set_fontStretch) @compileError("CanvasTextDrawingStylesImpl declares no set_fontStretch: CanvasTextDrawingStyles.fontStretch is not implemented");
     try CanvasTextDrawingStylesImpl.set_fontStretch(instance, value);
 }
 
 pub fn get_fontVariantCaps(instance: *runtime.Instance) anyerror!CanvasFontVariantCaps {
+    if (comptime !implemented.get_fontVariantCaps) @compileError("CanvasTextDrawingStylesImpl declares no get_fontVariantCaps: CanvasTextDrawingStyles.fontVariantCaps is not implemented");
     return try CanvasTextDrawingStylesImpl.get_fontVariantCaps(instance);
 }
 
 pub fn set_fontVariantCaps(instance: *runtime.Instance, value: CanvasFontVariantCaps) anyerror!void {
+    if (comptime !implemented.set_fontVariantCaps) @compileError("CanvasTextDrawingStylesImpl declares no set_fontVariantCaps: CanvasTextDrawingStyles.fontVariantCaps is not implemented");
     try CanvasTextDrawingStylesImpl.set_fontVariantCaps(instance, value);
 }
 
 pub fn get_textRendering(instance: *runtime.Instance) anyerror!CanvasTextRendering {
+    if (comptime !implemented.get_textRendering) @compileError("CanvasTextDrawingStylesImpl declares no get_textRendering: CanvasTextDrawingStyles.textRendering is not implemented");
     return try CanvasTextDrawingStylesImpl.get_textRendering(instance);
 }
 
 pub fn set_textRendering(instance: *runtime.Instance, value: CanvasTextRendering) anyerror!void {
+    if (comptime !implemented.set_textRendering) @compileError("CanvasTextDrawingStylesImpl declares no set_textRendering: CanvasTextDrawingStyles.textRendering is not implemented");
     try CanvasTextDrawingStylesImpl.set_textRendering(instance, value);
 }
 
 pub fn get_wordSpacing(instance: *runtime.Instance) anyerror!runtime.DOMString {
+    if (comptime !implemented.get_wordSpacing) @compileError("CanvasTextDrawingStylesImpl declares no get_wordSpacing: CanvasTextDrawingStyles.wordSpacing is not implemented");
     return try CanvasTextDrawingStylesImpl.get_wordSpacing(instance);
 }
 
 pub fn set_wordSpacing(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+    if (comptime !implemented.set_wordSpacing) @compileError("CanvasTextDrawingStylesImpl declares no set_wordSpacing: CanvasTextDrawingStyles.wordSpacing is not implemented");
     try CanvasTextDrawingStylesImpl.set_wordSpacing(instance, value);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_lang = @hasDecl(CanvasTextDrawingStylesImpl, "get_lang"),
+    .set_lang = @hasDecl(CanvasTextDrawingStylesImpl, "set_lang"),
+    .get_font = @hasDecl(CanvasTextDrawingStylesImpl, "get_font"),
+    .set_font = @hasDecl(CanvasTextDrawingStylesImpl, "set_font"),
+    .get_textAlign = @hasDecl(CanvasTextDrawingStylesImpl, "get_textAlign"),
+    .set_textAlign = @hasDecl(CanvasTextDrawingStylesImpl, "set_textAlign"),
+    .get_textBaseline = @hasDecl(CanvasTextDrawingStylesImpl, "get_textBaseline"),
+    .set_textBaseline = @hasDecl(CanvasTextDrawingStylesImpl, "set_textBaseline"),
+    .get_direction = @hasDecl(CanvasTextDrawingStylesImpl, "get_direction"),
+    .set_direction = @hasDecl(CanvasTextDrawingStylesImpl, "set_direction"),
+    .get_letterSpacing = @hasDecl(CanvasTextDrawingStylesImpl, "get_letterSpacing"),
+    .set_letterSpacing = @hasDecl(CanvasTextDrawingStylesImpl, "set_letterSpacing"),
+    .get_fontKerning = @hasDecl(CanvasTextDrawingStylesImpl, "get_fontKerning"),
+    .set_fontKerning = @hasDecl(CanvasTextDrawingStylesImpl, "set_fontKerning"),
+    .get_fontStretch = @hasDecl(CanvasTextDrawingStylesImpl, "get_fontStretch"),
+    .set_fontStretch = @hasDecl(CanvasTextDrawingStylesImpl, "set_fontStretch"),
+    .get_fontVariantCaps = @hasDecl(CanvasTextDrawingStylesImpl, "get_fontVariantCaps"),
+    .set_fontVariantCaps = @hasDecl(CanvasTextDrawingStylesImpl, "set_fontVariantCaps"),
+    .get_textRendering = @hasDecl(CanvasTextDrawingStylesImpl, "get_textRendering"),
+    .set_textRendering = @hasDecl(CanvasTextDrawingStylesImpl, "set_textRendering"),
+    .get_wordSpacing = @hasDecl(CanvasTextDrawingStylesImpl, "get_wordSpacing"),
+    .set_wordSpacing = @hasDecl(CanvasTextDrawingStylesImpl, "set_wordSpacing"),
+};

@@ -36,17 +36,19 @@ pub const GPUQuerySet = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPUQuerySet", implemented, .{
             .{ "type", "get_type", null },
             .{ "count", "get_count", null },
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "destroy", "call_destroy", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -57,14 +59,14 @@ pub const GPUQuerySet = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPUQuerySet", implemented, .{
             .{ "type", "get_type", null },
             .{ "count", "get_count", null },
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPUQuerySet", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -78,13 +80,13 @@ pub const GPUQuerySet = struct {
     );
 
     const delegates = .{
-        .get_count = &get_count,
-        .get_label = &get_label,
-        .get_type = &get_type,
+        .get_count = if (implemented.get_count) &get_count else null,
+        .get_label = if (implemented.get_label) &get_label else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_label = &set_label,
+        .set_label = if (implemented.set_label) &set_label else null,
 
-        .call_destroy = &call_destroy,
+        .call_destroy = if (implemented.call_destroy) &call_destroy else null,
 
         .deinit = &deinit,
     };
@@ -175,10 +177,12 @@ pub const GPUQuerySet = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!GPUQueryType {
+        if (comptime !implemented.get_type) @compileError("GPUQuerySetImpl declares no get_type: GPUQuerySet.type is not implemented");
         return try GPUQuerySetImpl.get_type(instance);
     }
 
     pub fn get_count(instance: *runtime.Instance) anyerror!GPUSize32Out {
+        if (comptime !implemented.get_count) @compileError("GPUQuerySetImpl declares no get_count: GPUQuerySet.count is not implemented");
         return try GPUQuerySetImpl.get_count(instance);
     }
 
@@ -186,6 +190,19 @@ pub const GPUQuerySet = struct {
     pub const set_label = mixins.GPUObjectBase.set_label;
 
     pub fn call_destroy(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_destroy) @compileError("GPUQuerySetImpl declares no call_destroy: GPUQuerySet.destroy is not implemented");
         return try GPUQuerySetImpl.call_destroy(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = false, // GPUQuerySetImpl.get_type is a NotImplemented stub
+        .get_count = false, // GPUQuerySetImpl.get_count is a NotImplemented stub
+        .get_label = mixins.GPUObjectBase.implemented.get_label,
+        .set_label = mixins.GPUObjectBase.implemented.set_label,
+        .call_destroy = false, // GPUQuerySetImpl.call_destroy is a NotImplemented stub
+    };
 };

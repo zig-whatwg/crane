@@ -27,19 +27,21 @@ pub const SVGLength = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGLength", implemented, .{
             .{ "unitType", "get_unitType", null },
             .{ "value", "get_value", "set_value" },
             .{ "valueInSpecifiedUnits", "get_valueInSpecifiedUnits", "set_valueInSpecifiedUnits" },
             .{ "valueAsString", "get_valueAsString", "set_valueAsString" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "newValueSpecifiedUnits", "call_newValueSpecifiedUnits", 2 },
             .{ "convertToSpecifiedUnits", "call_convertToSpecifiedUnits", 1 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -66,15 +68,15 @@ pub const SVGLength = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGLength", implemented, .{
             .{ "unitType", "get_unitType", null },
             .{ "value", "get_value", "set_value" },
             .{ "valueInSpecifiedUnits", "get_valueInSpecifiedUnits", "set_valueInSpecifiedUnits" },
             .{ "valueAsString", "get_valueAsString", "set_valueAsString" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGLength", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -158,17 +160,17 @@ pub const SVGLength = struct {
         .get_SVG_LENGTHTYPE_PT = &get_SVG_LENGTHTYPE_PT,
         .get_SVG_LENGTHTYPE_PX = &get_SVG_LENGTHTYPE_PX,
         .get_SVG_LENGTHTYPE_UNKNOWN = &get_SVG_LENGTHTYPE_UNKNOWN,
-        .get_unitType = &get_unitType,
-        .get_value = &get_value,
-        .get_valueAsString = &get_valueAsString,
-        .get_valueInSpecifiedUnits = &get_valueInSpecifiedUnits,
+        .get_unitType = if (implemented.get_unitType) &get_unitType else null,
+        .get_value = if (implemented.get_value) &get_value else null,
+        .get_valueAsString = if (implemented.get_valueAsString) &get_valueAsString else null,
+        .get_valueInSpecifiedUnits = if (implemented.get_valueInSpecifiedUnits) &get_valueInSpecifiedUnits else null,
 
-        .set_value = &set_value,
-        .set_valueAsString = &set_valueAsString,
-        .set_valueInSpecifiedUnits = &set_valueInSpecifiedUnits,
+        .set_value = if (implemented.set_value) &set_value else null,
+        .set_valueAsString = if (implemented.set_valueAsString) &set_valueAsString else null,
+        .set_valueInSpecifiedUnits = if (implemented.set_valueInSpecifiedUnits) &set_valueInSpecifiedUnits else null,
 
-        .call_convertToSpecifiedUnits = &call_convertToSpecifiedUnits,
-        .call_newValueSpecifiedUnits = &call_newValueSpecifiedUnits,
+        .call_convertToSpecifiedUnits = if (implemented.call_convertToSpecifiedUnits) &call_convertToSpecifiedUnits else null,
+        .call_newValueSpecifiedUnits = if (implemented.call_newValueSpecifiedUnits) &call_newValueSpecifiedUnits else null,
 
         .deinit = &deinit,
     };
@@ -259,38 +261,49 @@ pub const SVGLength = struct {
     }
 
     pub fn get_unitType(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_unitType) @compileError("SVGLengthImpl declares no get_unitType: SVGLength.unitType is not implemented");
         return try SVGLengthImpl.get_unitType(instance);
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_value) @compileError("SVGLengthImpl declares no get_value: SVGLength.value is not implemented");
         return try SVGLengthImpl.get_value(instance);
     }
 
     pub fn set_value(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_value) @compileError("SVGLengthImpl declares no set_value: SVGLength.value is not implemented");
         try SVGLengthImpl.set_value(instance, value);
     }
 
     pub fn get_valueInSpecifiedUnits(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_valueInSpecifiedUnits) @compileError("SVGLengthImpl declares no get_valueInSpecifiedUnits: SVGLength.valueInSpecifiedUnits is not implemented");
         return try SVGLengthImpl.get_valueInSpecifiedUnits(instance);
     }
 
     pub fn set_valueInSpecifiedUnits(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_valueInSpecifiedUnits) @compileError("SVGLengthImpl declares no set_valueInSpecifiedUnits: SVGLength.valueInSpecifiedUnits is not implemented");
         try SVGLengthImpl.set_valueInSpecifiedUnits(instance, value);
     }
 
     pub fn get_valueAsString(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_valueAsString) @compileError("SVGLengthImpl declares no get_valueAsString: SVGLength.valueAsString is not implemented");
         return try SVGLengthImpl.get_valueAsString(instance);
     }
 
     pub fn set_valueAsString(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_valueAsString) @compileError("SVGLengthImpl declares no set_valueAsString: SVGLength.valueAsString is not implemented");
         try SVGLengthImpl.set_valueAsString(instance, value);
     }
 
     pub fn call_newValueSpecifiedUnits(instance: *runtime.Instance, unitType: u16, valueInSpecifiedUnits: f32) anyerror!void {
+        if (comptime !implemented.call_newValueSpecifiedUnits) @compileError("SVGLengthImpl declares no call_newValueSpecifiedUnits: SVGLength.newValueSpecifiedUnits is not implemented");
+
         return try SVGLengthImpl.call_newValueSpecifiedUnits(instance, unitType, valueInSpecifiedUnits);
     }
 
     pub fn call_convertToSpecifiedUnits(instance: *runtime.Instance, unitType: u16) anyerror!void {
+        if (comptime !implemented.call_convertToSpecifiedUnits) @compileError("SVGLengthImpl declares no call_convertToSpecifiedUnits: SVGLength.convertToSpecifiedUnits is not implemented");
+
         return try SVGLengthImpl.call_convertToSpecifiedUnits(instance, unitType);
     }
 
@@ -301,5 +314,21 @@ pub const SVGLength = struct {
         .{ "set_value", 0b1 },
         .{ "set_valueInSpecifiedUnits", 0b1 },
         .{ "call_newValueSpecifiedUnits", 0b10 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_unitType = @hasDecl(SVGLengthImpl, "get_unitType"),
+        .get_value = @hasDecl(SVGLengthImpl, "get_value"),
+        .set_value = @hasDecl(SVGLengthImpl, "set_value"),
+        .get_valueInSpecifiedUnits = @hasDecl(SVGLengthImpl, "get_valueInSpecifiedUnits"),
+        .set_valueInSpecifiedUnits = @hasDecl(SVGLengthImpl, "set_valueInSpecifiedUnits"),
+        .get_valueAsString = @hasDecl(SVGLengthImpl, "get_valueAsString"),
+        .set_valueAsString = @hasDecl(SVGLengthImpl, "set_valueAsString"),
+        .call_newValueSpecifiedUnits = @hasDecl(SVGLengthImpl, "call_newValueSpecifiedUnits"),
+        .call_convertToSpecifiedUnits = @hasDecl(SVGLengthImpl, "call_convertToSpecifiedUnits"),
     };
 };

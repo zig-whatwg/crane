@@ -37,14 +37,16 @@ pub const PresentationAvailability = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PresentationAvailability", implemented, .{
             .{ "value", "get_value", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -58,13 +60,13 @@ pub const PresentationAvailability = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PresentationAvailability", implemented, .{
             .{ "value", "get_value", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PresentationAvailability", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -78,10 +80,10 @@ pub const PresentationAvailability = struct {
     );
 
     const delegates = .{
-        .get_onchange = &get_onchange,
-        .get_value = &get_value,
+        .get_onchange = if (implemented.get_onchange) &get_onchange else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
-        .set_onchange = &set_onchange,
+        .set_onchange = if (implemented.set_onchange) &set_onchange else null,
 
         .deinit = &deinit,
     };
@@ -174,21 +176,32 @@ pub const PresentationAvailability = struct {
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_value) @compileError("PresentationAvailabilityImpl declares no get_value: PresentationAvailability.value is not implemented");
         return try PresentationAvailabilityImpl.get_value(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PresentationAvailabilityImpl, "get_onchange")) return try PresentationAvailabilityImpl.get_onchange(instance);
+        if (comptime !@hasDecl(PresentationAvailabilityImpl, "get_onchange")) @compileError("PresentationAvailabilityImpl.get_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onchange");
     }
 
     pub fn set_onchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PresentationAvailabilityImpl, "set_onchange")) return try PresentationAvailabilityImpl.set_onchange(instance, value);
+        if (comptime !@hasDecl(PresentationAvailabilityImpl, "set_onchange")) @compileError("PresentationAvailabilityImpl.set_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onchange", value);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onchange"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_value = false, // PresentationAvailabilityImpl.get_value is a NotImplemented stub
+        .get_onchange = true,
+        .set_onchange = true,
+    };
 };

@@ -22,8 +22,9 @@ pub const CSS = struct {
         pub const BaseType = null;
         pub const MixinTypes = &.{};
 
-        /// Method binding hints (JS name, Zig function name, WebIDL length)
-        pub const methods = .{
+        /// Method binding hints (JS name, Zig function name, WebIDL length),
+        /// only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "parseDeclarationList", "call_parseDeclarationList", 1 },
             .{ "parseCommaValueList", "call_parseCommaValueList", 1 },
             .{ "ric", "call_ric", 1 },
@@ -98,7 +99,7 @@ pub const CSS = struct {
             .{ "parseValueList", "call_parseValueList", 1 },
             .{ "vh", "call_vh", 1 },
             .{ "lvi", "call_lvi", 1 },
-        };
+        });
 
         pub const has_constructor = false;
         pub const properties = .{};
@@ -111,6 +112,86 @@ pub const CSS = struct {
             .{ "layoutWorklet", "get_layoutWorklet", @hasDecl(CSS_impl, "get_layoutWorklet") },
             .{ "paintWorklet", "get_paintWorklet", @hasDecl(CSS_impl, "get_paintWorklet") },
         };
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each operation's impl function exists. An operation is exposed if and
+    /// only if it does: Meta.methods keeps only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_parseDeclarationList = false, // CSS_impl.call_parseDeclarationList is a NotImplemented stub
+        .call_parseCommaValueList = false, // CSS_impl.call_parseCommaValueList is a NotImplemented stub
+        .call_ric = @hasDecl(CSS_impl, "call_ric"),
+        .call_lvmin = @hasDecl(CSS_impl, "call_lvmin"),
+        .call_cqmax = @hasDecl(CSS_impl, "call_cqmax"),
+        .call_svmin = @hasDecl(CSS_impl, "call_svmin"),
+        .call_s = @hasDecl(CSS_impl, "call_s"),
+        .call_ch = @hasDecl(CSS_impl, "call_ch"),
+        .call_rcap = @hasDecl(CSS_impl, "call_rcap"),
+        .call_vi = @hasDecl(CSS_impl, "call_vi"),
+        .call_supports = webidl.exposure.overloadSet("CSS", "supports", .{ @hasDecl(CSS_impl, "call_supports"), @hasDecl(CSS_impl, "call_supports__1") }),
+        .call_lh = @hasDecl(CSS_impl, "call_lh"),
+        .call_cqh = @hasDecl(CSS_impl, "call_cqh"),
+        .call_cm = @hasDecl(CSS_impl, "call_cm"),
+        .call_Hz = @hasDecl(CSS_impl, "call_Hz"),
+        .call_escape = @hasDecl(CSS_impl, "call_escape"),
+        .call_svb = @hasDecl(CSS_impl, "call_svb"),
+        .call_svh = @hasDecl(CSS_impl, "call_svh"),
+        .call_in = @hasDecl(CSS_impl, "call_in"),
+        .call_vmax = @hasDecl(CSS_impl, "call_vmax"),
+        .call_deg = @hasDecl(CSS_impl, "call_deg"),
+        .call_dvb = @hasDecl(CSS_impl, "call_dvb"),
+        .call_lvw = @hasDecl(CSS_impl, "call_lvw"),
+        .call_cqb = @hasDecl(CSS_impl, "call_cqb"),
+        .call_pt = @hasDecl(CSS_impl, "call_pt"),
+        .call_kHz = @hasDecl(CSS_impl, "call_kHz"),
+        .call_fr = @hasDecl(CSS_impl, "call_fr"),
+        .call_ex = @hasDecl(CSS_impl, "call_ex"),
+        .call_Q = @hasDecl(CSS_impl, "call_Q"),
+        .call_dpcm = @hasDecl(CSS_impl, "call_dpcm"),
+        .call_rch = @hasDecl(CSS_impl, "call_rch"),
+        .call_rex = @hasDecl(CSS_impl, "call_rex"),
+        .call_parseRuleList = false, // CSS_impl.call_parseRuleList is a NotImplemented stub
+        .call_rad = @hasDecl(CSS_impl, "call_rad"),
+        .call_mm = @hasDecl(CSS_impl, "call_mm"),
+        .call_svmax = @hasDecl(CSS_impl, "call_svmax"),
+        .call_cqw = @hasDecl(CSS_impl, "call_cqw"),
+        .call_percent = @hasDecl(CSS_impl, "call_percent"),
+        .call_em = @hasDecl(CSS_impl, "call_em"),
+        .call_grad = @hasDecl(CSS_impl, "call_grad"),
+        .call_vmin = @hasDecl(CSS_impl, "call_vmin"),
+        .call_dvh = @hasDecl(CSS_impl, "call_dvh"),
+        .call_svw = @hasDecl(CSS_impl, "call_svw"),
+        .call_vb = @hasDecl(CSS_impl, "call_vb"),
+        .call_lvh = @hasDecl(CSS_impl, "call_lvh"),
+        .call_rem = @hasDecl(CSS_impl, "call_rem"),
+        .call_lvb = @hasDecl(CSS_impl, "call_lvb"),
+        .call_svi = @hasDecl(CSS_impl, "call_svi"),
+        .call_vw = @hasDecl(CSS_impl, "call_vw"),
+        .call_parseRule = false, // CSS_impl.call_parseRule is a NotImplemented stub
+        .call_cap = @hasDecl(CSS_impl, "call_cap"),
+        .call_dvw = @hasDecl(CSS_impl, "call_dvw"),
+        .call_dvmax = @hasDecl(CSS_impl, "call_dvmax"),
+        .call_dpi = @hasDecl(CSS_impl, "call_dpi"),
+        .call_number = @hasDecl(CSS_impl, "call_number"),
+        .call_lvmax = @hasDecl(CSS_impl, "call_lvmax"),
+        .call_ic = @hasDecl(CSS_impl, "call_ic"),
+        .call_rlh = @hasDecl(CSS_impl, "call_rlh"),
+        .call_turn = @hasDecl(CSS_impl, "call_turn"),
+        .call_px = @hasDecl(CSS_impl, "call_px"),
+        .call_parseDeclaration = false, // CSS_impl.call_parseDeclaration is a NotImplemented stub
+        .call_parseStylesheet = false, // CSS_impl.call_parseStylesheet is a NotImplemented stub
+        .call_cqmin = @hasDecl(CSS_impl, "call_cqmin"),
+        .call_parseValue = false, // CSS_impl.call_parseValue is a NotImplemented stub
+        .call_registerProperty = @hasDecl(CSS_impl, "call_registerProperty"),
+        .call_dvi = @hasDecl(CSS_impl, "call_dvi"),
+        .call_pc = @hasDecl(CSS_impl, "call_pc"),
+        .call_dppx = @hasDecl(CSS_impl, "call_dppx"),
+        .call_cqi = @hasDecl(CSS_impl, "call_cqi"),
+        .call_ms = @hasDecl(CSS_impl, "call_ms"),
+        .call_dvmin = @hasDecl(CSS_impl, "call_dvmin"),
+        .call_parseValueList = false, // CSS_impl.call_parseValueList is a NotImplemented stub
+        .call_vh = @hasDecl(CSS_impl, "call_vh"),
+        .call_lvi = @hasDecl(CSS_impl, "call_lvi"),
     };
 
     pub const State = struct {};
@@ -185,46 +266,57 @@ pub const CSS = struct {
     };
 
     pub fn call_parseDeclarationList(ctx: runtime.Context, css: typedefs.CSSStringSource, options: webidl.Opt(dictionaries.CSSParserOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_parseDeclarationList) @compileError("CSS_impl declares no call_parseDeclarationList: CSS.parseDeclarationList is not implemented");
         return try CSS_impl.call_parseDeclarationList(ctx, css, options);
     }
 
     pub fn call_parseCommaValueList(ctx: runtime.Context, css: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_parseCommaValueList) @compileError("CSS_impl declares no call_parseCommaValueList: CSS.parseCommaValueList is not implemented");
         return try CSS_impl.call_parseCommaValueList(ctx, css);
     }
 
     pub fn call_ric(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_ric) @compileError("CSS_impl declares no call_ric: CSS.ric is not implemented");
         return try CSS_impl.call_ric(ctx, value);
     }
 
     pub fn call_lvmin(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_lvmin) @compileError("CSS_impl declares no call_lvmin: CSS.lvmin is not implemented");
         return try CSS_impl.call_lvmin(ctx, value);
     }
 
     pub fn call_cqmax(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cqmax) @compileError("CSS_impl declares no call_cqmax: CSS.cqmax is not implemented");
         return try CSS_impl.call_cqmax(ctx, value);
     }
 
     pub fn call_svmin(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_svmin) @compileError("CSS_impl declares no call_svmin: CSS.svmin is not implemented");
         return try CSS_impl.call_svmin(ctx, value);
     }
 
     pub fn call_s(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_s) @compileError("CSS_impl declares no call_s: CSS.s is not implemented");
         return try CSS_impl.call_s(ctx, value);
     }
 
     pub fn call_ch(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_ch) @compileError("CSS_impl declares no call_ch: CSS.ch is not implemented");
         return try CSS_impl.call_ch(ctx, value);
     }
 
     pub fn call_rcap(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_rcap) @compileError("CSS_impl declares no call_rcap: CSS.rcap is not implemented");
         return try CSS_impl.call_rcap(ctx, value);
     }
 
     pub fn call_vi(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_vi) @compileError("CSS_impl declares no call_vi: CSS.vi is not implemented");
         return try CSS_impl.call_vi(ctx, value);
     }
 
     pub fn call_supports(ctx: runtime.Context, property: runtime.DOMString, value: runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_supports) @compileError("CSS_impl declares no call_supports: CSS.supports is not implemented");
         return try CSS_impl.call_supports(ctx, property, value);
     }
 
@@ -237,254 +329,317 @@ pub const CSS = struct {
     }
 
     pub fn call_lh(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_lh) @compileError("CSS_impl declares no call_lh: CSS.lh is not implemented");
         return try CSS_impl.call_lh(ctx, value);
     }
 
     pub fn call_cqh(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cqh) @compileError("CSS_impl declares no call_cqh: CSS.cqh is not implemented");
         return try CSS_impl.call_cqh(ctx, value);
     }
 
     pub fn call_cm(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cm) @compileError("CSS_impl declares no call_cm: CSS.cm is not implemented");
         return try CSS_impl.call_cm(ctx, value);
     }
 
     pub fn call_Hz(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_Hz) @compileError("CSS_impl declares no call_Hz: CSS.Hz is not implemented");
         return try CSS_impl.call_Hz(ctx, value);
     }
 
     pub fn call_escape(ctx: runtime.Context, ident: runtime.DOMString) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_escape) @compileError("CSS_impl declares no call_escape: CSS.escape is not implemented");
         return try CSS_impl.call_escape(ctx, ident);
     }
 
     pub fn call_svb(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_svb) @compileError("CSS_impl declares no call_svb: CSS.svb is not implemented");
         return try CSS_impl.call_svb(ctx, value);
     }
 
     pub fn call_svh(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_svh) @compileError("CSS_impl declares no call_svh: CSS.svh is not implemented");
         return try CSS_impl.call_svh(ctx, value);
     }
 
     pub fn call_in(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_in) @compileError("CSS_impl declares no call_in: CSS.in is not implemented");
         return try CSS_impl.call_in(ctx, value);
     }
 
     pub fn call_vmax(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_vmax) @compileError("CSS_impl declares no call_vmax: CSS.vmax is not implemented");
         return try CSS_impl.call_vmax(ctx, value);
     }
 
     pub fn call_deg(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_deg) @compileError("CSS_impl declares no call_deg: CSS.deg is not implemented");
         return try CSS_impl.call_deg(ctx, value);
     }
 
     pub fn call_dvb(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_dvb) @compileError("CSS_impl declares no call_dvb: CSS.dvb is not implemented");
         return try CSS_impl.call_dvb(ctx, value);
     }
 
     pub fn call_lvw(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_lvw) @compileError("CSS_impl declares no call_lvw: CSS.lvw is not implemented");
         return try CSS_impl.call_lvw(ctx, value);
     }
 
     pub fn call_cqb(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cqb) @compileError("CSS_impl declares no call_cqb: CSS.cqb is not implemented");
         return try CSS_impl.call_cqb(ctx, value);
     }
 
     pub fn call_pt(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_pt) @compileError("CSS_impl declares no call_pt: CSS.pt is not implemented");
         return try CSS_impl.call_pt(ctx, value);
     }
 
     pub fn call_kHz(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_kHz) @compileError("CSS_impl declares no call_kHz: CSS.kHz is not implemented");
         return try CSS_impl.call_kHz(ctx, value);
     }
 
     pub fn call_fr(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_fr) @compileError("CSS_impl declares no call_fr: CSS.fr is not implemented");
         return try CSS_impl.call_fr(ctx, value);
     }
 
     pub fn call_ex(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_ex) @compileError("CSS_impl declares no call_ex: CSS.ex is not implemented");
         return try CSS_impl.call_ex(ctx, value);
     }
 
     pub fn call_Q(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_Q) @compileError("CSS_impl declares no call_Q: CSS.Q is not implemented");
         return try CSS_impl.call_Q(ctx, value);
     }
 
     pub fn call_dpcm(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_dpcm) @compileError("CSS_impl declares no call_dpcm: CSS.dpcm is not implemented");
         return try CSS_impl.call_dpcm(ctx, value);
     }
 
     pub fn call_rch(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_rch) @compileError("CSS_impl declares no call_rch: CSS.rch is not implemented");
         return try CSS_impl.call_rch(ctx, value);
     }
 
     pub fn call_rex(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_rex) @compileError("CSS_impl declares no call_rex: CSS.rex is not implemented");
         return try CSS_impl.call_rex(ctx, value);
     }
 
     pub fn call_parseRuleList(ctx: runtime.Context, css: typedefs.CSSStringSource, options: webidl.Opt(dictionaries.CSSParserOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_parseRuleList) @compileError("CSS_impl declares no call_parseRuleList: CSS.parseRuleList is not implemented");
         return try CSS_impl.call_parseRuleList(ctx, css, options);
     }
 
     pub fn call_rad(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_rad) @compileError("CSS_impl declares no call_rad: CSS.rad is not implemented");
         return try CSS_impl.call_rad(ctx, value);
     }
 
     pub fn call_mm(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_mm) @compileError("CSS_impl declares no call_mm: CSS.mm is not implemented");
         return try CSS_impl.call_mm(ctx, value);
     }
 
     pub fn call_svmax(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_svmax) @compileError("CSS_impl declares no call_svmax: CSS.svmax is not implemented");
         return try CSS_impl.call_svmax(ctx, value);
     }
 
     pub fn call_cqw(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cqw) @compileError("CSS_impl declares no call_cqw: CSS.cqw is not implemented");
         return try CSS_impl.call_cqw(ctx, value);
     }
 
     pub fn call_percent(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_percent) @compileError("CSS_impl declares no call_percent: CSS.percent is not implemented");
         return try CSS_impl.call_percent(ctx, value);
     }
 
     pub fn call_em(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_em) @compileError("CSS_impl declares no call_em: CSS.em is not implemented");
         return try CSS_impl.call_em(ctx, value);
     }
 
     pub fn call_grad(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_grad) @compileError("CSS_impl declares no call_grad: CSS.grad is not implemented");
         return try CSS_impl.call_grad(ctx, value);
     }
 
     pub fn call_vmin(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_vmin) @compileError("CSS_impl declares no call_vmin: CSS.vmin is not implemented");
         return try CSS_impl.call_vmin(ctx, value);
     }
 
     pub fn call_dvh(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_dvh) @compileError("CSS_impl declares no call_dvh: CSS.dvh is not implemented");
         return try CSS_impl.call_dvh(ctx, value);
     }
 
     pub fn call_svw(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_svw) @compileError("CSS_impl declares no call_svw: CSS.svw is not implemented");
         return try CSS_impl.call_svw(ctx, value);
     }
 
     pub fn call_vb(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_vb) @compileError("CSS_impl declares no call_vb: CSS.vb is not implemented");
         return try CSS_impl.call_vb(ctx, value);
     }
 
     pub fn call_lvh(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_lvh) @compileError("CSS_impl declares no call_lvh: CSS.lvh is not implemented");
         return try CSS_impl.call_lvh(ctx, value);
     }
 
     pub fn call_rem(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_rem) @compileError("CSS_impl declares no call_rem: CSS.rem is not implemented");
         return try CSS_impl.call_rem(ctx, value);
     }
 
     pub fn call_lvb(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_lvb) @compileError("CSS_impl declares no call_lvb: CSS.lvb is not implemented");
         return try CSS_impl.call_lvb(ctx, value);
     }
 
     pub fn call_svi(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_svi) @compileError("CSS_impl declares no call_svi: CSS.svi is not implemented");
         return try CSS_impl.call_svi(ctx, value);
     }
 
     pub fn call_vw(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_vw) @compileError("CSS_impl declares no call_vw: CSS.vw is not implemented");
         return try CSS_impl.call_vw(ctx, value);
     }
 
     pub fn call_parseRule(ctx: runtime.Context, css: typedefs.CSSStringSource, options: webidl.Opt(dictionaries.CSSParserOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_parseRule) @compileError("CSS_impl declares no call_parseRule: CSS.parseRule is not implemented");
         return try CSS_impl.call_parseRule(ctx, css, options);
     }
 
     pub fn call_cap(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cap) @compileError("CSS_impl declares no call_cap: CSS.cap is not implemented");
         return try CSS_impl.call_cap(ctx, value);
     }
 
     pub fn call_dvw(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_dvw) @compileError("CSS_impl declares no call_dvw: CSS.dvw is not implemented");
         return try CSS_impl.call_dvw(ctx, value);
     }
 
     pub fn call_dvmax(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_dvmax) @compileError("CSS_impl declares no call_dvmax: CSS.dvmax is not implemented");
         return try CSS_impl.call_dvmax(ctx, value);
     }
 
     pub fn call_dpi(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_dpi) @compileError("CSS_impl declares no call_dpi: CSS.dpi is not implemented");
         return try CSS_impl.call_dpi(ctx, value);
     }
 
     pub fn call_number(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_number) @compileError("CSS_impl declares no call_number: CSS.number is not implemented");
         return try CSS_impl.call_number(ctx, value);
     }
 
     pub fn call_lvmax(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_lvmax) @compileError("CSS_impl declares no call_lvmax: CSS.lvmax is not implemented");
         return try CSS_impl.call_lvmax(ctx, value);
     }
 
     pub fn call_ic(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_ic) @compileError("CSS_impl declares no call_ic: CSS.ic is not implemented");
         return try CSS_impl.call_ic(ctx, value);
     }
 
     pub fn call_rlh(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_rlh) @compileError("CSS_impl declares no call_rlh: CSS.rlh is not implemented");
         return try CSS_impl.call_rlh(ctx, value);
     }
 
     pub fn call_turn(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_turn) @compileError("CSS_impl declares no call_turn: CSS.turn is not implemented");
         return try CSS_impl.call_turn(ctx, value);
     }
 
     pub fn call_px(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_px) @compileError("CSS_impl declares no call_px: CSS.px is not implemented");
         return try CSS_impl.call_px(ctx, value);
     }
 
     pub fn call_parseDeclaration(ctx: runtime.Context, css: runtime.DOMString, options: webidl.Opt(dictionaries.CSSParserOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_parseDeclaration) @compileError("CSS_impl declares no call_parseDeclaration: CSS.parseDeclaration is not implemented");
         return try CSS_impl.call_parseDeclaration(ctx, css, options);
     }
 
     pub fn call_parseStylesheet(ctx: runtime.Context, css: typedefs.CSSStringSource, options: webidl.Opt(dictionaries.CSSParserOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_parseStylesheet) @compileError("CSS_impl declares no call_parseStylesheet: CSS.parseStylesheet is not implemented");
         return try CSS_impl.call_parseStylesheet(ctx, css, options);
     }
 
     pub fn call_cqmin(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cqmin) @compileError("CSS_impl declares no call_cqmin: CSS.cqmin is not implemented");
         return try CSS_impl.call_cqmin(ctx, value);
     }
 
     pub fn call_parseValue(ctx: runtime.Context, css: runtime.DOMString) anyerror!typedefs.CSSToken {
+        if (comptime !implemented.call_parseValue) @compileError("CSS_impl declares no call_parseValue: CSS.parseValue is not implemented");
         return try CSS_impl.call_parseValue(ctx, css);
     }
 
     pub fn call_registerProperty(ctx: runtime.Context, definition: dictionaries.PropertyDefinition) anyerror!void {
+        if (comptime !implemented.call_registerProperty) @compileError("CSS_impl declares no call_registerProperty: CSS.registerProperty is not implemented");
         return try CSS_impl.call_registerProperty(ctx, definition);
     }
 
     pub fn call_dvi(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_dvi) @compileError("CSS_impl declares no call_dvi: CSS.dvi is not implemented");
         return try CSS_impl.call_dvi(ctx, value);
     }
 
     pub fn call_pc(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_pc) @compileError("CSS_impl declares no call_pc: CSS.pc is not implemented");
         return try CSS_impl.call_pc(ctx, value);
     }
 
     pub fn call_dppx(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_dppx) @compileError("CSS_impl declares no call_dppx: CSS.dppx is not implemented");
         return try CSS_impl.call_dppx(ctx, value);
     }
 
     pub fn call_cqi(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cqi) @compileError("CSS_impl declares no call_cqi: CSS.cqi is not implemented");
         return try CSS_impl.call_cqi(ctx, value);
     }
 
     pub fn call_ms(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_ms) @compileError("CSS_impl declares no call_ms: CSS.ms is not implemented");
         return try CSS_impl.call_ms(ctx, value);
     }
 
     pub fn call_dvmin(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_dvmin) @compileError("CSS_impl declares no call_dvmin: CSS.dvmin is not implemented");
         return try CSS_impl.call_dvmin(ctx, value);
     }
 
     pub fn call_parseValueList(ctx: runtime.Context, css: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_parseValueList) @compileError("CSS_impl declares no call_parseValueList: CSS.parseValueList is not implemented");
         return try CSS_impl.call_parseValueList(ctx, css);
     }
 
     pub fn call_vh(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_vh) @compileError("CSS_impl declares no call_vh: CSS.vh is not implemented");
         return try CSS_impl.call_vh(ctx, value);
     }
 
     pub fn call_lvi(ctx: runtime.Context, value: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_lvi) @compileError("CSS_impl declares no call_lvi: CSS.lvi is not implemented");
         return try CSS_impl.call_lvi(ctx, value);
     }
 

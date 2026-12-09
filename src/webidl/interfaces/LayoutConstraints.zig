@@ -27,8 +27,9 @@ pub const LayoutConstraints = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .LayoutWorklet = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LayoutConstraints", implemented, .{
             .{ "availableInlineSize", "get_availableInlineSize", null },
             .{ "availableBlockSize", "get_availableBlockSize", null },
             .{ "fixedInlineSize", "get_fixedInlineSize", null },
@@ -38,10 +39,11 @@ pub const LayoutConstraints = struct {
             .{ "blockFragmentationOffset", "get_blockFragmentationOffset", null },
             .{ "blockFragmentationType", "get_blockFragmentationType", null },
             .{ "data", "get_data", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -50,7 +52,7 @@ pub const LayoutConstraints = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LayoutConstraints", implemented, .{
             .{ "availableInlineSize", "get_availableInlineSize", null },
             .{ "availableBlockSize", "get_availableBlockSize", null },
             .{ "fixedInlineSize", "get_fixedInlineSize", null },
@@ -60,10 +62,10 @@ pub const LayoutConstraints = struct {
             .{ "blockFragmentationOffset", "get_blockFragmentationOffset", null },
             .{ "blockFragmentationType", "get_blockFragmentationType", null },
             .{ "data", "get_data", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LayoutConstraints", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -77,15 +79,15 @@ pub const LayoutConstraints = struct {
     );
 
     const delegates = .{
-        .get_availableBlockSize = &get_availableBlockSize,
-        .get_availableInlineSize = &get_availableInlineSize,
-        .get_blockFragmentationOffset = &get_blockFragmentationOffset,
-        .get_blockFragmentationType = &get_blockFragmentationType,
-        .get_data = &get_data,
-        .get_fixedBlockSize = &get_fixedBlockSize,
-        .get_fixedInlineSize = &get_fixedInlineSize,
-        .get_percentageBlockSize = &get_percentageBlockSize,
-        .get_percentageInlineSize = &get_percentageInlineSize,
+        .get_availableBlockSize = if (implemented.get_availableBlockSize) &get_availableBlockSize else null,
+        .get_availableInlineSize = if (implemented.get_availableInlineSize) &get_availableInlineSize else null,
+        .get_blockFragmentationOffset = if (implemented.get_blockFragmentationOffset) &get_blockFragmentationOffset else null,
+        .get_blockFragmentationType = if (implemented.get_blockFragmentationType) &get_blockFragmentationType else null,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_fixedBlockSize = if (implemented.get_fixedBlockSize) &get_fixedBlockSize else null,
+        .get_fixedInlineSize = if (implemented.get_fixedInlineSize) &get_fixedInlineSize else null,
+        .get_percentageBlockSize = if (implemented.get_percentageBlockSize) &get_percentageBlockSize else null,
+        .get_percentageInlineSize = if (implemented.get_percentageInlineSize) &get_percentageInlineSize else null,
 
         .deinit = &deinit,
     };
@@ -176,38 +178,63 @@ pub const LayoutConstraints = struct {
     }
 
     pub fn get_availableInlineSize(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_availableInlineSize) @compileError("LayoutConstraintsImpl declares no get_availableInlineSize: LayoutConstraints.availableInlineSize is not implemented");
         return try LayoutConstraintsImpl.get_availableInlineSize(instance);
     }
 
     pub fn get_availableBlockSize(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_availableBlockSize) @compileError("LayoutConstraintsImpl declares no get_availableBlockSize: LayoutConstraints.availableBlockSize is not implemented");
         return try LayoutConstraintsImpl.get_availableBlockSize(instance);
     }
 
     pub fn get_fixedInlineSize(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_fixedInlineSize) @compileError("LayoutConstraintsImpl declares no get_fixedInlineSize: LayoutConstraints.fixedInlineSize is not implemented");
         return try LayoutConstraintsImpl.get_fixedInlineSize(instance);
     }
 
     pub fn get_fixedBlockSize(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_fixedBlockSize) @compileError("LayoutConstraintsImpl declares no get_fixedBlockSize: LayoutConstraints.fixedBlockSize is not implemented");
         return try LayoutConstraintsImpl.get_fixedBlockSize(instance);
     }
 
     pub fn get_percentageInlineSize(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_percentageInlineSize) @compileError("LayoutConstraintsImpl declares no get_percentageInlineSize: LayoutConstraints.percentageInlineSize is not implemented");
         return try LayoutConstraintsImpl.get_percentageInlineSize(instance);
     }
 
     pub fn get_percentageBlockSize(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_percentageBlockSize) @compileError("LayoutConstraintsImpl declares no get_percentageBlockSize: LayoutConstraints.percentageBlockSize is not implemented");
         return try LayoutConstraintsImpl.get_percentageBlockSize(instance);
     }
 
     pub fn get_blockFragmentationOffset(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_blockFragmentationOffset) @compileError("LayoutConstraintsImpl declares no get_blockFragmentationOffset: LayoutConstraints.blockFragmentationOffset is not implemented");
         return try LayoutConstraintsImpl.get_blockFragmentationOffset(instance);
     }
 
     pub fn get_blockFragmentationType(instance: *runtime.Instance) anyerror!BlockFragmentationType {
+        if (comptime !implemented.get_blockFragmentationType) @compileError("LayoutConstraintsImpl declares no get_blockFragmentationType: LayoutConstraints.blockFragmentationType is not implemented");
         return try LayoutConstraintsImpl.get_blockFragmentationType(instance);
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_data) @compileError("LayoutConstraintsImpl declares no get_data: LayoutConstraints.data is not implemented");
         return try LayoutConstraintsImpl.get_data(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_availableInlineSize = false, // LayoutConstraintsImpl.get_availableInlineSize is a NotImplemented stub
+        .get_availableBlockSize = false, // LayoutConstraintsImpl.get_availableBlockSize is a NotImplemented stub
+        .get_fixedInlineSize = @hasDecl(LayoutConstraintsImpl, "get_fixedInlineSize"),
+        .get_fixedBlockSize = @hasDecl(LayoutConstraintsImpl, "get_fixedBlockSize"),
+        .get_percentageInlineSize = false, // LayoutConstraintsImpl.get_percentageInlineSize is a NotImplemented stub
+        .get_percentageBlockSize = false, // LayoutConstraintsImpl.get_percentageBlockSize is a NotImplemented stub
+        .get_blockFragmentationOffset = @hasDecl(LayoutConstraintsImpl, "get_blockFragmentationOffset"),
+        .get_blockFragmentationType = false, // LayoutConstraintsImpl.get_blockFragmentationType is a NotImplemented stub
+        .get_data = false, // LayoutConstraintsImpl.get_data is a NotImplemented stub
+    };
 };

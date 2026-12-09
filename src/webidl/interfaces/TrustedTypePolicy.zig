@@ -35,18 +35,20 @@ pub const TrustedTypePolicy = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TrustedTypePolicy", implemented, .{
             .{ "name", "get_name", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createHTML", "call_createHTML", 1 },
             .{ "createScript", "call_createScript", 1 },
             .{ "createScriptURL", "call_createScriptURL", 1 },
             .{ "createParserOptions", "call_createParserOptions", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,12 +62,12 @@ pub const TrustedTypePolicy = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TrustedTypePolicy", implemented, .{
             .{ "name", "get_name", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TrustedTypePolicy", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -83,12 +85,12 @@ pub const TrustedTypePolicy = struct {
     );
 
     const delegates = .{
-        .get_name = &get_name,
+        .get_name = if (implemented.get_name) &get_name else null,
 
-        .call_createHTML = &call_createHTML,
-        .call_createParserOptions = &call_createParserOptions,
-        .call_createScript = &call_createScript,
-        .call_createScriptURL = &call_createScriptURL,
+        .call_createHTML = if (implemented.call_createHTML) &call_createHTML else null,
+        .call_createParserOptions = if (implemented.call_createParserOptions) &call_createParserOptions else null,
+        .call_createScript = if (implemented.call_createScript) &call_createScript else null,
+        .call_createScriptURL = if (implemented.call_createScriptURL) &call_createScriptURL else null,
 
         .deinit = &deinit,
     };
@@ -179,23 +181,44 @@ pub const TrustedTypePolicy = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("TrustedTypePolicyImpl declares no get_name: TrustedTypePolicy.name is not implemented");
         return try TrustedTypePolicyImpl.get_name(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_createParserOptions(instance: *runtime.Instance, options: webidl.Opt(SetHTMLUnsafeOptions), arguments: []const runtime.JSValue) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createParserOptions) @compileError("TrustedTypePolicyImpl declares no call_createParserOptions: TrustedTypePolicy.createParserOptions is not implemented");
+
         return try TrustedTypePolicyImpl.call_createParserOptions(instance, options, arguments);
     }
 
     pub fn call_createHTML(instance: *runtime.Instance, input: runtime.DOMString, arguments: []const runtime.JSValue) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createHTML) @compileError("TrustedTypePolicyImpl declares no call_createHTML: TrustedTypePolicy.createHTML is not implemented");
+
         return try TrustedTypePolicyImpl.call_createHTML(instance, input, arguments);
     }
 
     pub fn call_createScript(instance: *runtime.Instance, input: runtime.DOMString, arguments: []const runtime.JSValue) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createScript) @compileError("TrustedTypePolicyImpl declares no call_createScript: TrustedTypePolicy.createScript is not implemented");
+
         return try TrustedTypePolicyImpl.call_createScript(instance, input, arguments);
     }
 
     pub fn call_createScriptURL(instance: *runtime.Instance, input: runtime.DOMString, arguments: []const runtime.JSValue) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createScriptURL) @compileError("TrustedTypePolicyImpl declares no call_createScriptURL: TrustedTypePolicy.createScriptURL is not implemented");
+
         return try TrustedTypePolicyImpl.call_createScriptURL(instance, input, arguments);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(TrustedTypePolicyImpl, "get_name"),
+        .call_createParserOptions = @hasDecl(TrustedTypePolicyImpl, "call_createParserOptions"),
+        .call_createHTML = @hasDecl(TrustedTypePolicyImpl, "call_createHTML"),
+        .call_createScript = @hasDecl(TrustedTypePolicyImpl, "call_createScript"),
+        .call_createScriptURL = @hasDecl(TrustedTypePolicyImpl, "call_createScriptURL"),
+    };
 };

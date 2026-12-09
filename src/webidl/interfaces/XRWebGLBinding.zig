@@ -48,14 +48,16 @@ pub const XRWebGLBinding = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRWebGLBinding", implemented, .{
             .{ "nativeProjectionScaleFactor", "get_nativeProjectionScaleFactor", null },
             .{ "usesDepthValues", "get_usesDepthValues", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createProjectionLayer", "call_createProjectionLayer", 0 },
             .{ "createQuadLayer", "call_createQuadLayer", 0 },
             .{ "createCylinderLayer", "call_createCylinderLayer", 0 },
@@ -67,7 +69,7 @@ pub const XRWebGLBinding = struct {
             .{ "getCameraImage", "call_getCameraImage", 1 },
             .{ "getDepthInformation", "call_getDepthInformation", 1 },
             .{ "getReflectionCubeMap", "call_getReflectionCubeMap", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -88,15 +90,15 @@ pub const XRWebGLBinding = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRWebGLBinding", implemented, .{
             .{ "nativeProjectionScaleFactor", "get_nativeProjectionScaleFactor", null },
             .{ "usesDepthValues", "get_usesDepthValues", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRWebGLBinding", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -108,20 +110,20 @@ pub const XRWebGLBinding = struct {
     );
 
     const delegates = .{
-        .get_nativeProjectionScaleFactor = &get_nativeProjectionScaleFactor,
-        .get_usesDepthValues = &get_usesDepthValues,
+        .get_nativeProjectionScaleFactor = if (implemented.get_nativeProjectionScaleFactor) &get_nativeProjectionScaleFactor else null,
+        .get_usesDepthValues = if (implemented.get_usesDepthValues) &get_usesDepthValues else null,
 
-        .call_createCubeLayer = &call_createCubeLayer,
-        .call_createCylinderLayer = &call_createCylinderLayer,
-        .call_createEquirectLayer = &call_createEquirectLayer,
-        .call_createProjectionLayer = &call_createProjectionLayer,
-        .call_createQuadLayer = &call_createQuadLayer,
-        .call_foveateBoundTexture = &call_foveateBoundTexture,
-        .call_getCameraImage = &call_getCameraImage,
-        .call_getDepthInformation = &call_getDepthInformation,
-        .call_getReflectionCubeMap = &call_getReflectionCubeMap,
-        .call_getSubImage = &call_getSubImage,
-        .call_getViewSubImage = &call_getViewSubImage,
+        .call_createCubeLayer = if (implemented.call_createCubeLayer) &call_createCubeLayer else null,
+        .call_createCylinderLayer = if (implemented.call_createCylinderLayer) &call_createCylinderLayer else null,
+        .call_createEquirectLayer = if (implemented.call_createEquirectLayer) &call_createEquirectLayer else null,
+        .call_createProjectionLayer = if (implemented.call_createProjectionLayer) &call_createProjectionLayer else null,
+        .call_createQuadLayer = if (implemented.call_createQuadLayer) &call_createQuadLayer else null,
+        .call_foveateBoundTexture = if (implemented.call_foveateBoundTexture) &call_foveateBoundTexture else null,
+        .call_getCameraImage = if (implemented.call_getCameraImage) &call_getCameraImage else null,
+        .call_getDepthInformation = if (implemented.call_getDepthInformation) &call_getDepthInformation else null,
+        .call_getReflectionCubeMap = if (implemented.call_getReflectionCubeMap) &call_getReflectionCubeMap else null,
+        .call_getSubImage = if (implemented.call_getSubImage) &call_getSubImage else null,
+        .call_getViewSubImage = if (implemented.call_getViewSubImage) &call_getViewSubImage else null,
 
         .deinit = &deinit,
     };
@@ -217,6 +219,7 @@ pub const XRWebGLBinding = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, session: *runtime.Instance, context: XRWebGLRenderingContext) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("XRWebGLBindingImpl declares no call_constructor: XRWebGLBinding's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(XRWebGLBindingImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -241,54 +244,78 @@ pub const XRWebGLBinding = struct {
     };
 
     pub fn get_nativeProjectionScaleFactor(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_nativeProjectionScaleFactor) @compileError("XRWebGLBindingImpl declares no get_nativeProjectionScaleFactor: XRWebGLBinding.nativeProjectionScaleFactor is not implemented");
         return try XRWebGLBindingImpl.get_nativeProjectionScaleFactor(instance);
     }
 
     pub fn get_usesDepthValues(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_usesDepthValues) @compileError("XRWebGLBindingImpl declares no get_usesDepthValues: XRWebGLBinding.usesDepthValues is not implemented");
         return try XRWebGLBindingImpl.get_usesDepthValues(instance);
     }
 
     pub fn call_createCylinderLayer(instance: *runtime.Instance, init_data: webidl.Opt(XRCylinderLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createCylinderLayer) @compileError("XRWebGLBindingImpl declares no call_createCylinderLayer: XRWebGLBinding.createCylinderLayer is not implemented");
+
         return try XRWebGLBindingImpl.call_createCylinderLayer(instance, init_data);
     }
 
     pub fn call_createCubeLayer(instance: *runtime.Instance, init_data: webidl.Opt(XRCubeLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createCubeLayer) @compileError("XRWebGLBindingImpl declares no call_createCubeLayer: XRWebGLBinding.createCubeLayer is not implemented");
+
         return try XRWebGLBindingImpl.call_createCubeLayer(instance, init_data);
     }
 
     pub fn call_foveateBoundTexture(instance: *runtime.Instance, target: GLenum, fixed_foveation: f32) anyerror!void {
+        if (comptime !implemented.call_foveateBoundTexture) @compileError("XRWebGLBindingImpl declares no call_foveateBoundTexture: XRWebGLBinding.foveateBoundTexture is not implemented");
+
         return try XRWebGLBindingImpl.call_foveateBoundTexture(instance, target, fixed_foveation);
     }
 
     pub fn call_getReflectionCubeMap(instance: *runtime.Instance, lightProbe: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getReflectionCubeMap) @compileError("XRWebGLBindingImpl declares no call_getReflectionCubeMap: XRWebGLBinding.getReflectionCubeMap is not implemented");
+
         return try XRWebGLBindingImpl.call_getReflectionCubeMap(instance, lightProbe);
     }
 
     pub fn call_getSubImage(instance: *runtime.Instance, layer: *runtime.Instance, frame: *runtime.Instance, eye: webidl.Opt(XREye)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getSubImage) @compileError("XRWebGLBindingImpl declares no call_getSubImage: XRWebGLBinding.getSubImage is not implemented");
+
         return try XRWebGLBindingImpl.call_getSubImage(instance, layer, frame, eye);
     }
 
     pub fn call_getViewSubImage(instance: *runtime.Instance, layer: *runtime.Instance, view: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getViewSubImage) @compileError("XRWebGLBindingImpl declares no call_getViewSubImage: XRWebGLBinding.getViewSubImage is not implemented");
+
         return try XRWebGLBindingImpl.call_getViewSubImage(instance, layer, view);
     }
 
     pub fn call_createQuadLayer(instance: *runtime.Instance, init_data: webidl.Opt(XRQuadLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createQuadLayer) @compileError("XRWebGLBindingImpl declares no call_createQuadLayer: XRWebGLBinding.createQuadLayer is not implemented");
+
         return try XRWebGLBindingImpl.call_createQuadLayer(instance, init_data);
     }
 
     pub fn call_getDepthInformation(instance: *runtime.Instance, view: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getDepthInformation) @compileError("XRWebGLBindingImpl declares no call_getDepthInformation: XRWebGLBinding.getDepthInformation is not implemented");
+
         return try XRWebGLBindingImpl.call_getDepthInformation(instance, view);
     }
 
     pub fn call_getCameraImage(instance: *runtime.Instance, camera: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getCameraImage) @compileError("XRWebGLBindingImpl declares no call_getCameraImage: XRWebGLBinding.getCameraImage is not implemented");
+
         return try XRWebGLBindingImpl.call_getCameraImage(instance, camera);
     }
 
     pub fn call_createProjectionLayer(instance: *runtime.Instance, init_data: webidl.Opt(XRProjectionLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createProjectionLayer) @compileError("XRWebGLBindingImpl declares no call_createProjectionLayer: XRWebGLBinding.createProjectionLayer is not implemented");
+
         return try XRWebGLBindingImpl.call_createProjectionLayer(instance, init_data);
     }
 
     pub fn call_createEquirectLayer(instance: *runtime.Instance, init_data: webidl.Opt(XREquirectLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createEquirectLayer) @compileError("XRWebGLBindingImpl declares no call_createEquirectLayer: XRWebGLBinding.createEquirectLayer is not implemented");
+
         return try XRWebGLBindingImpl.call_createEquirectLayer(instance, init_data);
     }
 
@@ -311,5 +338,26 @@ pub const XRWebGLBinding = struct {
         .{ "call_getViewSubImage", 1, "XRView" },
         .{ "call_getDepthInformation", 0, "XRView" },
         .{ "call_getCameraImage", 0, "XRCamera" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_nativeProjectionScaleFactor = false, // XRWebGLBindingImpl.get_nativeProjectionScaleFactor is a NotImplemented stub
+        .get_usesDepthValues = false, // XRWebGLBindingImpl.get_usesDepthValues is a NotImplemented stub
+        .call_createCylinderLayer = false, // XRWebGLBindingImpl.call_createCylinderLayer is a NotImplemented stub
+        .call_createCubeLayer = false, // XRWebGLBindingImpl.call_createCubeLayer is a NotImplemented stub
+        .call_foveateBoundTexture = false, // XRWebGLBindingImpl.call_foveateBoundTexture is a NotImplemented stub
+        .call_getReflectionCubeMap = @hasDecl(XRWebGLBindingImpl, "call_getReflectionCubeMap"),
+        .call_getSubImage = false, // XRWebGLBindingImpl.call_getSubImage is a NotImplemented stub
+        .call_getViewSubImage = false, // XRWebGLBindingImpl.call_getViewSubImage is a NotImplemented stub
+        .call_createQuadLayer = false, // XRWebGLBindingImpl.call_createQuadLayer is a NotImplemented stub
+        .call_getDepthInformation = @hasDecl(XRWebGLBindingImpl, "call_getDepthInformation"),
+        .call_getCameraImage = @hasDecl(XRWebGLBindingImpl, "call_getCameraImage"),
+        .call_createProjectionLayer = false, // XRWebGLBindingImpl.call_createProjectionLayer is a NotImplemented stub
+        .call_createEquirectLayer = false, // XRWebGLBindingImpl.call_createEquirectLayer is a NotImplemented stub
+        .call_constructor = @hasDecl(XRWebGLBindingImpl, "call_constructor"),
     };
 };

@@ -45,8 +45,9 @@ pub const IDBRequest = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IDBRequest", implemented, .{
             .{ "result", "get_result", null },
             .{ "error", "get_error", null },
             .{ "source", "get_source", null },
@@ -54,10 +55,11 @@ pub const IDBRequest = struct {
             .{ "readyState", "get_readyState", null },
             .{ "onsuccess", "get_onsuccess", "set_onsuccess" },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -71,7 +73,7 @@ pub const IDBRequest = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("IDBRequest", implemented, .{
             .{ "result", "get_result", null },
             .{ "error", "get_error", null },
             .{ "source", "get_source", null },
@@ -79,10 +81,10 @@ pub const IDBRequest = struct {
             .{ "readyState", "get_readyState", null },
             .{ "onsuccess", "get_onsuccess", "set_onsuccess" },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IDBRequest", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -96,16 +98,16 @@ pub const IDBRequest = struct {
     );
 
     const delegates = .{
-        .get_error = &get_error,
-        .get_onerror = &get_onerror,
-        .get_onsuccess = &get_onsuccess,
-        .get_readyState = &get_readyState,
-        .get_result = &get_result,
-        .get_source = &get_source,
-        .get_transaction = &get_transaction,
+        .get_error = if (implemented.get_error) &get_error else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onsuccess = if (implemented.get_onsuccess) &get_onsuccess else null,
+        .get_readyState = if (implemented.get_readyState) &get_readyState else null,
+        .get_result = if (implemented.get_result) &get_result else null,
+        .get_source = if (implemented.get_source) &get_source else null,
+        .get_transaction = if (implemented.get_transaction) &get_transaction else null,
 
-        .set_onerror = &set_onerror,
-        .set_onsuccess = &set_onsuccess,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onsuccess = if (implemented.set_onsuccess) &set_onsuccess else null,
 
         .deinit = &deinit,
     };
@@ -198,22 +200,27 @@ pub const IDBRequest = struct {
     }
 
     pub fn get_result(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_result) @compileError("IDBRequestImpl declares no get_result: IDBRequest.result is not implemented");
         return try IDBRequestImpl.get_result(instance);
     }
 
     pub fn get_error(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_error) @compileError("IDBRequestImpl declares no get_error: IDBRequest.error is not implemented");
         return try IDBRequestImpl.get_error(instance);
     }
 
     pub fn get_source(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_source) @compileError("IDBRequestImpl declares no get_source: IDBRequest.source is not implemented");
         return try IDBRequestImpl.get_source(instance);
     }
 
     pub fn get_transaction(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_transaction) @compileError("IDBRequestImpl declares no get_transaction: IDBRequest.transaction is not implemented");
         return try IDBRequestImpl.get_transaction(instance);
     }
 
     pub fn get_readyState(instance: *runtime.Instance) anyerror!IDBRequestReadyState {
+        if (comptime !implemented.get_readyState) @compileError("IDBRequestImpl declares no get_readyState: IDBRequest.readyState is not implemented");
         return try IDBRequestImpl.get_readyState(instance);
     }
 
@@ -241,4 +248,20 @@ pub const IDBRequest = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onsuccess", "set_onerror" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_result = @hasDecl(IDBRequestImpl, "get_result"),
+        .get_error = @hasDecl(IDBRequestImpl, "get_error"),
+        .get_source = @hasDecl(IDBRequestImpl, "get_source"),
+        .get_transaction = @hasDecl(IDBRequestImpl, "get_transaction"),
+        .get_readyState = @hasDecl(IDBRequestImpl, "get_readyState"),
+        .get_onsuccess = true,
+        .set_onsuccess = true,
+        .get_onerror = true,
+        .set_onerror = true,
+    };
 };

@@ -35,11 +35,12 @@ pub const CSSParserQualifiedRule = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSParserQualifiedRule", implemented, .{
             .{ "prelude", "get_prelude", null },
             .{ "body", "get_body", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -48,10 +49,11 @@ pub const CSSParserQualifiedRule = struct {
             "body",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toString", "serialize", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -62,15 +64,15 @@ pub const CSSParserQualifiedRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSParserQualifiedRule", implemented, .{
             .{ "prelude", "get_prelude", null },
             .{ "body", "get_body", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSParserQualifiedRule", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -82,8 +84,8 @@ pub const CSSParserQualifiedRule = struct {
     );
 
     const delegates = .{
-        .get_body = &get_body,
-        .get_prelude = &get_prelude,
+        .get_body = if (implemented.get_body) &get_body else null,
+        .get_prelude = if (implemented.get_prelude) &get_prelude else null,
 
         .deinit = &deinit,
     };
@@ -181,6 +183,7 @@ pub const CSSParserQualifiedRule = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, prelude: runtime.JSValue, body: webidl.Opt(?runtime.JSValue)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSParserQualifiedRuleImpl declares no call_constructor: CSSParserQualifiedRule's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSParserQualifiedRuleImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -205,20 +208,35 @@ pub const CSSParserQualifiedRule = struct {
     };
 
     pub fn get_prelude(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_prelude) @compileError("CSSParserQualifiedRuleImpl declares no get_prelude: CSSParserQualifiedRule.prelude is not implemented");
         return try CSSParserQualifiedRuleImpl.get_prelude(instance);
     }
 
     pub fn get_body(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_body) @compileError("CSSParserQualifiedRuleImpl declares no get_body: CSSParserQualifiedRule.body is not implemented");
         return try CSSParserQualifiedRuleImpl.get_body(instance);
     }
 
     pub fn call_stringifier(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_stringifier) @compileError("CSSParserQualifiedRuleImpl declares no call_stringifier: CSSParserQualifiedRule.stringifier is not implemented");
         return try CSSParserQualifiedRuleImpl.call_stringifier(instance);
     }
 
     /// Stringifier delegate - toString() implementation
     /// Per WebIDL spec: https://webidl.spec.whatwg.org/#es-stringifier
     pub fn serialize(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.serialize) @compileError("CSSParserQualifiedRuleImpl declares no serialize: CSSParserQualifiedRule.toString is not implemented");
         return try CSSParserQualifiedRuleImpl.serialize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_prelude = false, // CSSParserQualifiedRuleImpl.get_prelude is a NotImplemented stub
+        .get_body = false, // CSSParserQualifiedRuleImpl.get_body is a NotImplemented stub
+        .serialize = @hasDecl(CSSParserQualifiedRuleImpl, "serialize"),
+        .call_constructor = @hasDecl(CSSParserQualifiedRuleImpl, "call_constructor"),
+    };
 };

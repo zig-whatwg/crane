@@ -34,17 +34,19 @@ pub const SpeechSynthesisEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SpeechSynthesisEvent", implemented, .{
             .{ "utterance", "get_utterance", null },
             .{ "charIndex", "get_charIndex", null },
             .{ "charLength", "get_charLength", null },
             .{ "elapsedTime", "get_elapsedTime", null },
             .{ "name", "get_name", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -59,18 +61,18 @@ pub const SpeechSynthesisEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SpeechSynthesisEvent", implemented, .{
             .{ "utterance", "get_utterance", null },
             .{ "charIndex", "get_charIndex", null },
             .{ "charLength", "get_charLength", null },
             .{ "elapsedTime", "get_elapsedTime", null },
             .{ "name", "get_name", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SpeechSynthesisEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -82,11 +84,11 @@ pub const SpeechSynthesisEvent = struct {
     );
 
     const delegates = .{
-        .get_charIndex = &get_charIndex,
-        .get_charLength = &get_charLength,
-        .get_elapsedTime = &get_elapsedTime,
-        .get_name = &get_name,
-        .get_utterance = &get_utterance,
+        .get_charIndex = if (implemented.get_charIndex) &get_charIndex else null,
+        .get_charLength = if (implemented.get_charLength) &get_charLength else null,
+        .get_elapsedTime = if (implemented.get_elapsedTime) &get_elapsedTime else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_utterance = if (implemented.get_utterance) &get_utterance else null,
 
         .deinit = &deinit,
     };
@@ -184,6 +186,7 @@ pub const SpeechSynthesisEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: SpeechSynthesisEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("SpeechSynthesisEventImpl declares no call_constructor: SpeechSynthesisEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(SpeechSynthesisEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -201,22 +204,40 @@ pub const SpeechSynthesisEvent = struct {
     }
 
     pub fn get_utterance(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_utterance) @compileError("SpeechSynthesisEventImpl declares no get_utterance: SpeechSynthesisEvent.utterance is not implemented");
         return try SpeechSynthesisEventImpl.get_utterance(instance);
     }
 
     pub fn get_charIndex(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_charIndex) @compileError("SpeechSynthesisEventImpl declares no get_charIndex: SpeechSynthesisEvent.charIndex is not implemented");
         return try SpeechSynthesisEventImpl.get_charIndex(instance);
     }
 
     pub fn get_charLength(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_charLength) @compileError("SpeechSynthesisEventImpl declares no get_charLength: SpeechSynthesisEvent.charLength is not implemented");
         return try SpeechSynthesisEventImpl.get_charLength(instance);
     }
 
     pub fn get_elapsedTime(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_elapsedTime) @compileError("SpeechSynthesisEventImpl declares no get_elapsedTime: SpeechSynthesisEvent.elapsedTime is not implemented");
         return try SpeechSynthesisEventImpl.get_elapsedTime(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("SpeechSynthesisEventImpl declares no get_name: SpeechSynthesisEvent.name is not implemented");
         return try SpeechSynthesisEventImpl.get_name(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_utterance = false, // SpeechSynthesisEventImpl.get_utterance is a NotImplemented stub
+        .get_charIndex = false, // SpeechSynthesisEventImpl.get_charIndex is a NotImplemented stub
+        .get_charLength = false, // SpeechSynthesisEventImpl.get_charLength is a NotImplemented stub
+        .get_elapsedTime = false, // SpeechSynthesisEventImpl.get_elapsedTime is a NotImplemented stub
+        .get_name = false, // SpeechSynthesisEventImpl.get_name is a NotImplemented stub
+        .call_constructor = @hasDecl(SpeechSynthesisEventImpl, "call_constructor"),
+    };
 };

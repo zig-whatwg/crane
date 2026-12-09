@@ -47,8 +47,9 @@ pub const XMLHttpRequest = struct {
             .SharedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XMLHttpRequest", implemented, .{
             .{ "onreadystatechange", "get_onreadystatechange", "set_onreadystatechange" },
             .{ "readyState", "get_readyState", null },
             .{ "timeout", "get_timeout", "set_timeout" },
@@ -61,7 +62,7 @@ pub const XMLHttpRequest = struct {
             .{ "response", "get_response", null },
             .{ "responseText", "get_responseText", null },
             .{ "responseXML", "get_responseXML", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -69,8 +70,9 @@ pub const XMLHttpRequest = struct {
             "upload",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "open", "call_open", 2 },
             .{ "setRequestHeader", "call_setRequestHeader", 2 },
             .{ "send", "call_send", 0 },
@@ -79,7 +81,7 @@ pub const XMLHttpRequest = struct {
             .{ "getAllResponseHeaders", "call_getAllResponseHeaders", 0 },
             .{ "overrideMimeType", "call_overrideMimeType", 1 },
             .{ "setPrivateToken", "call_setPrivateToken", 1 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -111,7 +113,7 @@ pub const XMLHttpRequest = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XMLHttpRequest", implemented, .{
             .{ "onreadystatechange", "get_onreadystatechange", "set_onreadystatechange" },
             .{ "readyState", "get_readyState", null },
             .{ "timeout", "get_timeout", "set_timeout" },
@@ -124,12 +126,12 @@ pub const XMLHttpRequest = struct {
             .{ "response", "get_response", null },
             .{ "responseText", "get_responseText", null },
             .{ "responseXML", "get_responseXML", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XMLHttpRequest", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
         pub const exposed_members = .{
             .{ "responseXML", .{"Window"} },
@@ -180,32 +182,32 @@ pub const XMLHttpRequest = struct {
         .get_LOADING = &get_LOADING,
         .get_OPENED = &get_OPENED,
         .get_UNSENT = &get_UNSENT,
-        .get_onreadystatechange = &get_onreadystatechange,
-        .get_readyState = &get_readyState,
-        .get_response = &get_response,
-        .get_responseText = &get_responseText,
-        .get_responseType = &get_responseType,
-        .get_responseURL = &get_responseURL,
-        .get_responseXML = &get_responseXML,
-        .get_status = &get_status,
-        .get_statusText = &get_statusText,
-        .get_timeout = &get_timeout,
-        .get_upload = &get_upload,
-        .get_withCredentials = &get_withCredentials,
+        .get_onreadystatechange = if (implemented.get_onreadystatechange) &get_onreadystatechange else null,
+        .get_readyState = if (implemented.get_readyState) &get_readyState else null,
+        .get_response = if (implemented.get_response) &get_response else null,
+        .get_responseText = if (implemented.get_responseText) &get_responseText else null,
+        .get_responseType = if (implemented.get_responseType) &get_responseType else null,
+        .get_responseURL = if (implemented.get_responseURL) &get_responseURL else null,
+        .get_responseXML = if (implemented.get_responseXML) &get_responseXML else null,
+        .get_status = if (implemented.get_status) &get_status else null,
+        .get_statusText = if (implemented.get_statusText) &get_statusText else null,
+        .get_timeout = if (implemented.get_timeout) &get_timeout else null,
+        .get_upload = if (implemented.get_upload) &get_upload else null,
+        .get_withCredentials = if (implemented.get_withCredentials) &get_withCredentials else null,
 
-        .set_onreadystatechange = &set_onreadystatechange,
-        .set_responseType = &set_responseType,
-        .set_timeout = &set_timeout,
-        .set_withCredentials = &set_withCredentials,
+        .set_onreadystatechange = if (implemented.set_onreadystatechange) &set_onreadystatechange else null,
+        .set_responseType = if (implemented.set_responseType) &set_responseType else null,
+        .set_timeout = if (implemented.set_timeout) &set_timeout else null,
+        .set_withCredentials = if (implemented.set_withCredentials) &set_withCredentials else null,
 
-        .call_abort = &call_abort,
-        .call_getAllResponseHeaders = &call_getAllResponseHeaders,
-        .call_getResponseHeader = &call_getResponseHeader,
-        .call_open = &call_open,
-        .call_overrideMimeType = &call_overrideMimeType,
-        .call_send = &call_send,
-        .call_setPrivateToken = &call_setPrivateToken,
-        .call_setRequestHeader = &call_setRequestHeader,
+        .call_abort = if (implemented.call_abort) &call_abort else null,
+        .call_getAllResponseHeaders = if (implemented.call_getAllResponseHeaders) &call_getAllResponseHeaders else null,
+        .call_getResponseHeader = if (implemented.call_getResponseHeader) &call_getResponseHeader else null,
+        .call_open = if (implemented.call_open) &call_open else null,
+        .call_overrideMimeType = if (implemented.call_overrideMimeType) &call_overrideMimeType else null,
+        .call_send = if (implemented.call_send) &call_send else null,
+        .call_setPrivateToken = if (implemented.call_setPrivateToken) &call_setPrivateToken else null,
+        .call_setRequestHeader = if (implemented.call_setRequestHeader) &call_setRequestHeader else null,
 
         .deinit = &deinit,
     };
@@ -304,6 +306,7 @@ pub const XMLHttpRequest = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("XMLHttpRequestImpl declares no call_constructor: XMLHttpRequest's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(XMLHttpRequestImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -333,27 +336,33 @@ pub const XMLHttpRequest = struct {
     }
 
     pub fn get_readyState(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_readyState) @compileError("XMLHttpRequestImpl declares no get_readyState: XMLHttpRequest.readyState is not implemented");
         return try XMLHttpRequestImpl.get_readyState(instance);
     }
 
     pub fn get_timeout(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_timeout) @compileError("XMLHttpRequestImpl declares no get_timeout: XMLHttpRequest.timeout is not implemented");
         return try XMLHttpRequestImpl.get_timeout(instance);
     }
 
     pub fn set_timeout(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_timeout) @compileError("XMLHttpRequestImpl declares no set_timeout: XMLHttpRequest.timeout is not implemented");
         try XMLHttpRequestImpl.set_timeout(instance, value);
     }
 
     pub fn get_withCredentials(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_withCredentials) @compileError("XMLHttpRequestImpl declares no get_withCredentials: XMLHttpRequest.withCredentials is not implemented");
         return try XMLHttpRequestImpl.get_withCredentials(instance);
     }
 
     pub fn set_withCredentials(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_withCredentials) @compileError("XMLHttpRequestImpl declares no set_withCredentials: XMLHttpRequest.withCredentials is not implemented");
         try XMLHttpRequestImpl.set_withCredentials(instance, value);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_upload(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_upload) @compileError("XMLHttpRequestImpl declares no get_upload: XMLHttpRequest.upload is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_upload) |cached| {
@@ -366,67 +375,89 @@ pub const XMLHttpRequest = struct {
     }
 
     pub fn get_responseURL(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_responseURL) @compileError("XMLHttpRequestImpl declares no get_responseURL: XMLHttpRequest.responseURL is not implemented");
         return try XMLHttpRequestImpl.get_responseURL(instance);
     }
 
     pub fn get_status(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_status) @compileError("XMLHttpRequestImpl declares no get_status: XMLHttpRequest.status is not implemented");
         return try XMLHttpRequestImpl.get_status(instance);
     }
 
     pub fn get_statusText(instance: *runtime.Instance) anyerror!runtime.ByteString {
+        if (comptime !implemented.get_statusText) @compileError("XMLHttpRequestImpl declares no get_statusText: XMLHttpRequest.statusText is not implemented");
         return try XMLHttpRequestImpl.get_statusText(instance);
     }
 
     pub fn get_responseType(instance: *runtime.Instance) anyerror!XMLHttpRequestResponseType {
+        if (comptime !implemented.get_responseType) @compileError("XMLHttpRequestImpl declares no get_responseType: XMLHttpRequest.responseType is not implemented");
         return try XMLHttpRequestImpl.get_responseType(instance);
     }
 
     pub fn set_responseType(instance: *runtime.Instance, value: XMLHttpRequestResponseType) anyerror!void {
+        if (comptime !implemented.set_responseType) @compileError("XMLHttpRequestImpl declares no set_responseType: XMLHttpRequest.responseType is not implemented");
         try XMLHttpRequestImpl.set_responseType(instance, value);
     }
 
     pub fn get_response(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_response) @compileError("XMLHttpRequestImpl declares no get_response: XMLHttpRequest.response is not implemented");
         return try XMLHttpRequestImpl.get_response(instance);
     }
 
     pub fn get_responseText(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_responseText) @compileError("XMLHttpRequestImpl declares no get_responseText: XMLHttpRequest.responseText is not implemented");
         return try XMLHttpRequestImpl.get_responseText(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_responseXML(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_responseXML) @compileError("XMLHttpRequestImpl declares no get_responseXML: XMLHttpRequest.responseXML is not implemented");
         return try XMLHttpRequestImpl.get_responseXML(instance);
     }
 
     pub fn call_setRequestHeader(instance: *runtime.Instance, name: runtime.ByteString, value: runtime.ByteString) anyerror!void {
+        if (comptime !implemented.call_setRequestHeader) @compileError("XMLHttpRequestImpl declares no call_setRequestHeader: XMLHttpRequest.setRequestHeader is not implemented");
+
         return try XMLHttpRequestImpl.call_setRequestHeader(instance, name, value);
     }
 
     pub fn call_send(instance: *runtime.Instance, body: webidl.Opt(?DocumentOrXMLHttpRequestBodyInit)) anyerror!void {
+        if (comptime !implemented.call_send) @compileError("XMLHttpRequestImpl declares no call_send: XMLHttpRequest.send is not implemented");
+
         return try XMLHttpRequestImpl.call_send(instance, body);
     }
 
     pub fn call_abort(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_abort) @compileError("XMLHttpRequestImpl declares no call_abort: XMLHttpRequest.abort is not implemented");
         return try XMLHttpRequestImpl.call_abort(instance);
     }
 
     pub fn call_getResponseHeader(instance: *runtime.Instance, name: runtime.ByteString) anyerror!?runtime.ByteString {
+        if (comptime !implemented.call_getResponseHeader) @compileError("XMLHttpRequestImpl declares no call_getResponseHeader: XMLHttpRequest.getResponseHeader is not implemented");
+
         return try XMLHttpRequestImpl.call_getResponseHeader(instance, name);
     }
 
     pub fn call_setPrivateToken(instance: *runtime.Instance, privateToken: PrivateToken) anyerror!void {
+        if (comptime !implemented.call_setPrivateToken) @compileError("XMLHttpRequestImpl declares no call_setPrivateToken: XMLHttpRequest.setPrivateToken is not implemented");
+
         return try XMLHttpRequestImpl.call_setPrivateToken(instance, privateToken);
     }
 
     pub fn call_open(instance: *runtime.Instance, method: runtime.ByteString, url: runtime.USVString) anyerror!void {
+        if (comptime !implemented.call_open) @compileError("XMLHttpRequestImpl declares no call_open: XMLHttpRequest.open is not implemented");
+
         return try XMLHttpRequestImpl.call_open(instance, method, url);
     }
 
     pub fn call_overrideMimeType(instance: *runtime.Instance, mime: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_overrideMimeType) @compileError("XMLHttpRequestImpl declares no call_overrideMimeType: XMLHttpRequest.overrideMimeType is not implemented");
+
         return try XMLHttpRequestImpl.call_overrideMimeType(instance, mime);
     }
 
     pub fn call_getAllResponseHeaders(instance: *runtime.Instance) anyerror!runtime.ByteString {
+        if (comptime !implemented.call_getAllResponseHeaders) @compileError("XMLHttpRequestImpl declares no call_getAllResponseHeaders: XMLHttpRequest.getAllResponseHeaders is not implemented");
         return try XMLHttpRequestImpl.call_getAllResponseHeaders(instance);
     }
 
@@ -466,5 +497,37 @@ pub const XMLHttpRequest = struct {
         "get_statusText",
         "call_getResponseHeader",
         "call_getAllResponseHeaders",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onreadystatechange = true,
+        .set_onreadystatechange = true,
+        .get_readyState = @hasDecl(XMLHttpRequestImpl, "get_readyState"),
+        .get_timeout = @hasDecl(XMLHttpRequestImpl, "get_timeout"),
+        .set_timeout = @hasDecl(XMLHttpRequestImpl, "set_timeout"),
+        .get_withCredentials = @hasDecl(XMLHttpRequestImpl, "get_withCredentials"),
+        .set_withCredentials = @hasDecl(XMLHttpRequestImpl, "set_withCredentials"),
+        .get_upload = @hasDecl(XMLHttpRequestImpl, "get_upload"),
+        .get_responseURL = @hasDecl(XMLHttpRequestImpl, "get_responseURL"),
+        .get_status = @hasDecl(XMLHttpRequestImpl, "get_status"),
+        .get_statusText = @hasDecl(XMLHttpRequestImpl, "get_statusText"),
+        .get_responseType = @hasDecl(XMLHttpRequestImpl, "get_responseType"),
+        .set_responseType = @hasDecl(XMLHttpRequestImpl, "set_responseType"),
+        .get_response = @hasDecl(XMLHttpRequestImpl, "get_response"),
+        .get_responseText = @hasDecl(XMLHttpRequestImpl, "get_responseText"),
+        .get_responseXML = @hasDecl(XMLHttpRequestImpl, "get_responseXML"),
+        .call_setRequestHeader = @hasDecl(XMLHttpRequestImpl, "call_setRequestHeader"),
+        .call_send = @hasDecl(XMLHttpRequestImpl, "call_send"),
+        .call_abort = @hasDecl(XMLHttpRequestImpl, "call_abort"),
+        .call_getResponseHeader = @hasDecl(XMLHttpRequestImpl, "call_getResponseHeader"),
+        .call_setPrivateToken = false, // XMLHttpRequestImpl.call_setPrivateToken is a NotImplemented stub
+        .call_open = webidl.exposure.overloadSet("XMLHttpRequest", "open", .{ @hasDecl(XMLHttpRequestImpl, "call_open"), @hasDecl(XMLHttpRequestImpl, "call_open__1") }),
+        .call_overrideMimeType = @hasDecl(XMLHttpRequestImpl, "call_overrideMimeType"),
+        .call_getAllResponseHeaders = @hasDecl(XMLHttpRequestImpl, "call_getAllResponseHeaders"),
+        .call_constructor = @hasDecl(XMLHttpRequestImpl, "call_constructor"),
     };
 };

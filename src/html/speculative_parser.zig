@@ -114,6 +114,9 @@ pub const Found = struct {
     imageset: bool = false,
     /// Resource Timing's initiatorType, as the element's own request has it.
     initiator_type: fetch.internal.InitiatorType = .other,
+    /// A classic script with an async or defer attribute (Blink's preload
+    /// scanner's kLazyLoad, fetch.internal.load_priority).
+    async_or_defer: bool = false,
 };
 
 /// Where the scanner reports what it found.
@@ -481,6 +484,7 @@ pub const Scanner = struct {
         f.fetch_priority = priority(attr(tag, "fetchpriority"));
         f.initiator_type = .script;
         const deferred = attr(tag, "async") != null or attr(tag, "defer") != null;
+        f.async_or_defer = !module and deferred;
         // Blink CreatePreloadRequest: a module, async or defer script blocks
         // rendering only with blocking=render; a parser-blocking one does
         // outside the body.

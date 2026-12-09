@@ -32,17 +32,19 @@ pub const HandwritingDrawing = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HandwritingDrawing", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "addStroke", "call_addStroke", 1 },
             .{ "removeStroke", "call_removeStroke", 1 },
             .{ "clear", "call_clear", 0 },
             .{ "getStrokes", "call_getStrokes", 0 },
             .{ "getPrediction", "call_getPrediction", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -57,10 +59,10 @@ pub const HandwritingDrawing = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("HandwritingDrawing", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HandwritingDrawing", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -74,11 +76,11 @@ pub const HandwritingDrawing = struct {
     );
 
     const delegates = .{
-        .call_addStroke = &call_addStroke,
-        .call_clear = &call_clear,
-        .call_getPrediction = &call_getPrediction,
-        .call_getStrokes = &call_getStrokes,
-        .call_removeStroke = &call_removeStroke,
+        .call_addStroke = if (implemented.call_addStroke) &call_addStroke else null,
+        .call_clear = if (implemented.call_clear) &call_clear else null,
+        .call_getPrediction = if (implemented.call_getPrediction) &call_getPrediction else null,
+        .call_getStrokes = if (implemented.call_getStrokes) &call_getStrokes else null,
+        .call_removeStroke = if (implemented.call_removeStroke) &call_removeStroke else null,
 
         .deinit = &deinit,
     };
@@ -169,22 +171,29 @@ pub const HandwritingDrawing = struct {
     }
 
     pub fn call_clear(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clear) @compileError("HandwritingDrawingImpl declares no call_clear: HandwritingDrawing.clear is not implemented");
         return try HandwritingDrawingImpl.call_clear(instance);
     }
 
     pub fn call_addStroke(instance: *runtime.Instance, stroke: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_addStroke) @compileError("HandwritingDrawingImpl declares no call_addStroke: HandwritingDrawing.addStroke is not implemented");
+
         return try HandwritingDrawingImpl.call_addStroke(instance, stroke);
     }
 
     pub fn call_getStrokes(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getStrokes) @compileError("HandwritingDrawingImpl declares no call_getStrokes: HandwritingDrawing.getStrokes is not implemented");
         return try HandwritingDrawingImpl.call_getStrokes(instance);
     }
 
     pub fn call_getPrediction(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getPrediction) @compileError("HandwritingDrawingImpl declares no call_getPrediction: HandwritingDrawing.getPrediction is not implemented");
         return try HandwritingDrawingImpl.call_getPrediction(instance);
     }
 
     pub fn call_removeStroke(instance: *runtime.Instance, stroke: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_removeStroke) @compileError("HandwritingDrawingImpl declares no call_removeStroke: HandwritingDrawing.removeStroke is not implemented");
+
         return try HandwritingDrawingImpl.call_removeStroke(instance, stroke);
     }
 
@@ -201,5 +210,17 @@ pub const HandwritingDrawing = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_getPrediction",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_clear = false, // HandwritingDrawingImpl.call_clear is a NotImplemented stub
+        .call_addStroke = false, // HandwritingDrawingImpl.call_addStroke is a NotImplemented stub
+        .call_getStrokes = false, // HandwritingDrawingImpl.call_getStrokes is a NotImplemented stub
+        .call_getPrediction = false, // HandwritingDrawingImpl.call_getPrediction is a NotImplemented stub
+        .call_removeStroke = false, // HandwritingDrawingImpl.call_removeStroke is a NotImplemented stub
     };
 };

@@ -29,15 +29,17 @@ pub const Geolocation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Geolocation", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getCurrentPosition", "call_getCurrentPosition", 1 },
             .{ "watchPosition", "call_watchPosition", 1 },
             .{ "clearWatch", "call_clearWatch", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -50,10 +52,10 @@ pub const Geolocation = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Geolocation", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Geolocation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,9 +69,9 @@ pub const Geolocation = struct {
     );
 
     const delegates = .{
-        .call_clearWatch = &call_clearWatch,
-        .call_getCurrentPosition = &call_getCurrentPosition,
-        .call_watchPosition = &call_watchPosition,
+        .call_clearWatch = if (implemented.call_clearWatch) &call_clearWatch else null,
+        .call_getCurrentPosition = if (implemented.call_getCurrentPosition) &call_getCurrentPosition else null,
+        .call_watchPosition = if (implemented.call_watchPosition) &call_watchPosition else null,
 
         .deinit = &deinit,
     };
@@ -160,14 +162,30 @@ pub const Geolocation = struct {
     }
 
     pub fn call_getCurrentPosition(instance: *runtime.Instance, successCallback: PositionCallback, errorCallback: webidl.Opt(?PositionErrorCallback), options: webidl.Opt(PositionOptions)) anyerror!void {
+        if (comptime !implemented.call_getCurrentPosition) @compileError("GeolocationImpl declares no call_getCurrentPosition: Geolocation.getCurrentPosition is not implemented");
+
         return try GeolocationImpl.call_getCurrentPosition(instance, successCallback, errorCallback, options);
     }
 
     pub fn call_watchPosition(instance: *runtime.Instance, successCallback: PositionCallback, errorCallback: webidl.Opt(?PositionErrorCallback), options: webidl.Opt(PositionOptions)) anyerror!i32 {
+        if (comptime !implemented.call_watchPosition) @compileError("GeolocationImpl declares no call_watchPosition: Geolocation.watchPosition is not implemented");
+
         return try GeolocationImpl.call_watchPosition(instance, successCallback, errorCallback, options);
     }
 
     pub fn call_clearWatch(instance: *runtime.Instance, watchId: i32) anyerror!void {
+        if (comptime !implemented.call_clearWatch) @compileError("GeolocationImpl declares no call_clearWatch: Geolocation.clearWatch is not implemented");
+
         return try GeolocationImpl.call_clearWatch(instance, watchId);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_getCurrentPosition = @hasDecl(GeolocationImpl, "call_getCurrentPosition"),
+        .call_watchPosition = @hasDecl(GeolocationImpl, "call_watchPosition"),
+        .call_clearWatch = @hasDecl(GeolocationImpl, "call_clearWatch"),
+    };
 };

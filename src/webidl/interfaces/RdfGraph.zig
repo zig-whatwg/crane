@@ -27,13 +27,15 @@ pub const RdfGraph = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .JsonLd = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RdfGraph", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "add", "call_add", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -44,12 +46,12 @@ pub const RdfGraph = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("RdfGraph", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RdfGraph", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// Iterable declaration (for Symbol.iterator support)
         pub const iterable = .{
@@ -67,7 +69,7 @@ pub const RdfGraph = struct {
     );
 
     const delegates = .{
-        .call_add = &call_add,
+        .call_add = if (implemented.call_add) &call_add else null,
 
         .deinit = &deinit,
     };
@@ -163,6 +165,7 @@ pub const RdfGraph = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RdfGraphImpl declares no call_constructor: RdfGraph's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RdfGraphImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -180,6 +183,8 @@ pub const RdfGraph = struct {
     }
 
     pub fn call_add(instance: *runtime.Instance, triple: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_add) @compileError("RdfGraphImpl declares no call_add: RdfGraph.add is not implemented");
+
         return try RdfGraphImpl.call_add(instance, triple);
     }
 
@@ -189,5 +194,14 @@ pub const RdfGraph = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_add", 0, "RdfTriple" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_add = false, // RdfGraphImpl.call_add is a NotImplemented stub
+        .call_constructor = @hasDecl(RdfGraphImpl, "call_constructor"),
     };
 };

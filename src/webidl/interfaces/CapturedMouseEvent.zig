@@ -37,14 +37,16 @@ pub const CapturedMouseEvent = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CapturedMouseEvent", implemented, .{
             .{ "surfaceX", "get_surfaceX", null },
             .{ "surfaceY", "get_surfaceY", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -59,15 +61,15 @@ pub const CapturedMouseEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CapturedMouseEvent", implemented, .{
             .{ "surfaceX", "get_surfaceX", null },
             .{ "surfaceY", "get_surfaceY", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CapturedMouseEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -79,8 +81,8 @@ pub const CapturedMouseEvent = struct {
     );
 
     const delegates = .{
-        .get_surfaceX = &get_surfaceX,
-        .get_surfaceY = &get_surfaceY,
+        .get_surfaceX = if (implemented.get_surfaceX) &get_surfaceX else null,
+        .get_surfaceY = if (implemented.get_surfaceY) &get_surfaceY else null,
 
         .deinit = &deinit,
     };
@@ -178,6 +180,7 @@ pub const CapturedMouseEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(CapturedMouseEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CapturedMouseEventImpl declares no call_constructor: CapturedMouseEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CapturedMouseEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -195,10 +198,22 @@ pub const CapturedMouseEvent = struct {
     }
 
     pub fn get_surfaceX(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_surfaceX) @compileError("CapturedMouseEventImpl declares no get_surfaceX: CapturedMouseEvent.surfaceX is not implemented");
         return try CapturedMouseEventImpl.get_surfaceX(instance);
     }
 
     pub fn get_surfaceY(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_surfaceY) @compileError("CapturedMouseEventImpl declares no get_surfaceY: CapturedMouseEvent.surfaceY is not implemented");
         return try CapturedMouseEventImpl.get_surfaceY(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_surfaceX = false, // CapturedMouseEventImpl.get_surfaceX is a NotImplemented stub
+        .get_surfaceY = false, // CapturedMouseEventImpl.get_surfaceY is a NotImplemented stub
+        .call_constructor = @hasDecl(CapturedMouseEventImpl, "call_constructor"),
+    };
 };

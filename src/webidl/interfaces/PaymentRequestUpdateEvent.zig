@@ -35,13 +35,15 @@ pub const PaymentRequestUpdateEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PaymentRequestUpdateEvent", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "updateWith", "call_updateWith", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,12 +60,12 @@ pub const PaymentRequestUpdateEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("PaymentRequestUpdateEvent", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PaymentRequestUpdateEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -75,7 +77,7 @@ pub const PaymentRequestUpdateEvent = struct {
     );
 
     const delegates = .{
-        .call_updateWith = &call_updateWith,
+        .call_updateWith = if (implemented.call_updateWith) &call_updateWith else null,
 
         .deinit = &deinit,
     };
@@ -173,6 +175,7 @@ pub const PaymentRequestUpdateEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(PaymentRequestUpdateEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("PaymentRequestUpdateEventImpl declares no call_constructor: PaymentRequestUpdateEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(PaymentRequestUpdateEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -190,6 +193,17 @@ pub const PaymentRequestUpdateEvent = struct {
     }
 
     pub fn call_updateWith(instance: *runtime.Instance, detailsPromise: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_updateWith) @compileError("PaymentRequestUpdateEventImpl declares no call_updateWith: PaymentRequestUpdateEvent.updateWith is not implemented");
+
         return try PaymentRequestUpdateEventImpl.call_updateWith(instance, detailsPromise);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_updateWith = false, // PaymentRequestUpdateEventImpl.call_updateWith is a NotImplemented stub
+        .call_constructor = @hasDecl(PaymentRequestUpdateEventImpl, "call_constructor"),
+    };
 };

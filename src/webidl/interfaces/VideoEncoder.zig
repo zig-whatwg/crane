@@ -46,26 +46,28 @@ pub const VideoEncoder = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("VideoEncoder", implemented, .{
             .{ "state", "get_state", null },
             .{ "encodeQueueSize", "get_encodeQueueSize", null },
             .{ "ondequeue", "get_ondequeue", "set_ondequeue" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "configure", "call_configure", 1 },
             .{ "encode", "call_encode", 1 },
             .{ "flush", "call_flush", 0 },
             .{ "reset", "call_reset", 0 },
             .{ "close", "call_close", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "isConfigSupported", "call_static_isConfigSupported", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -86,16 +88,16 @@ pub const VideoEncoder = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("VideoEncoder", implemented, .{
             .{ "state", "get_state", null },
             .{ "encodeQueueSize", "get_encodeQueueSize", null },
             .{ "ondequeue", "get_ondequeue", "set_ondequeue" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("VideoEncoder", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -107,17 +109,17 @@ pub const VideoEncoder = struct {
     );
 
     const delegates = .{
-        .get_encodeQueueSize = &get_encodeQueueSize,
-        .get_ondequeue = &get_ondequeue,
-        .get_state = &get_state,
+        .get_encodeQueueSize = if (implemented.get_encodeQueueSize) &get_encodeQueueSize else null,
+        .get_ondequeue = if (implemented.get_ondequeue) &get_ondequeue else null,
+        .get_state = if (implemented.get_state) &get_state else null,
 
-        .set_ondequeue = &set_ondequeue,
+        .set_ondequeue = if (implemented.set_ondequeue) &set_ondequeue else null,
 
-        .call_close = &call_close,
-        .call_configure = &call_configure,
-        .call_encode = &call_encode,
-        .call_flush = &call_flush,
-        .call_reset = &call_reset,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_configure = if (implemented.call_configure) &call_configure else null,
+        .call_encode = if (implemented.call_encode) &call_encode else null,
+        .call_flush = if (implemented.call_flush) &call_flush else null,
+        .call_reset = if (implemented.call_reset) &call_reset else null,
 
         .deinit = &deinit,
     };
@@ -215,6 +217,7 @@ pub const VideoEncoder = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: VideoEncoderInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("VideoEncoderImpl declares no call_constructor: VideoEncoder's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(VideoEncoderImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -232,46 +235,57 @@ pub const VideoEncoder = struct {
     }
 
     pub fn get_state(instance: *runtime.Instance) anyerror!CodecState {
+        if (comptime !implemented.get_state) @compileError("VideoEncoderImpl declares no get_state: VideoEncoder.state is not implemented");
         return try VideoEncoderImpl.get_state(instance);
     }
 
     pub fn get_encodeQueueSize(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_encodeQueueSize) @compileError("VideoEncoderImpl declares no get_encodeQueueSize: VideoEncoder.encodeQueueSize is not implemented");
         return try VideoEncoderImpl.get_encodeQueueSize(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_ondequeue(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(VideoEncoderImpl, "get_ondequeue")) return try VideoEncoderImpl.get_ondequeue(instance);
+        if (comptime !@hasDecl(VideoEncoderImpl, "get_ondequeue")) @compileError("VideoEncoderImpl.get_ondequeue was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondequeue");
     }
 
     pub fn set_ondequeue(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(VideoEncoderImpl, "set_ondequeue")) return try VideoEncoderImpl.set_ondequeue(instance, value);
+        if (comptime !@hasDecl(VideoEncoderImpl, "set_ondequeue")) @compileError("VideoEncoderImpl.set_ondequeue was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondequeue", value);
     }
 
     pub fn call_reset(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_reset) @compileError("VideoEncoderImpl declares no call_reset: VideoEncoder.reset is not implemented");
         return try VideoEncoderImpl.call_reset(instance);
     }
 
     pub fn call_configure(instance: *runtime.Instance, config: VideoEncoderConfig) anyerror!void {
+        if (comptime !implemented.call_configure) @compileError("VideoEncoderImpl declares no call_configure: VideoEncoder.configure is not implemented");
+
         return try VideoEncoderImpl.call_configure(instance, config);
     }
 
     pub fn call_encode(instance: *runtime.Instance, frame: *runtime.Instance, options: webidl.Opt(VideoEncoderEncodeOptions)) anyerror!void {
+        if (comptime !implemented.call_encode) @compileError("VideoEncoderImpl declares no call_encode: VideoEncoder.encode is not implemented");
+
         return try VideoEncoderImpl.call_encode(instance, frame, options);
     }
 
     pub fn call_flush(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_flush) @compileError("VideoEncoderImpl declares no call_flush: VideoEncoder.flush is not implemented");
         return try VideoEncoderImpl.call_flush(instance);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("VideoEncoderImpl declares no call_close: VideoEncoder.close is not implemented");
         return try VideoEncoderImpl.call_close(instance);
     }
 
     pub fn call_static_isConfigSupported(instance: *runtime.Instance, config: VideoEncoderConfig) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_isConfigSupported) @compileError("VideoEncoderImpl declares no call_static_isConfigSupported: VideoEncoder.isConfigSupported is not implemented");
+
         return try VideoEncoderImpl.call_static_isConfigSupported(instance, config);
     }
 
@@ -291,5 +305,23 @@ pub const VideoEncoder = struct {
     pub const promise_returning = .{
         "call_flush",
         "call_static_isConfigSupported",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_state = false, // VideoEncoderImpl.get_state is a NotImplemented stub
+        .get_encodeQueueSize = false, // VideoEncoderImpl.get_encodeQueueSize is a NotImplemented stub
+        .get_ondequeue = true,
+        .set_ondequeue = true,
+        .call_reset = false, // VideoEncoderImpl.call_reset is a NotImplemented stub
+        .call_configure = false, // VideoEncoderImpl.call_configure is a NotImplemented stub
+        .call_encode = false, // VideoEncoderImpl.call_encode is a NotImplemented stub
+        .call_flush = false, // VideoEncoderImpl.call_flush is a NotImplemented stub
+        .call_close = false, // VideoEncoderImpl.call_close is a NotImplemented stub
+        .call_static_isConfigSupported = false, // VideoEncoderImpl.call_static_isConfigSupported is a NotImplemented stub
+        .call_constructor = @hasDecl(VideoEncoderImpl, "call_constructor"),
     };
 };

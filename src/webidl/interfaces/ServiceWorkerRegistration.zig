@@ -56,8 +56,9 @@ pub const ServiceWorkerRegistration = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ServiceWorkerRegistration", implemented, .{
             .{ "installing", "get_installing", null },
             .{ "waiting", "get_waiting", null },
             .{ "active", "get_active", null },
@@ -72,7 +73,7 @@ pub const ServiceWorkerRegistration = struct {
             .{ "periodicSync", "get_periodicSync", null },
             .{ "paymentManager", "get_paymentManager", null },
             .{ "pushManager", "get_pushManager", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -83,13 +84,14 @@ pub const ServiceWorkerRegistration = struct {
             "paymentManager",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "update", "call_update", 0 },
             .{ "unregister", "call_unregister", 0 },
             .{ "showNotification", "call_showNotification", 1 },
             .{ "getNotifications", "call_getNotifications", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -108,7 +110,7 @@ pub const ServiceWorkerRegistration = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ServiceWorkerRegistration", implemented, .{
             .{ "installing", "get_installing", null },
             .{ "waiting", "get_waiting", null },
             .{ "active", "get_active", null },
@@ -123,10 +125,10 @@ pub const ServiceWorkerRegistration = struct {
             .{ "periodicSync", "get_periodicSync", null },
             .{ "paymentManager", "get_paymentManager", null },
             .{ "pushManager", "get_pushManager", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ServiceWorkerRegistration", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -156,27 +158,27 @@ pub const ServiceWorkerRegistration = struct {
     );
 
     const delegates = .{
-        .get_active = &get_active,
-        .get_backgroundFetch = &get_backgroundFetch,
-        .get_cookies = &get_cookies,
-        .get_index = &get_index,
-        .get_installing = &get_installing,
-        .get_navigationPreload = &get_navigationPreload,
-        .get_onupdatefound = &get_onupdatefound,
-        .get_paymentManager = &get_paymentManager,
-        .get_periodicSync = &get_periodicSync,
-        .get_pushManager = &get_pushManager,
-        .get_scope = &get_scope,
-        .get_sync = &get_sync,
-        .get_updateViaCache = &get_updateViaCache,
-        .get_waiting = &get_waiting,
+        .get_active = if (implemented.get_active) &get_active else null,
+        .get_backgroundFetch = if (implemented.get_backgroundFetch) &get_backgroundFetch else null,
+        .get_cookies = if (implemented.get_cookies) &get_cookies else null,
+        .get_index = if (implemented.get_index) &get_index else null,
+        .get_installing = if (implemented.get_installing) &get_installing else null,
+        .get_navigationPreload = if (implemented.get_navigationPreload) &get_navigationPreload else null,
+        .get_onupdatefound = if (implemented.get_onupdatefound) &get_onupdatefound else null,
+        .get_paymentManager = if (implemented.get_paymentManager) &get_paymentManager else null,
+        .get_periodicSync = if (implemented.get_periodicSync) &get_periodicSync else null,
+        .get_pushManager = if (implemented.get_pushManager) &get_pushManager else null,
+        .get_scope = if (implemented.get_scope) &get_scope else null,
+        .get_sync = if (implemented.get_sync) &get_sync else null,
+        .get_updateViaCache = if (implemented.get_updateViaCache) &get_updateViaCache else null,
+        .get_waiting = if (implemented.get_waiting) &get_waiting else null,
 
-        .set_onupdatefound = &set_onupdatefound,
+        .set_onupdatefound = if (implemented.set_onupdatefound) &set_onupdatefound else null,
 
-        .call_getNotifications = &call_getNotifications,
-        .call_showNotification = &call_showNotification,
-        .call_unregister = &call_unregister,
-        .call_update = &call_update,
+        .call_getNotifications = if (implemented.call_getNotifications) &call_getNotifications else null,
+        .call_showNotification = if (implemented.call_showNotification) &call_showNotification else null,
+        .call_unregister = if (implemented.call_unregister) &call_unregister else null,
+        .call_update = if (implemented.call_update) &call_update else null,
 
         .deinit = &deinit,
     };
@@ -270,19 +272,23 @@ pub const ServiceWorkerRegistration = struct {
     }
 
     pub fn get_installing(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_installing) @compileError("ServiceWorkerRegistrationImpl declares no get_installing: ServiceWorkerRegistration.installing is not implemented");
         return try ServiceWorkerRegistrationImpl.get_installing(instance);
     }
 
     pub fn get_waiting(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_waiting) @compileError("ServiceWorkerRegistrationImpl declares no get_waiting: ServiceWorkerRegistration.waiting is not implemented");
         return try ServiceWorkerRegistrationImpl.get_waiting(instance);
     }
 
     pub fn get_active(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_active) @compileError("ServiceWorkerRegistrationImpl declares no get_active: ServiceWorkerRegistration.active is not implemented");
         return try ServiceWorkerRegistrationImpl.get_active(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_navigationPreload(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_navigationPreload) @compileError("ServiceWorkerRegistrationImpl declares no get_navigationPreload: ServiceWorkerRegistration.navigationPreload is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_navigationPreload) |cached| {
@@ -295,10 +301,12 @@ pub const ServiceWorkerRegistration = struct {
     }
 
     pub fn get_scope(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_scope) @compileError("ServiceWorkerRegistrationImpl declares no get_scope: ServiceWorkerRegistration.scope is not implemented");
         return try ServiceWorkerRegistrationImpl.get_scope(instance);
     }
 
     pub fn get_updateViaCache(instance: *runtime.Instance) anyerror!ServiceWorkerUpdateViaCache {
+        if (comptime !implemented.get_updateViaCache) @compileError("ServiceWorkerRegistrationImpl declares no get_updateViaCache: ServiceWorkerRegistration.updateViaCache is not implemented");
         return try ServiceWorkerRegistrationImpl.get_updateViaCache(instance);
     }
 
@@ -315,15 +323,18 @@ pub const ServiceWorkerRegistration = struct {
     }
 
     pub fn get_backgroundFetch(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_backgroundFetch) @compileError("ServiceWorkerRegistrationImpl declares no get_backgroundFetch: ServiceWorkerRegistration.backgroundFetch is not implemented");
         return try ServiceWorkerRegistrationImpl.get_backgroundFetch(instance);
     }
 
     pub fn get_sync(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_sync) @compileError("ServiceWorkerRegistrationImpl declares no get_sync: ServiceWorkerRegistration.sync is not implemented");
         return try ServiceWorkerRegistrationImpl.get_sync(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_index(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_index) @compileError("ServiceWorkerRegistrationImpl declares no get_index: ServiceWorkerRegistration.index is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_index) |cached| {
@@ -337,6 +348,7 @@ pub const ServiceWorkerRegistration = struct {
 
     /// Extended attributes: [SameObject], [Exposed=(ServiceWorker,Window)]
     pub fn get_cookies(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_cookies) @compileError("ServiceWorkerRegistrationImpl declares no get_cookies: ServiceWorkerRegistration.cookies is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_cookies) |cached| {
@@ -350,11 +362,13 @@ pub const ServiceWorkerRegistration = struct {
 
     /// Extended attributes: [Exposed=(Window,Worker)]
     pub fn get_periodicSync(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_periodicSync) @compileError("ServiceWorkerRegistrationImpl declares no get_periodicSync: ServiceWorkerRegistration.periodicSync is not implemented");
         return try ServiceWorkerRegistrationImpl.get_periodicSync(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_paymentManager(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_paymentManager) @compileError("ServiceWorkerRegistrationImpl declares no get_paymentManager: ServiceWorkerRegistration.paymentManager is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_paymentManager) |cached| {
@@ -371,21 +385,27 @@ pub const ServiceWorkerRegistration = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_unregister(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_unregister) @compileError("ServiceWorkerRegistrationImpl declares no call_unregister: ServiceWorkerRegistration.unregister is not implemented");
         // [NewObject] - Caller owns the returned object
         return try ServiceWorkerRegistrationImpl.call_unregister(instance);
     }
 
     pub fn call_getNotifications(instance: *runtime.Instance, filter: webidl.Opt(GetNotificationOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getNotifications) @compileError("ServiceWorkerRegistrationImpl declares no call_getNotifications: ServiceWorkerRegistration.getNotifications is not implemented");
+
         return try ServiceWorkerRegistrationImpl.call_getNotifications(instance, filter);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_update(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_update) @compileError("ServiceWorkerRegistrationImpl declares no call_update: ServiceWorkerRegistration.update is not implemented");
         // [NewObject] - Caller owns the returned object
         return try ServiceWorkerRegistrationImpl.call_update(instance);
     }
 
     pub fn call_showNotification(instance: *runtime.Instance, title: runtime.DOMString, options: webidl.Opt(NotificationOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_showNotification) @compileError("ServiceWorkerRegistrationImpl declares no call_showNotification: ServiceWorkerRegistration.showNotification is not implemented");
+
         return try ServiceWorkerRegistrationImpl.call_showNotification(instance, title, options);
     }
 
@@ -399,5 +419,31 @@ pub const ServiceWorkerRegistration = struct {
         "call_getNotifications",
         "call_update",
         "call_showNotification",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_installing = @hasDecl(ServiceWorkerRegistrationImpl, "get_installing"),
+        .get_waiting = @hasDecl(ServiceWorkerRegistrationImpl, "get_waiting"),
+        .get_active = @hasDecl(ServiceWorkerRegistrationImpl, "get_active"),
+        .get_navigationPreload = @hasDecl(ServiceWorkerRegistrationImpl, "get_navigationPreload"),
+        .get_scope = @hasDecl(ServiceWorkerRegistrationImpl, "get_scope"),
+        .get_updateViaCache = @hasDecl(ServiceWorkerRegistrationImpl, "get_updateViaCache"),
+        .get_onupdatefound = true,
+        .set_onupdatefound = true,
+        .get_backgroundFetch = false, // ServiceWorkerRegistrationImpl.get_backgroundFetch is a NotImplemented stub
+        .get_sync = false, // ServiceWorkerRegistrationImpl.get_sync is a NotImplemented stub
+        .get_index = false, // ServiceWorkerRegistrationImpl.get_index is a NotImplemented stub
+        .get_cookies = @hasDecl(ServiceWorkerRegistrationImpl, "get_cookies"),
+        .get_periodicSync = false, // ServiceWorkerRegistrationImpl.get_periodicSync is a NotImplemented stub
+        .get_paymentManager = false, // ServiceWorkerRegistrationImpl.get_paymentManager is a NotImplemented stub
+        .get_pushManager = mixins.PushManagerAttribute.implemented.get_pushManager,
+        .call_unregister = @hasDecl(ServiceWorkerRegistrationImpl, "call_unregister"),
+        .call_getNotifications = false, // ServiceWorkerRegistrationImpl.call_getNotifications is a NotImplemented stub
+        .call_update = @hasDecl(ServiceWorkerRegistrationImpl, "call_update"),
+        .call_showNotification = false, // ServiceWorkerRegistrationImpl.call_showNotification is a NotImplemented stub
     };
 };

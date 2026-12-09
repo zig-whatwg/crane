@@ -30,8 +30,9 @@ pub const TaskAttributionTiming = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TaskAttributionTiming", implemented, .{
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
             .{ "name", "get_name", null },
@@ -40,12 +41,13 @@ pub const TaskAttributionTiming = struct {
             .{ "containerSrc", "get_containerSrc", null },
             .{ "containerId", "get_containerId", null },
             .{ "containerName", "get_containerName", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -56,7 +58,7 @@ pub const TaskAttributionTiming = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TaskAttributionTiming", implemented, .{
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
             .{ "name", "get_name", null },
@@ -65,10 +67,10 @@ pub const TaskAttributionTiming = struct {
             .{ "containerSrc", "get_containerSrc", null },
             .{ "containerId", "get_containerId", null },
             .{ "containerName", "get_containerName", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TaskAttributionTiming", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -83,32 +85,32 @@ pub const TaskAttributionTiming = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-        .{ "startTime", @import("interfaces").TaskAttributionTiming, "get_startTime" },
-        .{ "duration", @import("interfaces").TaskAttributionTiming, "get_duration" },
-        .{ "name", @import("interfaces").TaskAttributionTiming, "get_name" },
-        .{ "entryType", @import("interfaces").TaskAttributionTiming, "get_entryType" },
-        .{ "containerType", @import("interfaces").TaskAttributionTiming, "get_containerType" },
-        .{ "containerSrc", @import("interfaces").TaskAttributionTiming, "get_containerSrc" },
-        .{ "containerId", @import("interfaces").TaskAttributionTiming, "get_containerId" },
-        .{ "containerName", @import("interfaces").TaskAttributionTiming, "get_containerName" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+        .{ @import("interfaces").TaskAttributionTiming.implemented.get_startTime, .{ "startTime", @import("interfaces").TaskAttributionTiming, "get_startTime" } },
+        .{ @import("interfaces").TaskAttributionTiming.implemented.get_duration, .{ "duration", @import("interfaces").TaskAttributionTiming, "get_duration" } },
+        .{ @import("interfaces").TaskAttributionTiming.implemented.get_name, .{ "name", @import("interfaces").TaskAttributionTiming, "get_name" } },
+        .{ @import("interfaces").TaskAttributionTiming.implemented.get_entryType, .{ "entryType", @import("interfaces").TaskAttributionTiming, "get_entryType" } },
+        .{ @import("interfaces").TaskAttributionTiming.implemented.get_containerType, .{ "containerType", @import("interfaces").TaskAttributionTiming, "get_containerType" } },
+        .{ @import("interfaces").TaskAttributionTiming.implemented.get_containerSrc, .{ "containerSrc", @import("interfaces").TaskAttributionTiming, "get_containerSrc" } },
+        .{ @import("interfaces").TaskAttributionTiming.implemented.get_containerId, .{ "containerId", @import("interfaces").TaskAttributionTiming, "get_containerId" } },
+        .{ @import("interfaces").TaskAttributionTiming.implemented.get_containerName, .{ "containerName", @import("interfaces").TaskAttributionTiming, "get_containerName" } },
+    });
 
     const delegates = .{
-        .get_containerId = &get_containerId,
-        .get_containerName = &get_containerName,
-        .get_containerSrc = &get_containerSrc,
-        .get_containerType = &get_containerType,
-        .get_duration = &get_duration,
-        .get_entryType = &get_entryType,
-        .get_name = &get_name,
-        .get_startTime = &get_startTime,
+        .get_containerId = if (implemented.get_containerId) &get_containerId else null,
+        .get_containerName = if (implemented.get_containerName) &get_containerName else null,
+        .get_containerSrc = if (implemented.get_containerSrc) &get_containerSrc else null,
+        .get_containerType = if (implemented.get_containerType) &get_containerType else null,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_entryType = if (implemented.get_entryType) &get_entryType else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_startTime = if (implemented.get_startTime) &get_startTime else null,
 
         .deinit = &deinit,
     };
@@ -201,34 +203,58 @@ pub const TaskAttributionTiming = struct {
     }
 
     pub fn get_startTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_startTime) @compileError("TaskAttributionTimingImpl declares no get_startTime: TaskAttributionTiming.startTime is not implemented");
         return try TaskAttributionTimingImpl.get_startTime(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_duration) @compileError("TaskAttributionTimingImpl declares no get_duration: TaskAttributionTiming.duration is not implemented");
         return try TaskAttributionTimingImpl.get_duration(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("TaskAttributionTimingImpl declares no get_name: TaskAttributionTiming.name is not implemented");
         return try TaskAttributionTimingImpl.get_name(instance);
     }
 
     pub fn get_entryType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_entryType) @compileError("TaskAttributionTimingImpl declares no get_entryType: TaskAttributionTiming.entryType is not implemented");
         return try TaskAttributionTimingImpl.get_entryType(instance);
     }
 
     pub fn get_containerType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_containerType) @compileError("TaskAttributionTimingImpl declares no get_containerType: TaskAttributionTiming.containerType is not implemented");
         return try TaskAttributionTimingImpl.get_containerType(instance);
     }
 
     pub fn get_containerSrc(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_containerSrc) @compileError("TaskAttributionTimingImpl declares no get_containerSrc: TaskAttributionTiming.containerSrc is not implemented");
         return try TaskAttributionTimingImpl.get_containerSrc(instance);
     }
 
     pub fn get_containerId(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_containerId) @compileError("TaskAttributionTimingImpl declares no get_containerId: TaskAttributionTiming.containerId is not implemented");
         return try TaskAttributionTimingImpl.get_containerId(instance);
     }
 
     pub fn get_containerName(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_containerName) @compileError("TaskAttributionTimingImpl declares no get_containerName: TaskAttributionTiming.containerName is not implemented");
         return try TaskAttributionTimingImpl.get_containerName(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_startTime = false, // TaskAttributionTimingImpl.get_startTime is a NotImplemented stub
+        .get_duration = false, // TaskAttributionTimingImpl.get_duration is a NotImplemented stub
+        .get_name = false, // TaskAttributionTimingImpl.get_name is a NotImplemented stub
+        .get_entryType = false, // TaskAttributionTimingImpl.get_entryType is a NotImplemented stub
+        .get_containerType = false, // TaskAttributionTimingImpl.get_containerType is a NotImplemented stub
+        .get_containerSrc = false, // TaskAttributionTimingImpl.get_containerSrc is a NotImplemented stub
+        .get_containerId = false, // TaskAttributionTimingImpl.get_containerId is a NotImplemented stub
+        .get_containerName = false, // TaskAttributionTimingImpl.get_containerName is a NotImplemented stub
+        .call_toJSON = true,
+    };
 };

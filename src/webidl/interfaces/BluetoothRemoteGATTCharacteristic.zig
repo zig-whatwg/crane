@@ -46,14 +46,15 @@ pub const BluetoothRemoteGATTCharacteristic = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BluetoothRemoteGATTCharacteristic", implemented, .{
             .{ "service", "get_service", null },
             .{ "uuid", "get_uuid", null },
             .{ "properties", "get_properties", null },
             .{ "value", "get_value", null },
             .{ "oncharacteristicvaluechanged", "get_oncharacteristicvaluechanged", "set_oncharacteristicvaluechanged" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -61,8 +62,9 @@ pub const BluetoothRemoteGATTCharacteristic = struct {
             "service",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getDescriptor", "call_getDescriptor", 1 },
             .{ "getDescriptors", "call_getDescriptors", 0 },
             .{ "readValue", "call_readValue", 0 },
@@ -71,7 +73,7 @@ pub const BluetoothRemoteGATTCharacteristic = struct {
             .{ "writeValueWithoutResponse", "call_writeValueWithoutResponse", 1 },
             .{ "startNotifications", "call_startNotifications", 0 },
             .{ "stopNotifications", "call_stopNotifications", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -94,16 +96,16 @@ pub const BluetoothRemoteGATTCharacteristic = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BluetoothRemoteGATTCharacteristic", implemented, .{
             .{ "service", "get_service", null },
             .{ "uuid", "get_uuid", null },
             .{ "properties", "get_properties", null },
             .{ "value", "get_value", null },
             .{ "oncharacteristicvaluechanged", "get_oncharacteristicvaluechanged", "set_oncharacteristicvaluechanged" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BluetoothRemoteGATTCharacteristic", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -125,22 +127,22 @@ pub const BluetoothRemoteGATTCharacteristic = struct {
     );
 
     const delegates = .{
-        .get_oncharacteristicvaluechanged = &get_oncharacteristicvaluechanged,
-        .get_properties = &get_properties,
-        .get_service = &get_service,
-        .get_uuid = &get_uuid,
-        .get_value = &get_value,
+        .get_oncharacteristicvaluechanged = if (implemented.get_oncharacteristicvaluechanged) &get_oncharacteristicvaluechanged else null,
+        .get_properties = if (implemented.get_properties) &get_properties else null,
+        .get_service = if (implemented.get_service) &get_service else null,
+        .get_uuid = if (implemented.get_uuid) &get_uuid else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
-        .set_oncharacteristicvaluechanged = &set_oncharacteristicvaluechanged,
+        .set_oncharacteristicvaluechanged = if (implemented.set_oncharacteristicvaluechanged) &set_oncharacteristicvaluechanged else null,
 
-        .call_getDescriptor = &call_getDescriptor,
-        .call_getDescriptors = &call_getDescriptors,
-        .call_readValue = &call_readValue,
-        .call_startNotifications = &call_startNotifications,
-        .call_stopNotifications = &call_stopNotifications,
-        .call_writeValue = &call_writeValue,
-        .call_writeValueWithResponse = &call_writeValueWithResponse,
-        .call_writeValueWithoutResponse = &call_writeValueWithoutResponse,
+        .call_getDescriptor = if (implemented.call_getDescriptor) &call_getDescriptor else null,
+        .call_getDescriptors = if (implemented.call_getDescriptors) &call_getDescriptors else null,
+        .call_readValue = if (implemented.call_readValue) &call_readValue else null,
+        .call_startNotifications = if (implemented.call_startNotifications) &call_startNotifications else null,
+        .call_stopNotifications = if (implemented.call_stopNotifications) &call_stopNotifications else null,
+        .call_writeValue = if (implemented.call_writeValue) &call_writeValue else null,
+        .call_writeValueWithResponse = if (implemented.call_writeValueWithResponse) &call_writeValueWithResponse else null,
+        .call_writeValueWithoutResponse = if (implemented.call_writeValueWithoutResponse) &call_writeValueWithoutResponse else null,
 
         .deinit = &deinit,
     };
@@ -235,6 +237,7 @@ pub const BluetoothRemoteGATTCharacteristic = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_service(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_service) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no get_service: BluetoothRemoteGATTCharacteristic.service is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_service) |cached| {
@@ -247,14 +250,17 @@ pub const BluetoothRemoteGATTCharacteristic = struct {
     }
 
     pub fn get_uuid(instance: *runtime.Instance) anyerror!UUID {
+        if (comptime !implemented.get_uuid) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no get_uuid: BluetoothRemoteGATTCharacteristic.uuid is not implemented");
         return try BluetoothRemoteGATTCharacteristicImpl.get_uuid(instance);
     }
 
     pub fn get_properties(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_properties) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no get_properties: BluetoothRemoteGATTCharacteristic.properties is not implemented");
         return try BluetoothRemoteGATTCharacteristicImpl.get_properties(instance);
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_value) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no get_value: BluetoothRemoteGATTCharacteristic.value is not implemented");
         return try BluetoothRemoteGATTCharacteristicImpl.get_value(instance);
     }
 
@@ -263,34 +269,47 @@ pub const BluetoothRemoteGATTCharacteristic = struct {
     pub const set_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.set_oncharacteristicvaluechanged;
 
     pub fn call_stopNotifications(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_stopNotifications) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no call_stopNotifications: BluetoothRemoteGATTCharacteristic.stopNotifications is not implemented");
         return try BluetoothRemoteGATTCharacteristicImpl.call_stopNotifications(instance);
     }
 
     pub fn call_getDescriptors(instance: *runtime.Instance, descriptor: webidl.Opt(BluetoothDescriptorUUID)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getDescriptors) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no call_getDescriptors: BluetoothRemoteGATTCharacteristic.getDescriptors is not implemented");
+
         return try BluetoothRemoteGATTCharacteristicImpl.call_getDescriptors(instance, descriptor);
     }
 
     pub fn call_writeValueWithoutResponse(instance: *runtime.Instance, value: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_writeValueWithoutResponse) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no call_writeValueWithoutResponse: BluetoothRemoteGATTCharacteristic.writeValueWithoutResponse is not implemented");
+
         return try BluetoothRemoteGATTCharacteristicImpl.call_writeValueWithoutResponse(instance, value);
     }
 
     pub fn call_writeValue(instance: *runtime.Instance, value: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_writeValue) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no call_writeValue: BluetoothRemoteGATTCharacteristic.writeValue is not implemented");
+
         return try BluetoothRemoteGATTCharacteristicImpl.call_writeValue(instance, value);
     }
 
     pub fn call_getDescriptor(instance: *runtime.Instance, descriptor: BluetoothDescriptorUUID) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getDescriptor) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no call_getDescriptor: BluetoothRemoteGATTCharacteristic.getDescriptor is not implemented");
+
         return try BluetoothRemoteGATTCharacteristicImpl.call_getDescriptor(instance, descriptor);
     }
 
     pub fn call_readValue(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_readValue) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no call_readValue: BluetoothRemoteGATTCharacteristic.readValue is not implemented");
         return try BluetoothRemoteGATTCharacteristicImpl.call_readValue(instance);
     }
 
     pub fn call_writeValueWithResponse(instance: *runtime.Instance, value: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_writeValueWithResponse) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no call_writeValueWithResponse: BluetoothRemoteGATTCharacteristic.writeValueWithResponse is not implemented");
+
         return try BluetoothRemoteGATTCharacteristicImpl.call_writeValueWithResponse(instance, value);
     }
 
     pub fn call_startNotifications(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_startNotifications) @compileError("BluetoothRemoteGATTCharacteristicImpl declares no call_startNotifications: BluetoothRemoteGATTCharacteristic.startNotifications is not implemented");
         return try BluetoothRemoteGATTCharacteristicImpl.call_startNotifications(instance);
     }
 
@@ -308,5 +327,26 @@ pub const BluetoothRemoteGATTCharacteristic = struct {
         "call_readValue",
         "call_writeValueWithResponse",
         "call_startNotifications",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_service = false, // BluetoothRemoteGATTCharacteristicImpl.get_service is a NotImplemented stub
+        .get_uuid = false, // BluetoothRemoteGATTCharacteristicImpl.get_uuid is a NotImplemented stub
+        .get_properties = false, // BluetoothRemoteGATTCharacteristicImpl.get_properties is a NotImplemented stub
+        .get_value = @hasDecl(BluetoothRemoteGATTCharacteristicImpl, "get_value"),
+        .get_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.get_oncharacteristicvaluechanged,
+        .set_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.set_oncharacteristicvaluechanged,
+        .call_stopNotifications = false, // BluetoothRemoteGATTCharacteristicImpl.call_stopNotifications is a NotImplemented stub
+        .call_getDescriptors = false, // BluetoothRemoteGATTCharacteristicImpl.call_getDescriptors is a NotImplemented stub
+        .call_writeValueWithoutResponse = false, // BluetoothRemoteGATTCharacteristicImpl.call_writeValueWithoutResponse is a NotImplemented stub
+        .call_writeValue = false, // BluetoothRemoteGATTCharacteristicImpl.call_writeValue is a NotImplemented stub
+        .call_getDescriptor = false, // BluetoothRemoteGATTCharacteristicImpl.call_getDescriptor is a NotImplemented stub
+        .call_readValue = false, // BluetoothRemoteGATTCharacteristicImpl.call_readValue is a NotImplemented stub
+        .call_writeValueWithResponse = false, // BluetoothRemoteGATTCharacteristicImpl.call_writeValueWithResponse is a NotImplemented stub
+        .call_startNotifications = false, // BluetoothRemoteGATTCharacteristicImpl.call_startNotifications is a NotImplemented stub
     };
 };

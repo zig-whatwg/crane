@@ -34,17 +34,19 @@ pub const PressureRecord = struct {
             .Window = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PressureRecord", implemented, .{
             .{ "source", "get_source", null },
             .{ "state", "get_state", null },
             .{ "time", "get_time", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,14 +57,14 @@ pub const PressureRecord = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PressureRecord", implemented, .{
             .{ "source", "get_source", null },
             .{ "state", "get_state", null },
             .{ "time", "get_time", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PressureRecord", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -77,16 +79,16 @@ pub const PressureRecord = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "source", @import("interfaces").PressureRecord, "get_source" },
-        .{ "state", @import("interfaces").PressureRecord, "get_state" },
-        .{ "time", @import("interfaces").PressureRecord, "get_time" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PressureRecord.implemented.get_source, .{ "source", @import("interfaces").PressureRecord, "get_source" } },
+        .{ @import("interfaces").PressureRecord.implemented.get_state, .{ "state", @import("interfaces").PressureRecord, "get_state" } },
+        .{ @import("interfaces").PressureRecord.implemented.get_time, .{ "time", @import("interfaces").PressureRecord, "get_time" } },
+    });
 
     const delegates = .{
-        .get_source = &get_source,
-        .get_state = &get_state,
-        .get_time = &get_time,
+        .get_source = if (implemented.get_source) &get_source else null,
+        .get_state = if (implemented.get_state) &get_state else null,
+        .get_time = if (implemented.get_time) &get_time else null,
 
         .deinit = &deinit,
     };
@@ -177,14 +179,28 @@ pub const PressureRecord = struct {
     }
 
     pub fn get_source(instance: *runtime.Instance) anyerror!PressureSource {
+        if (comptime !implemented.get_source) @compileError("PressureRecordImpl declares no get_source: PressureRecord.source is not implemented");
         return try PressureRecordImpl.get_source(instance);
     }
 
     pub fn get_state(instance: *runtime.Instance) anyerror!PressureState {
+        if (comptime !implemented.get_state) @compileError("PressureRecordImpl declares no get_state: PressureRecord.state is not implemented");
         return try PressureRecordImpl.get_state(instance);
     }
 
     pub fn get_time(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_time) @compileError("PressureRecordImpl declares no get_time: PressureRecord.time is not implemented");
         return try PressureRecordImpl.get_time(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_source = false, // PressureRecordImpl.get_source is a NotImplemented stub
+        .get_state = false, // PressureRecordImpl.get_state is a NotImplemented stub
+        .get_time = false, // PressureRecordImpl.get_time is a NotImplemented stub
+        .call_toJSON = true,
+    };
 };

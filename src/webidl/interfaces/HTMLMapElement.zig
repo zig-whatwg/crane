@@ -96,11 +96,12 @@ pub const HTMLMapElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLMapElement", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "areas", "get_areas", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -108,8 +109,9 @@ pub const HTMLMapElement = struct {
             "areas",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -235,15 +237,15 @@ pub const HTMLMapElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLMapElement", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "areas", "get_areas", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLMapElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -262,10 +264,10 @@ pub const HTMLMapElement = struct {
     );
 
     const delegates = .{
-        .get_areas = &get_areas,
-        .get_name = &get_name,
+        .get_areas = if (implemented.get_areas) &get_areas else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
-        .set_name = &set_name,
+        .set_name = if (implemented.set_name) &set_name else null,
 
         .deinit = &deinit,
     };
@@ -364,6 +366,7 @@ pub const HTMLMapElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLMapElementImpl declares no call_constructor: HTMLMapElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLMapElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -400,6 +403,7 @@ pub const HTMLMapElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_areas(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_areas) @compileError("HTMLMapElementImpl declares no get_areas: HTMLMapElement.areas is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_areas) |cached| {
@@ -418,5 +422,16 @@ pub const HTMLMapElement = struct {
     /// pending.
     pub const ce_reactions = .{
         "set_name",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = true,
+        .set_name = true,
+        .get_areas = @hasDecl(HTMLMapElementImpl, "get_areas"),
+        .call_constructor = @hasDecl(HTMLMapElementImpl, "call_constructor"),
     };
 };

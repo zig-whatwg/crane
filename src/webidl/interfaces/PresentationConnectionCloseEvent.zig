@@ -35,14 +35,16 @@ pub const PresentationConnectionCloseEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PresentationConnectionCloseEvent", implemented, .{
             .{ "reason", "get_reason", null },
             .{ "message", "get_message", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -57,15 +59,15 @@ pub const PresentationConnectionCloseEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PresentationConnectionCloseEvent", implemented, .{
             .{ "reason", "get_reason", null },
             .{ "message", "get_message", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PresentationConnectionCloseEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -77,8 +79,8 @@ pub const PresentationConnectionCloseEvent = struct {
     );
 
     const delegates = .{
-        .get_message = &get_message,
-        .get_reason = &get_reason,
+        .get_message = if (implemented.get_message) &get_message else null,
+        .get_reason = if (implemented.get_reason) &get_reason else null,
 
         .deinit = &deinit,
     };
@@ -176,6 +178,7 @@ pub const PresentationConnectionCloseEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: PresentationConnectionCloseEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("PresentationConnectionCloseEventImpl declares no call_constructor: PresentationConnectionCloseEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(PresentationConnectionCloseEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -193,10 +196,22 @@ pub const PresentationConnectionCloseEvent = struct {
     }
 
     pub fn get_reason(instance: *runtime.Instance) anyerror!PresentationConnectionCloseReason {
+        if (comptime !implemented.get_reason) @compileError("PresentationConnectionCloseEventImpl declares no get_reason: PresentationConnectionCloseEvent.reason is not implemented");
         return try PresentationConnectionCloseEventImpl.get_reason(instance);
     }
 
     pub fn get_message(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_message) @compileError("PresentationConnectionCloseEventImpl declares no get_message: PresentationConnectionCloseEvent.message is not implemented");
         return try PresentationConnectionCloseEventImpl.get_message(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_reason = false, // PresentationConnectionCloseEventImpl.get_reason is a NotImplemented stub
+        .get_message = false, // PresentationConnectionCloseEventImpl.get_message is a NotImplemented stub
+        .call_constructor = @hasDecl(PresentationConnectionCloseEventImpl, "call_constructor"),
+    };
 };

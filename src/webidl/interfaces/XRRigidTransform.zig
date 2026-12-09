@@ -29,13 +29,14 @@ pub const XRRigidTransform = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRRigidTransform", implemented, .{
             .{ "position", "get_position", null },
             .{ "orientation", "get_orientation", null },
             .{ "matrix", "get_matrix", null },
             .{ "inverse", "get_inverse", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -45,8 +46,9 @@ pub const XRRigidTransform = struct {
             "inverse",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -55,17 +57,17 @@ pub const XRRigidTransform = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRRigidTransform", implemented, .{
             .{ "position", "get_position", null },
             .{ "orientation", "get_orientation", null },
             .{ "matrix", "get_matrix", null },
             .{ "inverse", "get_inverse", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRRigidTransform", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -80,10 +82,10 @@ pub const XRRigidTransform = struct {
     );
 
     const delegates = .{
-        .get_inverse = &get_inverse,
-        .get_matrix = &get_matrix,
-        .get_orientation = &get_orientation,
-        .get_position = &get_position,
+        .get_inverse = if (implemented.get_inverse) &get_inverse else null,
+        .get_matrix = if (implemented.get_matrix) &get_matrix else null,
+        .get_orientation = if (implemented.get_orientation) &get_orientation else null,
+        .get_position = if (implemented.get_position) &get_position else null,
 
         .deinit = &deinit,
     };
@@ -180,6 +182,7 @@ pub const XRRigidTransform = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, position: webidl.Opt(DOMPointInit), orientation: webidl.Opt(DOMPointInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("XRRigidTransformImpl declares no call_constructor: XRRigidTransform's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(XRRigidTransformImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -198,6 +201,7 @@ pub const XRRigidTransform = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_position(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_position) @compileError("XRRigidTransformImpl declares no get_position: XRRigidTransform.position is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_position) |cached| {
@@ -211,6 +215,7 @@ pub const XRRigidTransform = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_orientation(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_orientation) @compileError("XRRigidTransformImpl declares no get_orientation: XRRigidTransform.orientation is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_orientation) |cached| {
@@ -223,11 +228,13 @@ pub const XRRigidTransform = struct {
     }
 
     pub fn get_matrix(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_matrix) @compileError("XRRigidTransformImpl declares no get_matrix: XRRigidTransform.matrix is not implemented");
         return try XRRigidTransformImpl.get_matrix(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_inverse(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_inverse) @compileError("XRRigidTransformImpl declares no get_inverse: XRRigidTransform.inverse is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_inverse) |cached| {
@@ -238,4 +245,16 @@ pub const XRRigidTransform = struct {
         state.own.cached_inverse = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_position = false, // XRRigidTransformImpl.get_position is a NotImplemented stub
+        .get_orientation = false, // XRRigidTransformImpl.get_orientation is a NotImplemented stub
+        .get_matrix = false, // XRRigidTransformImpl.get_matrix is a NotImplemented stub
+        .get_inverse = false, // XRRigidTransformImpl.get_inverse is a NotImplemented stub
+        .call_constructor = @hasDecl(XRRigidTransformImpl, "call_constructor"),
+    };
 };

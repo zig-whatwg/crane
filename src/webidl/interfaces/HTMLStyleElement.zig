@@ -100,14 +100,15 @@ pub const HTMLStyleElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLStyleElement", implemented, .{
             .{ "disabled", "get_disabled", "set_disabled" },
             .{ "media", "get_media", "set_media" },
             .{ "blocking", "get_blocking", "set_blocking" },
             .{ "type", "get_type", "set_type" },
             .{ "sheet", "get_sheet", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -117,12 +118,13 @@ pub const HTMLStyleElement = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "blocking", "value" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_blocking, .{ "blocking", "value" } },
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -248,18 +250,18 @@ pub const HTMLStyleElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLStyleElement", implemented, .{
             .{ "disabled", "get_disabled", "set_disabled" },
             .{ "media", "get_media", "set_media" },
             .{ "blocking", "get_blocking", "set_blocking" },
             .{ "type", "get_type", "set_type" },
             .{ "sheet", "get_sheet", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLStyleElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -277,16 +279,16 @@ pub const HTMLStyleElement = struct {
     );
 
     const delegates = .{
-        .get_blocking = &get_blocking,
-        .get_disabled = &get_disabled,
-        .get_media = &get_media,
-        .get_sheet = &get_sheet,
-        .get_type = &get_type,
+        .get_blocking = if (implemented.get_blocking) &get_blocking else null,
+        .get_disabled = if (implemented.get_disabled) &get_disabled else null,
+        .get_media = if (implemented.get_media) &get_media else null,
+        .get_sheet = if (implemented.get_sheet) &get_sheet else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_blocking = &set_blocking,
-        .set_disabled = &set_disabled,
-        .set_media = &set_media,
-        .set_type = &set_type,
+        .set_blocking = if (implemented.set_blocking) &set_blocking else null,
+        .set_disabled = if (implemented.set_disabled) &set_disabled else null,
+        .set_media = if (implemented.set_media) &set_media else null,
+        .set_type = if (implemented.set_type) &set_type else null,
 
         .deinit = &deinit,
     };
@@ -385,6 +387,7 @@ pub const HTMLStyleElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLStyleElementImpl declares no call_constructor: HTMLStyleElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLStyleElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -402,10 +405,12 @@ pub const HTMLStyleElement = struct {
     }
 
     pub fn get_disabled(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_disabled) @compileError("HTMLStyleElementImpl declares no get_disabled: HTMLStyleElement.disabled is not implemented");
         return try HTMLStyleElementImpl.get_disabled(instance);
     }
 
     pub fn set_disabled(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_disabled) @compileError("HTMLStyleElementImpl declares no set_disabled: HTMLStyleElement.disabled is not implemented");
         try HTMLStyleElementImpl.set_disabled(instance, value);
     }
 
@@ -476,5 +481,22 @@ pub const HTMLStyleElement = struct {
     pub const ce_reactions = .{
         "set_media",
         "set_type",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_disabled = @hasDecl(HTMLStyleElementImpl, "get_disabled"),
+        .set_disabled = @hasDecl(HTMLStyleElementImpl, "set_disabled"),
+        .get_media = true,
+        .set_media = true,
+        .get_blocking = true,
+        .set_blocking = true,
+        .get_type = true,
+        .set_type = true,
+        .get_sheet = mixins.LinkStyle.implemented.get_sheet,
+        .call_constructor = @hasDecl(HTMLStyleElementImpl, "call_constructor"),
     };
 };

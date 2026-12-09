@@ -35,8 +35,9 @@ pub const RTCIceCandidate = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCIceCandidate", implemented, .{
             .{ "candidate", "get_candidate", null },
             .{ "sdpMid", "get_sdpMid", null },
             .{ "sdpMLineIndex", "get_sdpMLineIndex", null },
@@ -53,12 +54,13 @@ pub const RTCIceCandidate = struct {
             .{ "usernameFragment", "get_usernameFragment", null },
             .{ "relayProtocol", "get_relayProtocol", null },
             .{ "url", "get_url", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -69,7 +71,7 @@ pub const RTCIceCandidate = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCIceCandidate", implemented, .{
             .{ "candidate", "get_candidate", null },
             .{ "sdpMid", "get_sdpMid", null },
             .{ "sdpMLineIndex", "get_sdpMLineIndex", null },
@@ -86,12 +88,12 @@ pub const RTCIceCandidate = struct {
             .{ "usernameFragment", "get_usernameFragment", null },
             .{ "relayProtocol", "get_relayProtocol", null },
             .{ "url", "get_url", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCIceCandidate", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -103,24 +105,24 @@ pub const RTCIceCandidate = struct {
     );
 
     const delegates = .{
-        .get_address = &get_address,
-        .get_candidate = &get_candidate,
-        .get_component = &get_component,
-        .get_foundation = &get_foundation,
-        .get_port = &get_port,
-        .get_priority = &get_priority,
-        .get_protocol = &get_protocol,
-        .get_relatedAddress = &get_relatedAddress,
-        .get_relatedPort = &get_relatedPort,
-        .get_relayProtocol = &get_relayProtocol,
-        .get_sdpMLineIndex = &get_sdpMLineIndex,
-        .get_sdpMid = &get_sdpMid,
-        .get_tcpType = &get_tcpType,
-        .get_type = &get_type,
-        .get_url = &get_url,
-        .get_usernameFragment = &get_usernameFragment,
+        .get_address = if (implemented.get_address) &get_address else null,
+        .get_candidate = if (implemented.get_candidate) &get_candidate else null,
+        .get_component = if (implemented.get_component) &get_component else null,
+        .get_foundation = if (implemented.get_foundation) &get_foundation else null,
+        .get_port = if (implemented.get_port) &get_port else null,
+        .get_priority = if (implemented.get_priority) &get_priority else null,
+        .get_protocol = if (implemented.get_protocol) &get_protocol else null,
+        .get_relatedAddress = if (implemented.get_relatedAddress) &get_relatedAddress else null,
+        .get_relatedPort = if (implemented.get_relatedPort) &get_relatedPort else null,
+        .get_relayProtocol = if (implemented.get_relayProtocol) &get_relayProtocol else null,
+        .get_sdpMLineIndex = if (implemented.get_sdpMLineIndex) &get_sdpMLineIndex else null,
+        .get_sdpMid = if (implemented.get_sdpMid) &get_sdpMid else null,
+        .get_tcpType = if (implemented.get_tcpType) &get_tcpType else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_url = if (implemented.get_url) &get_url else null,
+        .get_usernameFragment = if (implemented.get_usernameFragment) &get_usernameFragment else null,
 
-        .call_toJSON = &call_toJSON,
+        .call_toJSON = if (implemented.call_toJSON) &call_toJSON else null,
 
         .deinit = &deinit,
     };
@@ -216,6 +218,7 @@ pub const RTCIceCandidate = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, candidateInitDict: webidl.Opt(RTCLocalIceCandidateInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RTCIceCandidateImpl declares no call_constructor: RTCIceCandidate's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RTCIceCandidateImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -233,70 +236,112 @@ pub const RTCIceCandidate = struct {
     }
 
     pub fn get_candidate(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_candidate) @compileError("RTCIceCandidateImpl declares no get_candidate: RTCIceCandidate.candidate is not implemented");
         return try RTCIceCandidateImpl.get_candidate(instance);
     }
 
     pub fn get_sdpMid(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_sdpMid) @compileError("RTCIceCandidateImpl declares no get_sdpMid: RTCIceCandidate.sdpMid is not implemented");
         return try RTCIceCandidateImpl.get_sdpMid(instance);
     }
 
     pub fn get_sdpMLineIndex(instance: *runtime.Instance) anyerror!?u16 {
+        if (comptime !implemented.get_sdpMLineIndex) @compileError("RTCIceCandidateImpl declares no get_sdpMLineIndex: RTCIceCandidate.sdpMLineIndex is not implemented");
         return try RTCIceCandidateImpl.get_sdpMLineIndex(instance);
     }
 
     pub fn get_foundation(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_foundation) @compileError("RTCIceCandidateImpl declares no get_foundation: RTCIceCandidate.foundation is not implemented");
         return try RTCIceCandidateImpl.get_foundation(instance);
     }
 
     pub fn get_component(instance: *runtime.Instance) anyerror!?RTCIceComponent {
+        if (comptime !implemented.get_component) @compileError("RTCIceCandidateImpl declares no get_component: RTCIceCandidate.component is not implemented");
         return try RTCIceCandidateImpl.get_component(instance);
     }
 
     pub fn get_priority(instance: *runtime.Instance) anyerror!?u32 {
+        if (comptime !implemented.get_priority) @compileError("RTCIceCandidateImpl declares no get_priority: RTCIceCandidate.priority is not implemented");
         return try RTCIceCandidateImpl.get_priority(instance);
     }
 
     pub fn get_address(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_address) @compileError("RTCIceCandidateImpl declares no get_address: RTCIceCandidate.address is not implemented");
         return try RTCIceCandidateImpl.get_address(instance);
     }
 
     pub fn get_protocol(instance: *runtime.Instance) anyerror!?RTCIceProtocol {
+        if (comptime !implemented.get_protocol) @compileError("RTCIceCandidateImpl declares no get_protocol: RTCIceCandidate.protocol is not implemented");
         return try RTCIceCandidateImpl.get_protocol(instance);
     }
 
     pub fn get_port(instance: *runtime.Instance) anyerror!?u16 {
+        if (comptime !implemented.get_port) @compileError("RTCIceCandidateImpl declares no get_port: RTCIceCandidate.port is not implemented");
         return try RTCIceCandidateImpl.get_port(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!?RTCIceCandidateType {
+        if (comptime !implemented.get_type) @compileError("RTCIceCandidateImpl declares no get_type: RTCIceCandidate.type is not implemented");
         return try RTCIceCandidateImpl.get_type(instance);
     }
 
     pub fn get_tcpType(instance: *runtime.Instance) anyerror!?RTCIceTcpCandidateType {
+        if (comptime !implemented.get_tcpType) @compileError("RTCIceCandidateImpl declares no get_tcpType: RTCIceCandidate.tcpType is not implemented");
         return try RTCIceCandidateImpl.get_tcpType(instance);
     }
 
     pub fn get_relatedAddress(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_relatedAddress) @compileError("RTCIceCandidateImpl declares no get_relatedAddress: RTCIceCandidate.relatedAddress is not implemented");
         return try RTCIceCandidateImpl.get_relatedAddress(instance);
     }
 
     pub fn get_relatedPort(instance: *runtime.Instance) anyerror!?u16 {
+        if (comptime !implemented.get_relatedPort) @compileError("RTCIceCandidateImpl declares no get_relatedPort: RTCIceCandidate.relatedPort is not implemented");
         return try RTCIceCandidateImpl.get_relatedPort(instance);
     }
 
     pub fn get_usernameFragment(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_usernameFragment) @compileError("RTCIceCandidateImpl declares no get_usernameFragment: RTCIceCandidate.usernameFragment is not implemented");
         return try RTCIceCandidateImpl.get_usernameFragment(instance);
     }
 
     pub fn get_relayProtocol(instance: *runtime.Instance) anyerror!?RTCIceServerTransportProtocol {
+        if (comptime !implemented.get_relayProtocol) @compileError("RTCIceCandidateImpl declares no get_relayProtocol: RTCIceCandidate.relayProtocol is not implemented");
         return try RTCIceCandidateImpl.get_relayProtocol(instance);
     }
 
     pub fn get_url(instance: *runtime.Instance) anyerror!?runtime.USVString {
+        if (comptime !implemented.get_url) @compileError("RTCIceCandidateImpl declares no get_url: RTCIceCandidate.url is not implemented");
         return try RTCIceCandidateImpl.get_url(instance);
     }
 
     pub fn call_toJSON(instance: *runtime.Instance) anyerror!RTCIceCandidateInit {
+        if (comptime !implemented.call_toJSON) @compileError("RTCIceCandidateImpl declares no call_toJSON: RTCIceCandidate.toJSON is not implemented");
         return try RTCIceCandidateImpl.call_toJSON(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_candidate = false, // RTCIceCandidateImpl.get_candidate is a NotImplemented stub
+        .get_sdpMid = @hasDecl(RTCIceCandidateImpl, "get_sdpMid"),
+        .get_sdpMLineIndex = @hasDecl(RTCIceCandidateImpl, "get_sdpMLineIndex"),
+        .get_foundation = @hasDecl(RTCIceCandidateImpl, "get_foundation"),
+        .get_component = @hasDecl(RTCIceCandidateImpl, "get_component"),
+        .get_priority = @hasDecl(RTCIceCandidateImpl, "get_priority"),
+        .get_address = @hasDecl(RTCIceCandidateImpl, "get_address"),
+        .get_protocol = @hasDecl(RTCIceCandidateImpl, "get_protocol"),
+        .get_port = @hasDecl(RTCIceCandidateImpl, "get_port"),
+        .get_type = @hasDecl(RTCIceCandidateImpl, "get_type"),
+        .get_tcpType = @hasDecl(RTCIceCandidateImpl, "get_tcpType"),
+        .get_relatedAddress = @hasDecl(RTCIceCandidateImpl, "get_relatedAddress"),
+        .get_relatedPort = @hasDecl(RTCIceCandidateImpl, "get_relatedPort"),
+        .get_usernameFragment = @hasDecl(RTCIceCandidateImpl, "get_usernameFragment"),
+        .get_relayProtocol = @hasDecl(RTCIceCandidateImpl, "get_relayProtocol"),
+        .get_url = @hasDecl(RTCIceCandidateImpl, "get_url"),
+        .call_toJSON = false, // RTCIceCandidateImpl.call_toJSON is a NotImplemented stub
+        .call_constructor = @hasDecl(RTCIceCandidateImpl, "call_constructor"),
+    };
 };

@@ -35,19 +35,21 @@ pub const PerformanceSoftNavigation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceSoftNavigation", implemented, .{
             .{ "navigationType", "get_navigationType", null },
             .{ "interactionId", "get_interactionId", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getLargestInteractionContentfulPaint", "call_getLargestInteractionContentfulPaint", 0 },
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -59,15 +61,15 @@ pub const PerformanceSoftNavigation = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PerformanceSoftNavigation", implemented, .{
             .{ "navigationType", "get_navigationType", null },
             .{ "interactionId", "get_interactionId", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceSoftNavigation", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -87,26 +89,26 @@ pub const PerformanceSoftNavigation = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-        .{ "navigationType", @import("interfaces").PerformanceSoftNavigation, "get_navigationType" },
-        .{ "interactionId", @import("interfaces").PerformanceSoftNavigation, "get_interactionId" },
-        .{ "paintTime", @import("interfaces").PerformanceSoftNavigation, "get_paintTime" },
-        .{ "presentationTime", @import("interfaces").PerformanceSoftNavigation, "get_presentationTime" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+        .{ @import("interfaces").PerformanceSoftNavigation.implemented.get_navigationType, .{ "navigationType", @import("interfaces").PerformanceSoftNavigation, "get_navigationType" } },
+        .{ @import("interfaces").PerformanceSoftNavigation.implemented.get_interactionId, .{ "interactionId", @import("interfaces").PerformanceSoftNavigation, "get_interactionId" } },
+        .{ @import("interfaces").PerformanceSoftNavigation.implemented.get_paintTime, .{ "paintTime", @import("interfaces").PerformanceSoftNavigation, "get_paintTime" } },
+        .{ @import("interfaces").PerformanceSoftNavigation.implemented.get_presentationTime, .{ "presentationTime", @import("interfaces").PerformanceSoftNavigation, "get_presentationTime" } },
+    });
 
     const delegates = .{
-        .get_interactionId = &get_interactionId,
-        .get_navigationType = &get_navigationType,
-        .get_paintTime = &get_paintTime,
-        .get_presentationTime = &get_presentationTime,
+        .get_interactionId = if (implemented.get_interactionId) &get_interactionId else null,
+        .get_navigationType = if (implemented.get_navigationType) &get_navigationType else null,
+        .get_paintTime = if (implemented.get_paintTime) &get_paintTime else null,
+        .get_presentationTime = if (implemented.get_presentationTime) &get_presentationTime else null,
 
-        .call_getLargestInteractionContentfulPaint = &call_getLargestInteractionContentfulPaint,
+        .call_getLargestInteractionContentfulPaint = if (implemented.call_getLargestInteractionContentfulPaint) &call_getLargestInteractionContentfulPaint else null,
 
         .deinit = &deinit,
     };
@@ -199,10 +201,12 @@ pub const PerformanceSoftNavigation = struct {
     }
 
     pub fn get_navigationType(instance: *runtime.Instance) anyerror!NavigationType {
+        if (comptime !implemented.get_navigationType) @compileError("PerformanceSoftNavigationImpl declares no get_navigationType: PerformanceSoftNavigation.navigationType is not implemented");
         return try PerformanceSoftNavigationImpl.get_navigationType(instance);
     }
 
     pub fn get_interactionId(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_interactionId) @compileError("PerformanceSoftNavigationImpl declares no get_interactionId: PerformanceSoftNavigation.interactionId is not implemented");
         return try PerformanceSoftNavigationImpl.get_interactionId(instance);
     }
 
@@ -213,6 +217,20 @@ pub const PerformanceSoftNavigation = struct {
     pub const get_presentationTime = mixins.PaintTimingMixin.get_presentationTime;
 
     pub fn call_getLargestInteractionContentfulPaint(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getLargestInteractionContentfulPaint) @compileError("PerformanceSoftNavigationImpl declares no call_getLargestInteractionContentfulPaint: PerformanceSoftNavigation.getLargestInteractionContentfulPaint is not implemented");
         return try PerformanceSoftNavigationImpl.call_getLargestInteractionContentfulPaint(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_navigationType = false, // PerformanceSoftNavigationImpl.get_navigationType is a NotImplemented stub
+        .get_interactionId = false, // PerformanceSoftNavigationImpl.get_interactionId is a NotImplemented stub
+        .get_paintTime = mixins.PaintTimingMixin.implemented.get_paintTime,
+        .get_presentationTime = mixins.PaintTimingMixin.implemented.get_presentationTime,
+        .call_getLargestInteractionContentfulPaint = @hasDecl(PerformanceSoftNavigationImpl, "call_getLargestInteractionContentfulPaint"),
+        .call_toJSON = true,
+    };
 };

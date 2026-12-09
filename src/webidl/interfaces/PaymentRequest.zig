@@ -46,8 +46,9 @@ pub const PaymentRequest = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PaymentRequest", implemented, .{
             .{ "id", "get_id", null },
             .{ "shippingAddress", "get_shippingAddress", null },
             .{ "shippingOption", "get_shippingOption", null },
@@ -55,20 +56,21 @@ pub const PaymentRequest = struct {
             .{ "onshippingaddresschange", "get_onshippingaddresschange", "set_onshippingaddresschange" },
             .{ "onshippingoptionchange", "get_onshippingoptionchange", "set_onshippingoptionchange" },
             .{ "onpaymentmethodchange", "get_onpaymentmethodchange", "set_onpaymentmethodchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "show", "call_show", 0 },
             .{ "abort", "call_abort", 0 },
             .{ "canMakePayment", "call_canMakePayment", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "securePaymentConfirmationAvailability", "call_static_securePaymentConfirmationAvailability", 0 },
             .{ "getSecurePaymentConfirmationCapabilities", "call_static_getSecurePaymentConfirmationCapabilities", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -88,7 +90,7 @@ pub const PaymentRequest = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PaymentRequest", implemented, .{
             .{ "id", "get_id", null },
             .{ "shippingAddress", "get_shippingAddress", null },
             .{ "shippingOption", "get_shippingOption", null },
@@ -96,12 +98,12 @@ pub const PaymentRequest = struct {
             .{ "onshippingaddresschange", "get_onshippingaddresschange", "set_onshippingaddresschange" },
             .{ "onshippingoptionchange", "get_onshippingoptionchange", "set_onshippingoptionchange" },
             .{ "onpaymentmethodchange", "get_onpaymentmethodchange", "set_onpaymentmethodchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PaymentRequest", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -113,21 +115,21 @@ pub const PaymentRequest = struct {
     );
 
     const delegates = .{
-        .get_id = &get_id,
-        .get_onpaymentmethodchange = &get_onpaymentmethodchange,
-        .get_onshippingaddresschange = &get_onshippingaddresschange,
-        .get_onshippingoptionchange = &get_onshippingoptionchange,
-        .get_shippingAddress = &get_shippingAddress,
-        .get_shippingOption = &get_shippingOption,
-        .get_shippingType = &get_shippingType,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_onpaymentmethodchange = if (implemented.get_onpaymentmethodchange) &get_onpaymentmethodchange else null,
+        .get_onshippingaddresschange = if (implemented.get_onshippingaddresschange) &get_onshippingaddresschange else null,
+        .get_onshippingoptionchange = if (implemented.get_onshippingoptionchange) &get_onshippingoptionchange else null,
+        .get_shippingAddress = if (implemented.get_shippingAddress) &get_shippingAddress else null,
+        .get_shippingOption = if (implemented.get_shippingOption) &get_shippingOption else null,
+        .get_shippingType = if (implemented.get_shippingType) &get_shippingType else null,
 
-        .set_onpaymentmethodchange = &set_onpaymentmethodchange,
-        .set_onshippingaddresschange = &set_onshippingaddresschange,
-        .set_onshippingoptionchange = &set_onshippingoptionchange,
+        .set_onpaymentmethodchange = if (implemented.set_onpaymentmethodchange) &set_onpaymentmethodchange else null,
+        .set_onshippingaddresschange = if (implemented.set_onshippingaddresschange) &set_onshippingaddresschange else null,
+        .set_onshippingoptionchange = if (implemented.set_onshippingoptionchange) &set_onshippingoptionchange else null,
 
-        .call_abort = &call_abort,
-        .call_canMakePayment = &call_canMakePayment,
-        .call_show = &call_show,
+        .call_abort = if (implemented.call_abort) &call_abort else null,
+        .call_canMakePayment = if (implemented.call_canMakePayment) &call_canMakePayment else null,
+        .call_show = if (implemented.call_show) &call_show else null,
 
         .deinit = &deinit,
     };
@@ -225,6 +227,7 @@ pub const PaymentRequest = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, methodData: runtime.JSValue, details: PaymentDetailsInit, options: webidl.Opt(PaymentOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("PaymentRequestImpl declares no call_constructor: PaymentRequest's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(PaymentRequestImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -242,77 +245,86 @@ pub const PaymentRequest = struct {
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("PaymentRequestImpl declares no get_id: PaymentRequest.id is not implemented");
         return try PaymentRequestImpl.get_id(instance);
     }
 
     pub fn get_shippingAddress(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_shippingAddress) @compileError("PaymentRequestImpl declares no get_shippingAddress: PaymentRequest.shippingAddress is not implemented");
         return try PaymentRequestImpl.get_shippingAddress(instance);
     }
 
     pub fn get_shippingOption(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_shippingOption) @compileError("PaymentRequestImpl declares no get_shippingOption: PaymentRequest.shippingOption is not implemented");
         return try PaymentRequestImpl.get_shippingOption(instance);
     }
 
     pub fn get_shippingType(instance: *runtime.Instance) anyerror!?PaymentShippingType {
+        if (comptime !implemented.get_shippingType) @compileError("PaymentRequestImpl declares no get_shippingType: PaymentRequest.shippingType is not implemented");
         return try PaymentRequestImpl.get_shippingType(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onshippingaddresschange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PaymentRequestImpl, "get_onshippingaddresschange")) return try PaymentRequestImpl.get_onshippingaddresschange(instance);
+        if (comptime !@hasDecl(PaymentRequestImpl, "get_onshippingaddresschange")) @compileError("PaymentRequestImpl.get_onshippingaddresschange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onshippingaddresschange");
     }
 
     pub fn set_onshippingaddresschange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PaymentRequestImpl, "set_onshippingaddresschange")) return try PaymentRequestImpl.set_onshippingaddresschange(instance, value);
+        if (comptime !@hasDecl(PaymentRequestImpl, "set_onshippingaddresschange")) @compileError("PaymentRequestImpl.set_onshippingaddresschange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onshippingaddresschange", value);
     }
 
     pub fn get_onshippingoptionchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PaymentRequestImpl, "get_onshippingoptionchange")) return try PaymentRequestImpl.get_onshippingoptionchange(instance);
+        if (comptime !@hasDecl(PaymentRequestImpl, "get_onshippingoptionchange")) @compileError("PaymentRequestImpl.get_onshippingoptionchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onshippingoptionchange");
     }
 
     pub fn set_onshippingoptionchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PaymentRequestImpl, "set_onshippingoptionchange")) return try PaymentRequestImpl.set_onshippingoptionchange(instance, value);
+        if (comptime !@hasDecl(PaymentRequestImpl, "set_onshippingoptionchange")) @compileError("PaymentRequestImpl.set_onshippingoptionchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onshippingoptionchange", value);
     }
 
     pub fn get_onpaymentmethodchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PaymentRequestImpl, "get_onpaymentmethodchange")) return try PaymentRequestImpl.get_onpaymentmethodchange(instance);
+        if (comptime !@hasDecl(PaymentRequestImpl, "get_onpaymentmethodchange")) @compileError("PaymentRequestImpl.get_onpaymentmethodchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onpaymentmethodchange");
     }
 
     pub fn set_onpaymentmethodchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PaymentRequestImpl, "set_onpaymentmethodchange")) return try PaymentRequestImpl.set_onpaymentmethodchange(instance, value);
+        if (comptime !@hasDecl(PaymentRequestImpl, "set_onpaymentmethodchange")) @compileError("PaymentRequestImpl.set_onpaymentmethodchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onpaymentmethodchange", value);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_abort(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_abort) @compileError("PaymentRequestImpl declares no call_abort: PaymentRequest.abort is not implemented");
         // [NewObject] - Caller owns the returned object
         return try PaymentRequestImpl.call_abort(instance);
     }
 
     pub fn call_static_getSecurePaymentConfirmationCapabilities(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_getSecurePaymentConfirmationCapabilities) @compileError("PaymentRequestImpl declares no call_static_getSecurePaymentConfirmationCapabilities: PaymentRequest.getSecurePaymentConfirmationCapabilities is not implemented");
         return try PaymentRequestImpl.call_static_getSecurePaymentConfirmationCapabilities(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_canMakePayment(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_canMakePayment) @compileError("PaymentRequestImpl declares no call_canMakePayment: PaymentRequest.canMakePayment is not implemented");
         // [NewObject] - Caller owns the returned object
         return try PaymentRequestImpl.call_canMakePayment(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_show(instance: *runtime.Instance, detailsPromise: webidl.Opt(runtime.JSValue)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_show) @compileError("PaymentRequestImpl declares no call_show: PaymentRequest.show is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try PaymentRequestImpl.call_show(instance, detailsPromise);
     }
 
     pub fn call_static_securePaymentConfirmationAvailability(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_securePaymentConfirmationAvailability) @compileError("PaymentRequestImpl declares no call_static_securePaymentConfirmationAvailability: PaymentRequest.securePaymentConfirmationAvailability is not implemented");
         return try PaymentRequestImpl.call_static_securePaymentConfirmationAvailability(instance);
     }
 
@@ -327,5 +339,28 @@ pub const PaymentRequest = struct {
         "call_canMakePayment",
         "call_show",
         "call_static_securePaymentConfirmationAvailability",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_id = false, // PaymentRequestImpl.get_id is a NotImplemented stub
+        .get_shippingAddress = @hasDecl(PaymentRequestImpl, "get_shippingAddress"),
+        .get_shippingOption = @hasDecl(PaymentRequestImpl, "get_shippingOption"),
+        .get_shippingType = @hasDecl(PaymentRequestImpl, "get_shippingType"),
+        .get_onshippingaddresschange = true,
+        .set_onshippingaddresschange = true,
+        .get_onshippingoptionchange = true,
+        .set_onshippingoptionchange = true,
+        .get_onpaymentmethodchange = true,
+        .set_onpaymentmethodchange = true,
+        .call_abort = false, // PaymentRequestImpl.call_abort is a NotImplemented stub
+        .call_static_getSecurePaymentConfirmationCapabilities = false, // PaymentRequestImpl.call_static_getSecurePaymentConfirmationCapabilities is a NotImplemented stub
+        .call_canMakePayment = false, // PaymentRequestImpl.call_canMakePayment is a NotImplemented stub
+        .call_show = false, // PaymentRequestImpl.call_show is a NotImplemented stub
+        .call_static_securePaymentConfirmationAvailability = false, // PaymentRequestImpl.call_static_securePaymentConfirmationAvailability is a NotImplemented stub
+        .call_constructor = @hasDecl(PaymentRequestImpl, "call_constructor"),
     };
 };

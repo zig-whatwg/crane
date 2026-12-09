@@ -32,13 +32,15 @@ pub const EXT_disjoint_timer_query_webgl2 = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("EXT_disjoint_timer_query_webgl2", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "queryCounterEXT", "call_queryCounterEXT", 2 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -57,10 +59,10 @@ pub const EXT_disjoint_timer_query_webgl2 = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("EXT_disjoint_timer_query_webgl2", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("EXT_disjoint_timer_query_webgl2", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -103,7 +105,7 @@ pub const EXT_disjoint_timer_query_webgl2 = struct {
         .get_TIMESTAMP_EXT = &get_TIMESTAMP_EXT,
         .get_TIME_ELAPSED_EXT = &get_TIME_ELAPSED_EXT,
 
-        .call_queryCounterEXT = &call_queryCounterEXT,
+        .call_queryCounterEXT = if (implemented.call_queryCounterEXT) &call_queryCounterEXT else null,
 
         .deinit = &deinit,
     };
@@ -194,6 +196,8 @@ pub const EXT_disjoint_timer_query_webgl2 = struct {
     }
 
     pub fn call_queryCounterEXT(instance: *runtime.Instance, query: *runtime.Instance, target: GLenum) anyerror!void {
+        if (comptime !implemented.call_queryCounterEXT) @compileError("EXT_disjoint_timer_query_webgl2Impl declares no call_queryCounterEXT: EXT_disjoint_timer_query_webgl2.queryCounterEXT is not implemented");
+
         return try EXT_disjoint_timer_query_webgl2Impl.call_queryCounterEXT(instance, query, target);
     }
 
@@ -203,5 +207,13 @@ pub const EXT_disjoint_timer_query_webgl2 = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_queryCounterEXT", 0, "WebGLQuery" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_queryCounterEXT = false, // EXT_disjoint_timer_query_webgl2Impl.call_queryCounterEXT is a NotImplemented stub
     };
 };

@@ -29,8 +29,9 @@ pub const Touch = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Touch", implemented, .{
             .{ "identifier", "get_identifier", null },
             .{ "target", "get_target", null },
             .{ "screenX", "get_screenX", null },
@@ -46,10 +47,11 @@ pub const Touch = struct {
             .{ "altitudeAngle", "get_altitudeAngle", null },
             .{ "azimuthAngle", "get_azimuthAngle", null },
             .{ "touchType", "get_touchType", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -58,7 +60,7 @@ pub const Touch = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Touch", implemented, .{
             .{ "identifier", "get_identifier", null },
             .{ "target", "get_target", null },
             .{ "screenX", "get_screenX", null },
@@ -74,12 +76,12 @@ pub const Touch = struct {
             .{ "altitudeAngle", "get_altitudeAngle", null },
             .{ "azimuthAngle", "get_azimuthAngle", null },
             .{ "touchType", "get_touchType", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Touch", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -91,21 +93,21 @@ pub const Touch = struct {
     );
 
     const delegates = .{
-        .get_altitudeAngle = &get_altitudeAngle,
-        .get_azimuthAngle = &get_azimuthAngle,
-        .get_clientX = &get_clientX,
-        .get_clientY = &get_clientY,
-        .get_force = &get_force,
-        .get_identifier = &get_identifier,
-        .get_pageX = &get_pageX,
-        .get_pageY = &get_pageY,
-        .get_radiusX = &get_radiusX,
-        .get_radiusY = &get_radiusY,
-        .get_rotationAngle = &get_rotationAngle,
-        .get_screenX = &get_screenX,
-        .get_screenY = &get_screenY,
-        .get_target = &get_target,
-        .get_touchType = &get_touchType,
+        .get_altitudeAngle = if (implemented.get_altitudeAngle) &get_altitudeAngle else null,
+        .get_azimuthAngle = if (implemented.get_azimuthAngle) &get_azimuthAngle else null,
+        .get_clientX = if (implemented.get_clientX) &get_clientX else null,
+        .get_clientY = if (implemented.get_clientY) &get_clientY else null,
+        .get_force = if (implemented.get_force) &get_force else null,
+        .get_identifier = if (implemented.get_identifier) &get_identifier else null,
+        .get_pageX = if (implemented.get_pageX) &get_pageX else null,
+        .get_pageY = if (implemented.get_pageY) &get_pageY else null,
+        .get_radiusX = if (implemented.get_radiusX) &get_radiusX else null,
+        .get_radiusY = if (implemented.get_radiusY) &get_radiusY else null,
+        .get_rotationAngle = if (implemented.get_rotationAngle) &get_rotationAngle else null,
+        .get_screenX = if (implemented.get_screenX) &get_screenX else null,
+        .get_screenY = if (implemented.get_screenY) &get_screenY else null,
+        .get_target = if (implemented.get_target) &get_target else null,
+        .get_touchType = if (implemented.get_touchType) &get_touchType else null,
 
         .deinit = &deinit,
     };
@@ -201,6 +203,7 @@ pub const Touch = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, touchInitDict: TouchInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TouchImpl declares no call_constructor: Touch's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TouchImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -218,62 +221,100 @@ pub const Touch = struct {
     }
 
     pub fn get_identifier(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_identifier) @compileError("TouchImpl declares no get_identifier: Touch.identifier is not implemented");
         return try TouchImpl.get_identifier(instance);
     }
 
     pub fn get_target(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_target) @compileError("TouchImpl declares no get_target: Touch.target is not implemented");
         return try TouchImpl.get_target(instance);
     }
 
     pub fn get_screenX(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_screenX) @compileError("TouchImpl declares no get_screenX: Touch.screenX is not implemented");
         return try TouchImpl.get_screenX(instance);
     }
 
     pub fn get_screenY(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_screenY) @compileError("TouchImpl declares no get_screenY: Touch.screenY is not implemented");
         return try TouchImpl.get_screenY(instance);
     }
 
     pub fn get_clientX(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_clientX) @compileError("TouchImpl declares no get_clientX: Touch.clientX is not implemented");
         return try TouchImpl.get_clientX(instance);
     }
 
     pub fn get_clientY(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_clientY) @compileError("TouchImpl declares no get_clientY: Touch.clientY is not implemented");
         return try TouchImpl.get_clientY(instance);
     }
 
     pub fn get_pageX(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_pageX) @compileError("TouchImpl declares no get_pageX: Touch.pageX is not implemented");
         return try TouchImpl.get_pageX(instance);
     }
 
     pub fn get_pageY(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_pageY) @compileError("TouchImpl declares no get_pageY: Touch.pageY is not implemented");
         return try TouchImpl.get_pageY(instance);
     }
 
     pub fn get_radiusX(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_radiusX) @compileError("TouchImpl declares no get_radiusX: Touch.radiusX is not implemented");
         return try TouchImpl.get_radiusX(instance);
     }
 
     pub fn get_radiusY(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_radiusY) @compileError("TouchImpl declares no get_radiusY: Touch.radiusY is not implemented");
         return try TouchImpl.get_radiusY(instance);
     }
 
     pub fn get_rotationAngle(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_rotationAngle) @compileError("TouchImpl declares no get_rotationAngle: Touch.rotationAngle is not implemented");
         return try TouchImpl.get_rotationAngle(instance);
     }
 
     pub fn get_force(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_force) @compileError("TouchImpl declares no get_force: Touch.force is not implemented");
         return try TouchImpl.get_force(instance);
     }
 
     pub fn get_altitudeAngle(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_altitudeAngle) @compileError("TouchImpl declares no get_altitudeAngle: Touch.altitudeAngle is not implemented");
         return try TouchImpl.get_altitudeAngle(instance);
     }
 
     pub fn get_azimuthAngle(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_azimuthAngle) @compileError("TouchImpl declares no get_azimuthAngle: Touch.azimuthAngle is not implemented");
         return try TouchImpl.get_azimuthAngle(instance);
     }
 
     pub fn get_touchType(instance: *runtime.Instance) anyerror!TouchType {
+        if (comptime !implemented.get_touchType) @compileError("TouchImpl declares no get_touchType: Touch.touchType is not implemented");
         return try TouchImpl.get_touchType(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_identifier = @hasDecl(TouchImpl, "get_identifier"),
+        .get_target = @hasDecl(TouchImpl, "get_target"),
+        .get_screenX = @hasDecl(TouchImpl, "get_screenX"),
+        .get_screenY = @hasDecl(TouchImpl, "get_screenY"),
+        .get_clientX = @hasDecl(TouchImpl, "get_clientX"),
+        .get_clientY = @hasDecl(TouchImpl, "get_clientY"),
+        .get_pageX = @hasDecl(TouchImpl, "get_pageX"),
+        .get_pageY = @hasDecl(TouchImpl, "get_pageY"),
+        .get_radiusX = @hasDecl(TouchImpl, "get_radiusX"),
+        .get_radiusY = @hasDecl(TouchImpl, "get_radiusY"),
+        .get_rotationAngle = @hasDecl(TouchImpl, "get_rotationAngle"),
+        .get_force = @hasDecl(TouchImpl, "get_force"),
+        .get_altitudeAngle = @hasDecl(TouchImpl, "get_altitudeAngle"),
+        .get_azimuthAngle = @hasDecl(TouchImpl, "get_azimuthAngle"),
+        .get_touchType = @hasDecl(TouchImpl, "get_touchType"),
+        .call_constructor = @hasDecl(TouchImpl, "call_constructor"),
+    };
 };

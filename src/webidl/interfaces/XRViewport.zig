@@ -27,16 +27,18 @@ pub const XRViewport = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRViewport", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -45,15 +47,15 @@ pub const XRViewport = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRViewport", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRViewport", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,10 +69,10 @@ pub const XRViewport = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -161,18 +163,33 @@ pub const XRViewport = struct {
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_x) @compileError("XRViewportImpl declares no get_x: XRViewport.x is not implemented");
         return try XRViewportImpl.get_x(instance);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_y) @compileError("XRViewportImpl declares no get_y: XRViewport.y is not implemented");
         return try XRViewportImpl.get_y(instance);
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_width) @compileError("XRViewportImpl declares no get_width: XRViewport.width is not implemented");
         return try XRViewportImpl.get_width(instance);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_height) @compileError("XRViewportImpl declares no get_height: XRViewport.height is not implemented");
         return try XRViewportImpl.get_height(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = false, // XRViewportImpl.get_x is a NotImplemented stub
+        .get_y = false, // XRViewportImpl.get_y is a NotImplemented stub
+        .get_width = false, // XRViewportImpl.get_width is a NotImplemented stub
+        .get_height = false, // XRViewportImpl.get_height is a NotImplemented stub
+    };
 };

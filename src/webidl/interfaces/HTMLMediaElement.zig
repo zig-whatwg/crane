@@ -108,8 +108,9 @@ pub const HTMLMediaElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLMediaElement", implemented, .{
             .{ "error", "get_error", null },
             .{ "src", "get_src", "set_src" },
             .{ "srcObject", "get_srcObject", "set_srcObject" },
@@ -145,7 +146,7 @@ pub const HTMLMediaElement = struct {
             .{ "onwaitingforkey", "get_onwaitingforkey", "set_onwaitingforkey" },
             .{ "remote", "get_remote", null },
             .{ "disableRemotePlayback", "get_disableRemotePlayback", "set_disableRemotePlayback" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -164,8 +165,9 @@ pub const HTMLMediaElement = struct {
             "seekable",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "load", "call_load", 0 },
             .{ "canPlayType", "call_canPlayType", 1 },
             .{ "fastSeek", "call_fastSeek", 1 },
@@ -176,7 +178,7 @@ pub const HTMLMediaElement = struct {
             .{ "setSinkId", "call_setSinkId", 1 },
             .{ "setMediaKeys", "call_setMediaKeys", 1 },
             .{ "captureStream", "call_captureStream", 0 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -326,7 +328,7 @@ pub const HTMLMediaElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLMediaElement", implemented, .{
             .{ "error", "get_error", null },
             .{ "src", "get_src", "set_src" },
             .{ "srcObject", "get_srcObject", "set_srcObject" },
@@ -362,10 +364,10 @@ pub const HTMLMediaElement = struct {
             .{ "onwaitingforkey", "get_onwaitingforkey", "set_onwaitingforkey" },
             .{ "remote", "get_remote", null },
             .{ "disableRemotePlayback", "get_disableRemotePlayback", "set_disableRemotePlayback" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLMediaElement", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -458,71 +460,71 @@ pub const HTMLMediaElement = struct {
         .get_NETWORK_IDLE = &get_NETWORK_IDLE,
         .get_NETWORK_LOADING = &get_NETWORK_LOADING,
         .get_NETWORK_NO_SOURCE = &get_NETWORK_NO_SOURCE,
-        .get_audioTracks = &get_audioTracks,
-        .get_autoplay = &get_autoplay,
-        .get_buffered = &get_buffered,
-        .get_controls = &get_controls,
-        .get_crossOrigin = &get_crossOrigin,
-        .get_currentSrc = &get_currentSrc,
-        .get_currentTime = &get_currentTime,
-        .get_defaultMuted = &get_defaultMuted,
-        .get_defaultPlaybackRate = &get_defaultPlaybackRate,
-        .get_disableRemotePlayback = &get_disableRemotePlayback,
-        .get_duration = &get_duration,
-        .get_ended = &get_ended,
-        .get_error = &get_error,
-        .get_loading = &get_loading,
-        .get_loop = &get_loop,
-        .get_mediaKeys = &get_mediaKeys,
-        .get_muted = &get_muted,
-        .get_networkState = &get_networkState,
-        .get_onencrypted = &get_onencrypted,
-        .get_onwaitingforkey = &get_onwaitingforkey,
-        .get_paused = &get_paused,
-        .get_playbackRate = &get_playbackRate,
-        .get_played = &get_played,
-        .get_preload = &get_preload,
-        .get_preservesPitch = &get_preservesPitch,
-        .get_readyState = &get_readyState,
-        .get_remote = &get_remote,
-        .get_seekable = &get_seekable,
-        .get_seeking = &get_seeking,
-        .get_sinkId = &get_sinkId,
-        .get_src = &get_src,
-        .get_srcObject = &get_srcObject,
-        .get_textTracks = &get_textTracks,
-        .get_videoTracks = &get_videoTracks,
-        .get_volume = &get_volume,
+        .get_audioTracks = if (implemented.get_audioTracks) &get_audioTracks else null,
+        .get_autoplay = if (implemented.get_autoplay) &get_autoplay else null,
+        .get_buffered = if (implemented.get_buffered) &get_buffered else null,
+        .get_controls = if (implemented.get_controls) &get_controls else null,
+        .get_crossOrigin = if (implemented.get_crossOrigin) &get_crossOrigin else null,
+        .get_currentSrc = if (implemented.get_currentSrc) &get_currentSrc else null,
+        .get_currentTime = if (implemented.get_currentTime) &get_currentTime else null,
+        .get_defaultMuted = if (implemented.get_defaultMuted) &get_defaultMuted else null,
+        .get_defaultPlaybackRate = if (implemented.get_defaultPlaybackRate) &get_defaultPlaybackRate else null,
+        .get_disableRemotePlayback = if (implemented.get_disableRemotePlayback) &get_disableRemotePlayback else null,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_ended = if (implemented.get_ended) &get_ended else null,
+        .get_error = if (implemented.get_error) &get_error else null,
+        .get_loading = if (implemented.get_loading) &get_loading else null,
+        .get_loop = if (implemented.get_loop) &get_loop else null,
+        .get_mediaKeys = if (implemented.get_mediaKeys) &get_mediaKeys else null,
+        .get_muted = if (implemented.get_muted) &get_muted else null,
+        .get_networkState = if (implemented.get_networkState) &get_networkState else null,
+        .get_onencrypted = if (implemented.get_onencrypted) &get_onencrypted else null,
+        .get_onwaitingforkey = if (implemented.get_onwaitingforkey) &get_onwaitingforkey else null,
+        .get_paused = if (implemented.get_paused) &get_paused else null,
+        .get_playbackRate = if (implemented.get_playbackRate) &get_playbackRate else null,
+        .get_played = if (implemented.get_played) &get_played else null,
+        .get_preload = if (implemented.get_preload) &get_preload else null,
+        .get_preservesPitch = if (implemented.get_preservesPitch) &get_preservesPitch else null,
+        .get_readyState = if (implemented.get_readyState) &get_readyState else null,
+        .get_remote = if (implemented.get_remote) &get_remote else null,
+        .get_seekable = if (implemented.get_seekable) &get_seekable else null,
+        .get_seeking = if (implemented.get_seeking) &get_seeking else null,
+        .get_sinkId = if (implemented.get_sinkId) &get_sinkId else null,
+        .get_src = if (implemented.get_src) &get_src else null,
+        .get_srcObject = if (implemented.get_srcObject) &get_srcObject else null,
+        .get_textTracks = if (implemented.get_textTracks) &get_textTracks else null,
+        .get_videoTracks = if (implemented.get_videoTracks) &get_videoTracks else null,
+        .get_volume = if (implemented.get_volume) &get_volume else null,
 
-        .set_autoplay = &set_autoplay,
-        .set_controls = &set_controls,
-        .set_crossOrigin = &set_crossOrigin,
-        .set_currentTime = &set_currentTime,
-        .set_defaultMuted = &set_defaultMuted,
-        .set_defaultPlaybackRate = &set_defaultPlaybackRate,
-        .set_disableRemotePlayback = &set_disableRemotePlayback,
-        .set_loading = &set_loading,
-        .set_loop = &set_loop,
-        .set_muted = &set_muted,
-        .set_onencrypted = &set_onencrypted,
-        .set_onwaitingforkey = &set_onwaitingforkey,
-        .set_playbackRate = &set_playbackRate,
-        .set_preload = &set_preload,
-        .set_preservesPitch = &set_preservesPitch,
-        .set_src = &set_src,
-        .set_srcObject = &set_srcObject,
-        .set_volume = &set_volume,
+        .set_autoplay = if (implemented.set_autoplay) &set_autoplay else null,
+        .set_controls = if (implemented.set_controls) &set_controls else null,
+        .set_crossOrigin = if (implemented.set_crossOrigin) &set_crossOrigin else null,
+        .set_currentTime = if (implemented.set_currentTime) &set_currentTime else null,
+        .set_defaultMuted = if (implemented.set_defaultMuted) &set_defaultMuted else null,
+        .set_defaultPlaybackRate = if (implemented.set_defaultPlaybackRate) &set_defaultPlaybackRate else null,
+        .set_disableRemotePlayback = if (implemented.set_disableRemotePlayback) &set_disableRemotePlayback else null,
+        .set_loading = if (implemented.set_loading) &set_loading else null,
+        .set_loop = if (implemented.set_loop) &set_loop else null,
+        .set_muted = if (implemented.set_muted) &set_muted else null,
+        .set_onencrypted = if (implemented.set_onencrypted) &set_onencrypted else null,
+        .set_onwaitingforkey = if (implemented.set_onwaitingforkey) &set_onwaitingforkey else null,
+        .set_playbackRate = if (implemented.set_playbackRate) &set_playbackRate else null,
+        .set_preload = if (implemented.set_preload) &set_preload else null,
+        .set_preservesPitch = if (implemented.set_preservesPitch) &set_preservesPitch else null,
+        .set_src = if (implemented.set_src) &set_src else null,
+        .set_srcObject = if (implemented.set_srcObject) &set_srcObject else null,
+        .set_volume = if (implemented.set_volume) &set_volume else null,
 
-        .call_addTextTrack = &call_addTextTrack,
-        .call_canPlayType = &call_canPlayType,
-        .call_captureStream = &call_captureStream,
-        .call_fastSeek = &call_fastSeek,
-        .call_getStartDate = &call_getStartDate,
-        .call_load = &call_load,
-        .call_pause = &call_pause,
-        .call_play = &call_play,
-        .call_setMediaKeys = &call_setMediaKeys,
-        .call_setSinkId = &call_setSinkId,
+        .call_addTextTrack = if (implemented.call_addTextTrack) &call_addTextTrack else null,
+        .call_canPlayType = if (implemented.call_canPlayType) &call_canPlayType else null,
+        .call_captureStream = if (implemented.call_captureStream) &call_captureStream else null,
+        .call_fastSeek = if (implemented.call_fastSeek) &call_fastSeek else null,
+        .call_getStartDate = if (implemented.call_getStartDate) &call_getStartDate else null,
+        .call_load = if (implemented.call_load) &call_load else null,
+        .call_pause = if (implemented.call_pause) &call_pause else null,
+        .call_play = if (implemented.call_play) &call_play else null,
+        .call_setMediaKeys = if (implemented.call_setMediaKeys) &call_setMediaKeys else null,
+        .call_setSinkId = if (implemented.call_setSinkId) &call_setSinkId else null,
 
         .deinit = &deinit,
     };
@@ -616,6 +618,7 @@ pub const HTMLMediaElement = struct {
     }
 
     pub fn get_error(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_error) @compileError("HTMLMediaElementImpl declares no get_error: HTMLMediaElement.error is not implemented");
         return try HTMLMediaElementImpl.get_error(instance);
     }
 
@@ -638,24 +641,29 @@ pub const HTMLMediaElement = struct {
     }
 
     pub fn get_srcObject(instance: *runtime.Instance) anyerror!?MediaProvider {
+        if (comptime !implemented.get_srcObject) @compileError("HTMLMediaElementImpl declares no get_srcObject: HTMLMediaElement.srcObject is not implemented");
         return try HTMLMediaElementImpl.get_srcObject(instance);
     }
 
     pub fn set_srcObject(instance: *runtime.Instance, value: ?MediaProvider) anyerror!void {
+        if (comptime !implemented.set_srcObject) @compileError("HTMLMediaElementImpl declares no set_srcObject: HTMLMediaElement.srcObject is not implemented");
         try HTMLMediaElementImpl.set_srcObject(instance, value);
     }
 
     pub fn get_currentSrc(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_currentSrc) @compileError("HTMLMediaElementImpl declares no get_currentSrc: HTMLMediaElement.currentSrc is not implemented");
         return try HTMLMediaElementImpl.get_currentSrc(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_crossOrigin(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_crossOrigin) @compileError("HTMLMediaElementImpl declares no get_crossOrigin: HTMLMediaElement.crossOrigin is not implemented");
         return try HTMLMediaElementImpl.get_crossOrigin(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_crossOrigin(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_crossOrigin) @compileError("HTMLMediaElementImpl declares no set_crossOrigin: HTMLMediaElement.crossOrigin is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -664,16 +672,19 @@ pub const HTMLMediaElement = struct {
     }
 
     pub fn get_networkState(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_networkState) @compileError("HTMLMediaElementImpl declares no get_networkState: HTMLMediaElement.networkState is not implemented");
         return try HTMLMediaElementImpl.get_networkState(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_preload(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_preload) @compileError("HTMLMediaElementImpl declares no get_preload: HTMLMediaElement.preload is not implemented");
         return try HTMLMediaElementImpl.get_preload(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_preload(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_preload) @compileError("HTMLMediaElementImpl declares no set_preload: HTMLMediaElement.preload is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -682,66 +693,82 @@ pub const HTMLMediaElement = struct {
     }
 
     pub fn get_buffered(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_buffered) @compileError("HTMLMediaElementImpl declares no get_buffered: HTMLMediaElement.buffered is not implemented");
         return try HTMLMediaElementImpl.get_buffered(instance);
     }
 
     pub fn get_readyState(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_readyState) @compileError("HTMLMediaElementImpl declares no get_readyState: HTMLMediaElement.readyState is not implemented");
         return try HTMLMediaElementImpl.get_readyState(instance);
     }
 
     pub fn get_seeking(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_seeking) @compileError("HTMLMediaElementImpl declares no get_seeking: HTMLMediaElement.seeking is not implemented");
         return try HTMLMediaElementImpl.get_seeking(instance);
     }
 
     pub fn get_currentTime(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_currentTime) @compileError("HTMLMediaElementImpl declares no get_currentTime: HTMLMediaElement.currentTime is not implemented");
         return try HTMLMediaElementImpl.get_currentTime(instance);
     }
 
     pub fn set_currentTime(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_currentTime) @compileError("HTMLMediaElementImpl declares no set_currentTime: HTMLMediaElement.currentTime is not implemented");
         try HTMLMediaElementImpl.set_currentTime(instance, value);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_duration) @compileError("HTMLMediaElementImpl declares no get_duration: HTMLMediaElement.duration is not implemented");
         return try HTMLMediaElementImpl.get_duration(instance);
     }
 
     pub fn get_paused(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_paused) @compileError("HTMLMediaElementImpl declares no get_paused: HTMLMediaElement.paused is not implemented");
         return try HTMLMediaElementImpl.get_paused(instance);
     }
 
     pub fn get_defaultPlaybackRate(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_defaultPlaybackRate) @compileError("HTMLMediaElementImpl declares no get_defaultPlaybackRate: HTMLMediaElement.defaultPlaybackRate is not implemented");
         return try HTMLMediaElementImpl.get_defaultPlaybackRate(instance);
     }
 
     pub fn set_defaultPlaybackRate(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_defaultPlaybackRate) @compileError("HTMLMediaElementImpl declares no set_defaultPlaybackRate: HTMLMediaElement.defaultPlaybackRate is not implemented");
         try HTMLMediaElementImpl.set_defaultPlaybackRate(instance, value);
     }
 
     pub fn get_playbackRate(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_playbackRate) @compileError("HTMLMediaElementImpl declares no get_playbackRate: HTMLMediaElement.playbackRate is not implemented");
         return try HTMLMediaElementImpl.get_playbackRate(instance);
     }
 
     pub fn set_playbackRate(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_playbackRate) @compileError("HTMLMediaElementImpl declares no set_playbackRate: HTMLMediaElement.playbackRate is not implemented");
         try HTMLMediaElementImpl.set_playbackRate(instance, value);
     }
 
     pub fn get_preservesPitch(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_preservesPitch) @compileError("HTMLMediaElementImpl declares no get_preservesPitch: HTMLMediaElement.preservesPitch is not implemented");
         return try HTMLMediaElementImpl.get_preservesPitch(instance);
     }
 
     pub fn set_preservesPitch(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_preservesPitch) @compileError("HTMLMediaElementImpl declares no set_preservesPitch: HTMLMediaElement.preservesPitch is not implemented");
         try HTMLMediaElementImpl.set_preservesPitch(instance, value);
     }
 
     pub fn get_played(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_played) @compileError("HTMLMediaElementImpl declares no get_played: HTMLMediaElement.played is not implemented");
         return try HTMLMediaElementImpl.get_played(instance);
     }
 
     pub fn get_seekable(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_seekable) @compileError("HTMLMediaElementImpl declares no get_seekable: HTMLMediaElement.seekable is not implemented");
         return try HTMLMediaElementImpl.get_seekable(instance);
     }
 
     pub fn get_ended(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_ended) @compileError("HTMLMediaElementImpl declares no get_ended: HTMLMediaElement.ended is not implemented");
         return try HTMLMediaElementImpl.get_ended(instance);
     }
 
@@ -794,18 +821,22 @@ pub const HTMLMediaElement = struct {
     }
 
     pub fn get_volume(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_volume) @compileError("HTMLMediaElementImpl declares no get_volume: HTMLMediaElement.volume is not implemented");
         return try HTMLMediaElementImpl.get_volume(instance);
     }
 
     pub fn set_volume(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_volume) @compileError("HTMLMediaElementImpl declares no set_volume: HTMLMediaElement.volume is not implemented");
         try HTMLMediaElementImpl.set_volume(instance, value);
     }
 
     pub fn get_muted(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_muted) @compileError("HTMLMediaElementImpl declares no get_muted: HTMLMediaElement.muted is not implemented");
         return try HTMLMediaElementImpl.get_muted(instance);
     }
 
     pub fn set_muted(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_muted) @compileError("HTMLMediaElementImpl declares no set_muted: HTMLMediaElement.muted is not implemented");
         try HTMLMediaElementImpl.set_muted(instance, value);
     }
 
@@ -827,11 +858,13 @@ pub const HTMLMediaElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_loading(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_loading) @compileError("HTMLMediaElementImpl declares no get_loading: HTMLMediaElement.loading is not implemented");
         return try HTMLMediaElementImpl.get_loading(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_loading(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_loading) @compileError("HTMLMediaElementImpl declares no set_loading: HTMLMediaElement.loading is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -841,6 +874,7 @@ pub const HTMLMediaElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_audioTracks(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_audioTracks) @compileError("HTMLMediaElementImpl declares no get_audioTracks: HTMLMediaElement.audioTracks is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_audioTracks) |cached| {
@@ -854,6 +888,7 @@ pub const HTMLMediaElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_videoTracks(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_videoTracks) @compileError("HTMLMediaElementImpl declares no get_videoTracks: HTMLMediaElement.videoTracks is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_videoTracks) |cached| {
@@ -867,6 +902,7 @@ pub const HTMLMediaElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_textTracks(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_textTracks) @compileError("HTMLMediaElementImpl declares no get_textTracks: HTMLMediaElement.textTracks is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_textTracks) |cached| {
@@ -880,11 +916,13 @@ pub const HTMLMediaElement = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn get_sinkId(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_sinkId) @compileError("HTMLMediaElementImpl declares no get_sinkId: HTMLMediaElement.sinkId is not implemented");
         return try HTMLMediaElementImpl.get_sinkId(instance);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=Window]
     pub fn get_mediaKeys(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_mediaKeys) @compileError("HTMLMediaElementImpl declares no get_mediaKeys: HTMLMediaElement.mediaKeys is not implemented");
         return try HTMLMediaElementImpl.get_mediaKeys(instance);
     }
 
@@ -916,6 +954,7 @@ pub const HTMLMediaElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_remote(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_remote) @compileError("HTMLMediaElementImpl declares no get_remote: HTMLMediaElement.remote is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_remote) |cached| {
@@ -929,11 +968,13 @@ pub const HTMLMediaElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_disableRemotePlayback(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_disableRemotePlayback) @compileError("HTMLMediaElementImpl declares no get_disableRemotePlayback: HTMLMediaElement.disableRemotePlayback is not implemented");
         return try HTMLMediaElementImpl.get_disableRemotePlayback(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_disableRemotePlayback(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_disableRemotePlayback) @compileError("HTMLMediaElementImpl declares no set_disableRemotePlayback: HTMLMediaElement.disableRemotePlayback is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -942,44 +983,59 @@ pub const HTMLMediaElement = struct {
     }
 
     pub fn call_canPlayType(instance: *runtime.Instance, @"type": runtime.DOMString) anyerror!CanPlayTypeResult {
+        if (comptime !implemented.call_canPlayType) @compileError("HTMLMediaElementImpl declares no call_canPlayType: HTMLMediaElement.canPlayType is not implemented");
+
         return try HTMLMediaElementImpl.call_canPlayType(instance, @"type");
     }
 
     pub fn call_fastSeek(instance: *runtime.Instance, time: f64) anyerror!void {
+        if (comptime !implemented.call_fastSeek) @compileError("HTMLMediaElementImpl declares no call_fastSeek: HTMLMediaElement.fastSeek is not implemented");
+
         return try HTMLMediaElementImpl.call_fastSeek(instance, time);
     }
 
     pub fn call_pause(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_pause) @compileError("HTMLMediaElementImpl declares no call_pause: HTMLMediaElement.pause is not implemented");
         return try HTMLMediaElementImpl.call_pause(instance);
     }
 
     pub fn call_captureStream(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_captureStream) @compileError("HTMLMediaElementImpl declares no call_captureStream: HTMLMediaElement.captureStream is not implemented");
         return try HTMLMediaElementImpl.call_captureStream(instance);
     }
 
     pub fn call_play(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_play) @compileError("HTMLMediaElementImpl declares no call_play: HTMLMediaElement.play is not implemented");
         return try HTMLMediaElementImpl.call_play(instance);
     }
 
     pub fn call_addTextTrack(instance: *runtime.Instance, kind: TextTrackKind, label: webidl.Opt(runtime.DOMString), language: webidl.Opt(runtime.DOMString)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_addTextTrack) @compileError("HTMLMediaElementImpl declares no call_addTextTrack: HTMLMediaElement.addTextTrack is not implemented");
+
         return try HTMLMediaElementImpl.call_addTextTrack(instance, kind, label, language);
     }
 
     pub fn call_getStartDate(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getStartDate) @compileError("HTMLMediaElementImpl declares no call_getStartDate: HTMLMediaElement.getStartDate is not implemented");
         return try HTMLMediaElementImpl.call_getStartDate(instance);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_setSinkId(instance: *runtime.Instance, sinkId: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_setSinkId) @compileError("HTMLMediaElementImpl declares no call_setSinkId: HTMLMediaElement.setSinkId is not implemented");
+
         return try HTMLMediaElementImpl.call_setSinkId(instance, sinkId);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=Window]
     pub fn call_setMediaKeys(instance: *runtime.Instance, mediaKeys: ?*runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_setMediaKeys) @compileError("HTMLMediaElementImpl declares no call_setMediaKeys: HTMLMediaElement.setMediaKeys is not implemented");
+
         return try HTMLMediaElementImpl.call_setMediaKeys(instance, mediaKeys);
     }
 
     pub fn call_load(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_load) @compileError("HTMLMediaElementImpl declares no call_load: HTMLMediaElement.load is not implemented");
         return try HTMLMediaElementImpl.call_load(instance);
     }
 
@@ -1027,5 +1083,75 @@ pub const HTMLMediaElement = struct {
         "set_defaultMuted",
         "set_loading",
         "set_disableRemotePlayback",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_error = @hasDecl(HTMLMediaElementImpl, "get_error"),
+        .get_src = true,
+        .set_src = true,
+        .get_srcObject = @hasDecl(HTMLMediaElementImpl, "get_srcObject"),
+        .set_srcObject = @hasDecl(HTMLMediaElementImpl, "set_srcObject"),
+        .get_currentSrc = @hasDecl(HTMLMediaElementImpl, "get_currentSrc"),
+        .get_crossOrigin = @hasDecl(HTMLMediaElementImpl, "get_crossOrigin"),
+        .set_crossOrigin = @hasDecl(HTMLMediaElementImpl, "set_crossOrigin"),
+        .get_networkState = @hasDecl(HTMLMediaElementImpl, "get_networkState"),
+        .get_preload = @hasDecl(HTMLMediaElementImpl, "get_preload"),
+        .set_preload = @hasDecl(HTMLMediaElementImpl, "set_preload"),
+        .get_buffered = @hasDecl(HTMLMediaElementImpl, "get_buffered"),
+        .get_readyState = @hasDecl(HTMLMediaElementImpl, "get_readyState"),
+        .get_seeking = @hasDecl(HTMLMediaElementImpl, "get_seeking"),
+        .get_currentTime = @hasDecl(HTMLMediaElementImpl, "get_currentTime"),
+        .set_currentTime = @hasDecl(HTMLMediaElementImpl, "set_currentTime"),
+        .get_duration = @hasDecl(HTMLMediaElementImpl, "get_duration"),
+        .get_paused = @hasDecl(HTMLMediaElementImpl, "get_paused"),
+        .get_defaultPlaybackRate = @hasDecl(HTMLMediaElementImpl, "get_defaultPlaybackRate"),
+        .set_defaultPlaybackRate = @hasDecl(HTMLMediaElementImpl, "set_defaultPlaybackRate"),
+        .get_playbackRate = @hasDecl(HTMLMediaElementImpl, "get_playbackRate"),
+        .set_playbackRate = @hasDecl(HTMLMediaElementImpl, "set_playbackRate"),
+        .get_preservesPitch = @hasDecl(HTMLMediaElementImpl, "get_preservesPitch"),
+        .set_preservesPitch = @hasDecl(HTMLMediaElementImpl, "set_preservesPitch"),
+        .get_played = @hasDecl(HTMLMediaElementImpl, "get_played"),
+        .get_seekable = @hasDecl(HTMLMediaElementImpl, "get_seekable"),
+        .get_ended = @hasDecl(HTMLMediaElementImpl, "get_ended"),
+        .get_autoplay = true,
+        .set_autoplay = true,
+        .get_loop = true,
+        .set_loop = true,
+        .get_controls = true,
+        .set_controls = true,
+        .get_volume = @hasDecl(HTMLMediaElementImpl, "get_volume"),
+        .set_volume = @hasDecl(HTMLMediaElementImpl, "set_volume"),
+        .get_muted = @hasDecl(HTMLMediaElementImpl, "get_muted"),
+        .set_muted = @hasDecl(HTMLMediaElementImpl, "set_muted"),
+        .get_defaultMuted = true,
+        .set_defaultMuted = true,
+        .get_loading = @hasDecl(HTMLMediaElementImpl, "get_loading"),
+        .set_loading = @hasDecl(HTMLMediaElementImpl, "set_loading"),
+        .get_audioTracks = false, // HTMLMediaElementImpl.get_audioTracks is a NotImplemented stub
+        .get_videoTracks = false, // HTMLMediaElementImpl.get_videoTracks is a NotImplemented stub
+        .get_textTracks = @hasDecl(HTMLMediaElementImpl, "get_textTracks"),
+        .get_sinkId = false, // HTMLMediaElementImpl.get_sinkId is a NotImplemented stub
+        .get_mediaKeys = @hasDecl(HTMLMediaElementImpl, "get_mediaKeys"),
+        .get_onencrypted = true,
+        .set_onencrypted = true,
+        .get_onwaitingforkey = true,
+        .set_onwaitingforkey = true,
+        .get_remote = false, // HTMLMediaElementImpl.get_remote is a NotImplemented stub
+        .get_disableRemotePlayback = false, // HTMLMediaElementImpl.get_disableRemotePlayback is a NotImplemented stub
+        .set_disableRemotePlayback = false, // HTMLMediaElementImpl.set_disableRemotePlayback is a NotImplemented stub
+        .call_canPlayType = @hasDecl(HTMLMediaElementImpl, "call_canPlayType"),
+        .call_fastSeek = @hasDecl(HTMLMediaElementImpl, "call_fastSeek"),
+        .call_pause = @hasDecl(HTMLMediaElementImpl, "call_pause"),
+        .call_captureStream = false, // HTMLMediaElementImpl.call_captureStream is a NotImplemented stub
+        .call_play = @hasDecl(HTMLMediaElementImpl, "call_play"),
+        .call_addTextTrack = @hasDecl(HTMLMediaElementImpl, "call_addTextTrack"),
+        .call_getStartDate = false, // HTMLMediaElementImpl.call_getStartDate is a NotImplemented stub
+        .call_setSinkId = false, // HTMLMediaElementImpl.call_setSinkId is a NotImplemented stub
+        .call_setMediaKeys = false, // HTMLMediaElementImpl.call_setMediaKeys is a NotImplemented stub
+        .call_load = @hasDecl(HTMLMediaElementImpl, "call_load"),
     };
 };

@@ -31,14 +31,16 @@ pub const Baseline = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Baseline", implemented, .{
             .{ "name", "get_name", null },
             .{ "value", "get_value", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -47,13 +49,13 @@ pub const Baseline = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Baseline", implemented, .{
             .{ "name", "get_name", null },
             .{ "value", "get_value", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Baseline", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,8 +69,8 @@ pub const Baseline = struct {
     );
 
     const delegates = .{
-        .get_name = &get_name,
-        .get_value = &get_value,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
         .deinit = &deinit,
     };
@@ -159,10 +161,21 @@ pub const Baseline = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("BaselineImpl declares no get_name: Baseline.name is not implemented");
         return try BaselineImpl.get_name(instance);
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_value) @compileError("BaselineImpl declares no get_value: Baseline.value is not implemented");
         return try BaselineImpl.get_value(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = false, // BaselineImpl.get_name is a NotImplemented stub
+        .get_value = false, // BaselineImpl.get_value is a NotImplemented stub
+    };
 };

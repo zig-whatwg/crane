@@ -39,8 +39,9 @@ pub const EditContext = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("EditContext", implemented, .{
             .{ "text", "get_text", null },
             .{ "selectionStart", "get_selectionStart", null },
             .{ "selectionEnd", "get_selectionEnd", null },
@@ -50,10 +51,11 @@ pub const EditContext = struct {
             .{ "oncharacterboundsupdate", "get_oncharacterboundsupdate", "set_oncharacterboundsupdate" },
             .{ "oncompositionstart", "get_oncompositionstart", "set_oncompositionstart" },
             .{ "oncompositionend", "get_oncompositionend", "set_oncompositionend" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "updateText", "call_updateText", 3 },
             .{ "updateSelection", "call_updateSelection", 2 },
             .{ "updateControlBounds", "call_updateControlBounds", 1 },
@@ -61,7 +63,7 @@ pub const EditContext = struct {
             .{ "updateCharacterBounds", "call_updateCharacterBounds", 2 },
             .{ "attachedElements", "call_attachedElements", 0 },
             .{ "characterBounds", "call_characterBounds", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -83,7 +85,7 @@ pub const EditContext = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("EditContext", implemented, .{
             .{ "text", "get_text", null },
             .{ "selectionStart", "get_selectionStart", null },
             .{ "selectionEnd", "get_selectionEnd", null },
@@ -93,12 +95,12 @@ pub const EditContext = struct {
             .{ "oncharacterboundsupdate", "get_oncharacterboundsupdate", "set_oncharacterboundsupdate" },
             .{ "oncompositionstart", "get_oncompositionstart", "set_oncompositionstart" },
             .{ "oncompositionend", "get_oncompositionend", "set_oncompositionend" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("EditContext", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -110,29 +112,29 @@ pub const EditContext = struct {
     );
 
     const delegates = .{
-        .get_characterBoundsRangeStart = &get_characterBoundsRangeStart,
-        .get_oncharacterboundsupdate = &get_oncharacterboundsupdate,
-        .get_oncompositionend = &get_oncompositionend,
-        .get_oncompositionstart = &get_oncompositionstart,
-        .get_ontextformatupdate = &get_ontextformatupdate,
-        .get_ontextupdate = &get_ontextupdate,
-        .get_selectionEnd = &get_selectionEnd,
-        .get_selectionStart = &get_selectionStart,
-        .get_text = &get_text,
+        .get_characterBoundsRangeStart = if (implemented.get_characterBoundsRangeStart) &get_characterBoundsRangeStart else null,
+        .get_oncharacterboundsupdate = if (implemented.get_oncharacterboundsupdate) &get_oncharacterboundsupdate else null,
+        .get_oncompositionend = if (implemented.get_oncompositionend) &get_oncompositionend else null,
+        .get_oncompositionstart = if (implemented.get_oncompositionstart) &get_oncompositionstart else null,
+        .get_ontextformatupdate = if (implemented.get_ontextformatupdate) &get_ontextformatupdate else null,
+        .get_ontextupdate = if (implemented.get_ontextupdate) &get_ontextupdate else null,
+        .get_selectionEnd = if (implemented.get_selectionEnd) &get_selectionEnd else null,
+        .get_selectionStart = if (implemented.get_selectionStart) &get_selectionStart else null,
+        .get_text = if (implemented.get_text) &get_text else null,
 
-        .set_oncharacterboundsupdate = &set_oncharacterboundsupdate,
-        .set_oncompositionend = &set_oncompositionend,
-        .set_oncompositionstart = &set_oncompositionstart,
-        .set_ontextformatupdate = &set_ontextformatupdate,
-        .set_ontextupdate = &set_ontextupdate,
+        .set_oncharacterboundsupdate = if (implemented.set_oncharacterboundsupdate) &set_oncharacterboundsupdate else null,
+        .set_oncompositionend = if (implemented.set_oncompositionend) &set_oncompositionend else null,
+        .set_oncompositionstart = if (implemented.set_oncompositionstart) &set_oncompositionstart else null,
+        .set_ontextformatupdate = if (implemented.set_ontextformatupdate) &set_ontextformatupdate else null,
+        .set_ontextupdate = if (implemented.set_ontextupdate) &set_ontextupdate else null,
 
-        .call_attachedElements = &call_attachedElements,
-        .call_characterBounds = &call_characterBounds,
-        .call_updateCharacterBounds = &call_updateCharacterBounds,
-        .call_updateControlBounds = &call_updateControlBounds,
-        .call_updateSelection = &call_updateSelection,
-        .call_updateSelectionBounds = &call_updateSelectionBounds,
-        .call_updateText = &call_updateText,
+        .call_attachedElements = if (implemented.call_attachedElements) &call_attachedElements else null,
+        .call_characterBounds = if (implemented.call_characterBounds) &call_characterBounds else null,
+        .call_updateCharacterBounds = if (implemented.call_updateCharacterBounds) &call_updateCharacterBounds else null,
+        .call_updateControlBounds = if (implemented.call_updateControlBounds) &call_updateControlBounds else null,
+        .call_updateSelection = if (implemented.call_updateSelection) &call_updateSelection else null,
+        .call_updateSelectionBounds = if (implemented.call_updateSelectionBounds) &call_updateSelectionBounds else null,
+        .call_updateText = if (implemented.call_updateText) &call_updateText else null,
 
         .deinit = &deinit,
     };
@@ -230,6 +232,7 @@ pub const EditContext = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, options: webidl.Opt(EditContextInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("EditContextImpl declares no call_constructor: EditContext's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(EditContextImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -247,98 +250,114 @@ pub const EditContext = struct {
     }
 
     pub fn get_text(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_text) @compileError("EditContextImpl declares no get_text: EditContext.text is not implemented");
         return try EditContextImpl.get_text(instance);
     }
 
     pub fn get_selectionStart(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_selectionStart) @compileError("EditContextImpl declares no get_selectionStart: EditContext.selectionStart is not implemented");
         return try EditContextImpl.get_selectionStart(instance);
     }
 
     pub fn get_selectionEnd(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_selectionEnd) @compileError("EditContextImpl declares no get_selectionEnd: EditContext.selectionEnd is not implemented");
         return try EditContextImpl.get_selectionEnd(instance);
     }
 
     pub fn get_characterBoundsRangeStart(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_characterBoundsRangeStart) @compileError("EditContextImpl declares no get_characterBoundsRangeStart: EditContext.characterBoundsRangeStart is not implemented");
         return try EditContextImpl.get_characterBoundsRangeStart(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_ontextupdate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(EditContextImpl, "get_ontextupdate")) return try EditContextImpl.get_ontextupdate(instance);
+        if (comptime !@hasDecl(EditContextImpl, "get_ontextupdate")) @compileError("EditContextImpl.get_ontextupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ontextupdate");
     }
 
     pub fn set_ontextupdate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(EditContextImpl, "set_ontextupdate")) return try EditContextImpl.set_ontextupdate(instance, value);
+        if (comptime !@hasDecl(EditContextImpl, "set_ontextupdate")) @compileError("EditContextImpl.set_ontextupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ontextupdate", value);
     }
 
     pub fn get_ontextformatupdate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(EditContextImpl, "get_ontextformatupdate")) return try EditContextImpl.get_ontextformatupdate(instance);
+        if (comptime !@hasDecl(EditContextImpl, "get_ontextformatupdate")) @compileError("EditContextImpl.get_ontextformatupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ontextformatupdate");
     }
 
     pub fn set_ontextformatupdate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(EditContextImpl, "set_ontextformatupdate")) return try EditContextImpl.set_ontextformatupdate(instance, value);
+        if (comptime !@hasDecl(EditContextImpl, "set_ontextformatupdate")) @compileError("EditContextImpl.set_ontextformatupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ontextformatupdate", value);
     }
 
     pub fn get_oncharacterboundsupdate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(EditContextImpl, "get_oncharacterboundsupdate")) return try EditContextImpl.get_oncharacterboundsupdate(instance);
+        if (comptime !@hasDecl(EditContextImpl, "get_oncharacterboundsupdate")) @compileError("EditContextImpl.get_oncharacterboundsupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncharacterboundsupdate");
     }
 
     pub fn set_oncharacterboundsupdate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(EditContextImpl, "set_oncharacterboundsupdate")) return try EditContextImpl.set_oncharacterboundsupdate(instance, value);
+        if (comptime !@hasDecl(EditContextImpl, "set_oncharacterboundsupdate")) @compileError("EditContextImpl.set_oncharacterboundsupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncharacterboundsupdate", value);
     }
 
     pub fn get_oncompositionstart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(EditContextImpl, "get_oncompositionstart")) return try EditContextImpl.get_oncompositionstart(instance);
+        if (comptime !@hasDecl(EditContextImpl, "get_oncompositionstart")) @compileError("EditContextImpl.get_oncompositionstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncompositionstart");
     }
 
     pub fn set_oncompositionstart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(EditContextImpl, "set_oncompositionstart")) return try EditContextImpl.set_oncompositionstart(instance, value);
+        if (comptime !@hasDecl(EditContextImpl, "set_oncompositionstart")) @compileError("EditContextImpl.set_oncompositionstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncompositionstart", value);
     }
 
     pub fn get_oncompositionend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(EditContextImpl, "get_oncompositionend")) return try EditContextImpl.get_oncompositionend(instance);
+        if (comptime !@hasDecl(EditContextImpl, "get_oncompositionend")) @compileError("EditContextImpl.get_oncompositionend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncompositionend");
     }
 
     pub fn set_oncompositionend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(EditContextImpl, "set_oncompositionend")) return try EditContextImpl.set_oncompositionend(instance, value);
+        if (comptime !@hasDecl(EditContextImpl, "set_oncompositionend")) @compileError("EditContextImpl.set_oncompositionend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncompositionend", value);
     }
 
     pub fn call_updateCharacterBounds(instance: *runtime.Instance, rangeStart: u32, characterBounds: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_updateCharacterBounds) @compileError("EditContextImpl declares no call_updateCharacterBounds: EditContext.updateCharacterBounds is not implemented");
+
         return try EditContextImpl.call_updateCharacterBounds(instance, rangeStart, characterBounds);
     }
 
     pub fn call_updateControlBounds(instance: *runtime.Instance, controlBounds: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_updateControlBounds) @compileError("EditContextImpl declares no call_updateControlBounds: EditContext.updateControlBounds is not implemented");
+
         return try EditContextImpl.call_updateControlBounds(instance, controlBounds);
     }
 
     pub fn call_attachedElements(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_attachedElements) @compileError("EditContextImpl declares no call_attachedElements: EditContext.attachedElements is not implemented");
         return try EditContextImpl.call_attachedElements(instance);
     }
 
     pub fn call_updateSelectionBounds(instance: *runtime.Instance, selectionBounds: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_updateSelectionBounds) @compileError("EditContextImpl declares no call_updateSelectionBounds: EditContext.updateSelectionBounds is not implemented");
+
         return try EditContextImpl.call_updateSelectionBounds(instance, selectionBounds);
     }
 
     pub fn call_updateSelection(instance: *runtime.Instance, start: u32, end: u32) anyerror!void {
+        if (comptime !implemented.call_updateSelection) @compileError("EditContextImpl declares no call_updateSelection: EditContext.updateSelection is not implemented");
+
         return try EditContextImpl.call_updateSelection(instance, start, end);
     }
 
     pub fn call_characterBounds(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_characterBounds) @compileError("EditContextImpl declares no call_characterBounds: EditContext.characterBounds is not implemented");
         return try EditContextImpl.call_characterBounds(instance);
     }
 
     pub fn call_updateText(instance: *runtime.Instance, rangeStart: u32, rangeEnd: u32, text: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_updateText) @compileError("EditContextImpl declares no call_updateText: EditContext.updateText is not implemented");
+
         return try EditContextImpl.call_updateText(instance, rangeStart, rangeEnd, text);
     }
 
@@ -353,5 +372,34 @@ pub const EditContext = struct {
         .{ "call_updateCharacterBounds", 1, "DOMRect" },
         .{ "call_updateControlBounds", 0, "DOMRect" },
         .{ "call_updateSelectionBounds", 0, "DOMRect" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_text = false, // EditContextImpl.get_text is a NotImplemented stub
+        .get_selectionStart = false, // EditContextImpl.get_selectionStart is a NotImplemented stub
+        .get_selectionEnd = false, // EditContextImpl.get_selectionEnd is a NotImplemented stub
+        .get_characterBoundsRangeStart = false, // EditContextImpl.get_characterBoundsRangeStart is a NotImplemented stub
+        .get_ontextupdate = true,
+        .set_ontextupdate = true,
+        .get_ontextformatupdate = true,
+        .set_ontextformatupdate = true,
+        .get_oncharacterboundsupdate = true,
+        .set_oncharacterboundsupdate = true,
+        .get_oncompositionstart = true,
+        .set_oncompositionstart = true,
+        .get_oncompositionend = true,
+        .set_oncompositionend = true,
+        .call_updateCharacterBounds = false, // EditContextImpl.call_updateCharacterBounds is a NotImplemented stub
+        .call_updateControlBounds = false, // EditContextImpl.call_updateControlBounds is a NotImplemented stub
+        .call_attachedElements = false, // EditContextImpl.call_attachedElements is a NotImplemented stub
+        .call_updateSelectionBounds = false, // EditContextImpl.call_updateSelectionBounds is a NotImplemented stub
+        .call_updateSelection = false, // EditContextImpl.call_updateSelection is a NotImplemented stub
+        .call_characterBounds = false, // EditContextImpl.call_characterBounds is a NotImplemented stub
+        .call_updateText = false, // EditContextImpl.call_updateText is a NotImplemented stub
+        .call_constructor = @hasDecl(EditContextImpl, "call_constructor"),
     };
 };

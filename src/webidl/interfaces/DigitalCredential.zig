@@ -32,21 +32,23 @@ pub const DigitalCredential = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DigitalCredential", implemented, .{
             .{ "protocol", "get_protocol", null },
             .{ "data", "get_data", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "userAgentAllowsProtocol", "call_static_userAgentAllowsProtocol", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,13 +62,13 @@ pub const DigitalCredential = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DigitalCredential", implemented, .{
             .{ "protocol", "get_protocol", null },
             .{ "data", "get_data", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DigitalCredential", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -82,14 +84,14 @@ pub const DigitalCredential = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "protocol", @import("interfaces").DigitalCredential, "get_protocol" },
-        .{ "data", @import("interfaces").DigitalCredential, "get_data" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").DigitalCredential.implemented.get_protocol, .{ "protocol", @import("interfaces").DigitalCredential, "get_protocol" } },
+        .{ @import("interfaces").DigitalCredential.implemented.get_data, .{ "data", @import("interfaces").DigitalCredential, "get_data" } },
+    });
 
     const delegates = .{
-        .get_data = &get_data,
-        .get_protocol = &get_protocol,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_protocol = if (implemented.get_protocol) &get_protocol else null,
 
         .deinit = &deinit,
     };
@@ -183,15 +185,30 @@ pub const DigitalCredential = struct {
     }
 
     pub fn get_protocol(instance: *runtime.Instance) anyerror!DigitalCredentialProtocol {
+        if (comptime !implemented.get_protocol) @compileError("DigitalCredentialImpl declares no get_protocol: DigitalCredential.protocol is not implemented");
         return try DigitalCredentialImpl.get_protocol(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_data(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_data) @compileError("DigitalCredentialImpl declares no get_data: DigitalCredential.data is not implemented");
         return try DigitalCredentialImpl.get_data(instance);
     }
 
     pub fn call_static_userAgentAllowsProtocol(instance: *runtime.Instance, protocol: runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_static_userAgentAllowsProtocol) @compileError("DigitalCredentialImpl declares no call_static_userAgentAllowsProtocol: DigitalCredential.userAgentAllowsProtocol is not implemented");
+
         return try DigitalCredentialImpl.call_static_userAgentAllowsProtocol(instance, protocol);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_protocol = false, // DigitalCredentialImpl.get_protocol is a NotImplemented stub
+        .get_data = false, // DigitalCredentialImpl.get_data is a NotImplemented stub
+        .call_static_userAgentAllowsProtocol = false, // DigitalCredentialImpl.call_static_userAgentAllowsProtocol is a NotImplemented stub
+        .call_toJSON = true,
+    };
 };

@@ -2276,6 +2276,25 @@ pub const SpecialBinding = struct {
 
 const SpecialShape = enum { index, index_value, name, name_value };
 
+/// Whether the generated interface (or namespace) `T` exposes its member
+/// function `name` (GH #216): it declares the delegate, and its
+/// `implemented` table says the delegate has steps - a whole-body
+/// NotImplemented stub's does not, and its delegate refuses to compile. A
+/// binding that reaches a member by name (the indexed-property handlers'
+/// `get_length`, an async iterable's `call_values`, a namespace's
+/// operations) asks this, never `@hasDecl` alone.
+pub fn exposes(comptime T: type, comptime name: []const u8) bool {
+    // hasdecl: every generated interface, mixin module and namespace declares
+    // its member delegates and `implemented` pub (src/webidl/codegen/writer.zig
+    // ImplementedTable, generator.zig generateNamespace).
+    if (!@hasDecl(T, name)) return false;
+    // hasdecl: as above - `implemented` is pub in every generated module; a
+    // hand-written test interface without one exposes what it declares.
+    if (!@hasDecl(T, "implemented")) return true;
+    if (!@hasField(@TypeOf(T.implemented), name)) return true;
+    return @field(T.implemented, name);
+}
+
 /// The function `op` (a ?webidl.special_operations.Operation) names, when
 /// the impl implements it; a compile error when the generated interface
 /// does not declare it with `shape`'s parameters - the codegen's contract.
@@ -2379,7 +2398,7 @@ pub fn V8Interface(comptime Interface: type) type {
     // anonymous getter: IndexSizeError; SVGNumberList's getItem;
     // CSSStyleDeclaration's item, "" past the end) is asked only for a
     // supported property index - those below `length` (3.9.1 step 1.2).
-    const indexed_getter_checks_length = comptime has_indexed_getter and @hasDecl(Interface, "get_length") and
+    const indexed_getter_checks_length = comptime has_indexed_getter and exposes(Interface, "get_length") and
         @typeInfo(@typeInfo(@typeInfo(@TypeOf(@field(Interface, indexed_getter_name.?))).@"fn".return_type.?).error_union.payload) != .optional;
     const has_indexed_setter = comptime special.indexed_setter != null;
     const has_named_getter = comptime special.named_getter != null;
@@ -3811,7 +3830,7 @@ pub fn V8Interface(comptime Interface: type) type {
             // The indexed getter Meta.special_operations names (specialBinding).
             const has_indexed_item = has_indexed_getter;
             // Check if interface has get_length for enumerator support
-            const has_length = comptime @hasDecl(Interface, "get_length");
+            const has_length = comptime exposes(Interface, "get_length");
             if (has_indexed_item) {
                 if (has_length) {
                     // Use full indexed property handler with query and descriptor callbacks
@@ -4164,7 +4183,10 @@ pub fn V8Interface(comptime Interface: type) type {
                 const params = zig017ParamsOf(fn_info);
                 // Derive property name from getter_name (strip "get_" prefix)
                 const prop_name = if (getter_name.len > 4 and std.mem.eql(u8, getter_name[0..4], "get_")) getter_name[4..] else getter_name;
-                const kind: binding_plumbing.Getter.Kind = if (ReturnType == void) .not_implemented else if (params.len == 0) .constant else .instance;
+                // GH #216: an attribute nothing implements has no getter at
+                // all (its row is not in Meta.properties), so every getter
+                // here has steps: a constant's or an instance's.
+                const kind: binding_plumbing.Getter.Kind = if (params.len == 0) .constant else .instance;
                 // [SameObject]: the generated `cached_<name>` the owner keeps
                 // its child in (`recordSameObjectEdge`).
                 const same_object = kind == .instance and stateCachesSameObject("cached_" ++ prop_name);
@@ -4321,9 +4343,10 @@ pub fn V8Interface(comptime Interface: type) type {
         ///
         /// Returns true when the call has been handled here (forwarded, or a
         /// TypeError thrown), false when the first overload - the caller's own
-        /// - is the one to run. An overload the impl does not provide yet runs
-        /// the first overload instead, which is exactly what every call did
-        /// before overloads were bound, so an unmigrated impl changes nothing.
+        /// - is the one to run. An overload the impl does not provide is not
+        /// implemented (GH #216): a call the algorithm resolves to it throws
+        /// the TypeError a call no overload matches throws, never a different
+        /// overload's steps.
         fn forwardToOverload(
             comptime set: []const webidl.overload_resolution.Overload,
             info: *const v8.FunctionCallbackInfo,
@@ -4353,11 +4376,19 @@ pub fn V8Interface(comptime Interface: type) type {
                 return true;
             };
 
-            if (chosen == 0 or !set[chosen].implemented) return false;
+            if (chosen == 0) return false;
+            if (!set[chosen].implemented) {
+                args.release();
+                conv.throwTypeError(isolate, "Failed to execute '" ++ comptime set[0].function["call_".len..] ++ "' on '" ++ interface_name ++ "': no overload matches these arguments");
+                return true;
+            }
             inline for (set, 0..) |overload, k| {
-                if (k != 0 and k == chosen) {
-                    MethodCallback(overload.function).callback(info);
-                    return true;
+                // An absent overload's delegate is never bound.
+                if (comptime k != 0 and overload.implemented) {
+                    if (k == chosen) {
+                        MethodCallback(overload.function).callback(info);
+                        return true;
+                    }
                 }
             }
             return false;
@@ -5438,7 +5469,7 @@ pub fn V8Interface(comptime Interface: type) type {
                 // Should never be called for other interfaces, but safety check
                 return;
             }
-            if (comptime !@hasDecl(Interface, "call_item")) return;
+            if (comptime !exposes(Interface, "call_item")) return;
 
             const isolate = info.getIsolate();
 
@@ -5677,7 +5708,7 @@ pub fn V8Interface(comptime Interface: type) type {
             info: *const v8.PropertyCallbackInfo,
         ) callconv(.c) void {
             // Only compile this function body if Interface has get_length
-            if (comptime !@hasDecl(Interface, "get_length")) {
+            if (comptime !exposes(Interface, "get_length")) {
                 // No length property - can't enumerate
                 return;
             }
@@ -5745,7 +5776,7 @@ pub fn V8Interface(comptime Interface: type) type {
             info: *const v8.PropertyCallbackInfo,
         ) callconv(.c) v8.Intercepted {
             // Only compile if Interface has an indexed getter and get_length
-            if (comptime !has_indexed_getter or !@hasDecl(Interface, "get_length")) {
+            if (comptime !has_indexed_getter or !exposes(Interface, "get_length")) {
                 return .kNo;
             }
 
@@ -5795,7 +5826,7 @@ pub fn V8Interface(comptime Interface: type) type {
             info: *const v8.PropertyCallbackInfo,
         ) callconv(.c) v8.Intercepted {
             // Only compile if Interface has an indexed getter and get_length
-            if (comptime !has_indexed_getter or !@hasDecl(Interface, "get_length")) {
+            if (comptime !has_indexed_getter or !exposes(Interface, "get_length")) {
                 return .kNo;
             }
             const indexed_getter = @field(Interface, indexed_getter_name.?);
@@ -5936,7 +5967,7 @@ pub fn V8Interface(comptime Interface: type) type {
             index: u32,
             info: *const v8.PropertyCallbackInfo,
         ) callconv(.c) v8.Intercepted {
-            if (comptime !has_indexed_getter or !@hasDecl(Interface, "get_length")) return .kNo;
+            if (comptime !has_indexed_getter or !exposes(Interface, "get_length")) return .kNo;
             const instance = instanceOf(info.holderInstance()) orelse return .kNo;
             const length = Interface.get_length(instance) catch return .kNo;
             if (index >= length) {
@@ -5962,7 +5993,7 @@ pub fn V8Interface(comptime Interface: type) type {
             _ = value;
 
             // Only compile if Interface has an indexed getter
-            if (comptime !has_indexed_getter or !@hasDecl(Interface, "get_length")) {
+            if (comptime !has_indexed_getter or !exposes(Interface, "get_length")) {
                 return .kNo;
             }
 
@@ -8913,7 +8944,7 @@ pub fn V8Interface(comptime Interface: type) type {
 
             // Call interface's call_values() method to get the Zig iterator
             // The return type is runtime.JSValue which wraps the iterator pointer
-            if (@hasDecl(Interface, "call_values")) {
+            if (comptime exposes(Interface, "call_values")) {
                 // Determine signature of call_values at comptime
                 const call_values_fn = @TypeOf(Interface.call_values);
                 const fn_info = @typeInfo(call_values_fn).@"fn";

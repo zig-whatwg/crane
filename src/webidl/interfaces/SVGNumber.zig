@@ -26,13 +26,15 @@ pub const SVGNumber = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGNumber", implemented, .{
             .{ "value", "get_value", "set_value" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -41,12 +43,12 @@ pub const SVGNumber = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGNumber", implemented, .{
             .{ "value", "get_value", "set_value" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGNumber", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -60,9 +62,9 @@ pub const SVGNumber = struct {
     );
 
     const delegates = .{
-        .get_value = &get_value,
+        .get_value = if (implemented.get_value) &get_value else null,
 
-        .set_value = &set_value,
+        .set_value = if (implemented.set_value) &set_value else null,
 
         .deinit = &deinit,
     };
@@ -153,10 +155,12 @@ pub const SVGNumber = struct {
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_value) @compileError("SVGNumberImpl declares no get_value: SVGNumber.value is not implemented");
         return try SVGNumberImpl.get_value(instance);
     }
 
     pub fn set_value(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_value) @compileError("SVGNumberImpl declares no set_value: SVGNumber.value is not implemented");
         try SVGNumberImpl.set_value(instance, value);
     }
 
@@ -165,5 +169,14 @@ pub const SVGNumber = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "set_value", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_value = @hasDecl(SVGNumberImpl, "get_value"),
+        .set_value = @hasDecl(SVGNumberImpl, "set_value"),
     };
 };

@@ -36,24 +36,26 @@ pub const AbortSignal = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AbortSignal", implemented, .{
             .{ "aborted", "get_aborted", null },
             .{ "reason", "get_reason", null },
             .{ "onabort", "get_onabort", "set_onabort" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "throwIfAborted", "call_throwIfAborted", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "abort", "call_static_abort", 0 },
             .{ "timeout", "call_static_timeout", 1 },
             .{ "any", "call_static_any", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -72,14 +74,14 @@ pub const AbortSignal = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AbortSignal", implemented, .{
             .{ "aborted", "get_aborted", null },
             .{ "reason", "get_reason", null },
             .{ "onabort", "get_onabort", "set_onabort" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AbortSignal", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -97,13 +99,13 @@ pub const AbortSignal = struct {
     );
 
     const delegates = .{
-        .get_aborted = &get_aborted,
-        .get_onabort = &get_onabort,
-        .get_reason = &get_reason,
+        .get_aborted = if (implemented.get_aborted) &get_aborted else null,
+        .get_onabort = if (implemented.get_onabort) &get_onabort else null,
+        .get_reason = if (implemented.get_reason) &get_reason else null,
 
-        .set_onabort = &set_onabort,
+        .set_onabort = if (implemented.set_onabort) &set_onabort else null,
 
-        .call_throwIfAborted = &call_throwIfAborted,
+        .call_throwIfAborted = if (implemented.call_throwIfAborted) &call_throwIfAborted else null,
 
         .deinit = &deinit,
     };
@@ -196,10 +198,12 @@ pub const AbortSignal = struct {
     }
 
     pub fn get_aborted(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_aborted) @compileError("AbortSignalImpl declares no get_aborted: AbortSignal.aborted is not implemented");
         return try AbortSignalImpl.get_aborted(instance);
     }
 
     pub fn get_reason(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_reason) @compileError("AbortSignalImpl declares no get_reason: AbortSignal.reason is not implemented");
         return try AbortSignalImpl.get_reason(instance);
     }
 
@@ -216,11 +220,13 @@ pub const AbortSignal = struct {
     }
 
     pub fn call_throwIfAborted(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_throwIfAborted) @compileError("AbortSignalImpl declares no call_throwIfAborted: AbortSignal.throwIfAborted is not implemented");
         return try AbortSignalImpl.call_throwIfAborted(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_static_abort(instance: *runtime.Instance, reason: webidl.Opt(runtime.JSValue)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_abort) @compileError("AbortSignalImpl declares no call_static_abort: AbortSignal.abort is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try AbortSignalImpl.call_static_abort(instance, reason);
@@ -228,6 +234,7 @@ pub const AbortSignal = struct {
 
     /// Extended attributes: [Exposed=(Window,Worker)], [NewObject]
     pub fn call_static_timeout(instance: *runtime.Instance, milliseconds: u64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_timeout) @compileError("AbortSignalImpl declares no call_static_timeout: AbortSignal.timeout is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try AbortSignalImpl.call_static_timeout(instance, milliseconds);
@@ -235,6 +242,7 @@ pub const AbortSignal = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_static_any(instance: *runtime.Instance, signals: runtime.JSValue) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_any) @compileError("AbortSignalImpl declares no call_static_any: AbortSignal.any is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try AbortSignalImpl.call_static_any(instance, signals);
@@ -264,5 +272,20 @@ pub const AbortSignal = struct {
         "call_static_abort",
         "call_static_timeout",
         "call_static_any",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_aborted = @hasDecl(AbortSignalImpl, "get_aborted"),
+        .get_reason = @hasDecl(AbortSignalImpl, "get_reason"),
+        .get_onabort = true,
+        .set_onabort = true,
+        .call_throwIfAborted = @hasDecl(AbortSignalImpl, "call_throwIfAborted"),
+        .call_static_abort = @hasDecl(AbortSignalImpl, "call_static_abort"),
+        .call_static_timeout = @hasDecl(AbortSignalImpl, "call_static_timeout"),
+        .call_static_any = @hasDecl(AbortSignalImpl, "call_static_any"),
     };
 };

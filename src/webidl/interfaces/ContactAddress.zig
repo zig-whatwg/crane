@@ -31,8 +31,9 @@ pub const ContactAddress = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ContactAddress", implemented, .{
             .{ "city", "get_city", null },
             .{ "country", "get_country", null },
             .{ "dependentLocality", "get_dependentLocality", null },
@@ -43,7 +44,7 @@ pub const ContactAddress = struct {
             .{ "region", "get_region", null },
             .{ "sortingCode", "get_sortingCode", null },
             .{ "addressLine", "get_addressLine", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -51,10 +52,11 @@ pub const ContactAddress = struct {
             "addressLine",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -65,7 +67,7 @@ pub const ContactAddress = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ContactAddress", implemented, .{
             .{ "city", "get_city", null },
             .{ "country", "get_country", null },
             .{ "dependentLocality", "get_dependentLocality", null },
@@ -76,10 +78,10 @@ pub const ContactAddress = struct {
             .{ "region", "get_region", null },
             .{ "sortingCode", "get_sortingCode", null },
             .{ "addressLine", "get_addressLine", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ContactAddress", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -94,30 +96,30 @@ pub const ContactAddress = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "city", @import("interfaces").ContactAddress, "get_city" },
-        .{ "country", @import("interfaces").ContactAddress, "get_country" },
-        .{ "dependentLocality", @import("interfaces").ContactAddress, "get_dependentLocality" },
-        .{ "organization", @import("interfaces").ContactAddress, "get_organization" },
-        .{ "phone", @import("interfaces").ContactAddress, "get_phone" },
-        .{ "postalCode", @import("interfaces").ContactAddress, "get_postalCode" },
-        .{ "recipient", @import("interfaces").ContactAddress, "get_recipient" },
-        .{ "region", @import("interfaces").ContactAddress, "get_region" },
-        .{ "sortingCode", @import("interfaces").ContactAddress, "get_sortingCode" },
-        .{ "addressLine", @import("interfaces").ContactAddress, "get_addressLine" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").ContactAddress.implemented.get_city, .{ "city", @import("interfaces").ContactAddress, "get_city" } },
+        .{ @import("interfaces").ContactAddress.implemented.get_country, .{ "country", @import("interfaces").ContactAddress, "get_country" } },
+        .{ @import("interfaces").ContactAddress.implemented.get_dependentLocality, .{ "dependentLocality", @import("interfaces").ContactAddress, "get_dependentLocality" } },
+        .{ @import("interfaces").ContactAddress.implemented.get_organization, .{ "organization", @import("interfaces").ContactAddress, "get_organization" } },
+        .{ @import("interfaces").ContactAddress.implemented.get_phone, .{ "phone", @import("interfaces").ContactAddress, "get_phone" } },
+        .{ @import("interfaces").ContactAddress.implemented.get_postalCode, .{ "postalCode", @import("interfaces").ContactAddress, "get_postalCode" } },
+        .{ @import("interfaces").ContactAddress.implemented.get_recipient, .{ "recipient", @import("interfaces").ContactAddress, "get_recipient" } },
+        .{ @import("interfaces").ContactAddress.implemented.get_region, .{ "region", @import("interfaces").ContactAddress, "get_region" } },
+        .{ @import("interfaces").ContactAddress.implemented.get_sortingCode, .{ "sortingCode", @import("interfaces").ContactAddress, "get_sortingCode" } },
+        .{ @import("interfaces").ContactAddress.implemented.get_addressLine, .{ "addressLine", @import("interfaces").ContactAddress, "get_addressLine" } },
+    });
 
     const delegates = .{
-        .get_addressLine = &get_addressLine,
-        .get_city = &get_city,
-        .get_country = &get_country,
-        .get_dependentLocality = &get_dependentLocality,
-        .get_organization = &get_organization,
-        .get_phone = &get_phone,
-        .get_postalCode = &get_postalCode,
-        .get_recipient = &get_recipient,
-        .get_region = &get_region,
-        .get_sortingCode = &get_sortingCode,
+        .get_addressLine = if (implemented.get_addressLine) &get_addressLine else null,
+        .get_city = if (implemented.get_city) &get_city else null,
+        .get_country = if (implemented.get_country) &get_country else null,
+        .get_dependentLocality = if (implemented.get_dependentLocality) &get_dependentLocality else null,
+        .get_organization = if (implemented.get_organization) &get_organization else null,
+        .get_phone = if (implemented.get_phone) &get_phone else null,
+        .get_postalCode = if (implemented.get_postalCode) &get_postalCode else null,
+        .get_recipient = if (implemented.get_recipient) &get_recipient else null,
+        .get_region = if (implemented.get_region) &get_region else null,
+        .get_sortingCode = if (implemented.get_sortingCode) &get_sortingCode else null,
 
         .deinit = &deinit,
     };
@@ -208,42 +210,70 @@ pub const ContactAddress = struct {
     }
 
     pub fn get_city(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_city) @compileError("ContactAddressImpl declares no get_city: ContactAddress.city is not implemented");
         return try ContactAddressImpl.get_city(instance);
     }
 
     pub fn get_country(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_country) @compileError("ContactAddressImpl declares no get_country: ContactAddress.country is not implemented");
         return try ContactAddressImpl.get_country(instance);
     }
 
     pub fn get_dependentLocality(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_dependentLocality) @compileError("ContactAddressImpl declares no get_dependentLocality: ContactAddress.dependentLocality is not implemented");
         return try ContactAddressImpl.get_dependentLocality(instance);
     }
 
     pub fn get_organization(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_organization) @compileError("ContactAddressImpl declares no get_organization: ContactAddress.organization is not implemented");
         return try ContactAddressImpl.get_organization(instance);
     }
 
     pub fn get_phone(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_phone) @compileError("ContactAddressImpl declares no get_phone: ContactAddress.phone is not implemented");
         return try ContactAddressImpl.get_phone(instance);
     }
 
     pub fn get_postalCode(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_postalCode) @compileError("ContactAddressImpl declares no get_postalCode: ContactAddress.postalCode is not implemented");
         return try ContactAddressImpl.get_postalCode(instance);
     }
 
     pub fn get_recipient(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_recipient) @compileError("ContactAddressImpl declares no get_recipient: ContactAddress.recipient is not implemented");
         return try ContactAddressImpl.get_recipient(instance);
     }
 
     pub fn get_region(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_region) @compileError("ContactAddressImpl declares no get_region: ContactAddress.region is not implemented");
         return try ContactAddressImpl.get_region(instance);
     }
 
     pub fn get_sortingCode(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_sortingCode) @compileError("ContactAddressImpl declares no get_sortingCode: ContactAddress.sortingCode is not implemented");
         return try ContactAddressImpl.get_sortingCode(instance);
     }
 
     pub fn get_addressLine(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_addressLine) @compileError("ContactAddressImpl declares no get_addressLine: ContactAddress.addressLine is not implemented");
         return try ContactAddressImpl.get_addressLine(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_city = false, // ContactAddressImpl.get_city is a NotImplemented stub
+        .get_country = false, // ContactAddressImpl.get_country is a NotImplemented stub
+        .get_dependentLocality = false, // ContactAddressImpl.get_dependentLocality is a NotImplemented stub
+        .get_organization = false, // ContactAddressImpl.get_organization is a NotImplemented stub
+        .get_phone = false, // ContactAddressImpl.get_phone is a NotImplemented stub
+        .get_postalCode = false, // ContactAddressImpl.get_postalCode is a NotImplemented stub
+        .get_recipient = false, // ContactAddressImpl.get_recipient is a NotImplemented stub
+        .get_region = false, // ContactAddressImpl.get_region is a NotImplemented stub
+        .get_sortingCode = false, // ContactAddressImpl.get_sortingCode is a NotImplemented stub
+        .get_addressLine = false, // ContactAddressImpl.get_addressLine is a NotImplemented stub
+        .call_toJSON = true,
+    };
 };

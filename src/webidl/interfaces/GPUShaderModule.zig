@@ -35,15 +35,17 @@ pub const GPUShaderModule = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPUShaderModule", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getCompilationInfo", "call_getCompilationInfo", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,12 +56,12 @@ pub const GPUShaderModule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPUShaderModule", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPUShaderModule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -73,11 +75,11 @@ pub const GPUShaderModule = struct {
     );
 
     const delegates = .{
-        .get_label = &get_label,
+        .get_label = if (implemented.get_label) &get_label else null,
 
-        .set_label = &set_label,
+        .set_label = if (implemented.set_label) &set_label else null,
 
-        .call_getCompilationInfo = &call_getCompilationInfo,
+        .call_getCompilationInfo = if (implemented.call_getCompilationInfo) &call_getCompilationInfo else null,
 
         .deinit = &deinit,
     };
@@ -171,6 +173,7 @@ pub const GPUShaderModule = struct {
     pub const set_label = mixins.GPUObjectBase.set_label;
 
     pub fn call_getCompilationInfo(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getCompilationInfo) @compileError("GPUShaderModuleImpl declares no call_getCompilationInfo: GPUShaderModule.getCompilationInfo is not implemented");
         return try GPUShaderModuleImpl.call_getCompilationInfo(instance);
     }
 
@@ -178,5 +181,15 @@ pub const GPUShaderModule = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_getCompilationInfo",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_label = mixins.GPUObjectBase.implemented.get_label,
+        .set_label = mixins.GPUObjectBase.implemented.set_label,
+        .call_getCompilationInfo = false, // GPUShaderModuleImpl.call_getCompilationInfo is a NotImplemented stub
     };
 };

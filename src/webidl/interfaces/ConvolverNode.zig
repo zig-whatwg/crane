@@ -41,14 +41,16 @@ pub const ConvolverNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ConvolverNode", implemented, .{
             .{ "buffer", "get_buffer", "set_buffer" },
             .{ "normalize", "get_normalize", "set_normalize" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -71,15 +73,15 @@ pub const ConvolverNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ConvolverNode", implemented, .{
             .{ "buffer", "get_buffer", "set_buffer" },
             .{ "normalize", "get_normalize", "set_normalize" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ConvolverNode", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -91,11 +93,11 @@ pub const ConvolverNode = struct {
     );
 
     const delegates = .{
-        .get_buffer = &get_buffer,
-        .get_normalize = &get_normalize,
+        .get_buffer = if (implemented.get_buffer) &get_buffer else null,
+        .get_normalize = if (implemented.get_normalize) &get_normalize else null,
 
-        .set_buffer = &set_buffer,
-        .set_normalize = &set_normalize,
+        .set_buffer = if (implemented.set_buffer) &set_buffer else null,
+        .set_normalize = if (implemented.set_normalize) &set_normalize else null,
 
         .deinit = &deinit,
     };
@@ -193,6 +195,7 @@ pub const ConvolverNode = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, context: *runtime.Instance, options: webidl.Opt(ConvolverOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ConvolverNodeImpl declares no call_constructor: ConvolverNode's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ConvolverNodeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -217,18 +220,22 @@ pub const ConvolverNode = struct {
     };
 
     pub fn get_buffer(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_buffer) @compileError("ConvolverNodeImpl declares no get_buffer: ConvolverNode.buffer is not implemented");
         return try ConvolverNodeImpl.get_buffer(instance);
     }
 
     pub fn set_buffer(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_buffer) @compileError("ConvolverNodeImpl declares no set_buffer: ConvolverNode.buffer is not implemented");
         try ConvolverNodeImpl.set_buffer(instance, value);
     }
 
     pub fn get_normalize(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_normalize) @compileError("ConvolverNodeImpl declares no get_normalize: ConvolverNode.normalize is not implemented");
         return try ConvolverNodeImpl.get_normalize(instance);
     }
 
     pub fn set_normalize(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_normalize) @compileError("ConvolverNodeImpl declares no set_normalize: ConvolverNode.normalize is not implemented");
         try ConvolverNodeImpl.set_normalize(instance, value);
     }
 
@@ -238,5 +245,17 @@ pub const ConvolverNode = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_buffer", 0, "AudioBuffer" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_buffer = false, // hidden: ConvolverNodeImpl.set_buffer is a NotImplemented stub
+        .set_buffer = false, // ConvolverNodeImpl.set_buffer is a NotImplemented stub
+        .get_normalize = false, // ConvolverNodeImpl.get_normalize is a NotImplemented stub
+        .set_normalize = false, // ConvolverNodeImpl.set_normalize is a NotImplemented stub
+        .call_constructor = @hasDecl(ConvolverNodeImpl, "call_constructor"),
     };
 };

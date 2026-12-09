@@ -45,8 +45,9 @@ pub const SourceBuffer = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SourceBuffer", implemented, .{
             .{ "mode", "get_mode", "set_mode" },
             .{ "updating", "get_updating", null },
             .{ "buffered", "get_buffered", null },
@@ -61,15 +62,16 @@ pub const SourceBuffer = struct {
             .{ "onupdateend", "get_onupdateend", "set_onupdateend" },
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "onabort", "get_onabort", "set_onabort" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "appendBuffer", "call_appendBuffer", 1 },
             .{ "abort", "call_abort", 0 },
             .{ "changeType", "call_changeType", 1 },
             .{ "remove", "call_remove", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -88,7 +90,7 @@ pub const SourceBuffer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SourceBuffer", implemented, .{
             .{ "mode", "get_mode", "set_mode" },
             .{ "updating", "get_updating", null },
             .{ "buffered", "get_buffered", null },
@@ -103,10 +105,10 @@ pub const SourceBuffer = struct {
             .{ "onupdateend", "get_onupdateend", "set_onupdateend" },
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "onabort", "get_onabort", "set_onabort" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SourceBuffer", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -126,35 +128,35 @@ pub const SourceBuffer = struct {
     );
 
     const delegates = .{
-        .get_appendWindowEnd = &get_appendWindowEnd,
-        .get_appendWindowStart = &get_appendWindowStart,
-        .get_audioTracks = &get_audioTracks,
-        .get_buffered = &get_buffered,
-        .get_mode = &get_mode,
-        .get_onabort = &get_onabort,
-        .get_onerror = &get_onerror,
-        .get_onupdate = &get_onupdate,
-        .get_onupdateend = &get_onupdateend,
-        .get_onupdatestart = &get_onupdatestart,
-        .get_textTracks = &get_textTracks,
-        .get_timestampOffset = &get_timestampOffset,
-        .get_updating = &get_updating,
-        .get_videoTracks = &get_videoTracks,
+        .get_appendWindowEnd = if (implemented.get_appendWindowEnd) &get_appendWindowEnd else null,
+        .get_appendWindowStart = if (implemented.get_appendWindowStart) &get_appendWindowStart else null,
+        .get_audioTracks = if (implemented.get_audioTracks) &get_audioTracks else null,
+        .get_buffered = if (implemented.get_buffered) &get_buffered else null,
+        .get_mode = if (implemented.get_mode) &get_mode else null,
+        .get_onabort = if (implemented.get_onabort) &get_onabort else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onupdate = if (implemented.get_onupdate) &get_onupdate else null,
+        .get_onupdateend = if (implemented.get_onupdateend) &get_onupdateend else null,
+        .get_onupdatestart = if (implemented.get_onupdatestart) &get_onupdatestart else null,
+        .get_textTracks = if (implemented.get_textTracks) &get_textTracks else null,
+        .get_timestampOffset = if (implemented.get_timestampOffset) &get_timestampOffset else null,
+        .get_updating = if (implemented.get_updating) &get_updating else null,
+        .get_videoTracks = if (implemented.get_videoTracks) &get_videoTracks else null,
 
-        .set_appendWindowEnd = &set_appendWindowEnd,
-        .set_appendWindowStart = &set_appendWindowStart,
-        .set_mode = &set_mode,
-        .set_onabort = &set_onabort,
-        .set_onerror = &set_onerror,
-        .set_onupdate = &set_onupdate,
-        .set_onupdateend = &set_onupdateend,
-        .set_onupdatestart = &set_onupdatestart,
-        .set_timestampOffset = &set_timestampOffset,
+        .set_appendWindowEnd = if (implemented.set_appendWindowEnd) &set_appendWindowEnd else null,
+        .set_appendWindowStart = if (implemented.set_appendWindowStart) &set_appendWindowStart else null,
+        .set_mode = if (implemented.set_mode) &set_mode else null,
+        .set_onabort = if (implemented.set_onabort) &set_onabort else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onupdate = if (implemented.set_onupdate) &set_onupdate else null,
+        .set_onupdateend = if (implemented.set_onupdateend) &set_onupdateend else null,
+        .set_onupdatestart = if (implemented.set_onupdatestart) &set_onupdatestart else null,
+        .set_timestampOffset = if (implemented.set_timestampOffset) &set_timestampOffset else null,
 
-        .call_abort = &call_abort,
-        .call_appendBuffer = &call_appendBuffer,
-        .call_changeType = &call_changeType,
-        .call_remove = &call_remove,
+        .call_abort = if (implemented.call_abort) &call_abort else null,
+        .call_appendBuffer = if (implemented.call_appendBuffer) &call_appendBuffer else null,
+        .call_changeType = if (implemented.call_changeType) &call_changeType else null,
+        .call_remove = if (implemented.call_remove) &call_remove else null,
 
         .deinit = &deinit,
     };
@@ -247,125 +249,145 @@ pub const SourceBuffer = struct {
     }
 
     pub fn get_mode(instance: *runtime.Instance) anyerror!AppendMode {
+        if (comptime !implemented.get_mode) @compileError("SourceBufferImpl declares no get_mode: SourceBuffer.mode is not implemented");
         return try SourceBufferImpl.get_mode(instance);
     }
 
     pub fn set_mode(instance: *runtime.Instance, value: AppendMode) anyerror!void {
+        if (comptime !implemented.set_mode) @compileError("SourceBufferImpl declares no set_mode: SourceBuffer.mode is not implemented");
         try SourceBufferImpl.set_mode(instance, value);
     }
 
     pub fn get_updating(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_updating) @compileError("SourceBufferImpl declares no get_updating: SourceBuffer.updating is not implemented");
         return try SourceBufferImpl.get_updating(instance);
     }
 
     pub fn get_buffered(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_buffered) @compileError("SourceBufferImpl declares no get_buffered: SourceBuffer.buffered is not implemented");
         return try SourceBufferImpl.get_buffered(instance);
     }
 
     pub fn get_timestampOffset(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_timestampOffset) @compileError("SourceBufferImpl declares no get_timestampOffset: SourceBuffer.timestampOffset is not implemented");
         return try SourceBufferImpl.get_timestampOffset(instance);
     }
 
     pub fn set_timestampOffset(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_timestampOffset) @compileError("SourceBufferImpl declares no set_timestampOffset: SourceBuffer.timestampOffset is not implemented");
         try SourceBufferImpl.set_timestampOffset(instance, value);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_audioTracks(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_audioTracks) @compileError("SourceBufferImpl declares no get_audioTracks: SourceBuffer.audioTracks is not implemented");
         return try SourceBufferImpl.get_audioTracks(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_videoTracks(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_videoTracks) @compileError("SourceBufferImpl declares no get_videoTracks: SourceBuffer.videoTracks is not implemented");
         return try SourceBufferImpl.get_videoTracks(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_textTracks(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_textTracks) @compileError("SourceBufferImpl declares no get_textTracks: SourceBuffer.textTracks is not implemented");
         return try SourceBufferImpl.get_textTracks(instance);
     }
 
     pub fn get_appendWindowStart(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_appendWindowStart) @compileError("SourceBufferImpl declares no get_appendWindowStart: SourceBuffer.appendWindowStart is not implemented");
         return try SourceBufferImpl.get_appendWindowStart(instance);
     }
 
     pub fn set_appendWindowStart(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_appendWindowStart) @compileError("SourceBufferImpl declares no set_appendWindowStart: SourceBuffer.appendWindowStart is not implemented");
         try SourceBufferImpl.set_appendWindowStart(instance, value);
     }
 
     pub fn get_appendWindowEnd(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_appendWindowEnd) @compileError("SourceBufferImpl declares no get_appendWindowEnd: SourceBuffer.appendWindowEnd is not implemented");
         return try SourceBufferImpl.get_appendWindowEnd(instance);
     }
 
     pub fn set_appendWindowEnd(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_appendWindowEnd) @compileError("SourceBufferImpl declares no set_appendWindowEnd: SourceBuffer.appendWindowEnd is not implemented");
         try SourceBufferImpl.set_appendWindowEnd(instance, value);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onupdatestart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferImpl, "get_onupdatestart")) return try SourceBufferImpl.get_onupdatestart(instance);
+        if (comptime !@hasDecl(SourceBufferImpl, "get_onupdatestart")) @compileError("SourceBufferImpl.get_onupdatestart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onupdatestart");
     }
 
     pub fn set_onupdatestart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferImpl, "set_onupdatestart")) return try SourceBufferImpl.set_onupdatestart(instance, value);
+        if (comptime !@hasDecl(SourceBufferImpl, "set_onupdatestart")) @compileError("SourceBufferImpl.set_onupdatestart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onupdatestart", value);
     }
 
     pub fn get_onupdate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferImpl, "get_onupdate")) return try SourceBufferImpl.get_onupdate(instance);
+        if (comptime !@hasDecl(SourceBufferImpl, "get_onupdate")) @compileError("SourceBufferImpl.get_onupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onupdate");
     }
 
     pub fn set_onupdate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferImpl, "set_onupdate")) return try SourceBufferImpl.set_onupdate(instance, value);
+        if (comptime !@hasDecl(SourceBufferImpl, "set_onupdate")) @compileError("SourceBufferImpl.set_onupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onupdate", value);
     }
 
     pub fn get_onupdateend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferImpl, "get_onupdateend")) return try SourceBufferImpl.get_onupdateend(instance);
+        if (comptime !@hasDecl(SourceBufferImpl, "get_onupdateend")) @compileError("SourceBufferImpl.get_onupdateend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onupdateend");
     }
 
     pub fn set_onupdateend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferImpl, "set_onupdateend")) return try SourceBufferImpl.set_onupdateend(instance, value);
+        if (comptime !@hasDecl(SourceBufferImpl, "set_onupdateend")) @compileError("SourceBufferImpl.set_onupdateend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onupdateend", value);
     }
 
     pub fn get_onerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferImpl, "get_onerror")) return try SourceBufferImpl.get_onerror(instance);
+        if (comptime !@hasDecl(SourceBufferImpl, "get_onerror")) @compileError("SourceBufferImpl.get_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onerror");
     }
 
     pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferImpl, "set_onerror")) return try SourceBufferImpl.set_onerror(instance, value);
+        if (comptime !@hasDecl(SourceBufferImpl, "set_onerror")) @compileError("SourceBufferImpl.set_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onerror", value);
     }
 
     pub fn get_onabort(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SourceBufferImpl, "get_onabort")) return try SourceBufferImpl.get_onabort(instance);
+        if (comptime !@hasDecl(SourceBufferImpl, "get_onabort")) @compileError("SourceBufferImpl.get_onabort was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onabort");
     }
 
     pub fn set_onabort(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SourceBufferImpl, "set_onabort")) return try SourceBufferImpl.set_onabort(instance, value);
+        if (comptime !@hasDecl(SourceBufferImpl, "set_onabort")) @compileError("SourceBufferImpl.set_onabort was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onabort", value);
     }
 
     pub fn call_abort(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_abort) @compileError("SourceBufferImpl declares no call_abort: SourceBuffer.abort is not implemented");
         return try SourceBufferImpl.call_abort(instance);
     }
 
     pub fn call_appendBuffer(instance: *runtime.Instance, data: BufferSource) anyerror!void {
+        if (comptime !implemented.call_appendBuffer) @compileError("SourceBufferImpl declares no call_appendBuffer: SourceBuffer.appendBuffer is not implemented");
+
         return try SourceBufferImpl.call_appendBuffer(instance, data);
     }
 
     pub fn call_changeType(instance: *runtime.Instance, @"type": runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_changeType) @compileError("SourceBufferImpl declares no call_changeType: SourceBuffer.changeType is not implemented");
+
         return try SourceBufferImpl.call_changeType(instance, @"type");
     }
 
     pub fn call_remove(instance: *runtime.Instance, start: f64, end: f64) anyerror!void {
+        if (comptime !implemented.call_remove) @compileError("SourceBufferImpl declares no call_remove: SourceBuffer.remove is not implemented");
+
         return try SourceBufferImpl.call_remove(instance, start, end);
     }
 
@@ -379,5 +401,39 @@ pub const SourceBuffer = struct {
         .{ "set_timestampOffset", 0b1 },
         .{ "set_appendWindowStart", 0b1 },
         .{ "call_remove", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_mode = false, // SourceBufferImpl.get_mode is a NotImplemented stub
+        .set_mode = false, // SourceBufferImpl.set_mode is a NotImplemented stub
+        .get_updating = false, // SourceBufferImpl.get_updating is a NotImplemented stub
+        .get_buffered = false, // SourceBufferImpl.get_buffered is a NotImplemented stub
+        .get_timestampOffset = false, // SourceBufferImpl.get_timestampOffset is a NotImplemented stub
+        .set_timestampOffset = false, // SourceBufferImpl.set_timestampOffset is a NotImplemented stub
+        .get_audioTracks = false, // SourceBufferImpl.get_audioTracks is a NotImplemented stub
+        .get_videoTracks = false, // SourceBufferImpl.get_videoTracks is a NotImplemented stub
+        .get_textTracks = false, // SourceBufferImpl.get_textTracks is a NotImplemented stub
+        .get_appendWindowStart = false, // SourceBufferImpl.get_appendWindowStart is a NotImplemented stub
+        .set_appendWindowStart = false, // SourceBufferImpl.set_appendWindowStart is a NotImplemented stub
+        .get_appendWindowEnd = false, // SourceBufferImpl.get_appendWindowEnd is a NotImplemented stub
+        .set_appendWindowEnd = false, // SourceBufferImpl.set_appendWindowEnd is a NotImplemented stub
+        .get_onupdatestart = true,
+        .set_onupdatestart = true,
+        .get_onupdate = true,
+        .set_onupdate = true,
+        .get_onupdateend = true,
+        .set_onupdateend = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_onabort = true,
+        .set_onabort = true,
+        .call_abort = false, // SourceBufferImpl.call_abort is a NotImplemented stub
+        .call_appendBuffer = false, // SourceBufferImpl.call_appendBuffer is a NotImplemented stub
+        .call_changeType = false, // SourceBufferImpl.call_changeType is a NotImplemented stub
+        .call_remove = false, // SourceBufferImpl.call_remove is a NotImplemented stub
     };
 };

@@ -29,17 +29,19 @@ pub const DataTransferItemList = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DataTransferItemList", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "add", "call_add", 1 },
             .{ "remove", "call_remove", 1 },
             .{ "clear", "call_clear", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,12 +54,12 @@ pub const DataTransferItemList = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DataTransferItemList", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DataTransferItemList", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -78,11 +80,11 @@ pub const DataTransferItemList = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
-        .call_add = &call_add,
-        .call_clear = &call_clear,
-        .call_remove = &call_remove,
+        .call_add = if (implemented.call_add) &call_add else null,
+        .call_clear = if (implemented.call_clear) &call_clear else null,
+        .call_remove = if (implemented.call_remove) &call_remove else null,
 
         .deinit = &deinit,
     };
@@ -173,6 +175,7 @@ pub const DataTransferItemList = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("DataTransferItemListImpl declares no get_length: DataTransferItemList.length is not implemented");
         return try DataTransferItemListImpl.get_length(instance);
     }
 
@@ -185,14 +188,19 @@ pub const DataTransferItemList = struct {
     }
 
     pub fn call_clear(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clear) @compileError("DataTransferItemListImpl declares no call_clear: DataTransferItemList.clear is not implemented");
         return try DataTransferItemListImpl.call_clear(instance);
     }
 
     pub fn call_remove(instance: *runtime.Instance, index: u32) anyerror!void {
+        if (comptime !implemented.call_remove) @compileError("DataTransferItemListImpl declares no call_remove: DataTransferItemList.remove is not implemented");
+
         return try DataTransferItemListImpl.call_remove(instance, index);
     }
 
     pub fn call_add(instance: *runtime.Instance, data: runtime.DOMString, @"type": runtime.DOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_add) @compileError("DataTransferItemListImpl declares no call_add: DataTransferItemList.add is not implemented");
+
         return try DataTransferItemListImpl.call_add(instance, data, @"type");
     }
 
@@ -221,5 +229,16 @@ pub const DataTransferItemList = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_add__1", 0, "File" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(DataTransferItemListImpl, "get_length"),
+        .call_clear = @hasDecl(DataTransferItemListImpl, "call_clear"),
+        .call_remove = @hasDecl(DataTransferItemListImpl, "call_remove"),
+        .call_add = webidl.exposure.overloadSet("DataTransferItemList", "add", .{ @hasDecl(DataTransferItemListImpl, "call_add"), @hasDecl(DataTransferItemListImpl, "call_add__1") }),
     };
 };

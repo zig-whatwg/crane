@@ -37,13 +37,14 @@ pub const RTCTrackEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCTrackEvent", implemented, .{
             .{ "receiver", "get_receiver", null },
             .{ "track", "get_track", null },
             .{ "streams", "get_streams", null },
             .{ "transceiver", "get_transceiver", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -51,8 +52,9 @@ pub const RTCTrackEvent = struct {
             "streams",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -67,17 +69,17 @@ pub const RTCTrackEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCTrackEvent", implemented, .{
             .{ "receiver", "get_receiver", null },
             .{ "track", "get_track", null },
             .{ "streams", "get_streams", null },
             .{ "transceiver", "get_transceiver", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCTrackEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -90,10 +92,10 @@ pub const RTCTrackEvent = struct {
     );
 
     const delegates = .{
-        .get_receiver = &get_receiver,
-        .get_streams = &get_streams,
-        .get_track = &get_track,
-        .get_transceiver = &get_transceiver,
+        .get_receiver = if (implemented.get_receiver) &get_receiver else null,
+        .get_streams = if (implemented.get_streams) &get_streams else null,
+        .get_track = if (implemented.get_track) &get_track else null,
+        .get_transceiver = if (implemented.get_transceiver) &get_transceiver else null,
 
         .deinit = &deinit,
     };
@@ -192,6 +194,7 @@ pub const RTCTrackEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: RTCTrackEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RTCTrackEventImpl declares no call_constructor: RTCTrackEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RTCTrackEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -209,19 +212,35 @@ pub const RTCTrackEvent = struct {
     }
 
     pub fn get_receiver(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_receiver) @compileError("RTCTrackEventImpl declares no get_receiver: RTCTrackEvent.receiver is not implemented");
         return try RTCTrackEventImpl.get_receiver(instance);
     }
 
     pub fn get_track(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_track) @compileError("RTCTrackEventImpl declares no get_track: RTCTrackEvent.track is not implemented");
         return try RTCTrackEventImpl.get_track(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_streams(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_streams) @compileError("RTCTrackEventImpl declares no get_streams: RTCTrackEvent.streams is not implemented");
         return try RTCTrackEventImpl.get_streams(instance);
     }
 
     pub fn get_transceiver(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_transceiver) @compileError("RTCTrackEventImpl declares no get_transceiver: RTCTrackEvent.transceiver is not implemented");
         return try RTCTrackEventImpl.get_transceiver(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_receiver = false, // RTCTrackEventImpl.get_receiver is a NotImplemented stub
+        .get_track = false, // RTCTrackEventImpl.get_track is a NotImplemented stub
+        .get_streams = false, // RTCTrackEventImpl.get_streams is a NotImplemented stub
+        .get_transceiver = false, // RTCTrackEventImpl.get_transceiver is a NotImplemented stub
+        .call_constructor = @hasDecl(RTCTrackEventImpl, "call_constructor"),
+    };
 };

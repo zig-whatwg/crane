@@ -42,8 +42,9 @@ pub const BluetoothAdvertisingEvent = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BluetoothAdvertisingEvent", implemented, .{
             .{ "device", "get_device", null },
             .{ "uuids", "get_uuids", null },
             .{ "name", "get_name", null },
@@ -52,7 +53,7 @@ pub const BluetoothAdvertisingEvent = struct {
             .{ "rssi", "get_rssi", null },
             .{ "manufacturerData", "get_manufacturerData", null },
             .{ "serviceData", "get_serviceData", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -68,8 +69,9 @@ pub const BluetoothAdvertisingEvent = struct {
             "uuids",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -84,7 +86,7 @@ pub const BluetoothAdvertisingEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BluetoothAdvertisingEvent", implemented, .{
             .{ "device", "get_device", null },
             .{ "uuids", "get_uuids", null },
             .{ "name", "get_name", null },
@@ -93,12 +95,12 @@ pub const BluetoothAdvertisingEvent = struct {
             .{ "rssi", "get_rssi", null },
             .{ "manufacturerData", "get_manufacturerData", null },
             .{ "serviceData", "get_serviceData", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BluetoothAdvertisingEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -113,14 +115,14 @@ pub const BluetoothAdvertisingEvent = struct {
     );
 
     const delegates = .{
-        .get_appearance = &get_appearance,
-        .get_device = &get_device,
-        .get_manufacturerData = &get_manufacturerData,
-        .get_name = &get_name,
-        .get_rssi = &get_rssi,
-        .get_serviceData = &get_serviceData,
-        .get_txPower = &get_txPower,
-        .get_uuids = &get_uuids,
+        .get_appearance = if (implemented.get_appearance) &get_appearance else null,
+        .get_device = if (implemented.get_device) &get_device else null,
+        .get_manufacturerData = if (implemented.get_manufacturerData) &get_manufacturerData else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_rssi = if (implemented.get_rssi) &get_rssi else null,
+        .get_serviceData = if (implemented.get_serviceData) &get_serviceData else null,
+        .get_txPower = if (implemented.get_txPower) &get_txPower else null,
+        .get_uuids = if (implemented.get_uuids) &get_uuids else null,
 
         .deinit = &deinit,
     };
@@ -219,6 +221,7 @@ pub const BluetoothAdvertisingEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, init_data: BluetoothAdvertisingEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("BluetoothAdvertisingEventImpl declares no call_constructor: BluetoothAdvertisingEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(BluetoothAdvertisingEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -237,6 +240,7 @@ pub const BluetoothAdvertisingEvent = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_device(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_device) @compileError("BluetoothAdvertisingEventImpl declares no get_device: BluetoothAdvertisingEvent.device is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_device) |cached| {
@@ -249,27 +253,33 @@ pub const BluetoothAdvertisingEvent = struct {
     }
 
     pub fn get_uuids(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_uuids) @compileError("BluetoothAdvertisingEventImpl declares no get_uuids: BluetoothAdvertisingEvent.uuids is not implemented");
         return try BluetoothAdvertisingEventImpl.get_uuids(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("BluetoothAdvertisingEventImpl declares no get_name: BluetoothAdvertisingEvent.name is not implemented");
         return try BluetoothAdvertisingEventImpl.get_name(instance);
     }
 
     pub fn get_appearance(instance: *runtime.Instance) anyerror!?u16 {
+        if (comptime !implemented.get_appearance) @compileError("BluetoothAdvertisingEventImpl declares no get_appearance: BluetoothAdvertisingEvent.appearance is not implemented");
         return try BluetoothAdvertisingEventImpl.get_appearance(instance);
     }
 
     pub fn get_txPower(instance: *runtime.Instance) anyerror!?i8 {
+        if (comptime !implemented.get_txPower) @compileError("BluetoothAdvertisingEventImpl declares no get_txPower: BluetoothAdvertisingEvent.txPower is not implemented");
         return try BluetoothAdvertisingEventImpl.get_txPower(instance);
     }
 
     pub fn get_rssi(instance: *runtime.Instance) anyerror!?i8 {
+        if (comptime !implemented.get_rssi) @compileError("BluetoothAdvertisingEventImpl declares no get_rssi: BluetoothAdvertisingEvent.rssi is not implemented");
         return try BluetoothAdvertisingEventImpl.get_rssi(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_manufacturerData(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_manufacturerData) @compileError("BluetoothAdvertisingEventImpl declares no get_manufacturerData: BluetoothAdvertisingEvent.manufacturerData is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_manufacturerData) |cached| {
@@ -283,6 +293,7 @@ pub const BluetoothAdvertisingEvent = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_serviceData(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_serviceData) @compileError("BluetoothAdvertisingEventImpl declares no get_serviceData: BluetoothAdvertisingEvent.serviceData is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_serviceData) |cached| {
@@ -293,4 +304,20 @@ pub const BluetoothAdvertisingEvent = struct {
         state.own.cached_serviceData = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_device = false, // BluetoothAdvertisingEventImpl.get_device is a NotImplemented stub
+        .get_uuids = false, // BluetoothAdvertisingEventImpl.get_uuids is a NotImplemented stub
+        .get_name = @hasDecl(BluetoothAdvertisingEventImpl, "get_name"),
+        .get_appearance = @hasDecl(BluetoothAdvertisingEventImpl, "get_appearance"),
+        .get_txPower = @hasDecl(BluetoothAdvertisingEventImpl, "get_txPower"),
+        .get_rssi = @hasDecl(BluetoothAdvertisingEventImpl, "get_rssi"),
+        .get_manufacturerData = false, // BluetoothAdvertisingEventImpl.get_manufacturerData is a NotImplemented stub
+        .get_serviceData = false, // BluetoothAdvertisingEventImpl.get_serviceData is a NotImplemented stub
+        .call_constructor = @hasDecl(BluetoothAdvertisingEventImpl, "call_constructor"),
+    };
 };

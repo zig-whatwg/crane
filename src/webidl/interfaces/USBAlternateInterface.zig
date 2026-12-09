@@ -37,15 +37,16 @@ pub const USBAlternateInterface = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{ "SharedWorker", "ServiceWorker" };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("USBAlternateInterface", implemented, .{
             .{ "alternateSetting", "get_alternateSetting", null },
             .{ "interfaceClass", "get_interfaceClass", null },
             .{ "interfaceSubclass", "get_interfaceSubclass", null },
             .{ "interfaceProtocol", "get_interfaceProtocol", null },
             .{ "interfaceName", "get_interfaceName", null },
             .{ "endpoints", "get_endpoints", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -53,8 +54,9 @@ pub const USBAlternateInterface = struct {
             "endpoints",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -63,19 +65,19 @@ pub const USBAlternateInterface = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("USBAlternateInterface", implemented, .{
             .{ "alternateSetting", "get_alternateSetting", null },
             .{ "interfaceClass", "get_interfaceClass", null },
             .{ "interfaceSubclass", "get_interfaceSubclass", null },
             .{ "interfaceProtocol", "get_interfaceProtocol", null },
             .{ "interfaceName", "get_interfaceName", null },
             .{ "endpoints", "get_endpoints", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("USBAlternateInterface", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -87,12 +89,12 @@ pub const USBAlternateInterface = struct {
     );
 
     const delegates = .{
-        .get_alternateSetting = &get_alternateSetting,
-        .get_endpoints = &get_endpoints,
-        .get_interfaceClass = &get_interfaceClass,
-        .get_interfaceName = &get_interfaceName,
-        .get_interfaceProtocol = &get_interfaceProtocol,
-        .get_interfaceSubclass = &get_interfaceSubclass,
+        .get_alternateSetting = if (implemented.get_alternateSetting) &get_alternateSetting else null,
+        .get_endpoints = if (implemented.get_endpoints) &get_endpoints else null,
+        .get_interfaceClass = if (implemented.get_interfaceClass) &get_interfaceClass else null,
+        .get_interfaceName = if (implemented.get_interfaceName) &get_interfaceName else null,
+        .get_interfaceProtocol = if (implemented.get_interfaceProtocol) &get_interfaceProtocol else null,
+        .get_interfaceSubclass = if (implemented.get_interfaceSubclass) &get_interfaceSubclass else null,
 
         .deinit = &deinit,
     };
@@ -188,6 +190,7 @@ pub const USBAlternateInterface = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, deviceInterface: *runtime.Instance, alternateSetting: u8) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("USBAlternateInterfaceImpl declares no call_constructor: USBAlternateInterface's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(USBAlternateInterfaceImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -212,26 +215,46 @@ pub const USBAlternateInterface = struct {
     };
 
     pub fn get_alternateSetting(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_alternateSetting) @compileError("USBAlternateInterfaceImpl declares no get_alternateSetting: USBAlternateInterface.alternateSetting is not implemented");
         return try USBAlternateInterfaceImpl.get_alternateSetting(instance);
     }
 
     pub fn get_interfaceClass(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_interfaceClass) @compileError("USBAlternateInterfaceImpl declares no get_interfaceClass: USBAlternateInterface.interfaceClass is not implemented");
         return try USBAlternateInterfaceImpl.get_interfaceClass(instance);
     }
 
     pub fn get_interfaceSubclass(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_interfaceSubclass) @compileError("USBAlternateInterfaceImpl declares no get_interfaceSubclass: USBAlternateInterface.interfaceSubclass is not implemented");
         return try USBAlternateInterfaceImpl.get_interfaceSubclass(instance);
     }
 
     pub fn get_interfaceProtocol(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_interfaceProtocol) @compileError("USBAlternateInterfaceImpl declares no get_interfaceProtocol: USBAlternateInterface.interfaceProtocol is not implemented");
         return try USBAlternateInterfaceImpl.get_interfaceProtocol(instance);
     }
 
     pub fn get_interfaceName(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_interfaceName) @compileError("USBAlternateInterfaceImpl declares no get_interfaceName: USBAlternateInterface.interfaceName is not implemented");
         return try USBAlternateInterfaceImpl.get_interfaceName(instance);
     }
 
     pub fn get_endpoints(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_endpoints) @compileError("USBAlternateInterfaceImpl declares no get_endpoints: USBAlternateInterface.endpoints is not implemented");
         return try USBAlternateInterfaceImpl.get_endpoints(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_alternateSetting = false, // USBAlternateInterfaceImpl.get_alternateSetting is a NotImplemented stub
+        .get_interfaceClass = false, // USBAlternateInterfaceImpl.get_interfaceClass is a NotImplemented stub
+        .get_interfaceSubclass = false, // USBAlternateInterfaceImpl.get_interfaceSubclass is a NotImplemented stub
+        .get_interfaceProtocol = false, // USBAlternateInterfaceImpl.get_interfaceProtocol is a NotImplemented stub
+        .get_interfaceName = @hasDecl(USBAlternateInterfaceImpl, "get_interfaceName"),
+        .get_endpoints = false, // USBAlternateInterfaceImpl.get_endpoints is a NotImplemented stub
+        .call_constructor = @hasDecl(USBAlternateInterfaceImpl, "call_constructor"),
+    };
 };

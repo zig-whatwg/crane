@@ -34,17 +34,19 @@ pub const StylePropertyMapReadOnly = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("StylePropertyMapReadOnly", implemented, .{
             .{ "size", "get_size", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "get", "call_get", 1 },
             .{ "getAll", "call_getAll", 1 },
             .{ "has", "call_has", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -57,12 +59,12 @@ pub const StylePropertyMapReadOnly = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("StylePropertyMapReadOnly", implemented, .{
             .{ "size", "get_size", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("StylePropertyMapReadOnly", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -82,11 +84,11 @@ pub const StylePropertyMapReadOnly = struct {
     );
 
     const delegates = .{
-        .get_size = &get_size,
+        .get_size = if (implemented.get_size) &get_size else null,
 
-        .call_get = &call_get,
-        .call_getAll = &call_getAll,
-        .call_has = &call_has,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_getAll = if (implemented.call_getAll) &call_getAll else null,
+        .call_has = if (implemented.call_has) &call_has else null,
 
         .deinit = &deinit,
     };
@@ -177,20 +179,38 @@ pub const StylePropertyMapReadOnly = struct {
     }
 
     pub fn get_size(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_size) @compileError("StylePropertyMapReadOnlyImpl declares no get_size: StylePropertyMapReadOnly.size is not implemented");
         return try StylePropertyMapReadOnlyImpl.get_size(instance);
     }
 
     pub fn call_has(instance: *runtime.Instance, property: runtime.USVString) anyerror!bool {
+        if (comptime !implemented.call_has) @compileError("StylePropertyMapReadOnlyImpl declares no call_has: StylePropertyMapReadOnly.has is not implemented");
+
         return try StylePropertyMapReadOnlyImpl.call_has(instance, property);
     }
 
     pub fn call_get(instance: *runtime.Instance, property: runtime.USVString) anyerror!UndefinedOrCSSStyleValue {
+        if (comptime !implemented.call_get) @compileError("StylePropertyMapReadOnlyImpl declares no call_get: StylePropertyMapReadOnly.get is not implemented");
+
         return try StylePropertyMapReadOnlyImpl.call_get(instance, property);
     }
 
     pub fn call_getAll(instance: *runtime.Instance, property: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAll) @compileError("StylePropertyMapReadOnlyImpl declares no call_getAll: StylePropertyMapReadOnly.getAll is not implemented");
+
         return try StylePropertyMapReadOnlyImpl.call_getAll(instance, property);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_size = @hasDecl(StylePropertyMapReadOnlyImpl, "get_size"),
+        .call_has = @hasDecl(StylePropertyMapReadOnlyImpl, "call_has"),
+        .call_get = @hasDecl(StylePropertyMapReadOnlyImpl, "call_get"),
+        .call_getAll = @hasDecl(StylePropertyMapReadOnlyImpl, "call_getAll"),
+    };
 
     /// Get entries for pair iterable support (used by V8 for iteration)
     /// Returns slice of entries with .name and .value fields

@@ -36,15 +36,17 @@ pub const PictureInPictureWindow = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PictureInPictureWindow", implemented, .{
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "onresize", "get_onresize", "set_onresize" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -58,14 +60,14 @@ pub const PictureInPictureWindow = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PictureInPictureWindow", implemented, .{
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "onresize", "get_onresize", "set_onresize" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PictureInPictureWindow", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -79,11 +81,11 @@ pub const PictureInPictureWindow = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_onresize = &get_onresize,
-        .get_width = &get_width,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_onresize = if (implemented.get_onresize) &get_onresize else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_onresize = &set_onresize,
+        .set_onresize = if (implemented.set_onresize) &set_onresize else null,
 
         .deinit = &deinit,
     };
@@ -176,25 +178,38 @@ pub const PictureInPictureWindow = struct {
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_width) @compileError("PictureInPictureWindowImpl declares no get_width: PictureInPictureWindow.width is not implemented");
         return try PictureInPictureWindowImpl.get_width(instance);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_height) @compileError("PictureInPictureWindowImpl declares no get_height: PictureInPictureWindow.height is not implemented");
         return try PictureInPictureWindowImpl.get_height(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onresize(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PictureInPictureWindowImpl, "get_onresize")) return try PictureInPictureWindowImpl.get_onresize(instance);
+        if (comptime !@hasDecl(PictureInPictureWindowImpl, "get_onresize")) @compileError("PictureInPictureWindowImpl.get_onresize was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onresize");
     }
 
     pub fn set_onresize(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PictureInPictureWindowImpl, "set_onresize")) return try PictureInPictureWindowImpl.set_onresize(instance, value);
+        if (comptime !@hasDecl(PictureInPictureWindowImpl, "set_onresize")) @compileError("PictureInPictureWindowImpl.set_onresize was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onresize", value);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onresize"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_width = false, // PictureInPictureWindowImpl.get_width is a NotImplemented stub
+        .get_height = false, // PictureInPictureWindowImpl.get_height is a NotImplemented stub
+        .get_onresize = true,
+        .set_onresize = true,
+    };
 };

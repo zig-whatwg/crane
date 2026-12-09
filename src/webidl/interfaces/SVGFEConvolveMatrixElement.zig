@@ -102,8 +102,9 @@ pub const SVGFEConvolveMatrixElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFEConvolveMatrixElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "orderX", "get_orderX", null },
             .{ "orderY", "get_orderY", null },
@@ -121,7 +122,7 @@ pub const SVGFEConvolveMatrixElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -145,8 +146,9 @@ pub const SVGFEConvolveMatrixElement = struct {
             "result",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -275,7 +277,7 @@ pub const SVGFEConvolveMatrixElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFEConvolveMatrixElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "orderX", "get_orderX", null },
             .{ "orderY", "get_orderY", null },
@@ -293,10 +295,10 @@ pub const SVGFEConvolveMatrixElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFEConvolveMatrixElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -355,23 +357,23 @@ pub const SVGFEConvolveMatrixElement = struct {
         .get_SVG_EDGEMODE_NONE = &get_SVG_EDGEMODE_NONE,
         .get_SVG_EDGEMODE_UNKNOWN = &get_SVG_EDGEMODE_UNKNOWN,
         .get_SVG_EDGEMODE_WRAP = &get_SVG_EDGEMODE_WRAP,
-        .get_bias = &get_bias,
-        .get_divisor = &get_divisor,
-        .get_edgeMode = &get_edgeMode,
-        .get_height = &get_height,
-        .get_in1 = &get_in1,
-        .get_kernelMatrix = &get_kernelMatrix,
-        .get_kernelUnitLengthX = &get_kernelUnitLengthX,
-        .get_kernelUnitLengthY = &get_kernelUnitLengthY,
-        .get_orderX = &get_orderX,
-        .get_orderY = &get_orderY,
-        .get_preserveAlpha = &get_preserveAlpha,
-        .get_result = &get_result,
-        .get_targetX = &get_targetX,
-        .get_targetY = &get_targetY,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_bias = if (implemented.get_bias) &get_bias else null,
+        .get_divisor = if (implemented.get_divisor) &get_divisor else null,
+        .get_edgeMode = if (implemented.get_edgeMode) &get_edgeMode else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_in1 = if (implemented.get_in1) &get_in1 else null,
+        .get_kernelMatrix = if (implemented.get_kernelMatrix) &get_kernelMatrix else null,
+        .get_kernelUnitLengthX = if (implemented.get_kernelUnitLengthX) &get_kernelUnitLengthX else null,
+        .get_kernelUnitLengthY = if (implemented.get_kernelUnitLengthY) &get_kernelUnitLengthY else null,
+        .get_orderX = if (implemented.get_orderX) &get_orderX else null,
+        .get_orderY = if (implemented.get_orderY) &get_orderY else null,
+        .get_preserveAlpha = if (implemented.get_preserveAlpha) &get_preserveAlpha else null,
+        .get_result = if (implemented.get_result) &get_result else null,
+        .get_targetX = if (implemented.get_targetX) &get_targetX else null,
+        .get_targetY = if (implemented.get_targetY) &get_targetY else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -466,6 +468,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in1) @compileError("SVGFEConvolveMatrixElementImpl declares no get_in1: SVGFEConvolveMatrixElement.in1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in1) |cached| {
@@ -479,6 +482,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_orderX(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_orderX) @compileError("SVGFEConvolveMatrixElementImpl declares no get_orderX: SVGFEConvolveMatrixElement.orderX is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_orderX) |cached| {
@@ -492,6 +496,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_orderY(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_orderY) @compileError("SVGFEConvolveMatrixElementImpl declares no get_orderY: SVGFEConvolveMatrixElement.orderY is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_orderY) |cached| {
@@ -505,6 +510,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_kernelMatrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_kernelMatrix) @compileError("SVGFEConvolveMatrixElementImpl declares no get_kernelMatrix: SVGFEConvolveMatrixElement.kernelMatrix is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_kernelMatrix) |cached| {
@@ -518,6 +524,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_divisor(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_divisor) @compileError("SVGFEConvolveMatrixElementImpl declares no get_divisor: SVGFEConvolveMatrixElement.divisor is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_divisor) |cached| {
@@ -531,6 +538,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_bias(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_bias) @compileError("SVGFEConvolveMatrixElementImpl declares no get_bias: SVGFEConvolveMatrixElement.bias is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_bias) |cached| {
@@ -544,6 +552,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_targetX(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_targetX) @compileError("SVGFEConvolveMatrixElementImpl declares no get_targetX: SVGFEConvolveMatrixElement.targetX is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_targetX) |cached| {
@@ -557,6 +566,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_targetY(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_targetY) @compileError("SVGFEConvolveMatrixElementImpl declares no get_targetY: SVGFEConvolveMatrixElement.targetY is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_targetY) |cached| {
@@ -570,6 +580,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_edgeMode(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_edgeMode) @compileError("SVGFEConvolveMatrixElementImpl declares no get_edgeMode: SVGFEConvolveMatrixElement.edgeMode is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_edgeMode) |cached| {
@@ -583,6 +594,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_kernelUnitLengthX(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_kernelUnitLengthX) @compileError("SVGFEConvolveMatrixElementImpl declares no get_kernelUnitLengthX: SVGFEConvolveMatrixElement.kernelUnitLengthX is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_kernelUnitLengthX) |cached| {
@@ -596,6 +608,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_kernelUnitLengthY(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_kernelUnitLengthY) @compileError("SVGFEConvolveMatrixElementImpl declares no get_kernelUnitLengthY: SVGFEConvolveMatrixElement.kernelUnitLengthY is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_kernelUnitLengthY) |cached| {
@@ -609,6 +622,7 @@ pub const SVGFEConvolveMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_preserveAlpha(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_preserveAlpha) @compileError("SVGFEConvolveMatrixElementImpl declares no get_preserveAlpha: SVGFEConvolveMatrixElement.preserveAlpha is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_preserveAlpha) |cached| {
@@ -684,4 +698,28 @@ pub const SVGFEConvolveMatrixElement = struct {
         state.own.cached_result = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_in1 = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_in1"),
+        .get_orderX = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_orderX"),
+        .get_orderY = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_orderY"),
+        .get_kernelMatrix = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_kernelMatrix"),
+        .get_divisor = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_divisor"),
+        .get_bias = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_bias"),
+        .get_targetX = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_targetX"),
+        .get_targetY = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_targetY"),
+        .get_edgeMode = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_edgeMode"),
+        .get_kernelUnitLengthX = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_kernelUnitLengthX"),
+        .get_kernelUnitLengthY = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_kernelUnitLengthY"),
+        .get_preserveAlpha = @hasDecl(SVGFEConvolveMatrixElementImpl, "get_preserveAlpha"),
+        .get_x = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_x,
+        .get_y = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_y,
+        .get_width = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_width,
+        .get_height = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_height,
+        .get_result = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_result,
+    };
 };

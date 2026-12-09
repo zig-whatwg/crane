@@ -102,11 +102,12 @@ pub const SVGTextContentElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGTextContentElement", implemented, .{
             .{ "textLength", "get_textLength", null },
             .{ "lengthAdjust", "get_lengthAdjust", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -115,8 +116,9 @@ pub const SVGTextContentElement = struct {
             "lengthAdjust",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getNumberOfChars", "call_getNumberOfChars", 0 },
             .{ "getComputedTextLength", "call_getComputedTextLength", 0 },
             .{ "getSubStringLength", "call_getSubStringLength", 2 },
@@ -126,7 +128,7 @@ pub const SVGTextContentElement = struct {
             .{ "getRotationOfChar", "call_getRotationOfChar", 1 },
             .{ "getCharNumAtPosition", "call_getCharNumAtPosition", 0 },
             .{ "selectSubString", "call_selectSubString", 2 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -267,13 +269,13 @@ pub const SVGTextContentElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGTextContentElement", implemented, .{
             .{ "textLength", "get_textLength", null },
             .{ "lengthAdjust", "get_lengthAdjust", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGTextContentElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -311,18 +313,18 @@ pub const SVGTextContentElement = struct {
         .get_LENGTHADJUST_SPACING = &get_LENGTHADJUST_SPACING,
         .get_LENGTHADJUST_SPACINGANDGLYPHS = &get_LENGTHADJUST_SPACINGANDGLYPHS,
         .get_LENGTHADJUST_UNKNOWN = &get_LENGTHADJUST_UNKNOWN,
-        .get_lengthAdjust = &get_lengthAdjust,
-        .get_textLength = &get_textLength,
+        .get_lengthAdjust = if (implemented.get_lengthAdjust) &get_lengthAdjust else null,
+        .get_textLength = if (implemented.get_textLength) &get_textLength else null,
 
-        .call_getCharNumAtPosition = &call_getCharNumAtPosition,
-        .call_getComputedTextLength = &call_getComputedTextLength,
-        .call_getEndPositionOfChar = &call_getEndPositionOfChar,
-        .call_getExtentOfChar = &call_getExtentOfChar,
-        .call_getNumberOfChars = &call_getNumberOfChars,
-        .call_getRotationOfChar = &call_getRotationOfChar,
-        .call_getStartPositionOfChar = &call_getStartPositionOfChar,
-        .call_getSubStringLength = &call_getSubStringLength,
-        .call_selectSubString = &call_selectSubString,
+        .call_getCharNumAtPosition = if (implemented.call_getCharNumAtPosition) &call_getCharNumAtPosition else null,
+        .call_getComputedTextLength = if (implemented.call_getComputedTextLength) &call_getComputedTextLength else null,
+        .call_getEndPositionOfChar = if (implemented.call_getEndPositionOfChar) &call_getEndPositionOfChar else null,
+        .call_getExtentOfChar = if (implemented.call_getExtentOfChar) &call_getExtentOfChar else null,
+        .call_getNumberOfChars = if (implemented.call_getNumberOfChars) &call_getNumberOfChars else null,
+        .call_getRotationOfChar = if (implemented.call_getRotationOfChar) &call_getRotationOfChar else null,
+        .call_getStartPositionOfChar = if (implemented.call_getStartPositionOfChar) &call_getStartPositionOfChar else null,
+        .call_getSubStringLength = if (implemented.call_getSubStringLength) &call_getSubStringLength else null,
+        .call_selectSubString = if (implemented.call_selectSubString) &call_selectSubString else null,
 
         .deinit = &deinit,
     };
@@ -417,6 +419,7 @@ pub const SVGTextContentElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_textLength(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_textLength) @compileError("SVGTextContentElementImpl declares no get_textLength: SVGTextContentElement.textLength is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_textLength) |cached| {
@@ -430,6 +433,7 @@ pub const SVGTextContentElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_lengthAdjust(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_lengthAdjust) @compileError("SVGTextContentElementImpl declares no get_lengthAdjust: SVGTextContentElement.lengthAdjust is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_lengthAdjust) |cached| {
@@ -442,38 +446,72 @@ pub const SVGTextContentElement = struct {
     }
 
     pub fn call_getComputedTextLength(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.call_getComputedTextLength) @compileError("SVGTextContentElementImpl declares no call_getComputedTextLength: SVGTextContentElement.getComputedTextLength is not implemented");
         return try SVGTextContentElementImpl.call_getComputedTextLength(instance);
     }
 
     pub fn call_getCharNumAtPosition(instance: *runtime.Instance, point: webidl.Opt(DOMPointInit)) anyerror!i32 {
+        if (comptime !implemented.call_getCharNumAtPosition) @compileError("SVGTextContentElementImpl declares no call_getCharNumAtPosition: SVGTextContentElement.getCharNumAtPosition is not implemented");
+
         return try SVGTextContentElementImpl.call_getCharNumAtPosition(instance, point);
     }
 
     pub fn call_getEndPositionOfChar(instance: *runtime.Instance, charnum: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getEndPositionOfChar) @compileError("SVGTextContentElementImpl declares no call_getEndPositionOfChar: SVGTextContentElement.getEndPositionOfChar is not implemented");
+
         return try SVGTextContentElementImpl.call_getEndPositionOfChar(instance, charnum);
     }
 
     pub fn call_getExtentOfChar(instance: *runtime.Instance, charnum: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getExtentOfChar) @compileError("SVGTextContentElementImpl declares no call_getExtentOfChar: SVGTextContentElement.getExtentOfChar is not implemented");
+
         return try SVGTextContentElementImpl.call_getExtentOfChar(instance, charnum);
     }
 
     pub fn call_getNumberOfChars(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.call_getNumberOfChars) @compileError("SVGTextContentElementImpl declares no call_getNumberOfChars: SVGTextContentElement.getNumberOfChars is not implemented");
         return try SVGTextContentElementImpl.call_getNumberOfChars(instance);
     }
 
     pub fn call_getSubStringLength(instance: *runtime.Instance, charnum: u32, nchars: u32) anyerror!f32 {
+        if (comptime !implemented.call_getSubStringLength) @compileError("SVGTextContentElementImpl declares no call_getSubStringLength: SVGTextContentElement.getSubStringLength is not implemented");
+
         return try SVGTextContentElementImpl.call_getSubStringLength(instance, charnum, nchars);
     }
 
     pub fn call_getRotationOfChar(instance: *runtime.Instance, charnum: u32) anyerror!f32 {
+        if (comptime !implemented.call_getRotationOfChar) @compileError("SVGTextContentElementImpl declares no call_getRotationOfChar: SVGTextContentElement.getRotationOfChar is not implemented");
+
         return try SVGTextContentElementImpl.call_getRotationOfChar(instance, charnum);
     }
 
     pub fn call_getStartPositionOfChar(instance: *runtime.Instance, charnum: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getStartPositionOfChar) @compileError("SVGTextContentElementImpl declares no call_getStartPositionOfChar: SVGTextContentElement.getStartPositionOfChar is not implemented");
+
         return try SVGTextContentElementImpl.call_getStartPositionOfChar(instance, charnum);
     }
 
     pub fn call_selectSubString(instance: *runtime.Instance, charnum: u32, nchars: u32) anyerror!void {
+        if (comptime !implemented.call_selectSubString) @compileError("SVGTextContentElementImpl declares no call_selectSubString: SVGTextContentElement.selectSubString is not implemented");
+
         return try SVGTextContentElementImpl.call_selectSubString(instance, charnum, nchars);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_textLength = @hasDecl(SVGTextContentElementImpl, "get_textLength"),
+        .get_lengthAdjust = @hasDecl(SVGTextContentElementImpl, "get_lengthAdjust"),
+        .call_getComputedTextLength = false, // SVGTextContentElementImpl.call_getComputedTextLength is a NotImplemented stub
+        .call_getCharNumAtPosition = false, // SVGTextContentElementImpl.call_getCharNumAtPosition is a NotImplemented stub
+        .call_getEndPositionOfChar = false, // SVGTextContentElementImpl.call_getEndPositionOfChar is a NotImplemented stub
+        .call_getExtentOfChar = false, // SVGTextContentElementImpl.call_getExtentOfChar is a NotImplemented stub
+        .call_getNumberOfChars = false, // SVGTextContentElementImpl.call_getNumberOfChars is a NotImplemented stub
+        .call_getSubStringLength = false, // SVGTextContentElementImpl.call_getSubStringLength is a NotImplemented stub
+        .call_getRotationOfChar = false, // SVGTextContentElementImpl.call_getRotationOfChar is a NotImplemented stub
+        .call_getStartPositionOfChar = false, // SVGTextContentElementImpl.call_getStartPositionOfChar is a NotImplemented stub
+        .call_selectSubString = false, // SVGTextContentElementImpl.call_selectSubString is a NotImplemented stub
+    };
 };

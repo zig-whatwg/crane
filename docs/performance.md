@@ -171,6 +171,9 @@ has to end right before the samples.)
 | `style.geometry-read-has-insert-100` | under the same sheet, a `.badge` put into one card's byline and taken out, each followed by `clientHeight`, over 100 elements: the card is the `:has()` anchor on its path, and an argument matching any element makes every insertion walk up for anchors - the walk against the whole-document update it replaces, on a small page | |
 | `style.geometry-read-has-insert-3000` | the same over 3,000 elements | |
 | `style.geometry-read-has-toggle-3000` | under the same sheet, a class a `:has()` argument names toggled on one card's byline span, then `clientHeight`, over 3,000 elements: the card resolves, not the document | |
+| `style.geometry-read-ancestor-toggle-100` | a class a rule names in an ancestor position (`.section.zone .title`) toggled on the cards' section, then `clientHeight`, over 100 elements: the titles resolve, not the section's subtree (lane stylerecalc1 batch 5, queue 233: descendant invalidation sets; last on the page) | |
+| `style.geometry-read-ancestor-toggle-3000` | the same over 3,000 elements | |
+| `style.geometry-read-same-class-3000` | a card's class set to the value it has, then `clientHeight`, over 3,000 elements: an unchanged value reaches no style (lane stylerecalc1 batch 5) | |
 | `style.computed-read-toggle` | the same class change, then `getComputedStyle(card).display` of another card over 3,000 elements: one lineage resolved | |
 | `style.adopted-set` | `document.adoptedStyleSheets =` one of two 4-sheet arrays, in turn: the observable array attribute's setter (the sequence conversion, then set the length to 0 and the set steps per sheet; lanes hleakcss1 and oarray2, 2026-11-29) | |
 | `style.adopted-push-pop` | `push` then `pop` of a sheet on a 4-sheet adoptedStyleSheets: the array's set, deleteProperty and get traps | |
@@ -1175,7 +1178,7 @@ that found #208, as a tool: one CDP client loading real sites `--concurrency` at
 Crane's daemon or Chrome:
 
 ```bash
-perf_bench load --engine=crane  --bin=<dir>/crane --out=<dir> --concurrency=5 --pages=40 [--ctx] [--net]
+perf_bench load --engine=crane  --bin=<dir>/crane --out=<dir> --concurrency=5 --pages=40 [--ctx] [--net] [--renderer-process-limit=<n>]
 perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concurrency=5 --pages=40
 ```
 
@@ -1201,6 +1204,21 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
   script before this tool; tmp/plans/conc1-design.md section 1): Crane c=1 1,595 ms median; c=5 in the default context 3,571-4,610 ms with the Browser thread
   79-87% busy (style recalculation 63-72% of its samples); c=5 with a context per page 1,531-1,627
   ms; Chrome 157 288 ms at c=1 and 347 ms at c=5.
+- **`--renderer-process-limit=<n>`** starts the browser with Chrome's switch of that name: how
+  many renderers a browser context's tabs may run on (docs/instances.md, "Profiles and the renderer
+  pool"; Crane's default is 1 until every state a context's tabs share is the Profile's).
+- **The renderer pool's first measure** (lane conc1 B2, chat3, 10:42-10:44 PM ET 2026-12-08, the
+  release CLI at 0d678c788, 20 pages at c=5, the two limits interleaved twice): in the default
+  context, a limit of 1 (the default) 4,682 and 3,680 ms median (wall 30.5 and 20.7 s, process CPU
+  median 115%, footprint peak 474 and 379 MB); a limit of 5 1,618 and 1,193 ms (wall 11.5 and 9.4 s,
+  CPU median 344% and 256%, peak 653 and 486 MB); a context per page 1,764 ms; Chrome 157 403 ms
+  (peak 1,531 MB). The rest of the gap to Chrome is each page's own cost (style recalculation).
+  Two runs loaded 19 of 20 pages: the first limit-1 round's bandcamp.com and the context-per-page
+  run's goodreads.com each ran out the 20 s timeout with `document.readyState` "interactive" - no
+  error and no crash (their browser logs hold only "Navigation aborted (stopped)" lines, from tabs
+  closing). That is GH #119, the load event that never fires on those two sites, which section 1's
+  runs found at main in every mode - not the pool: one failure was at the default limit, the other
+  with a Browser per page.
 
 ## /performance/
 

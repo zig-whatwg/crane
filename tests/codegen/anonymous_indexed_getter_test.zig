@@ -71,7 +71,9 @@ test "a named item getter is not gated, and its entry has no implemented test" {
     defer testing.allocator.free(items);
     try testing.expect(contains(items, ".indexed_getter = .{ .function = \"call_item\" },"));
     try testing.expect(contains(items, "pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Instance {"));
-    try testing.expect(!contains(items, "@hasDecl(ThingItemsImpl, \"call_item\")"));
+    // (Its `implemented` answer is the member's exposure, GH #216 - not the
+    // special operation's.)
+    try testing.expect(!contains(items, ".function = \"call_item\", .implemented"));
 }
 
 test "an indexed getter beside an anonymous named one, and an anonymous named getter, have no constant, and are gated" {

@@ -45,13 +45,15 @@ pub const ManagedSourceBuffer = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ManagedSourceBuffer", implemented, .{
             .{ "onbufferedchange", "get_onbufferedchange", "set_onbufferedchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -69,12 +71,12 @@ pub const ManagedSourceBuffer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ManagedSourceBuffer", implemented, .{
             .{ "onbufferedchange", "get_onbufferedchange", "set_onbufferedchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ManagedSourceBuffer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -88,9 +90,9 @@ pub const ManagedSourceBuffer = struct {
     );
 
     const delegates = .{
-        .get_onbufferedchange = &get_onbufferedchange,
+        .get_onbufferedchange = if (implemented.get_onbufferedchange) &get_onbufferedchange else null,
 
-        .set_onbufferedchange = &set_onbufferedchange,
+        .set_onbufferedchange = if (implemented.set_onbufferedchange) &set_onbufferedchange else null,
 
         .deinit = &deinit,
     };
@@ -185,15 +187,24 @@ pub const ManagedSourceBuffer = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onbufferedchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(ManagedSourceBufferImpl, "get_onbufferedchange")) return try ManagedSourceBufferImpl.get_onbufferedchange(instance);
+        if (comptime !@hasDecl(ManagedSourceBufferImpl, "get_onbufferedchange")) @compileError("ManagedSourceBufferImpl.get_onbufferedchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onbufferedchange");
     }
 
     pub fn set_onbufferedchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(ManagedSourceBufferImpl, "set_onbufferedchange")) return try ManagedSourceBufferImpl.set_onbufferedchange(instance, value);
+        if (comptime !@hasDecl(ManagedSourceBufferImpl, "set_onbufferedchange")) @compileError("ManagedSourceBufferImpl.set_onbufferedchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onbufferedchange", value);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onbufferedchange"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onbufferedchange = true,
+        .set_onbufferedchange = true,
+    };
 };

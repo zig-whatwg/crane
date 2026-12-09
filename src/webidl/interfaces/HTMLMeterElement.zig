@@ -96,8 +96,9 @@ pub const HTMLMeterElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLMeterElement", implemented, .{
             .{ "value", "get_value", "set_value" },
             .{ "min", "get_min", "set_min" },
             .{ "max", "get_max", "set_max" },
@@ -105,10 +106,11 @@ pub const HTMLMeterElement = struct {
             .{ "high", "get_high", "set_high" },
             .{ "optimum", "get_optimum", "set_optimum" },
             .{ "labels", "get_labels", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -234,7 +236,7 @@ pub const HTMLMeterElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLMeterElement", implemented, .{
             .{ "value", "get_value", "set_value" },
             .{ "min", "get_min", "set_min" },
             .{ "max", "get_max", "set_max" },
@@ -242,12 +244,12 @@ pub const HTMLMeterElement = struct {
             .{ "high", "get_high", "set_high" },
             .{ "optimum", "get_optimum", "set_optimum" },
             .{ "labels", "get_labels", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLMeterElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -264,20 +266,20 @@ pub const HTMLMeterElement = struct {
     );
 
     const delegates = .{
-        .get_high = &get_high,
-        .get_labels = &get_labels,
-        .get_low = &get_low,
-        .get_max = &get_max,
-        .get_min = &get_min,
-        .get_optimum = &get_optimum,
-        .get_value = &get_value,
+        .get_high = if (implemented.get_high) &get_high else null,
+        .get_labels = if (implemented.get_labels) &get_labels else null,
+        .get_low = if (implemented.get_low) &get_low else null,
+        .get_max = if (implemented.get_max) &get_max else null,
+        .get_min = if (implemented.get_min) &get_min else null,
+        .get_optimum = if (implemented.get_optimum) &get_optimum else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
-        .set_high = &set_high,
-        .set_low = &set_low,
-        .set_max = &set_max,
-        .set_min = &set_min,
-        .set_optimum = &set_optimum,
-        .set_value = &set_value,
+        .set_high = if (implemented.set_high) &set_high else null,
+        .set_low = if (implemented.set_low) &set_low else null,
+        .set_max = if (implemented.set_max) &set_max else null,
+        .set_min = if (implemented.set_min) &set_min else null,
+        .set_optimum = if (implemented.set_optimum) &set_optimum else null,
+        .set_value = if (implemented.set_value) &set_value else null,
 
         .deinit = &deinit,
     };
@@ -375,6 +377,7 @@ pub const HTMLMeterElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLMeterElementImpl declares no call_constructor: HTMLMeterElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLMeterElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -395,6 +398,7 @@ pub const HTMLMeterElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_value(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_value) @compileError("HTMLMeterElementImpl declares no get_value: HTMLMeterElement.value is not implemented");
         return try HTMLMeterElementImpl.get_value(instance);
     }
 
@@ -410,6 +414,7 @@ pub const HTMLMeterElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_min(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_min) @compileError("HTMLMeterElementImpl declares no get_min: HTMLMeterElement.min is not implemented");
         return try HTMLMeterElementImpl.get_min(instance);
     }
 
@@ -425,6 +430,7 @@ pub const HTMLMeterElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_max(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_max) @compileError("HTMLMeterElementImpl declares no get_max: HTMLMeterElement.max is not implemented");
         return try HTMLMeterElementImpl.get_max(instance);
     }
 
@@ -440,6 +446,7 @@ pub const HTMLMeterElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_low(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_low) @compileError("HTMLMeterElementImpl declares no get_low: HTMLMeterElement.low is not implemented");
         return try HTMLMeterElementImpl.get_low(instance);
     }
 
@@ -455,6 +462,7 @@ pub const HTMLMeterElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_high(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_high) @compileError("HTMLMeterElementImpl declares no get_high: HTMLMeterElement.high is not implemented");
         return try HTMLMeterElementImpl.get_high(instance);
     }
 
@@ -470,6 +478,7 @@ pub const HTMLMeterElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_optimum(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_optimum) @compileError("HTMLMeterElementImpl declares no get_optimum: HTMLMeterElement.optimum is not implemented");
         return try HTMLMeterElementImpl.get_optimum(instance);
     }
 
@@ -484,6 +493,7 @@ pub const HTMLMeterElement = struct {
     }
 
     pub fn get_labels(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_labels) @compileError("HTMLMeterElementImpl declares no get_labels: HTMLMeterElement.labels is not implemented");
         return try HTMLMeterElementImpl.get_labels(instance);
     }
 
@@ -510,5 +520,26 @@ pub const HTMLMeterElement = struct {
         "set_low",
         "set_high",
         "set_optimum",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_value = @hasDecl(HTMLMeterElementImpl, "get_value"),
+        .set_value = true,
+        .get_min = @hasDecl(HTMLMeterElementImpl, "get_min"),
+        .set_min = true,
+        .get_max = @hasDecl(HTMLMeterElementImpl, "get_max"),
+        .set_max = true,
+        .get_low = @hasDecl(HTMLMeterElementImpl, "get_low"),
+        .set_low = true,
+        .get_high = @hasDecl(HTMLMeterElementImpl, "get_high"),
+        .set_high = true,
+        .get_optimum = @hasDecl(HTMLMeterElementImpl, "get_optimum"),
+        .set_optimum = true,
+        .get_labels = @hasDecl(HTMLMeterElementImpl, "get_labels"),
+        .call_constructor = @hasDecl(HTMLMeterElementImpl, "call_constructor"),
     };
 };

@@ -878,6 +878,343 @@ test "a shadow host's :host:has() is reached from a change in its shadow tree" {
     try helpers.onFreshThread(hasShadowHostAnchor);
 }
 
+// ---------------------------------------------------------------------------
+// Descendant invalidation sets (queue 233): a name in an ancestor position
+// reaches the descendants its rules' subject compounds can match, not the
+// subtree (Blink's descendant InvalidationSet, core/css/invalidation/
+// rule_invalidation_data_visitor.cc UpdateInvalidationSetsForComplex and
+// core/css/style_invalidator.cc; WebKit's Invalidator::
+// invalidateStyleForDescendants); siblings a subject compound's
+// :nth-child(of S) reads keep their subtrees; and an attribute set to the
+// value it had reaches no style (Blink's Element::AttributeChanged and
+// WillModifyAttribute).
+// ---------------------------------------------------------------------------
+
+fn ancestorNamesReachTheirSubjects() !void {
+    const page = try openHasCards(
+        \\.section.zone .title { color: rgb(30, 31, 32); }
+        \\.section.zone2 * { background-color: rgb(36, 37, 38); }
+        \\.card:nth-child(odd of .flag) { background-color: rgb(40, 41, 42); }
+        \\.card:has(.flag2) .title { color: rgb(50, 51, 52); }
+    , "");
+    defer page.close();
+    // A class the subject `.title` is under: the section and the 250
+    // titles (with their ::before, and their links through the titles' new
+    // serials) - not the section's 3,250 elements.
+    try expectResolutions(page, "class zone on the section", "$('section').classList.add('zone'); $('card20').clientHeight;", 250, 1000);
+    try page.run(
+        \\if (getComputedStyle($('title7')).color !== 'rgb(30, 31, 32)') throw new Error('title7: ' + getComputedStyle($('title7')).color);
+        \\if (getComputedStyle($('card7').querySelector('.meta')).color === 'rgb(30, 31, 32)') throw new Error('meta matched');
+    );
+    // A subject naming nothing (`*`): the whole subtree, as before.
+    try expectResolutions(page, "class zone2 on the section", "$('section').classList.add('zone2'); $('card20').clientHeight;", 3000, 100000);
+    // A class in :nth-child(of S) in the subject compound: the cards, each
+    // keeping its subtree when its own style is unchanged.
+    try expectResolutions(page, "class flag on a card", "$('card5').classList.add('flag'); $('card20').clientHeight;", 1, 400);
+    try page.run(
+        \\if (getComputedStyle($('card5')).backgroundColor !== 'rgb(40, 41, 42)') throw new Error('card5: ' + getComputedStyle($('card5')).backgroundColor);
+    );
+    // A non-subject :has() anchor: the card and its title, not its subtree.
+    try expectResolutions(page, "class flag2 in a card", "$('card9').querySelector('.meta span').classList.add('flag2'); $('card20').clientHeight;", 1, 10);
+    try page.run(
+        \\if (getComputedStyle($('title9')).color !== 'rgb(50, 51, 52)') throw new Error('title9: ' + getComputedStyle($('title9')).color);
+    );
+}
+
+test "a class in an ancestor position reaches the descendants its rules' subjects name, siblings :nth-child(of S) reads keep their subtrees, and a non-subject :has() reaches its subjects" {
+    try helpers.onFreshThread(ancestorNamesReachTheirSubjects);
+}
+
+fn hostArgumentReachesItsSubjects() !void {
+    const page = try openHasCards("", "<div id=\"host\"></div>");
+    defer page.close();
+    try page.run(
+        \\const root = $('host').attachShadow({ mode: 'open' });
+        \\let inner = '<style>:host(.hot) .x { color: rgb(60, 61, 62); }</style>';
+        \\for (let i = 0; i < 50; i++) inner += '<div' + (i % 10 === 0 ? ' class="x"' : '') + '><span>s</span></div>';
+        \\root.innerHTML = inner;
+        \\globalThis.shadowX = root.querySelector('.x');
+    );
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // A shadow host keeps no subtree across its own change (a ::part
+    // rule's attr() reads the host: engine.attributeOrigin): its shadow
+    // tree resolves, and the values are exact.
+    try expectResolutions(page, "class hot on the host", "$('host').classList.add('hot'); $('card20').clientHeight;", 1, 300);
+    try page.run(
+        \\if (getComputedStyle(shadowX).color !== 'rgb(60, 61, 62)') throw new Error('x: ' + getComputedStyle(shadowX).color);
+    );
+}
+
+test "a class in a :host() argument restyles the host's shadow tree to exact values, not the document" {
+    try helpers.onFreshThread(hostArgumentReachesItsSubjects);
+}
+
+/// A descendant set's walk reads, of each element, only the kinds of name
+/// its subjects hold (Blink's InvalidationSet::InvalidatesElement), and one
+/// name alone is compared rather than hashed: an id, an attribute name, a
+/// local name and two kinds together each reach exactly their subjects.
+fn subjectKindsReachTheirElements() !void {
+    const page = try openHasCards(
+        \\.zone4 #title7 { color: rgb(70, 71, 72); }
+        \\.zone5 [href] { color: rgb(73, 74, 75); }
+        \\.zone6 time { color: rgb(76, 77, 78); }
+        \\.zone7 .meta, .zone7 time { background-color: rgb(79, 80, 81); }
+    , "");
+    defer page.close();
+    // An id: the section and title7 (its ::before, and its link through its
+    // new serial).
+    try expectResolutions(page, "class zone4 on the section", "$('section').classList.add('zone4'); $('card20').clientHeight;", 2, 10);
+    try page.run(
+        \\if (getComputedStyle($('title7')).color !== 'rgb(70, 71, 72)') throw new Error('title7: ' + getComputedStyle($('title7')).color);
+        \\if (getComputedStyle($('title8')).color === 'rgb(70, 71, 72)') throw new Error('title8 matched');
+    );
+    // An attribute name: the 250 headline links, not the buttons.
+    try expectResolutions(page, "class zone5 on the section", "$('section').classList.add('zone5'); $('card20').clientHeight;", 250, 600);
+    try page.run(
+        \\if (getComputedStyle($('title9').firstChild).color !== 'rgb(73, 74, 75)') throw new Error('link9: ' + getComputedStyle($('title9').firstChild).color);
+        \\if (getComputedStyle($('card9').querySelector('.btn')).color === 'rgb(73, 74, 75)') throw new Error('btn matched');
+    );
+    // A local name: the 250 times.
+    try expectResolutions(page, "class zone6 on the section", "$('section').classList.add('zone6'); $('card20').clientHeight;", 250, 600);
+    try page.run(
+        \\if (getComputedStyle($('card11').querySelector('time')).color !== 'rgb(76, 77, 78)') throw new Error('time11: ' + getComputedStyle($('card11').querySelector('time')).color);
+    );
+    // A class and a local name in one set: the 250 metas and their times.
+    try expectResolutions(page, "class zone7 on the section", "$('section').classList.add('zone7'); $('card20').clientHeight;", 500, 1500);
+    try page.run(
+        \\if (getComputedStyle($('card13').querySelector('.meta')).backgroundColor !== 'rgb(79, 80, 81)') throw new Error('meta13: ' + getComputedStyle($('card13').querySelector('.meta')).backgroundColor);
+        \\if (getComputedStyle($('card13').querySelector('time')).backgroundColor !== 'rgb(79, 80, 81)') throw new Error('time13: ' + getComputedStyle($('card13').querySelector('time')).backgroundColor);
+        \\if (getComputedStyle($('card13').querySelector('span')).backgroundColor === 'rgb(79, 80, 81)') throw new Error('span13 matched');
+    );
+}
+
+test "a descendant set reaches its subjects by id, attribute name, local name and two kinds at once, to exact values" {
+    try helpers.onFreshThread(subjectKindsReachTheirElements);
+}
+
+/// Class lists split on every ASCII whitespace byte (Infra's "split on ASCII
+/// whitespace"): the changed element's old and new lists, and each
+/// descendant's list the walk reads.
+fn classListsSplitOnAsciiWhitespace() !void {
+    const page = try openHasCards(".zone8 .lead { color: rgb(82, 83, 84); }", "");
+    defer page.close();
+    try page.run("$('title12').setAttribute('class', '\\ttitle\\f lead\\r\\n');");
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    try expectResolutions(page, "class zone8 among tabs and form feeds", "$('section').setAttribute('class', '\\nsection\\tzone8\\f'); $('card20').clientHeight;", 2, 10);
+    try page.run(
+        \\if (getComputedStyle($('title12')).color !== 'rgb(82, 83, 84)') throw new Error('title12: ' + getComputedStyle($('title12')).color);
+        \\if (getComputedStyle($('title13')).color === 'rgb(82, 83, 84)') throw new Error('title13 matched');
+    );
+    try expectResolutions(page, "class zone8 removed", "$('section').setAttribute('class', 'section\\r'); $('card20').clientHeight;", 2, 10);
+    try page.run(
+        \\if (getComputedStyle($('title12')).color !== 'rgb(10, 20, 30)') throw new Error('title12 after: ' + getComputedStyle($('title12')).color);
+    );
+}
+
+test "class lists split on tabs, newlines, form feeds and carriage returns, on the changed element and on each descendant a set's walk reads" {
+    try helpers.onFreshThread(classListsSplitOnAsciiWhitespace);
+}
+
+fn unchangedValuesReachNoStyle() !void {
+    const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
+    defer page.close();
+    try page.run(
+        \\$('card5').setAttribute('style', 'outline-color: red');
+        \\$('card6').setAttribute('data-flag', '1');
+        \\globalThis.records = [];
+        \\globalThis.observer = new MutationObserver((list) => records.push(...list));
+        \\observer.observe($('card5'), { attributes: true, attributeOldValue: true });
+        \\globalThis.callbacks = 0;
+        \\customElements.define('sr-same', class extends HTMLElement { static get observedAttributes() { return ['class']; } attributeChangedCallback() { callbacks++; } });
+        \\$('card7').append(document.createElement('sr-same'));
+        \\globalThis.same = $('card7').querySelector('sr-same');
+        \\same.className = 'a';
+        \\callbacks = 0;
+    );
+    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
+    // The class, id and a data-* attribute set to the values they have: no
+    // style, but the mutation record and the custom element's callback all
+    // the same (DOM "change an attribute").
+    try expectResolutions(page, "unchanged values",
+        \\$('card5').className = $('card5').className;
+        \\$('card5').id = 'card5';
+        \\$('card5').setAttribute('data-kind', $('card5').getAttribute('data-kind'));
+        \\same.className = 'a';
+        \\$('card20').clientHeight;
+    , 0, 0);
+    // The style attribute set to the value it has is parsed again (CSSOM's
+    // attribute change steps; Blink's Element::StyleAttributeChanged and
+    // WebKit's StyledElement::styleAttributeChanged reparse it and
+    // invalidate the element): its relative URLs may resolve against
+    // another base. Its element alone, keeping its subtree.
+    try expectResolutions(page, "an unchanged style attribute", "$('card5').setAttribute('style', 'outline-color: red'); $('card20').clientHeight;", 1, 3);
+    try page.run(
+        \\if (records.length + observer.takeRecords().length !== 4) throw new Error('records: ' + records.length);
+        \\if (callbacks !== 1) throw new Error('callbacks: ' + callbacks);
+    );
+    // An attribute a selector reads by its presence, removed and added back
+    // with the same value in one task: a removal and an addition, each a
+    // change.
+    try expectResolutions(page, "data-flag removed and added back", "$('card6').removeAttribute('data-flag'); $('card6').setAttribute('data-flag', '1'); $('card20').clientHeight;", 1, 100000);
+    try page.run(
+        \\if (getComputedStyle($('title6')).color !== 'rgb(33, 34, 35)') throw new Error('title6: ' + getComputedStyle($('title6')).color);
+        \\$('card6').removeAttribute('data-flag');
+        \\if (getComputedStyle($('title6')).color === 'rgb(33, 34, 35)') throw new Error('title6 still matches');
+        \\$('card6').setAttribute('data-flag', '1');
+        \\if (getComputedStyle($('title6')).color !== 'rgb(33, 34, 35)') throw new Error('title6 lost its match');
+    );
+}
+
+test "an attribute set to the value it has reaches no style but still queues its mutation record and custom element callback, and a removal and addition back are each a change" {
+    try helpers.onFreshThread(unchangedValuesReachNoStyle);
+}
+
+/// The descendant walks (invalidation.Features.descendant_walks) the
+/// document's changes made so far.
+fn descendantWalks(page: helpers.Page) !u64 {
+    const engine = dom.style.hooks.engineOf(documentOf(page)) orelse return error.NoStyleEngine;
+    const rare = engine.rare orelse return 0;
+    const features = rare.invalidation.features orelse return 0;
+    return features.descendant_walks;
+}
+
+fn expectWalks(page: helpers.Page, what: []const u8, source: []const u8, expected: u64) !void {
+    const before = try descendantWalks(page);
+    try page.run(source);
+    const walks = try descendantWalks(page) - before;
+    if (walks != expected) std.debug.print("{s}: {d} descendant walks (expected {d})\n", .{ what, walks, expected });
+    try std.testing.expectEqual(expected, walks);
+}
+
+fn repeatedChangesWalkOncePerUpdate() !void {
+    const page = try openHasCards(".card.hot .title { color: rgb(70, 71, 72); }", "");
+    defer page.close();
+    // A class toggled 20 times on one card between reads of other cards,
+    // which never resolve that card's subtree: one walk (Blink schedules the
+    // sets and walks once at the next update - PendingInvalidations).
+    try expectWalks(page, "20 toggles on one root", "for (let i = 0; i < 20; i++) { $('card0').classList.toggle('hot'); getComputedStyle($('card' + (5 + i))).display; }", 1);
+    try page.run(
+        \\$('card20').clientHeight;
+        \\if (getComputedStyle($('title0')).color === 'rgb(70, 71, 72)') throw new Error('title0 still hot');
+    );
+    // After a style update the memo is gone: the next change walks.
+    try expectWalks(page, "a toggle after an update", "$('card0').classList.add('hot'); getComputedStyle($('card9')).display;", 1);
+    try page.run(
+        \\$('card20').clientHeight;
+        \\if (getComputedStyle($('title0')).color !== 'rgb(70, 71, 72)') throw new Error('title0: ' + getComputedStyle($('title0')).color);
+    );
+    // Two roots alternating: one walk each.
+    try expectWalks(page, "20 toggles alternating two roots", "for (let i = 0; i < 20; i++) { $(i % 2 ? 'card1' : 'card2').classList.toggle('hot'); getComputedStyle($('card' + (5 + i))).display; }", 2);
+    // A read of a descendant resolves the root first: the next change walks
+    // again, and the values are exact.
+    try expectWalks(page, "a toggle, a read of a descendant, a toggle", "$('card3').classList.add('hot'); getComputedStyle($('title3')).color; $('card3').classList.remove('hot'); getComputedStyle($('card9')).display;", 2);
+    try page.run(
+        \\if (getComputedStyle($('title3')).color === 'rgb(70, 71, 72)') throw new Error('title3 still hot');
+    );
+    // A removal of an element no memo names, or of none of their ancestors,
+    // keeps the memos: no walked root left the tree.
+    try expectWalks(page, "a toggle, another card removed, a toggle", "$('card4').classList.add('hot'); $('card30').remove(); $('card4').classList.remove('hot'); getComputedStyle($('card9')).display;", 1);
+    // A removal of a walked root, or of an ancestor of one, forgets every
+    // memo before that root can be freed and its address reused: the next
+    // change walks.
+    try expectWalks(page, "a toggle, the root removed and put back, a toggle", "$('card6').classList.add('hot'); { const c = $('card6'), n = c.nextSibling, p = c.parentNode; c.remove(); p.insertBefore(c, n); } $('card6').classList.remove('hot'); getComputedStyle($('card9')).display;", 2);
+    try expectWalks(page, "a toggle, the root's parent removed and put back, a toggle", "$('card7').classList.add('hot'); { const s = $('section'), p = s.parentNode, n = s.nextSibling; s.remove(); p.insertBefore(s, n); } $('card7').classList.remove('hot'); getComputedStyle($('card9')).display;", 2);
+    try page.run(
+        \\$('card20').clientHeight;
+        \\if (getComputedStyle($('title4')).color === 'rgb(70, 71, 72)') throw new Error('title4 still hot');
+        \\if (getComputedStyle($('title6')).color === 'rgb(70, 71, 72)') throw new Error('title6 still hot');
+        \\if (getComputedStyle($('title7')).color === 'rgb(70, 71, 72)') throw new Error('title7 still hot');
+        \\if (getComputedStyle($('title1')).color === 'rgb(70, 71, 72)') throw new Error('title1 hot');
+        \\if (getComputedStyle($('title2')).color === 'rgb(70, 71, 72)') throw new Error('title2 hot');
+    );
+}
+
+test "changes of an ancestor-position class walk each root's descendants once while no style is resolved, and a descendant read, a style update or the removal of a walked root makes the next change walk again" {
+    try helpers.onFreshThread(repeatedChangesWalkOncePerUpdate);
+}
+
+/// A non-subject :has() anchor's descendants, walked for its subjects, are
+/// walked once while no style is resolved, however many insertions and
+/// removals under it reach the anchor (Blink schedules the anchor's :has()
+/// invalidation sets and walks them at the next update). As
+/// css/selectors/invalidation/has-complexity.html: a document declaring no
+/// transition, so no read runs a step-16 update: every element read once
+/// (as the page's first rendering would resolve them), then a read of the
+/// subject between the loops, which resolves the anchor through the
+/// lineage.
+fn hasAnchorWalksOncePerUpdate() !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(
+        \\document.head.innerHTML = '<style>main:has(span) .subject { color: rgb(90, 91, 92); } main:has(span) span { color: rgb(93, 94, 95); }</style>';
+        \\document.body.innerHTML = '<main id="m"><div id="box"><span></span></div><div id="subj" class="subject"></div></main>';
+        \\globalThis.$ = (id) => document.getElementById(id);
+        \\for (const e of document.querySelectorAll('*')) getComputedStyle(e).color;
+        \\if (getComputedStyle($('subj')).color !== 'rgb(90, 91, 92)') throw new Error('before: ' + getComputedStyle($('subj')).color);
+    );
+    try expectWalks(page, "200 spans appended under the anchor", "for (let i = 0; i < 200; i++) $('box').append(document.createElement('span'));", 1);
+    try page.run(
+        \\if (getComputedStyle($('subj')).color !== 'rgb(90, 91, 92)') throw new Error('subject: ' + getComputedStyle($('subj')).color);
+    );
+    try expectWalks(page, "200 more after a read of the subject", "for (let i = 0; i < 200; i++) $('box').append(document.createElement('span'));", 1);
+    try page.run(
+        \\if (getComputedStyle($('box').lastChild).color !== 'rgb(93, 94, 95)') throw new Error('last span: ' + getComputedStyle($('box').lastChild).color);
+        \\if (getComputedStyle($('box').firstChild).color !== 'rgb(93, 94, 95)') throw new Error('first span: ' + getComputedStyle($('box').firstChild).color);
+    );
+    try expectWalks(page, "100 spans removed one by one under the anchor", "for (let i = 0; i < 100; i++) $('box').lastChild.remove();", 1);
+    try page.run(
+        \\$('box').replaceChildren();
+        \\if (getComputedStyle($('subj')).color === 'rgb(90, 91, 92)') throw new Error('subject still matches');
+    );
+}
+
+test "a non-subject :has() anchor's descendants are walked once while no style is resolved, however many insertions and removals under it reach it, to exact values" {
+    try helpers.onFreshThread(hasAnchorWalksOncePerUpdate);
+}
+
+/// The style attribute set to its own text is parsed again, and so is a
+/// CSSOM change that serializes to the text it had: a relative URL resolves
+/// against the base URL in force (css/cssom/css-style-attr-decl-block.html,
+/// "Changes to CSS declaration block after a base URL change").
+fn styleAttributeReparsesItsText() !void {
+    const page = try openHasCards("", "");
+    defer page.close();
+    // As the WPT file: an unrelated CSSOM change first, so the attribute
+    // holds the block's serialization; then, after each base URL change,
+    // a change that leaves that text as it was.
+    const got = try page.evaluate(
+        \\(() => {
+        \\  const base = document.createElement('base');
+        \\  base.href = 'https://example.com/one/';
+        \\  document.head.append(base);
+        \\  const el = document.createElement('div');
+        \\  el.setAttribute('style', 'background-image: url(./a.png);');
+        \\  $('card4').append(el);
+        \\  const image = () => getComputedStyle(el).backgroundImage;
+        \\  const out = [image()];
+        \\  el.style.setProperty('background-color', 'green');
+        \\  const text = el.getAttribute('style');
+        \\  base.href = 'https://example.com/two/';
+        \\  out.push(image());
+        \\  el.style.setProperty('background-image', 'url(./a.png)');
+        \\  out.push(el.getAttribute('style') === text ? 'same text' : 'text ' + el.getAttribute('style'));
+        \\  out.push(image());
+        \\  base.href = 'https://example.com/three/';
+        \\  el.setAttribute('style', el.getAttribute('style'));
+        \\  out.push(image());
+        \\  return out.join(' | ');
+        \\})()
+    );
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings(
+        \\url("https://example.com/one/a.png") | url("https://example.com/one/a.png") | same text | url("https://example.com/two/a.png") | url("https://example.com/three/a.png")
+    , got);
+}
+
+test "the style attribute set to its own text, or a CSSOM change that serializes to it, is parsed again against the base URL in force" {
+    try helpers.onFreshThread(styleAttributeReparsesItsText);
+}
+
 /// Every element's values - its own, and its ::before's and ::after's
 /// content and color - labelled by its data-n, the document's and each
 /// shadow tree's in tree order, as one string.
@@ -910,7 +1247,12 @@ const snapshot_script =
 /// :host(), ::slotted() and sibling rules see a slot assigned to a slot, and
 /// whose class rules on the wrappers above the slots change what the light
 /// children assigned to them inherit (the gap b9bcabd0b had: they are no
-/// descendants of the element that changed).
+/// descendants of the element that changed). Two rules for queue 233's
+/// descendant sets: `[aria-label] > *`, whose subject names nothing (the
+/// whole subtree), and `div:nth-child(odd of .c) i`, whose sibling compound
+/// has descendants matching on it (the siblings' subtrees); and `anc`, a
+/// class only ancestor-position rules name, whose subjects are local names
+/// (its descendant set alone decides what its change reaches).
 const exactness_fixture =
     \\document.head.innerHTML = `<style>
     \\  * { transition: outline-color 1s; }
@@ -975,6 +1317,10 @@ const exactness_fixture =
     \\  b + u + b i { color: rgb(84, 0, 0); }
     \\  s + q + s i { color: rgb(85, 0, 0); }
     \\  s + q { background-color: rgb(86, 0, 0); }
+    \\  [aria-label] > * { opacity: 0.95; }
+    \\  div:nth-child(odd of .c) i { color: rgb(97, 0, 0); }
+    \\  .anc span { border-top-color: rgb(98, 0, 0); }
+    \\  .anc em { color: rgb(99, 0, 0); }
     \\</style>`;
     \\let n = 0;
     \\const tag = (name, extra) => '<' + name + ' data-n="' + (n++) + '"' + (extra || '') + '>';
@@ -1040,7 +1386,7 @@ const exactness_fixture =
     \\// 'inh' changes an inherited property of its element alone, 'z2' is an
     \\// ancestor-position class, 'zz' changes nothing (its element keeps its
     \\// serial and its subtree stays cached).
-    \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep', 'inh', 'z2', 'zz', 'x'];
+    \\const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 's', 't', 'in', 'deep', 'inh', 'z2', 'zz', 'x', 'anc', 'anc'];
     \\// One modelled attribute change: class, id, data-*, aria-*, style.
     \\// The attributes the invalidation also handles (batch 2's allowlist), and
     \\// two it leaves document-wide (content; width and height off HTML).
@@ -1059,7 +1405,14 @@ const exactness_fixture =
     \\  // slots are what light children assigned to a slot inherit through.
     \\  const shadow = rand(3) === 0;
     \\  const e = shadow ? pick(shadowTargets) : pick(targets);
-    \\  const k = rand(31);
+    \\  const k = rand(32);
+    \\  // 'anc' on an element with spans under it: a class only ancestor-position
+    \\  // rules name, whose change reaches its descendant set alone.
+    \\  if (k === 31) {
+    \\    const holders = lightTargets.filter((h) => h.isConnected && h.querySelector('span, em'));
+    \\    if (holders.length) pick(holders).classList.toggle('anc');
+    \\    return;
+    \\  }
     \\  if (k <= 8) { change(e, shadow ? ['a', 'b', 'c', 'd', 'inh', 'zz'] : names); return; }
     \\  if (k >= 15) { structural(k); return; }
     \\  // A change the invalidation does not model: the document's styles.
@@ -1414,9 +1767,10 @@ test "changes in a document before its first style read, and after it, leave eve
 /// The :has() shapes whose changes walk up for anchors only when a :has()
 /// argument names what changed (a class, an id, an attribute, a tag): a
 /// child and a descendant argument, `~` and `~` before a descendant, :has()
-/// left of a descendant and of a `+` combinator (the anchor's subtree and its
-/// next sibling), and a :host() whose argument's :has() reads the host's
-/// light children, left of a descendant combinator in the shadow tree. The
+/// left of a descendant combinator alone (the anchor's subjects through its
+/// descendant set, queue 233), and a :host() whose argument's :has() reads
+/// the host's light children, left of a descendant combinator in the shadow
+/// tree. The
 /// `~` shapes are also on #adjacent's children, which the seeds insert,
 /// remove and class there often (the general targets meet them by chance).
 const has_rules_a =
@@ -1425,7 +1779,7 @@ const has_rules_a =
     \\  li:has(~ .h) { border-top-color: rgb(26, 0, 0); }
     \\  .d:has(~ .a .b) { opacity: 0.35; }
     \\  div:has(.g) span { color: rgb(90, 0, 0); }
-    \\  div:has(> span[data-x="2"]) + div { color: rgb(91, 0, 0); }
+    \\  div:has(> span[data-x="2"]) { color: rgb(91, 0, 0); }
     \\  div:has(> em) { opacity: 0.85; }
     \\  div:has(#i2) { border-top-color: rgb(92, 0, 0); }
     \\  u:has(~ .x) { opacity: 0.7; }
@@ -1454,13 +1808,15 @@ const has_rules_b =
 ;
 
 /// An argument matching any element (:not()), which walks up on every
-/// insertion and removal whatever it carries, beside a child argument, all
-/// in subject position; and the featureless host's :host:has().
+/// insertion and removal whatever it carries, beside a child argument, in
+/// subject position; a :has() left of a `+` combinator (the anchor's next
+/// sibling); and the featureless host's :host:has().
 const has_rules_c =
     \\globalThis.hasRules = `
     \\  div:has(> .e) { background-color: rgb(8, 0, 0); }
     \\  p:has(> :not(b, u, s, q)) { color: rgb(94, 0, 0); }
-    \\  li:has(> :not(.a)) { opacity: 0.8; }`;
+    \\  li:has(> :not(.a)) { opacity: 0.8; }
+    \\  div:has(> span[data-x="2"]) + div { color: rgb(91, 0, 0); }`;
     \\globalThis.hostHasRules = ':host:has(.in.c) { background-color: rgb(46, 0, 0); }';
 ;
 

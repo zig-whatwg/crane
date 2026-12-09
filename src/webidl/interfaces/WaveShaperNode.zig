@@ -41,14 +41,16 @@ pub const WaveShaperNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WaveShaperNode", implemented, .{
             .{ "curve", "get_curve", "set_curve" },
             .{ "oversample", "get_oversample", "set_oversample" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -71,15 +73,15 @@ pub const WaveShaperNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WaveShaperNode", implemented, .{
             .{ "curve", "get_curve", "set_curve" },
             .{ "oversample", "get_oversample", "set_oversample" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WaveShaperNode", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -91,11 +93,11 @@ pub const WaveShaperNode = struct {
     );
 
     const delegates = .{
-        .get_curve = &get_curve,
-        .get_oversample = &get_oversample,
+        .get_curve = if (implemented.get_curve) &get_curve else null,
+        .get_oversample = if (implemented.get_oversample) &get_oversample else null,
 
-        .set_curve = &set_curve,
-        .set_oversample = &set_oversample,
+        .set_curve = if (implemented.set_curve) &set_curve else null,
+        .set_oversample = if (implemented.set_oversample) &set_oversample else null,
 
         .deinit = &deinit,
     };
@@ -193,6 +195,7 @@ pub const WaveShaperNode = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, context: *runtime.Instance, options: webidl.Opt(WaveShaperOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("WaveShaperNodeImpl declares no call_constructor: WaveShaperNode's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(WaveShaperNodeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -217,18 +220,34 @@ pub const WaveShaperNode = struct {
     };
 
     pub fn get_curve(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_curve) @compileError("WaveShaperNodeImpl declares no get_curve: WaveShaperNode.curve is not implemented");
         return try WaveShaperNodeImpl.get_curve(instance);
     }
 
     pub fn set_curve(instance: *runtime.Instance, value: ?runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_curve) @compileError("WaveShaperNodeImpl declares no set_curve: WaveShaperNode.curve is not implemented");
         try WaveShaperNodeImpl.set_curve(instance, value);
     }
 
     pub fn get_oversample(instance: *runtime.Instance) anyerror!OverSampleType {
+        if (comptime !implemented.get_oversample) @compileError("WaveShaperNodeImpl declares no get_oversample: WaveShaperNode.oversample is not implemented");
         return try WaveShaperNodeImpl.get_oversample(instance);
     }
 
     pub fn set_oversample(instance: *runtime.Instance, value: OverSampleType) anyerror!void {
+        if (comptime !implemented.set_oversample) @compileError("WaveShaperNodeImpl declares no set_oversample: WaveShaperNode.oversample is not implemented");
         try WaveShaperNodeImpl.set_oversample(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_curve = false, // hidden: WaveShaperNodeImpl.set_curve is a NotImplemented stub
+        .set_curve = false, // WaveShaperNodeImpl.set_curve is a NotImplemented stub
+        .get_oversample = false, // WaveShaperNodeImpl.get_oversample is a NotImplemented stub
+        .set_oversample = false, // WaveShaperNodeImpl.set_oversample is a NotImplemented stub
+        .call_constructor = @hasDecl(WaveShaperNodeImpl, "call_constructor"),
+    };
 };

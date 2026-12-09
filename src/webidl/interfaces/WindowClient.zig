@@ -35,12 +35,13 @@ pub const WindowClient = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .ServiceWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WindowClient", implemented, .{
             .{ "visibilityState", "get_visibilityState", null },
             .{ "focused", "get_focused", null },
             .{ "ancestorOrigins", "get_ancestorOrigins", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -48,11 +49,12 @@ pub const WindowClient = struct {
             "ancestorOrigins",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "focus", "call_focus", 0 },
             .{ "navigate", "call_navigate", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -67,14 +69,14 @@ pub const WindowClient = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WindowClient", implemented, .{
             .{ "visibilityState", "get_visibilityState", null },
             .{ "focused", "get_focused", null },
             .{ "ancestorOrigins", "get_ancestorOrigins", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WindowClient", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -89,12 +91,12 @@ pub const WindowClient = struct {
     );
 
     const delegates = .{
-        .get_ancestorOrigins = &get_ancestorOrigins,
-        .get_focused = &get_focused,
-        .get_visibilityState = &get_visibilityState,
+        .get_ancestorOrigins = if (implemented.get_ancestorOrigins) &get_ancestorOrigins else null,
+        .get_focused = if (implemented.get_focused) &get_focused else null,
+        .get_visibilityState = if (implemented.get_visibilityState) &get_visibilityState else null,
 
-        .call_focus = &call_focus,
-        .call_navigate = &call_navigate,
+        .call_focus = if (implemented.call_focus) &call_focus else null,
+        .call_navigate = if (implemented.call_navigate) &call_navigate else null,
 
         .deinit = &deinit,
     };
@@ -188,20 +190,24 @@ pub const WindowClient = struct {
     }
 
     pub fn get_visibilityState(instance: *runtime.Instance) anyerror!DocumentVisibilityState {
+        if (comptime !implemented.get_visibilityState) @compileError("WindowClientImpl declares no get_visibilityState: WindowClient.visibilityState is not implemented");
         return try WindowClientImpl.get_visibilityState(instance);
     }
 
     pub fn get_focused(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_focused) @compileError("WindowClientImpl declares no get_focused: WindowClient.focused is not implemented");
         return try WindowClientImpl.get_focused(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_ancestorOrigins(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_ancestorOrigins) @compileError("WindowClientImpl declares no get_ancestorOrigins: WindowClient.ancestorOrigins is not implemented");
         return try WindowClientImpl.get_ancestorOrigins(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_navigate(instance: *runtime.Instance, url: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_navigate) @compileError("WindowClientImpl declares no call_navigate: WindowClient.navigate is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try WindowClientImpl.call_navigate(instance, url);
@@ -209,6 +215,7 @@ pub const WindowClient = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_focus(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_focus) @compileError("WindowClientImpl declares no call_focus: WindowClient.focus is not implemented");
         // [NewObject] - Caller owns the returned object
         return try WindowClientImpl.call_focus(instance);
     }
@@ -218,5 +225,17 @@ pub const WindowClient = struct {
     pub const promise_returning = .{
         "call_navigate",
         "call_focus",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_visibilityState = @hasDecl(WindowClientImpl, "get_visibilityState"),
+        .get_focused = @hasDecl(WindowClientImpl, "get_focused"),
+        .get_ancestorOrigins = @hasDecl(WindowClientImpl, "get_ancestorOrigins"),
+        .call_navigate = @hasDecl(WindowClientImpl, "call_navigate"),
+        .call_focus = @hasDecl(WindowClientImpl, "call_focus"),
     };
 };

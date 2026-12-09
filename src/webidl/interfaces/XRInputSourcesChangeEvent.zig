@@ -36,12 +36,13 @@ pub const XRInputSourcesChangeEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRInputSourcesChangeEvent", implemented, .{
             .{ "session", "get_session", null },
             .{ "added", "get_added", null },
             .{ "removed", "get_removed", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -56,8 +57,9 @@ pub const XRInputSourcesChangeEvent = struct {
             "removed",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -72,16 +74,16 @@ pub const XRInputSourcesChangeEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRInputSourcesChangeEvent", implemented, .{
             .{ "session", "get_session", null },
             .{ "added", "get_added", null },
             .{ "removed", "get_removed", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRInputSourcesChangeEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -96,9 +98,9 @@ pub const XRInputSourcesChangeEvent = struct {
     );
 
     const delegates = .{
-        .get_added = &get_added,
-        .get_removed = &get_removed,
-        .get_session = &get_session,
+        .get_added = if (implemented.get_added) &get_added else null,
+        .get_removed = if (implemented.get_removed) &get_removed else null,
+        .get_session = if (implemented.get_session) &get_session else null,
 
         .deinit = &deinit,
     };
@@ -197,6 +199,7 @@ pub const XRInputSourcesChangeEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: XRInputSourcesChangeEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("XRInputSourcesChangeEventImpl declares no call_constructor: XRInputSourcesChangeEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(XRInputSourcesChangeEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -215,6 +218,7 @@ pub const XRInputSourcesChangeEvent = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_session(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_session) @compileError("XRInputSourcesChangeEventImpl declares no get_session: XRInputSourcesChangeEvent.session is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_session) |cached| {
@@ -228,11 +232,24 @@ pub const XRInputSourcesChangeEvent = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_added(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_added) @compileError("XRInputSourcesChangeEventImpl declares no get_added: XRInputSourcesChangeEvent.added is not implemented");
         return try XRInputSourcesChangeEventImpl.get_added(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_removed(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_removed) @compileError("XRInputSourcesChangeEventImpl declares no get_removed: XRInputSourcesChangeEvent.removed is not implemented");
         return try XRInputSourcesChangeEventImpl.get_removed(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_session = false, // XRInputSourcesChangeEventImpl.get_session is a NotImplemented stub
+        .get_added = false, // XRInputSourcesChangeEventImpl.get_added is a NotImplemented stub
+        .get_removed = false, // XRInputSourcesChangeEventImpl.get_removed is a NotImplemented stub
+        .call_constructor = @hasDecl(XRInputSourcesChangeEventImpl, "call_constructor"),
+    };
 };

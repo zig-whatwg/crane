@@ -29,18 +29,20 @@ pub const IdentityProvider = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IdentityProvider", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "close", "call_static_close", 0 },
             .{ "resolve", "call_static_resolve", 1 },
             .{ "getUserInfo", "call_static_getUserInfo", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,10 +55,10 @@ pub const IdentityProvider = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("IdentityProvider", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IdentityProvider", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -159,14 +161,19 @@ pub const IdentityProvider = struct {
     }
 
     pub fn call_static_getUserInfo(instance: *runtime.Instance, config: IdentityProviderConfig) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_getUserInfo) @compileError("IdentityProviderImpl declares no call_static_getUserInfo: IdentityProvider.getUserInfo is not implemented");
+
         return try IdentityProviderImpl.call_static_getUserInfo(instance, config);
     }
 
     pub fn call_static_resolve(instance: *runtime.Instance, token: runtime.JSValue, options: webidl.Opt(IdentityResolveOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_resolve) @compileError("IdentityProviderImpl declares no call_static_resolve: IdentityProvider.resolve is not implemented");
+
         return try IdentityProviderImpl.call_static_resolve(instance, token, options);
     }
 
     pub fn call_static_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_static_close) @compileError("IdentityProviderImpl declares no call_static_close: IdentityProvider.close is not implemented");
         return try IdentityProviderImpl.call_static_close(instance);
     }
 
@@ -175,5 +182,15 @@ pub const IdentityProvider = struct {
     pub const promise_returning = .{
         "call_static_getUserInfo",
         "call_static_resolve",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_static_getUserInfo = false, // IdentityProviderImpl.call_static_getUserInfo is a NotImplemented stub
+        .call_static_resolve = false, // IdentityProviderImpl.call_static_resolve is a NotImplemented stub
+        .call_static_close = false, // IdentityProviderImpl.call_static_close is a NotImplemented stub
     };
 };

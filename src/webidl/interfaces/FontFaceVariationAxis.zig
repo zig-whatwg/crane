@@ -34,17 +34,19 @@ pub const FontFaceVariationAxis = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FontFaceVariationAxis", implemented, .{
             .{ "name", "get_name", null },
             .{ "axisTag", "get_axisTag", null },
             .{ "minimumValue", "get_minimumValue", null },
             .{ "maximumValue", "get_maximumValue", null },
             .{ "defaultValue", "get_defaultValue", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -53,16 +55,16 @@ pub const FontFaceVariationAxis = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("FontFaceVariationAxis", implemented, .{
             .{ "name", "get_name", null },
             .{ "axisTag", "get_axisTag", null },
             .{ "minimumValue", "get_minimumValue", null },
             .{ "maximumValue", "get_maximumValue", null },
             .{ "defaultValue", "get_defaultValue", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FontFaceVariationAxis", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -76,11 +78,11 @@ pub const FontFaceVariationAxis = struct {
     );
 
     const delegates = .{
-        .get_axisTag = &get_axisTag,
-        .get_defaultValue = &get_defaultValue,
-        .get_maximumValue = &get_maximumValue,
-        .get_minimumValue = &get_minimumValue,
-        .get_name = &get_name,
+        .get_axisTag = if (implemented.get_axisTag) &get_axisTag else null,
+        .get_defaultValue = if (implemented.get_defaultValue) &get_defaultValue else null,
+        .get_maximumValue = if (implemented.get_maximumValue) &get_maximumValue else null,
+        .get_minimumValue = if (implemented.get_minimumValue) &get_minimumValue else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
         .deinit = &deinit,
     };
@@ -171,22 +173,39 @@ pub const FontFaceVariationAxis = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("FontFaceVariationAxisImpl declares no get_name: FontFaceVariationAxis.name is not implemented");
         return try FontFaceVariationAxisImpl.get_name(instance);
     }
 
     pub fn get_axisTag(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_axisTag) @compileError("FontFaceVariationAxisImpl declares no get_axisTag: FontFaceVariationAxis.axisTag is not implemented");
         return try FontFaceVariationAxisImpl.get_axisTag(instance);
     }
 
     pub fn get_minimumValue(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_minimumValue) @compileError("FontFaceVariationAxisImpl declares no get_minimumValue: FontFaceVariationAxis.minimumValue is not implemented");
         return try FontFaceVariationAxisImpl.get_minimumValue(instance);
     }
 
     pub fn get_maximumValue(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_maximumValue) @compileError("FontFaceVariationAxisImpl declares no get_maximumValue: FontFaceVariationAxis.maximumValue is not implemented");
         return try FontFaceVariationAxisImpl.get_maximumValue(instance);
     }
 
     pub fn get_defaultValue(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_defaultValue) @compileError("FontFaceVariationAxisImpl declares no get_defaultValue: FontFaceVariationAxis.defaultValue is not implemented");
         return try FontFaceVariationAxisImpl.get_defaultValue(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = false, // FontFaceVariationAxisImpl.get_name is a NotImplemented stub
+        .get_axisTag = false, // FontFaceVariationAxisImpl.get_axisTag is a NotImplemented stub
+        .get_minimumValue = false, // FontFaceVariationAxisImpl.get_minimumValue is a NotImplemented stub
+        .get_maximumValue = false, // FontFaceVariationAxisImpl.get_maximumValue is a NotImplemented stub
+        .get_defaultValue = false, // FontFaceVariationAxisImpl.get_defaultValue is a NotImplemented stub
+    };
 };

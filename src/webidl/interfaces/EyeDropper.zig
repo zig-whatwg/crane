@@ -29,13 +29,15 @@ pub const EyeDropper = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("EyeDropper", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "open", "call_open", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -46,12 +48,12 @@ pub const EyeDropper = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("EyeDropper", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("EyeDropper", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -63,7 +65,7 @@ pub const EyeDropper = struct {
     );
 
     const delegates = .{
-        .call_open = &call_open,
+        .call_open = if (implemented.call_open) &call_open else null,
 
         .deinit = &deinit,
     };
@@ -159,6 +161,7 @@ pub const EyeDropper = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("EyeDropperImpl declares no call_constructor: EyeDropper's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(EyeDropperImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -176,6 +179,8 @@ pub const EyeDropper = struct {
     }
 
     pub fn call_open(instance: *runtime.Instance, options: webidl.Opt(ColorSelectionOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_open) @compileError("EyeDropperImpl declares no call_open: EyeDropper.open is not implemented");
+
         return try EyeDropperImpl.call_open(instance, options);
     }
 
@@ -183,5 +188,14 @@ pub const EyeDropper = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_open",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_open = false, // EyeDropperImpl.call_open is a NotImplemented stub
+        .call_constructor = @hasDecl(EyeDropperImpl, "call_constructor"),
     };
 };

@@ -96,17 +96,19 @@ pub const HTMLInstallElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLInstallElement", implemented, .{
             .{ "manifest", "get_manifest", "set_manifest" },
             .{ "manifestId", "get_manifestId", "set_manifestId" },
             .{ "isValid", "get_isValid", null },
             .{ "invalidReason", "get_invalidReason", null },
             .{ "onvalidationstatuschange", "get_onvalidationstatuschange", "set_onvalidationstatuschange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -232,18 +234,18 @@ pub const HTMLInstallElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLInstallElement", implemented, .{
             .{ "manifest", "get_manifest", "set_manifest" },
             .{ "manifestId", "get_manifestId", "set_manifestId" },
             .{ "isValid", "get_isValid", null },
             .{ "invalidReason", "get_invalidReason", null },
             .{ "onvalidationstatuschange", "get_onvalidationstatuschange", "set_onvalidationstatuschange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLInstallElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -260,15 +262,15 @@ pub const HTMLInstallElement = struct {
     );
 
     const delegates = .{
-        .get_invalidReason = &get_invalidReason,
-        .get_isValid = &get_isValid,
-        .get_manifest = &get_manifest,
-        .get_manifestId = &get_manifestId,
-        .get_onvalidationstatuschange = &get_onvalidationstatuschange,
+        .get_invalidReason = if (implemented.get_invalidReason) &get_invalidReason else null,
+        .get_isValid = if (implemented.get_isValid) &get_isValid else null,
+        .get_manifest = if (implemented.get_manifest) &get_manifest else null,
+        .get_manifestId = if (implemented.get_manifestId) &get_manifestId else null,
+        .get_onvalidationstatuschange = if (implemented.get_onvalidationstatuschange) &get_onvalidationstatuschange else null,
 
-        .set_manifest = &set_manifest,
-        .set_manifestId = &set_manifestId,
-        .set_onvalidationstatuschange = &set_onvalidationstatuschange,
+        .set_manifest = if (implemented.set_manifest) &set_manifest else null,
+        .set_manifestId = if (implemented.set_manifestId) &set_manifestId else null,
+        .set_onvalidationstatuschange = if (implemented.set_onvalidationstatuschange) &set_onvalidationstatuschange else null,
 
         .deinit = &deinit,
     };
@@ -366,6 +368,7 @@ pub const HTMLInstallElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLInstallElementImpl declares no call_constructor: HTMLInstallElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLInstallElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -417,10 +420,12 @@ pub const HTMLInstallElement = struct {
     }
 
     pub fn get_isValid(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isValid) @compileError("HTMLInstallElementImpl declares no get_isValid: HTMLInstallElement.isValid is not implemented");
         return try HTMLInstallElementImpl.get_isValid(instance);
     }
 
     pub fn get_invalidReason(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_invalidReason) @compileError("HTMLInstallElementImpl declares no get_invalidReason: HTMLInstallElement.invalidReason is not implemented");
         return try HTMLInstallElementImpl.get_invalidReason(instance);
     }
 
@@ -446,5 +451,21 @@ pub const HTMLInstallElement = struct {
     pub const ce_reactions = .{
         "set_manifest",
         "set_manifestId",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_manifest = true,
+        .set_manifest = true,
+        .get_manifestId = true,
+        .set_manifestId = true,
+        .get_isValid = false, // HTMLInstallElementImpl.get_isValid is a NotImplemented stub
+        .get_invalidReason = false, // HTMLInstallElementImpl.get_invalidReason is a NotImplemented stub
+        .get_onvalidationstatuschange = true,
+        .set_onvalidationstatuschange = true,
+        .call_constructor = @hasDecl(HTMLInstallElementImpl, "call_constructor"),
     };
 };

@@ -30,14 +30,15 @@ pub const DataTransfer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DataTransfer", implemented, .{
             .{ "dropEffect", "get_dropEffect", "set_dropEffect" },
             .{ "effectAllowed", "get_effectAllowed", "set_effectAllowed" },
             .{ "items", "get_items", null },
             .{ "types", "get_types", null },
             .{ "files", "get_files", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -52,13 +53,14 @@ pub const DataTransfer = struct {
             "types",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setDragImage", "call_setDragImage", 3 },
             .{ "getData", "call_getData", 1 },
             .{ "setData", "call_setData", 2 },
             .{ "clearData", "call_clearData", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -72,18 +74,18 @@ pub const DataTransfer = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DataTransfer", implemented, .{
             .{ "dropEffect", "get_dropEffect", "set_dropEffect" },
             .{ "effectAllowed", "get_effectAllowed", "set_effectAllowed" },
             .{ "items", "get_items", null },
             .{ "types", "get_types", null },
             .{ "files", "get_files", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DataTransfer", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -97,19 +99,19 @@ pub const DataTransfer = struct {
     );
 
     const delegates = .{
-        .get_dropEffect = &get_dropEffect,
-        .get_effectAllowed = &get_effectAllowed,
-        .get_files = &get_files,
-        .get_items = &get_items,
-        .get_types = &get_types,
+        .get_dropEffect = if (implemented.get_dropEffect) &get_dropEffect else null,
+        .get_effectAllowed = if (implemented.get_effectAllowed) &get_effectAllowed else null,
+        .get_files = if (implemented.get_files) &get_files else null,
+        .get_items = if (implemented.get_items) &get_items else null,
+        .get_types = if (implemented.get_types) &get_types else null,
 
-        .set_dropEffect = &set_dropEffect,
-        .set_effectAllowed = &set_effectAllowed,
+        .set_dropEffect = if (implemented.set_dropEffect) &set_dropEffect else null,
+        .set_effectAllowed = if (implemented.set_effectAllowed) &set_effectAllowed else null,
 
-        .call_clearData = &call_clearData,
-        .call_getData = &call_getData,
-        .call_setData = &call_setData,
-        .call_setDragImage = &call_setDragImage,
+        .call_clearData = if (implemented.call_clearData) &call_clearData else null,
+        .call_getData = if (implemented.call_getData) &call_getData else null,
+        .call_setData = if (implemented.call_setData) &call_setData else null,
+        .call_setDragImage = if (implemented.call_setDragImage) &call_setDragImage else null,
 
         .deinit = &deinit,
     };
@@ -206,6 +208,7 @@ pub const DataTransfer = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DataTransferImpl declares no call_constructor: DataTransfer's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DataTransferImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -223,23 +226,28 @@ pub const DataTransfer = struct {
     }
 
     pub fn get_dropEffect(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_dropEffect) @compileError("DataTransferImpl declares no get_dropEffect: DataTransfer.dropEffect is not implemented");
         return try DataTransferImpl.get_dropEffect(instance);
     }
 
     pub fn set_dropEffect(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_dropEffect) @compileError("DataTransferImpl declares no set_dropEffect: DataTransfer.dropEffect is not implemented");
         try DataTransferImpl.set_dropEffect(instance, value);
     }
 
     pub fn get_effectAllowed(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_effectAllowed) @compileError("DataTransferImpl declares no get_effectAllowed: DataTransfer.effectAllowed is not implemented");
         return try DataTransferImpl.get_effectAllowed(instance);
     }
 
     pub fn set_effectAllowed(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_effectAllowed) @compileError("DataTransferImpl declares no set_effectAllowed: DataTransfer.effectAllowed is not implemented");
         try DataTransferImpl.set_effectAllowed(instance, value);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_items(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_items) @compileError("DataTransferImpl declares no get_items: DataTransfer.items is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_items) |cached| {
@@ -252,11 +260,13 @@ pub const DataTransfer = struct {
     }
 
     pub fn get_types(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_types) @compileError("DataTransferImpl declares no get_types: DataTransfer.types is not implemented");
         return try DataTransferImpl.get_types(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_files(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_files) @compileError("DataTransferImpl declares no get_files: DataTransfer.files is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_files) |cached| {
@@ -269,18 +279,26 @@ pub const DataTransfer = struct {
     }
 
     pub fn call_getData(instance: *runtime.Instance, format: runtime.DOMString) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_getData) @compileError("DataTransferImpl declares no call_getData: DataTransfer.getData is not implemented");
+
         return try DataTransferImpl.call_getData(instance, format);
     }
 
     pub fn call_clearData(instance: *runtime.Instance, format: webidl.Opt(runtime.DOMString)) anyerror!void {
+        if (comptime !implemented.call_clearData) @compileError("DataTransferImpl declares no call_clearData: DataTransfer.clearData is not implemented");
+
         return try DataTransferImpl.call_clearData(instance, format);
     }
 
     pub fn call_setData(instance: *runtime.Instance, format: runtime.DOMString, data: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setData) @compileError("DataTransferImpl declares no call_setData: DataTransfer.setData is not implemented");
+
         return try DataTransferImpl.call_setData(instance, format, data);
     }
 
     pub fn call_setDragImage(instance: *runtime.Instance, image: *runtime.Instance, x: i32, y: i32) anyerror!void {
+        if (comptime !implemented.call_setDragImage) @compileError("DataTransferImpl declares no call_setDragImage: DataTransfer.setDragImage is not implemented");
+
         return try DataTransferImpl.call_setDragImage(instance, image, x, y);
     }
 
@@ -290,5 +308,24 @@ pub const DataTransfer = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_setDragImage", 0, "Element" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_dropEffect = @hasDecl(DataTransferImpl, "get_dropEffect"),
+        .set_dropEffect = @hasDecl(DataTransferImpl, "set_dropEffect"),
+        .get_effectAllowed = @hasDecl(DataTransferImpl, "get_effectAllowed"),
+        .set_effectAllowed = @hasDecl(DataTransferImpl, "set_effectAllowed"),
+        .get_items = @hasDecl(DataTransferImpl, "get_items"),
+        .get_types = @hasDecl(DataTransferImpl, "get_types"),
+        .get_files = @hasDecl(DataTransferImpl, "get_files"),
+        .call_getData = @hasDecl(DataTransferImpl, "call_getData"),
+        .call_clearData = @hasDecl(DataTransferImpl, "call_clearData"),
+        .call_setData = @hasDecl(DataTransferImpl, "call_setData"),
+        .call_setDragImage = @hasDecl(DataTransferImpl, "call_setDragImage"),
+        .call_constructor = @hasDecl(DataTransferImpl, "call_constructor"),
     };
 };

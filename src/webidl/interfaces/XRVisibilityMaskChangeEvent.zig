@@ -36,14 +36,15 @@ pub const XRVisibilityMaskChangeEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRVisibilityMaskChangeEvent", implemented, .{
             .{ "session", "get_session", null },
             .{ "eye", "get_eye", null },
             .{ "index", "get_index", null },
             .{ "vertices", "get_vertices", null },
             .{ "indices", "get_indices", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -51,8 +52,9 @@ pub const XRVisibilityMaskChangeEvent = struct {
             "session",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -67,18 +69,18 @@ pub const XRVisibilityMaskChangeEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRVisibilityMaskChangeEvent", implemented, .{
             .{ "session", "get_session", null },
             .{ "eye", "get_eye", null },
             .{ "index", "get_index", null },
             .{ "vertices", "get_vertices", null },
             .{ "indices", "get_indices", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRVisibilityMaskChangeEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -93,11 +95,11 @@ pub const XRVisibilityMaskChangeEvent = struct {
     );
 
     const delegates = .{
-        .get_eye = &get_eye,
-        .get_index = &get_index,
-        .get_indices = &get_indices,
-        .get_session = &get_session,
-        .get_vertices = &get_vertices,
+        .get_eye = if (implemented.get_eye) &get_eye else null,
+        .get_index = if (implemented.get_index) &get_index else null,
+        .get_indices = if (implemented.get_indices) &get_indices else null,
+        .get_session = if (implemented.get_session) &get_session else null,
+        .get_vertices = if (implemented.get_vertices) &get_vertices else null,
 
         .deinit = &deinit,
     };
@@ -196,6 +198,7 @@ pub const XRVisibilityMaskChangeEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: XRVisibilityMaskChangeEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("XRVisibilityMaskChangeEventImpl declares no call_constructor: XRVisibilityMaskChangeEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(XRVisibilityMaskChangeEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -214,6 +217,7 @@ pub const XRVisibilityMaskChangeEvent = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_session(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_session) @compileError("XRVisibilityMaskChangeEventImpl declares no get_session: XRVisibilityMaskChangeEvent.session is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_session) |cached| {
@@ -226,20 +230,37 @@ pub const XRVisibilityMaskChangeEvent = struct {
     }
 
     pub fn get_eye(instance: *runtime.Instance) anyerror!XREye {
+        if (comptime !implemented.get_eye) @compileError("XRVisibilityMaskChangeEventImpl declares no get_eye: XRVisibilityMaskChangeEvent.eye is not implemented");
         return try XRVisibilityMaskChangeEventImpl.get_eye(instance);
     }
 
     pub fn get_index(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_index) @compileError("XRVisibilityMaskChangeEventImpl declares no get_index: XRVisibilityMaskChangeEvent.index is not implemented");
         return try XRVisibilityMaskChangeEventImpl.get_index(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_vertices(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_vertices) @compileError("XRVisibilityMaskChangeEventImpl declares no get_vertices: XRVisibilityMaskChangeEvent.vertices is not implemented");
         return try XRVisibilityMaskChangeEventImpl.get_vertices(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_indices(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_indices) @compileError("XRVisibilityMaskChangeEventImpl declares no get_indices: XRVisibilityMaskChangeEvent.indices is not implemented");
         return try XRVisibilityMaskChangeEventImpl.get_indices(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_session = false, // XRVisibilityMaskChangeEventImpl.get_session is a NotImplemented stub
+        .get_eye = false, // XRVisibilityMaskChangeEventImpl.get_eye is a NotImplemented stub
+        .get_index = false, // XRVisibilityMaskChangeEventImpl.get_index is a NotImplemented stub
+        .get_vertices = false, // XRVisibilityMaskChangeEventImpl.get_vertices is a NotImplemented stub
+        .get_indices = false, // XRVisibilityMaskChangeEventImpl.get_indices is a NotImplemented stub
+        .call_constructor = @hasDecl(XRVisibilityMaskChangeEventImpl, "call_constructor"),
+    };
 };

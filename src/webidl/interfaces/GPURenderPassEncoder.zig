@@ -56,13 +56,15 @@ pub const GPURenderPassEncoder = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPURenderPassEncoder", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setViewport", "call_setViewport", 6 },
             .{ "setScissorRect", "call_setScissorRect", 4 },
             .{ "setBlendConstant", "call_setBlendConstant", 1 },
@@ -83,7 +85,7 @@ pub const GPURenderPassEncoder = struct {
             .{ "drawIndexed", "call_drawIndexed", 1 },
             .{ "drawIndirect", "call_drawIndirect", 2 },
             .{ "drawIndexedIndirect", "call_drawIndexedIndirect", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -113,12 +115,12 @@ pub const GPURenderPassEncoder = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPURenderPassEncoder", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPURenderPassEncoder", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -132,30 +134,30 @@ pub const GPURenderPassEncoder = struct {
     );
 
     const delegates = .{
-        .get_label = &get_label,
+        .get_label = if (implemented.get_label) &get_label else null,
 
-        .set_label = &set_label,
+        .set_label = if (implemented.set_label) &set_label else null,
 
-        .call_beginOcclusionQuery = &call_beginOcclusionQuery,
-        .call_draw = &call_draw,
-        .call_drawIndexed = &call_drawIndexed,
-        .call_drawIndexedIndirect = &call_drawIndexedIndirect,
-        .call_drawIndirect = &call_drawIndirect,
-        .call_end = &call_end,
-        .call_endOcclusionQuery = &call_endOcclusionQuery,
-        .call_executeBundles = &call_executeBundles,
-        .call_insertDebugMarker = &call_insertDebugMarker,
-        .call_popDebugGroup = &call_popDebugGroup,
-        .call_pushDebugGroup = &call_pushDebugGroup,
-        .call_setBindGroup = &call_setBindGroup,
-        .call_setBlendConstant = &call_setBlendConstant,
-        .call_setImmediates = &call_setImmediates,
-        .call_setIndexBuffer = &call_setIndexBuffer,
-        .call_setPipeline = &call_setPipeline,
-        .call_setScissorRect = &call_setScissorRect,
-        .call_setStencilReference = &call_setStencilReference,
-        .call_setVertexBuffer = &call_setVertexBuffer,
-        .call_setViewport = &call_setViewport,
+        .call_beginOcclusionQuery = if (implemented.call_beginOcclusionQuery) &call_beginOcclusionQuery else null,
+        .call_draw = if (implemented.call_draw) &call_draw else null,
+        .call_drawIndexed = if (implemented.call_drawIndexed) &call_drawIndexed else null,
+        .call_drawIndexedIndirect = if (implemented.call_drawIndexedIndirect) &call_drawIndexedIndirect else null,
+        .call_drawIndirect = if (implemented.call_drawIndirect) &call_drawIndirect else null,
+        .call_end = if (implemented.call_end) &call_end else null,
+        .call_endOcclusionQuery = if (implemented.call_endOcclusionQuery) &call_endOcclusionQuery else null,
+        .call_executeBundles = if (implemented.call_executeBundles) &call_executeBundles else null,
+        .call_insertDebugMarker = if (implemented.call_insertDebugMarker) &call_insertDebugMarker else null,
+        .call_popDebugGroup = if (implemented.call_popDebugGroup) &call_popDebugGroup else null,
+        .call_pushDebugGroup = if (implemented.call_pushDebugGroup) &call_pushDebugGroup else null,
+        .call_setBindGroup = if (implemented.call_setBindGroup) &call_setBindGroup else null,
+        .call_setBlendConstant = if (implemented.call_setBlendConstant) &call_setBlendConstant else null,
+        .call_setImmediates = if (implemented.call_setImmediates) &call_setImmediates else null,
+        .call_setIndexBuffer = if (implemented.call_setIndexBuffer) &call_setIndexBuffer else null,
+        .call_setPipeline = if (implemented.call_setPipeline) &call_setPipeline else null,
+        .call_setScissorRect = if (implemented.call_setScissorRect) &call_setScissorRect else null,
+        .call_setStencilReference = if (implemented.call_setStencilReference) &call_setStencilReference else null,
+        .call_setVertexBuffer = if (implemented.call_setVertexBuffer) &call_setVertexBuffer else null,
+        .call_setViewport = if (implemented.call_setViewport) &call_setViewport else null,
 
         .deinit = &deinit,
     };
@@ -251,14 +253,19 @@ pub const GPURenderPassEncoder = struct {
     pub const call_setVertexBuffer = mixins.GPURenderCommandsMixin.call_setVertexBuffer;
 
     pub fn call_endOcclusionQuery(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_endOcclusionQuery) @compileError("GPURenderPassEncoderImpl declares no call_endOcclusionQuery: GPURenderPassEncoder.endOcclusionQuery is not implemented");
         return try GPURenderPassEncoderImpl.call_endOcclusionQuery(instance);
     }
 
     pub fn call_executeBundles(instance: *runtime.Instance, bundles: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_executeBundles) @compileError("GPURenderPassEncoderImpl declares no call_executeBundles: GPURenderPassEncoder.executeBundles is not implemented");
+
         return try GPURenderPassEncoderImpl.call_executeBundles(instance, bundles);
     }
 
     pub fn call_setScissorRect(instance: *runtime.Instance, x: GPUIntegerCoordinate, y: GPUIntegerCoordinate, width: GPUIntegerCoordinate, height: GPUIntegerCoordinate) anyerror!void {
+        if (comptime !implemented.call_setScissorRect) @compileError("GPURenderPassEncoderImpl declares no call_setScissorRect: GPURenderPassEncoder.setScissorRect is not implemented");
+
         return try GPURenderPassEncoderImpl.call_setScissorRect(instance, x, y, width, height);
     }
 
@@ -267,6 +274,8 @@ pub const GPURenderPassEncoder = struct {
     pub const call_drawIndexedIndirect = mixins.GPURenderCommandsMixin.call_drawIndexedIndirect;
 
     pub fn call_setBlendConstant(instance: *runtime.Instance, color: GPUColor) anyerror!void {
+        if (comptime !implemented.call_setBlendConstant) @compileError("GPURenderPassEncoderImpl declares no call_setBlendConstant: GPURenderPassEncoder.setBlendConstant is not implemented");
+
         return try GPURenderPassEncoderImpl.call_setBlendConstant(instance, color);
     }
 
@@ -279,16 +288,22 @@ pub const GPURenderPassEncoder = struct {
     pub const call_popDebugGroup = mixins.GPUDebugCommandsMixin.call_popDebugGroup;
 
     pub fn call_setStencilReference(instance: *runtime.Instance, reference: GPUStencilValue) anyerror!void {
+        if (comptime !implemented.call_setStencilReference) @compileError("GPURenderPassEncoderImpl declares no call_setStencilReference: GPURenderPassEncoder.setStencilReference is not implemented");
+
         return try GPURenderPassEncoderImpl.call_setStencilReference(instance, reference);
     }
 
     pub fn call_beginOcclusionQuery(instance: *runtime.Instance, queryIndex: GPUSize32) anyerror!void {
+        if (comptime !implemented.call_beginOcclusionQuery) @compileError("GPURenderPassEncoderImpl declares no call_beginOcclusionQuery: GPURenderPassEncoder.beginOcclusionQuery is not implemented");
+
         return try GPURenderPassEncoderImpl.call_beginOcclusionQuery(instance, queryIndex);
     }
 
     pub const call_setBindGroup = mixins.GPUBindingCommandsMixin.call_setBindGroup;
 
     pub fn call_setViewport(instance: *runtime.Instance, x: f32, y: f32, width: f32, height: f32, minDepth: f32, maxDepth: f32) anyerror!void {
+        if (comptime !implemented.call_setViewport) @compileError("GPURenderPassEncoderImpl declares no call_setViewport: GPURenderPassEncoder.setViewport is not implemented");
+
         return try GPURenderPassEncoderImpl.call_setViewport(instance, x, y, width, height, minDepth, maxDepth);
     }
 
@@ -301,6 +316,7 @@ pub const GPURenderPassEncoder = struct {
     pub const call_setPipeline = mixins.GPURenderCommandsMixin.call_setPipeline;
 
     pub fn call_end(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_end) @compileError("GPURenderPassEncoderImpl declares no call_end: GPURenderPassEncoder.end is not implemented");
         return try GPURenderPassEncoderImpl.call_end(instance);
     }
 
@@ -337,5 +353,34 @@ pub const GPURenderPassEncoder = struct {
         .{ "call_setBindGroup", 1, "GPUBindGroup" },
         .{ "call_setBindGroup__1", 1, "GPUBindGroup" },
         .{ "call_setPipeline", 0, "GPURenderPipeline" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_label = mixins.GPUObjectBase.implemented.get_label,
+        .set_label = mixins.GPUObjectBase.implemented.set_label,
+        .call_setVertexBuffer = mixins.GPURenderCommandsMixin.implemented.call_setVertexBuffer,
+        .call_endOcclusionQuery = false, // GPURenderPassEncoderImpl.call_endOcclusionQuery is a NotImplemented stub
+        .call_executeBundles = false, // GPURenderPassEncoderImpl.call_executeBundles is a NotImplemented stub
+        .call_setScissorRect = false, // GPURenderPassEncoderImpl.call_setScissorRect is a NotImplemented stub
+        .call_setIndexBuffer = mixins.GPURenderCommandsMixin.implemented.call_setIndexBuffer,
+        .call_drawIndexedIndirect = mixins.GPURenderCommandsMixin.implemented.call_drawIndexedIndirect,
+        .call_setBlendConstant = false, // GPURenderPassEncoderImpl.call_setBlendConstant is a NotImplemented stub
+        .call_insertDebugMarker = mixins.GPUDebugCommandsMixin.implemented.call_insertDebugMarker,
+        .call_drawIndexed = mixins.GPURenderCommandsMixin.implemented.call_drawIndexed,
+        .call_drawIndirect = mixins.GPURenderCommandsMixin.implemented.call_drawIndirect,
+        .call_popDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_popDebugGroup,
+        .call_setStencilReference = false, // GPURenderPassEncoderImpl.call_setStencilReference is a NotImplemented stub
+        .call_beginOcclusionQuery = false, // GPURenderPassEncoderImpl.call_beginOcclusionQuery is a NotImplemented stub
+        .call_setBindGroup = mixins.GPUBindingCommandsMixin.implemented.call_setBindGroup,
+        .call_setViewport = false, // GPURenderPassEncoderImpl.call_setViewport is a NotImplemented stub
+        .call_setImmediates = mixins.GPUBindingCommandsMixin.implemented.call_setImmediates,
+        .call_draw = mixins.GPURenderCommandsMixin.implemented.call_draw,
+        .call_pushDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_pushDebugGroup,
+        .call_setPipeline = mixins.GPURenderCommandsMixin.implemented.call_setPipeline,
+        .call_end = false, // GPURenderPassEncoderImpl.call_end is a NotImplemented stub
     };
 };

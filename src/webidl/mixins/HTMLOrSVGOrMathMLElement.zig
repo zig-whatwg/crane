@@ -27,14 +27,17 @@ pub fn installHooks() void {
 
 /// Extended attributes: [SameObject]
 pub fn get_dataset(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_dataset) @compileError("HTMLOrSVGOrMathMLElementImpl declares no get_dataset: HTMLOrSVGOrMathMLElement.dataset is not implemented");
     return try HTMLOrSVGOrMathMLElementImpl.get_dataset(instance);
 }
 
 pub fn get_nonce(instance: *runtime.Instance) anyerror!runtime.DOMString {
+    if (comptime !implemented.get_nonce) @compileError("HTMLOrSVGOrMathMLElementImpl declares no get_nonce: HTMLOrSVGOrMathMLElement.nonce is not implemented");
     return try HTMLOrSVGOrMathMLElementImpl.get_nonce(instance);
 }
 
 pub fn set_nonce(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+    if (comptime !implemented.set_nonce) @compileError("HTMLOrSVGOrMathMLElementImpl declares no set_nonce: HTMLOrSVGOrMathMLElement.nonce is not implemented");
     try HTMLOrSVGOrMathMLElementImpl.set_nonce(instance, value);
 }
 
@@ -58,6 +61,7 @@ pub fn set_autofocus(instance: *runtime.Instance, value: bool) anyerror!void {
 
 /// Extended attributes: [CEReactions], [ReflectSetter]
 pub fn get_tabIndex(instance: *runtime.Instance) anyerror!i32 {
+    if (comptime !implemented.get_tabIndex) @compileError("HTMLOrSVGOrMathMLElementImpl declares no get_tabIndex: HTMLOrSVGOrMathMLElement.tabIndex is not implemented");
     return try HTMLOrSVGOrMathMLElementImpl.get_tabIndex(instance);
 }
 
@@ -72,10 +76,13 @@ pub fn set_tabIndex(instance: *runtime.Instance, value: i32) anyerror!void {
 }
 
 pub fn call_focus(instance: *runtime.Instance, options: webidl.Opt(FocusOptions)) anyerror!void {
+    if (comptime !implemented.call_focus) @compileError("HTMLOrSVGOrMathMLElementImpl declares no call_focus: HTMLOrSVGOrMathMLElement.focus is not implemented");
+
     return try HTMLOrSVGOrMathMLElementImpl.call_focus(instance, options);
 }
 
 pub fn call_blur(instance: *runtime.Instance) anyerror!void {
+    if (comptime !implemented.call_blur) @compileError("HTMLOrSVGOrMathMLElementImpl declares no call_blur: HTMLOrSVGOrMathMLElement.blur is not implemented");
     return try HTMLOrSVGOrMathMLElementImpl.call_blur(instance);
 }
 
@@ -86,4 +93,20 @@ pub fn call_blur(instance: *runtime.Instance) anyerror!void {
 pub const ce_reactions = .{
     "set_autofocus",
     "set_tabIndex",
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_dataset = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "get_dataset"),
+    .get_nonce = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "get_nonce"),
+    .set_nonce = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "set_nonce"),
+    .get_autofocus = true,
+    .set_autofocus = true,
+    .get_tabIndex = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "get_tabIndex"),
+    .set_tabIndex = true,
+    .call_focus = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "call_focus"),
+    .call_blur = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "call_blur"),
 };

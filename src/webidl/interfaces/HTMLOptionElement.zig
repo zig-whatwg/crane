@@ -98,8 +98,9 @@ pub const HTMLOptionElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLOptionElement", implemented, .{
             .{ "disabled", "get_disabled", "set_disabled" },
             .{ "form", "get_form", null },
             .{ "label", "get_label", "set_label" },
@@ -108,10 +109,11 @@ pub const HTMLOptionElement = struct {
             .{ "value", "get_value", "set_value" },
             .{ "text", "get_text", "set_text" },
             .{ "index", "get_index", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -237,7 +239,7 @@ pub const HTMLOptionElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLOptionElement", implemented, .{
             .{ "disabled", "get_disabled", "set_disabled" },
             .{ "form", "get_form", null },
             .{ "label", "get_label", "set_label" },
@@ -246,12 +248,12 @@ pub const HTMLOptionElement = struct {
             .{ "value", "get_value", "set_value" },
             .{ "text", "get_text", "set_text" },
             .{ "index", "get_index", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLOptionElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -268,21 +270,21 @@ pub const HTMLOptionElement = struct {
     );
 
     const delegates = .{
-        .get_defaultSelected = &get_defaultSelected,
-        .get_disabled = &get_disabled,
-        .get_form = &get_form,
-        .get_index = &get_index,
-        .get_label = &get_label,
-        .get_selected = &get_selected,
-        .get_text = &get_text,
-        .get_value = &get_value,
+        .get_defaultSelected = if (implemented.get_defaultSelected) &get_defaultSelected else null,
+        .get_disabled = if (implemented.get_disabled) &get_disabled else null,
+        .get_form = if (implemented.get_form) &get_form else null,
+        .get_index = if (implemented.get_index) &get_index else null,
+        .get_label = if (implemented.get_label) &get_label else null,
+        .get_selected = if (implemented.get_selected) &get_selected else null,
+        .get_text = if (implemented.get_text) &get_text else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
-        .set_defaultSelected = &set_defaultSelected,
-        .set_disabled = &set_disabled,
-        .set_label = &set_label,
-        .set_selected = &set_selected,
-        .set_text = &set_text,
-        .set_value = &set_value,
+        .set_defaultSelected = if (implemented.set_defaultSelected) &set_defaultSelected else null,
+        .set_disabled = if (implemented.set_disabled) &set_disabled else null,
+        .set_label = if (implemented.set_label) &set_label else null,
+        .set_selected = if (implemented.set_selected) &set_selected else null,
+        .set_text = if (implemented.set_text) &set_text else null,
+        .set_value = if (implemented.set_value) &set_value else null,
 
         .deinit = &deinit,
     };
@@ -380,6 +382,7 @@ pub const HTMLOptionElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLOptionElementImpl declares no call_constructor: HTMLOptionElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLOptionElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -415,11 +418,13 @@ pub const HTMLOptionElement = struct {
     }
 
     pub fn get_form(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_form) @compileError("HTMLOptionElementImpl declares no get_form: HTMLOptionElement.form is not implemented");
         return try HTMLOptionElementImpl.get_form(instance);
     }
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_label(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_label) @compileError("HTMLOptionElementImpl declares no get_label: HTMLOptionElement.label is not implemented");
         return try HTMLOptionElementImpl.get_label(instance);
     }
 
@@ -451,11 +456,13 @@ pub const HTMLOptionElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_selected(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_selected) @compileError("HTMLOptionElementImpl declares no get_selected: HTMLOptionElement.selected is not implemented");
         return try HTMLOptionElementImpl.get_selected(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_selected(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_selected) @compileError("HTMLOptionElementImpl declares no set_selected: HTMLOptionElement.selected is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -465,6 +472,7 @@ pub const HTMLOptionElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_value(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_value) @compileError("HTMLOptionElementImpl declares no get_value: HTMLOptionElement.value is not implemented");
         return try HTMLOptionElementImpl.get_value(instance);
     }
 
@@ -480,11 +488,13 @@ pub const HTMLOptionElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_text(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_text) @compileError("HTMLOptionElementImpl declares no get_text: HTMLOptionElement.text is not implemented");
         return try HTMLOptionElementImpl.get_text(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_text(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_text) @compileError("HTMLOptionElementImpl declares no set_text: HTMLOptionElement.text is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -493,6 +503,7 @@ pub const HTMLOptionElement = struct {
     }
 
     pub fn get_index(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_index) @compileError("HTMLOptionElementImpl declares no get_index: HTMLOptionElement.index is not implemented");
         return try HTMLOptionElementImpl.get_index(instance);
     }
 
@@ -507,5 +518,27 @@ pub const HTMLOptionElement = struct {
         "set_selected",
         "set_value",
         "set_text",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_disabled = true,
+        .set_disabled = true,
+        .get_form = @hasDecl(HTMLOptionElementImpl, "get_form"),
+        .get_label = @hasDecl(HTMLOptionElementImpl, "get_label"),
+        .set_label = true,
+        .get_defaultSelected = true,
+        .set_defaultSelected = true,
+        .get_selected = @hasDecl(HTMLOptionElementImpl, "get_selected"),
+        .set_selected = @hasDecl(HTMLOptionElementImpl, "set_selected"),
+        .get_value = @hasDecl(HTMLOptionElementImpl, "get_value"),
+        .set_value = true,
+        .get_text = @hasDecl(HTMLOptionElementImpl, "get_text"),
+        .set_text = @hasDecl(HTMLOptionElementImpl, "set_text"),
+        .get_index = @hasDecl(HTMLOptionElementImpl, "get_index"),
+        .call_constructor = @hasDecl(HTMLOptionElementImpl, "call_constructor"),
     };
 };

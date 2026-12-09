@@ -28,16 +28,18 @@ pub const WorkletAnimationEffect = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .AnimationWorklet = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WorkletAnimationEffect", implemented, .{
             .{ "localTime", "get_localTime", "set_localTime" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getTiming", "call_getTiming", 0 },
             .{ "getComputedTiming", "call_getComputedTiming", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -49,12 +51,12 @@ pub const WorkletAnimationEffect = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WorkletAnimationEffect", implemented, .{
             .{ "localTime", "get_localTime", "set_localTime" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WorkletAnimationEffect", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -68,12 +70,12 @@ pub const WorkletAnimationEffect = struct {
     );
 
     const delegates = .{
-        .get_localTime = &get_localTime,
+        .get_localTime = if (implemented.get_localTime) &get_localTime else null,
 
-        .set_localTime = &set_localTime,
+        .set_localTime = if (implemented.set_localTime) &set_localTime else null,
 
-        .call_getComputedTiming = &call_getComputedTiming,
-        .call_getTiming = &call_getTiming,
+        .call_getComputedTiming = if (implemented.call_getComputedTiming) &call_getComputedTiming else null,
+        .call_getTiming = if (implemented.call_getTiming) &call_getTiming else null,
 
         .deinit = &deinit,
     };
@@ -164,18 +166,22 @@ pub const WorkletAnimationEffect = struct {
     }
 
     pub fn get_localTime(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_localTime) @compileError("WorkletAnimationEffectImpl declares no get_localTime: WorkletAnimationEffect.localTime is not implemented");
         return try WorkletAnimationEffectImpl.get_localTime(instance);
     }
 
     pub fn set_localTime(instance: *runtime.Instance, value: ?f64) anyerror!void {
+        if (comptime !implemented.set_localTime) @compileError("WorkletAnimationEffectImpl declares no set_localTime: WorkletAnimationEffect.localTime is not implemented");
         try WorkletAnimationEffectImpl.set_localTime(instance, value);
     }
 
     pub fn call_getTiming(instance: *runtime.Instance) anyerror!EffectTiming {
+        if (comptime !implemented.call_getTiming) @compileError("WorkletAnimationEffectImpl declares no call_getTiming: WorkletAnimationEffect.getTiming is not implemented");
         return try WorkletAnimationEffectImpl.call_getTiming(instance);
     }
 
     pub fn call_getComputedTiming(instance: *runtime.Instance) anyerror!ComputedEffectTiming {
+        if (comptime !implemented.call_getComputedTiming) @compileError("WorkletAnimationEffectImpl declares no call_getComputedTiming: WorkletAnimationEffect.getComputedTiming is not implemented");
         return try WorkletAnimationEffectImpl.call_getComputedTiming(instance);
     }
 
@@ -184,5 +190,16 @@ pub const WorkletAnimationEffect = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "set_localTime", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_localTime = false, // hidden: WorkletAnimationEffectImpl.set_localTime is a NotImplemented stub
+        .set_localTime = false, // WorkletAnimationEffectImpl.set_localTime is a NotImplemented stub
+        .call_getTiming = false, // WorkletAnimationEffectImpl.call_getTiming is a NotImplemented stub
+        .call_getComputedTiming = false, // WorkletAnimationEffectImpl.call_getComputedTiming is a NotImplemented stub
     };
 };

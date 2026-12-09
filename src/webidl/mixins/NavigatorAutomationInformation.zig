@@ -23,5 +23,14 @@ pub fn installHooks() void {
 }
 
 pub fn get_webdriver(instance: *runtime.Instance) anyerror!bool {
+    if (comptime !implemented.get_webdriver) @compileError("NavigatorAutomationInformationImpl declares no get_webdriver: NavigatorAutomationInformation.webdriver is not implemented");
     return try NavigatorAutomationInformationImpl.get_webdriver(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_webdriver = false, // NavigatorAutomationInformationImpl.get_webdriver is a NotImplemented stub
+};

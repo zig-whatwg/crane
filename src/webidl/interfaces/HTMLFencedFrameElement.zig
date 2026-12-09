@@ -97,14 +97,15 @@ pub const HTMLFencedFrameElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLFencedFrameElement", implemented, .{
             .{ "config", "get_config", "set_config" },
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
             .{ "sandbox", "get_sandbox", "set_sandbox" },
             .{ "allow", "get_allow", "set_allow" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -114,12 +115,13 @@ pub const HTMLFencedFrameElement = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "sandbox", "value" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_sandbox, .{ "sandbox", "value" } },
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -245,18 +247,18 @@ pub const HTMLFencedFrameElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLFencedFrameElement", implemented, .{
             .{ "config", "get_config", "set_config" },
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
             .{ "sandbox", "get_sandbox", "set_sandbox" },
             .{ "allow", "get_allow", "set_allow" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLFencedFrameElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -274,17 +276,17 @@ pub const HTMLFencedFrameElement = struct {
     );
 
     const delegates = .{
-        .get_allow = &get_allow,
-        .get_config = &get_config,
-        .get_height = &get_height,
-        .get_sandbox = &get_sandbox,
-        .get_width = &get_width,
+        .get_allow = if (implemented.get_allow) &get_allow else null,
+        .get_config = if (implemented.get_config) &get_config else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_sandbox = if (implemented.get_sandbox) &get_sandbox else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_allow = &set_allow,
-        .set_config = &set_config,
-        .set_height = &set_height,
-        .set_sandbox = &set_sandbox,
-        .set_width = &set_width,
+        .set_allow = if (implemented.set_allow) &set_allow else null,
+        .set_config = if (implemented.set_config) &set_config else null,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_sandbox = if (implemented.set_sandbox) &set_sandbox else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
         .deinit = &deinit,
     };
@@ -383,6 +385,7 @@ pub const HTMLFencedFrameElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLFencedFrameElementImpl declares no call_constructor: HTMLFencedFrameElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLFencedFrameElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -401,11 +404,13 @@ pub const HTMLFencedFrameElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_config(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_config) @compileError("HTMLFencedFrameElementImpl declares no get_config: HTMLFencedFrameElement.config is not implemented");
         return try HTMLFencedFrameElementImpl.get_config(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_config(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_config) @compileError("HTMLFencedFrameElementImpl declares no set_config: HTMLFencedFrameElement.config is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -415,11 +420,13 @@ pub const HTMLFencedFrameElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_width(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_width) @compileError("HTMLFencedFrameElementImpl declares no get_width: HTMLFencedFrameElement.width is not implemented");
         return try HTMLFencedFrameElementImpl.get_width(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_width(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_width) @compileError("HTMLFencedFrameElementImpl declares no set_width: HTMLFencedFrameElement.width is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -429,11 +436,13 @@ pub const HTMLFencedFrameElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_height(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_height) @compileError("HTMLFencedFrameElementImpl declares no get_height: HTMLFencedFrameElement.height is not implemented");
         return try HTMLFencedFrameElementImpl.get_height(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_height(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_height) @compileError("HTMLFencedFrameElementImpl declares no set_height: HTMLFencedFrameElement.height is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -443,6 +452,7 @@ pub const HTMLFencedFrameElement = struct {
 
     /// Extended attributes: [SameObject], [PutForwards=value]
     pub fn get_sandbox(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_sandbox) @compileError("HTMLFencedFrameElementImpl declares no get_sandbox: HTMLFencedFrameElement.sandbox is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_sandbox) |cached| {
@@ -467,11 +477,13 @@ pub const HTMLFencedFrameElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_allow(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_allow) @compileError("HTMLFencedFrameElementImpl declares no get_allow: HTMLFencedFrameElement.allow is not implemented");
         return try HTMLFencedFrameElementImpl.get_allow(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_allow(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_allow) @compileError("HTMLFencedFrameElementImpl declares no set_allow: HTMLFencedFrameElement.allow is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -496,5 +508,23 @@ pub const HTMLFencedFrameElement = struct {
         "set_width",
         "set_height",
         "set_allow",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_config = false, // hidden: HTMLFencedFrameElementImpl.set_config is a NotImplemented stub
+        .set_config = false, // HTMLFencedFrameElementImpl.set_config is a NotImplemented stub
+        .get_width = false, // HTMLFencedFrameElementImpl.get_width is a NotImplemented stub
+        .set_width = false, // HTMLFencedFrameElementImpl.set_width is a NotImplemented stub
+        .get_height = false, // HTMLFencedFrameElementImpl.get_height is a NotImplemented stub
+        .set_height = false, // HTMLFencedFrameElementImpl.set_height is a NotImplemented stub
+        .get_sandbox = false, // HTMLFencedFrameElementImpl.get_sandbox is a NotImplemented stub
+        .set_sandbox = false, // hidden: HTMLFencedFrameElementImpl.get_sandbox is a NotImplemented stub
+        .get_allow = false, // HTMLFencedFrameElementImpl.get_allow is a NotImplemented stub
+        .set_allow = false, // HTMLFencedFrameElementImpl.set_allow is a NotImplemented stub
+        .call_constructor = @hasDecl(HTMLFencedFrameElementImpl, "call_constructor"),
     };
 };

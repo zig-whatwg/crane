@@ -29,13 +29,15 @@ pub const FencedFrameConfig = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FencedFrameConfig", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setSharedStorageContext", "call_setSharedStorageContext", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -46,12 +48,12 @@ pub const FencedFrameConfig = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("FencedFrameConfig", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FencedFrameConfig", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -63,7 +65,7 @@ pub const FencedFrameConfig = struct {
     );
 
     const delegates = .{
-        .call_setSharedStorageContext = &call_setSharedStorageContext,
+        .call_setSharedStorageContext = if (implemented.call_setSharedStorageContext) &call_setSharedStorageContext else null,
 
         .deinit = &deinit,
     };
@@ -196,6 +198,7 @@ pub const FencedFrameConfig = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, url: runtime.USVString) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("FencedFrameConfigImpl declares no call_constructor: FencedFrameConfig's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(FencedFrameConfigImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -213,6 +216,17 @@ pub const FencedFrameConfig = struct {
     }
 
     pub fn call_setSharedStorageContext(instance: *runtime.Instance, contextString: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setSharedStorageContext) @compileError("FencedFrameConfigImpl declares no call_setSharedStorageContext: FencedFrameConfig.setSharedStorageContext is not implemented");
+
         return try FencedFrameConfigImpl.call_setSharedStorageContext(instance, contextString);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_setSharedStorageContext = false, // FencedFrameConfigImpl.call_setSharedStorageContext is a NotImplemented stub
+        .call_constructor = @hasDecl(FencedFrameConfigImpl, "call_constructor"),
+    };
 };

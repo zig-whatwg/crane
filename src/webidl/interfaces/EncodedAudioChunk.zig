@@ -33,18 +33,20 @@ pub const EncodedAudioChunk = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("EncodedAudioChunk", implemented, .{
             .{ "type", "get_type", null },
             .{ "timestamp", "get_timestamp", null },
             .{ "duration", "get_duration", null },
             .{ "byteLength", "get_byteLength", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "copyTo", "call_copyTo", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,17 +57,17 @@ pub const EncodedAudioChunk = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("EncodedAudioChunk", implemented, .{
             .{ "type", "get_type", null },
             .{ "timestamp", "get_timestamp", null },
             .{ "duration", "get_duration", null },
             .{ "byteLength", "get_byteLength", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("EncodedAudioChunk", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -77,12 +79,12 @@ pub const EncodedAudioChunk = struct {
     );
 
     const delegates = .{
-        .get_byteLength = &get_byteLength,
-        .get_duration = &get_duration,
-        .get_timestamp = &get_timestamp,
-        .get_type = &get_type,
+        .get_byteLength = if (implemented.get_byteLength) &get_byteLength else null,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_timestamp = if (implemented.get_timestamp) &get_timestamp else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .call_copyTo = &call_copyTo,
+        .call_copyTo = if (implemented.call_copyTo) &call_copyTo else null,
 
         .deinit = &deinit,
     };
@@ -215,6 +217,7 @@ pub const EncodedAudioChunk = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: EncodedAudioChunkInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("EncodedAudioChunkImpl declares no call_constructor: EncodedAudioChunk's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(EncodedAudioChunkImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -232,22 +235,41 @@ pub const EncodedAudioChunk = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!EncodedAudioChunkType {
+        if (comptime !implemented.get_type) @compileError("EncodedAudioChunkImpl declares no get_type: EncodedAudioChunk.type is not implemented");
         return try EncodedAudioChunkImpl.get_type(instance);
     }
 
     pub fn get_timestamp(instance: *runtime.Instance) anyerror!i64 {
+        if (comptime !implemented.get_timestamp) @compileError("EncodedAudioChunkImpl declares no get_timestamp: EncodedAudioChunk.timestamp is not implemented");
         return try EncodedAudioChunkImpl.get_timestamp(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!?u64 {
+        if (comptime !implemented.get_duration) @compileError("EncodedAudioChunkImpl declares no get_duration: EncodedAudioChunk.duration is not implemented");
         return try EncodedAudioChunkImpl.get_duration(instance);
     }
 
     pub fn get_byteLength(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_byteLength) @compileError("EncodedAudioChunkImpl declares no get_byteLength: EncodedAudioChunk.byteLength is not implemented");
         return try EncodedAudioChunkImpl.get_byteLength(instance);
     }
 
     pub fn call_copyTo(instance: *runtime.Instance, destination: AllowSharedBufferSource) anyerror!void {
+        if (comptime !implemented.call_copyTo) @compileError("EncodedAudioChunkImpl declares no call_copyTo: EncodedAudioChunk.copyTo is not implemented");
+
         return try EncodedAudioChunkImpl.call_copyTo(instance, destination);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = false, // EncodedAudioChunkImpl.get_type is a NotImplemented stub
+        .get_timestamp = false, // EncodedAudioChunkImpl.get_timestamp is a NotImplemented stub
+        .get_duration = @hasDecl(EncodedAudioChunkImpl, "get_duration"),
+        .get_byteLength = false, // EncodedAudioChunkImpl.get_byteLength is a NotImplemented stub
+        .call_copyTo = false, // EncodedAudioChunkImpl.call_copyTo is a NotImplemented stub
+        .call_constructor = @hasDecl(EncodedAudioChunkImpl, "call_constructor"),
+    };
 };

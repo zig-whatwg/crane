@@ -31,16 +31,18 @@ pub const CropTarget = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CropTarget", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "fromElement", "call_static_fromElement", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,10 +53,10 @@ pub const CropTarget = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("CropTarget", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CropTarget", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -205,6 +207,8 @@ pub const CropTarget = struct {
 
     /// Extended attributes: [Exposed=Window], [SecureContext]
     pub fn call_static_fromElement(instance: *runtime.Instance, element: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_fromElement) @compileError("CropTargetImpl declares no call_static_fromElement: CropTarget.fromElement is not implemented");
+
         return try CropTargetImpl.call_static_fromElement(instance, element);
     }
 
@@ -220,5 +224,13 @@ pub const CropTarget = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_static_fromElement",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_static_fromElement = false, // CropTargetImpl.call_static_fromElement is a NotImplemented stub
     };
 };

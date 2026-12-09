@@ -32,15 +32,17 @@ pub const HandwritingStroke = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HandwritingStroke", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "addPoint", "call_addPoint", 1 },
             .{ "getPoints", "call_getPoints", 0 },
             .{ "clear", "call_clear", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,12 +55,12 @@ pub const HandwritingStroke = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("HandwritingStroke", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HandwritingStroke", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -70,9 +72,9 @@ pub const HandwritingStroke = struct {
     );
 
     const delegates = .{
-        .call_addPoint = &call_addPoint,
-        .call_clear = &call_clear,
-        .call_getPoints = &call_getPoints,
+        .call_addPoint = if (implemented.call_addPoint) &call_addPoint else null,
+        .call_clear = if (implemented.call_clear) &call_clear else null,
+        .call_getPoints = if (implemented.call_getPoints) &call_getPoints else null,
 
         .deinit = &deinit,
     };
@@ -168,6 +170,7 @@ pub const HandwritingStroke = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HandwritingStrokeImpl declares no call_constructor: HandwritingStroke's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HandwritingStrokeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -185,14 +188,29 @@ pub const HandwritingStroke = struct {
     }
 
     pub fn call_clear(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clear) @compileError("HandwritingStrokeImpl declares no call_clear: HandwritingStroke.clear is not implemented");
         return try HandwritingStrokeImpl.call_clear(instance);
     }
 
     pub fn call_getPoints(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getPoints) @compileError("HandwritingStrokeImpl declares no call_getPoints: HandwritingStroke.getPoints is not implemented");
         return try HandwritingStrokeImpl.call_getPoints(instance);
     }
 
     pub fn call_addPoint(instance: *runtime.Instance, point: HandwritingPoint) anyerror!void {
+        if (comptime !implemented.call_addPoint) @compileError("HandwritingStrokeImpl declares no call_addPoint: HandwritingStroke.addPoint is not implemented");
+
         return try HandwritingStrokeImpl.call_addPoint(instance, point);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_clear = false, // HandwritingStrokeImpl.call_clear is a NotImplemented stub
+        .call_getPoints = false, // HandwritingStrokeImpl.call_getPoints is a NotImplemented stub
+        .call_addPoint = false, // HandwritingStrokeImpl.call_addPoint is a NotImplemented stub
+        .call_constructor = @hasDecl(HandwritingStrokeImpl, "call_constructor"),
+    };
 };

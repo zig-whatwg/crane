@@ -32,15 +32,17 @@ pub const WebGLActiveInfo = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WebGLActiveInfo", implemented, .{
             .{ "size", "get_size", null },
             .{ "type", "get_type", null },
             .{ "name", "get_name", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -49,14 +51,14 @@ pub const WebGLActiveInfo = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WebGLActiveInfo", implemented, .{
             .{ "size", "get_size", null },
             .{ "type", "get_type", null },
             .{ "name", "get_name", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WebGLActiveInfo", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,9 +72,9 @@ pub const WebGLActiveInfo = struct {
     );
 
     const delegates = .{
-        .get_name = &get_name,
-        .get_size = &get_size,
-        .get_type = &get_type,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_size = if (implemented.get_size) &get_size else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
         .deinit = &deinit,
     };
@@ -163,14 +165,27 @@ pub const WebGLActiveInfo = struct {
     }
 
     pub fn get_size(instance: *runtime.Instance) anyerror!GLint {
+        if (comptime !implemented.get_size) @compileError("WebGLActiveInfoImpl declares no get_size: WebGLActiveInfo.size is not implemented");
         return try WebGLActiveInfoImpl.get_size(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!GLenum {
+        if (comptime !implemented.get_type) @compileError("WebGLActiveInfoImpl declares no get_type: WebGLActiveInfo.type is not implemented");
         return try WebGLActiveInfoImpl.get_type(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("WebGLActiveInfoImpl declares no get_name: WebGLActiveInfo.name is not implemented");
         return try WebGLActiveInfoImpl.get_name(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_size = false, // WebGLActiveInfoImpl.get_size is a NotImplemented stub
+        .get_type = false, // WebGLActiveInfoImpl.get_type is a NotImplemented stub
+        .get_name = false, // WebGLActiveInfoImpl.get_name is a NotImplemented stub
+    };
 };

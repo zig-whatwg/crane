@@ -59,16 +59,18 @@ pub const SharedWorkerGlobalScope = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .SharedWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SharedWorkerGlobalScope", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "onconnect", "get_onconnect", "set_onconnect" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "close", "call_close", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -97,13 +99,13 @@ pub const SharedWorkerGlobalScope = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SharedWorkerGlobalScope", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "onconnect", "get_onconnect", "set_onconnect" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SharedWorkerGlobalScope", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -117,13 +119,13 @@ pub const SharedWorkerGlobalScope = struct {
     );
 
     const delegates = .{
-        .get_name = &get_name,
-        .get_onconnect = &get_onconnect,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_onconnect = if (implemented.get_onconnect) &get_onconnect else null,
 
-        .set_name = &set_name,
-        .set_onconnect = &set_onconnect,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_onconnect = if (implemented.set_onconnect) &set_onconnect else null,
 
-        .call_close = &call_close,
+        .call_close = if (implemented.call_close) &call_close else null,
 
         .deinit = &deinit,
     };
@@ -217,6 +219,7 @@ pub const SharedWorkerGlobalScope = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("SharedWorkerGlobalScopeImpl declares no get_name: SharedWorkerGlobalScope.name is not implemented");
         return try SharedWorkerGlobalScopeImpl.get_name(instance);
     }
 
@@ -241,9 +244,22 @@ pub const SharedWorkerGlobalScope = struct {
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("SharedWorkerGlobalScopeImpl declares no call_close: SharedWorkerGlobalScope.close is not implemented");
         return try SharedWorkerGlobalScopeImpl.call_close(instance);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onconnect"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(SharedWorkerGlobalScopeImpl, "get_name"),
+        .set_name = @hasDecl(SharedWorkerGlobalScopeImpl, "get_name"),
+        .get_onconnect = true,
+        .set_onconnect = true,
+        .call_close = @hasDecl(SharedWorkerGlobalScopeImpl, "call_close"),
+    };
 };

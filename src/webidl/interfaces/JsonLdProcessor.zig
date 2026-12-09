@@ -31,21 +31,23 @@ pub const JsonLdProcessor = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .JsonLd = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("JsonLdProcessor", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "compact", "call_static_compact", 1 },
             .{ "expand", "call_static_expand", 1 },
             .{ "flatten", "call_static_flatten", 1 },
             .{ "fromRdf", "call_static_fromRdf", 1 },
             .{ "toRdf", "call_static_toRdf", 1 },
             .{ "frame", "call_static_frame", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -61,12 +63,12 @@ pub const JsonLdProcessor = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("JsonLdProcessor", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("JsonLdProcessor", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
         pub const exposed_static_members = .{
             .{ "frame", .{"JsonLd"} },
@@ -176,6 +178,7 @@ pub const JsonLdProcessor = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("JsonLdProcessorImpl declares no call_constructor: JsonLdProcessor's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(JsonLdProcessorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -193,27 +196,39 @@ pub const JsonLdProcessor = struct {
     }
 
     pub fn call_static_compact(instance: *runtime.Instance, input: JsonLdInput, context: webidl.Opt(JsonLdContext), options: webidl.Opt(JsonLdOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_compact) @compileError("JsonLdProcessorImpl declares no call_static_compact: JsonLdProcessor.compact is not implemented");
+
         return try JsonLdProcessorImpl.call_static_compact(instance, input, context, options);
     }
 
     pub fn call_static_fromRdf(instance: *runtime.Instance, input: *runtime.Instance, options: webidl.Opt(JsonLdOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_fromRdf) @compileError("JsonLdProcessorImpl declares no call_static_fromRdf: JsonLdProcessor.fromRdf is not implemented");
+
         return try JsonLdProcessorImpl.call_static_fromRdf(instance, input, options);
     }
 
     pub fn call_static_toRdf(instance: *runtime.Instance, input: JsonLdInput, options: webidl.Opt(JsonLdOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_toRdf) @compileError("JsonLdProcessorImpl declares no call_static_toRdf: JsonLdProcessor.toRdf is not implemented");
+
         return try JsonLdProcessorImpl.call_static_toRdf(instance, input, options);
     }
 
     pub fn call_static_expand(instance: *runtime.Instance, input: JsonLdInput, options: webidl.Opt(JsonLdOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_expand) @compileError("JsonLdProcessorImpl declares no call_static_expand: JsonLdProcessor.expand is not implemented");
+
         return try JsonLdProcessorImpl.call_static_expand(instance, input, options);
     }
 
     /// Extended attributes: [Exposed=JsonLd]
     pub fn call_static_frame(instance: *runtime.Instance, input: JsonLdInput, frame: JsonLdInput, options: webidl.Opt(JsonLdOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_frame) @compileError("JsonLdProcessorImpl declares no call_static_frame: JsonLdProcessor.frame is not implemented");
+
         return try JsonLdProcessorImpl.call_static_frame(instance, input, frame, options);
     }
 
     pub fn call_static_flatten(instance: *runtime.Instance, input: JsonLdInput, context: webidl.Opt(JsonLdContext), options: webidl.Opt(JsonLdOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_flatten) @compileError("JsonLdProcessorImpl declares no call_static_flatten: JsonLdProcessor.flatten is not implemented");
+
         return try JsonLdProcessorImpl.call_static_flatten(instance, input, context, options);
     }
 
@@ -234,5 +249,19 @@ pub const JsonLdProcessor = struct {
         "call_static_expand",
         "call_static_frame",
         "call_static_flatten",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_static_compact = false, // JsonLdProcessorImpl.call_static_compact is a NotImplemented stub
+        .call_static_fromRdf = false, // JsonLdProcessorImpl.call_static_fromRdf is a NotImplemented stub
+        .call_static_toRdf = false, // JsonLdProcessorImpl.call_static_toRdf is a NotImplemented stub
+        .call_static_expand = false, // JsonLdProcessorImpl.call_static_expand is a NotImplemented stub
+        .call_static_frame = false, // JsonLdProcessorImpl.call_static_frame is a NotImplemented stub
+        .call_static_flatten = false, // JsonLdProcessorImpl.call_static_flatten is a NotImplemented stub
+        .call_constructor = @hasDecl(JsonLdProcessorImpl, "call_constructor"),
     };
 };

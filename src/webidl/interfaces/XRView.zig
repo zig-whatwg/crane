@@ -33,8 +33,9 @@ pub const XRView = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRView", implemented, .{
             .{ "eye", "get_eye", null },
             .{ "index", "get_index", null },
             .{ "recommendedViewportScale", "get_recommendedViewportScale", null },
@@ -42,7 +43,7 @@ pub const XRView = struct {
             .{ "isFirstPersonObserver", "get_isFirstPersonObserver", null },
             .{ "projectionMatrix", "get_projectionMatrix", null },
             .{ "transform", "get_transform", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -51,10 +52,11 @@ pub const XRView = struct {
             "transform",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "requestViewportScale", "call_requestViewportScale", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -65,7 +67,7 @@ pub const XRView = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRView", implemented, .{
             .{ "eye", "get_eye", null },
             .{ "index", "get_index", null },
             .{ "recommendedViewportScale", "get_recommendedViewportScale", null },
@@ -73,10 +75,10 @@ pub const XRView = struct {
             .{ "isFirstPersonObserver", "get_isFirstPersonObserver", null },
             .{ "projectionMatrix", "get_projectionMatrix", null },
             .{ "transform", "get_transform", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRView", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -105,15 +107,15 @@ pub const XRView = struct {
     );
 
     const delegates = .{
-        .get_camera = &get_camera,
-        .get_eye = &get_eye,
-        .get_index = &get_index,
-        .get_isFirstPersonObserver = &get_isFirstPersonObserver,
-        .get_projectionMatrix = &get_projectionMatrix,
-        .get_recommendedViewportScale = &get_recommendedViewportScale,
-        .get_transform = &get_transform,
+        .get_camera = if (implemented.get_camera) &get_camera else null,
+        .get_eye = if (implemented.get_eye) &get_eye else null,
+        .get_index = if (implemented.get_index) &get_index else null,
+        .get_isFirstPersonObserver = if (implemented.get_isFirstPersonObserver) &get_isFirstPersonObserver else null,
+        .get_projectionMatrix = if (implemented.get_projectionMatrix) &get_projectionMatrix else null,
+        .get_recommendedViewportScale = if (implemented.get_recommendedViewportScale) &get_recommendedViewportScale else null,
+        .get_transform = if (implemented.get_transform) &get_transform else null,
 
-        .call_requestViewportScale = &call_requestViewportScale,
+        .call_requestViewportScale = if (implemented.call_requestViewportScale) &call_requestViewportScale else null,
 
         .deinit = &deinit,
     };
@@ -205,19 +207,23 @@ pub const XRView = struct {
     }
 
     pub fn get_eye(instance: *runtime.Instance) anyerror!XREye {
+        if (comptime !implemented.get_eye) @compileError("XRViewImpl declares no get_eye: XRView.eye is not implemented");
         return try XRViewImpl.get_eye(instance);
     }
 
     pub fn get_index(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_index) @compileError("XRViewImpl declares no get_index: XRView.index is not implemented");
         return try XRViewImpl.get_index(instance);
     }
 
     pub fn get_recommendedViewportScale(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_recommendedViewportScale) @compileError("XRViewImpl declares no get_recommendedViewportScale: XRView.recommendedViewportScale is not implemented");
         return try XRViewImpl.get_recommendedViewportScale(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_camera(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_camera) @compileError("XRViewImpl declares no get_camera: XRView.camera is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_camera) |cached| {
@@ -230,6 +236,7 @@ pub const XRView = struct {
     }
 
     pub fn get_isFirstPersonObserver(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isFirstPersonObserver) @compileError("XRViewImpl declares no get_isFirstPersonObserver: XRView.isFirstPersonObserver is not implemented");
         return try XRViewImpl.get_isFirstPersonObserver(instance);
     }
 
@@ -250,6 +257,8 @@ pub const XRView = struct {
     }
 
     pub fn call_requestViewportScale(instance: *runtime.Instance, scale: ?f64) anyerror!void {
+        if (comptime !implemented.call_requestViewportScale) @compileError("XRViewImpl declares no call_requestViewportScale: XRView.requestViewportScale is not implemented");
+
         return try XRViewImpl.call_requestViewportScale(instance, scale);
     }
 
@@ -258,5 +267,20 @@ pub const XRView = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "call_requestViewportScale", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_eye = false, // XRViewImpl.get_eye is a NotImplemented stub
+        .get_index = false, // XRViewImpl.get_index is a NotImplemented stub
+        .get_recommendedViewportScale = @hasDecl(XRViewImpl, "get_recommendedViewportScale"),
+        .get_camera = @hasDecl(XRViewImpl, "get_camera"),
+        .get_isFirstPersonObserver = false, // XRViewImpl.get_isFirstPersonObserver is a NotImplemented stub
+        .get_projectionMatrix = mixins.XRViewGeometry.implemented.get_projectionMatrix,
+        .get_transform = mixins.XRViewGeometry.implemented.get_transform,
+        .call_requestViewportScale = false, // XRViewImpl.call_requestViewportScale is a NotImplemented stub
     };
 };

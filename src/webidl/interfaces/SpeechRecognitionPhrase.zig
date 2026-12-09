@@ -28,14 +28,16 @@ pub const SpeechRecognitionPhrase = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SpeechRecognitionPhrase", implemented, .{
             .{ "phrase", "get_phrase", null },
             .{ "boost", "get_boost", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -44,15 +46,15 @@ pub const SpeechRecognitionPhrase = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SpeechRecognitionPhrase", implemented, .{
             .{ "phrase", "get_phrase", null },
             .{ "boost", "get_boost", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SpeechRecognitionPhrase", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -64,8 +66,8 @@ pub const SpeechRecognitionPhrase = struct {
     );
 
     const delegates = .{
-        .get_boost = &get_boost,
-        .get_phrase = &get_phrase,
+        .get_boost = if (implemented.get_boost) &get_boost else null,
+        .get_phrase = if (implemented.get_phrase) &get_phrase else null,
 
         .deinit = &deinit,
     };
@@ -161,6 +163,7 @@ pub const SpeechRecognitionPhrase = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, phrase: runtime.DOMString, boost: webidl.Opt(f32)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("SpeechRecognitionPhraseImpl declares no call_constructor: SpeechRecognitionPhrase's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(SpeechRecognitionPhraseImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -185,10 +188,22 @@ pub const SpeechRecognitionPhrase = struct {
     };
 
     pub fn get_phrase(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_phrase) @compileError("SpeechRecognitionPhraseImpl declares no get_phrase: SpeechRecognitionPhrase.phrase is not implemented");
         return try SpeechRecognitionPhraseImpl.get_phrase(instance);
     }
 
     pub fn get_boost(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_boost) @compileError("SpeechRecognitionPhraseImpl declares no get_boost: SpeechRecognitionPhrase.boost is not implemented");
         return try SpeechRecognitionPhraseImpl.get_boost(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_phrase = false, // SpeechRecognitionPhraseImpl.get_phrase is a NotImplemented stub
+        .get_boost = false, // SpeechRecognitionPhraseImpl.get_boost is a NotImplemented stub
+        .call_constructor = @hasDecl(SpeechRecognitionPhraseImpl, "call_constructor"),
+    };
 };

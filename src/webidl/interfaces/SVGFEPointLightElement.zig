@@ -94,12 +94,13 @@ pub const SVGFEPointLightElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFEPointLightElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "z", "get_z", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -109,8 +110,9 @@ pub const SVGFEPointLightElement = struct {
             "z",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -231,14 +233,14 @@ pub const SVGFEPointLightElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFEPointLightElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "z", "get_z", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFEPointLightElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -255,9 +257,9 @@ pub const SVGFEPointLightElement = struct {
     );
 
     const delegates = .{
-        .get_x = &get_x,
-        .get_y = &get_y,
-        .get_z = &get_z,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
+        .get_z = if (implemented.get_z) &get_z else null,
 
         .deinit = &deinit,
     };
@@ -352,6 +354,7 @@ pub const SVGFEPointLightElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x) @compileError("SVGFEPointLightElementImpl declares no get_x: SVGFEPointLightElement.x is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_x) |cached| {
@@ -365,6 +368,7 @@ pub const SVGFEPointLightElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y) @compileError("SVGFEPointLightElementImpl declares no get_y: SVGFEPointLightElement.y is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_y) |cached| {
@@ -378,6 +382,7 @@ pub const SVGFEPointLightElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_z(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_z) @compileError("SVGFEPointLightElementImpl declares no get_z: SVGFEPointLightElement.z is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_z) |cached| {
@@ -388,4 +393,14 @@ pub const SVGFEPointLightElement = struct {
         state.own.cached_z = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(SVGFEPointLightElementImpl, "get_x"),
+        .get_y = @hasDecl(SVGFEPointLightElementImpl, "get_y"),
+        .get_z = @hasDecl(SVGFEPointLightElementImpl, "get_z"),
+    };
 };

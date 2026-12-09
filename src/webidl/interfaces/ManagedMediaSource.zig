@@ -44,15 +44,17 @@ pub const ManagedMediaSource = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ManagedMediaSource", implemented, .{
             .{ "streaming", "get_streaming", null },
             .{ "onstartstreaming", "get_onstartstreaming", "set_onstartstreaming" },
             .{ "onendstreaming", "get_onendstreaming", "set_onendstreaming" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -72,16 +74,16 @@ pub const ManagedMediaSource = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ManagedMediaSource", implemented, .{
             .{ "streaming", "get_streaming", null },
             .{ "onstartstreaming", "get_onstartstreaming", "set_onstartstreaming" },
             .{ "onendstreaming", "get_onendstreaming", "set_onendstreaming" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ManagedMediaSource", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -93,12 +95,12 @@ pub const ManagedMediaSource = struct {
     );
 
     const delegates = .{
-        .get_onendstreaming = &get_onendstreaming,
-        .get_onstartstreaming = &get_onstartstreaming,
-        .get_streaming = &get_streaming,
+        .get_onendstreaming = if (implemented.get_onendstreaming) &get_onendstreaming else null,
+        .get_onstartstreaming = if (implemented.get_onstartstreaming) &get_onstartstreaming else null,
+        .get_streaming = if (implemented.get_streaming) &get_streaming else null,
 
-        .set_onendstreaming = &set_onendstreaming,
-        .set_onstartstreaming = &set_onstartstreaming,
+        .set_onendstreaming = if (implemented.set_onendstreaming) &set_onendstreaming else null,
+        .set_onstartstreaming = if (implemented.set_onstartstreaming) &set_onstartstreaming else null,
 
         .deinit = &deinit,
     };
@@ -196,6 +198,7 @@ pub const ManagedMediaSource = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ManagedMediaSourceImpl declares no call_constructor: ManagedMediaSource's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ManagedMediaSourceImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -213,31 +216,45 @@ pub const ManagedMediaSource = struct {
     }
 
     pub fn get_streaming(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_streaming) @compileError("ManagedMediaSourceImpl declares no get_streaming: ManagedMediaSource.streaming is not implemented");
         return try ManagedMediaSourceImpl.get_streaming(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onstartstreaming(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(ManagedMediaSourceImpl, "get_onstartstreaming")) return try ManagedMediaSourceImpl.get_onstartstreaming(instance);
+        if (comptime !@hasDecl(ManagedMediaSourceImpl, "get_onstartstreaming")) @compileError("ManagedMediaSourceImpl.get_onstartstreaming was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstartstreaming");
     }
 
     pub fn set_onstartstreaming(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(ManagedMediaSourceImpl, "set_onstartstreaming")) return try ManagedMediaSourceImpl.set_onstartstreaming(instance, value);
+        if (comptime !@hasDecl(ManagedMediaSourceImpl, "set_onstartstreaming")) @compileError("ManagedMediaSourceImpl.set_onstartstreaming was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstartstreaming", value);
     }
 
     pub fn get_onendstreaming(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(ManagedMediaSourceImpl, "get_onendstreaming")) return try ManagedMediaSourceImpl.get_onendstreaming(instance);
+        if (comptime !@hasDecl(ManagedMediaSourceImpl, "get_onendstreaming")) @compileError("ManagedMediaSourceImpl.get_onendstreaming was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onendstreaming");
     }
 
     pub fn set_onendstreaming(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(ManagedMediaSourceImpl, "set_onendstreaming")) return try ManagedMediaSourceImpl.set_onendstreaming(instance, value);
+        if (comptime !@hasDecl(ManagedMediaSourceImpl, "set_onendstreaming")) @compileError("ManagedMediaSourceImpl.set_onendstreaming was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onendstreaming", value);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onstartstreaming", "set_onendstreaming" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_streaming = false, // ManagedMediaSourceImpl.get_streaming is a NotImplemented stub
+        .get_onstartstreaming = true,
+        .set_onstartstreaming = true,
+        .get_onendstreaming = true,
+        .set_onendstreaming = true,
+        .call_constructor = @hasDecl(ManagedMediaSourceImpl, "call_constructor"),
+    };
 };

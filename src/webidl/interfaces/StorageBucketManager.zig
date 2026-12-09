@@ -33,15 +33,17 @@ pub const StorageBucketManager = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("StorageBucketManager", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "open", "call_open", 1 },
             .{ "keys", "call_keys", 0 },
             .{ "delete", "call_delete", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,10 +56,10 @@ pub const StorageBucketManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("StorageBucketManager", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("StorageBucketManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,9 +73,9 @@ pub const StorageBucketManager = struct {
     );
 
     const delegates = .{
-        .call_delete = &call_delete,
-        .call_keys = &call_keys,
-        .call_open = &call_open,
+        .call_delete = if (implemented.call_delete) &call_delete else null,
+        .call_keys = if (implemented.call_keys) &call_keys else null,
+        .call_open = if (implemented.call_open) &call_open else null,
 
         .deinit = &deinit,
     };
@@ -164,14 +166,19 @@ pub const StorageBucketManager = struct {
     }
 
     pub fn call_delete(instance: *runtime.Instance, name: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_delete) @compileError("StorageBucketManagerImpl declares no call_delete: StorageBucketManager.delete is not implemented");
+
         return try StorageBucketManagerImpl.call_delete(instance, name);
     }
 
     pub fn call_keys(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_keys) @compileError("StorageBucketManagerImpl declares no call_keys: StorageBucketManager.keys is not implemented");
         return try StorageBucketManagerImpl.call_keys(instance);
     }
 
     pub fn call_open(instance: *runtime.Instance, name: runtime.DOMString, options: webidl.Opt(StorageBucketOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_open) @compileError("StorageBucketManagerImpl declares no call_open: StorageBucketManager.open is not implemented");
+
         return try StorageBucketManagerImpl.call_open(instance, name, options);
     }
 
@@ -181,5 +188,15 @@ pub const StorageBucketManager = struct {
         "call_delete",
         "call_keys",
         "call_open",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_delete = false, // StorageBucketManagerImpl.call_delete is a NotImplemented stub
+        .call_keys = false, // StorageBucketManagerImpl.call_keys is a NotImplemented stub
+        .call_open = false, // StorageBucketManagerImpl.call_open is a NotImplemented stub
     };
 };

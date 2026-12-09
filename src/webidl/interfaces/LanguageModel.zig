@@ -51,8 +51,9 @@ pub const LanguageModel = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LanguageModel", implemented, .{
             .{ "contextUsage", "get_contextUsage", null },
             .{ "contextWindow", "get_contextWindow", null },
             .{ "oncontextoverflow", "get_oncontextoverflow", "set_oncontextoverflow" },
@@ -62,10 +63,11 @@ pub const LanguageModel = struct {
             .{ "topK", "get_topK", null },
             .{ "temperature", "get_temperature", null },
             .{ "samplingMode", "get_samplingMode", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "prompt", "call_prompt", 1 },
             .{ "promptStreaming", "call_promptStreaming", 1 },
             .{ "append", "call_append", 1 },
@@ -73,14 +75,14 @@ pub const LanguageModel = struct {
             .{ "measureInputUsage", "call_measureInputUsage", 1 },
             .{ "clone", "call_clone", 0 },
             .{ "destroy", "call_destroy", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "create", "call_static_create", 0 },
             .{ "availability", "call_static_availability", 0 },
             .{ "params", "call_static_params", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -105,7 +107,7 @@ pub const LanguageModel = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LanguageModel", implemented, .{
             .{ "contextUsage", "get_contextUsage", null },
             .{ "contextWindow", "get_contextWindow", null },
             .{ "oncontextoverflow", "get_oncontextoverflow", "set_oncontextoverflow" },
@@ -115,10 +117,10 @@ pub const LanguageModel = struct {
             .{ "topK", "get_topK", null },
             .{ "temperature", "get_temperature", null },
             .{ "samplingMode", "get_samplingMode", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LanguageModel", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -132,26 +134,26 @@ pub const LanguageModel = struct {
     );
 
     const delegates = .{
-        .get_contextUsage = &get_contextUsage,
-        .get_contextWindow = &get_contextWindow,
-        .get_inputQuota = &get_inputQuota,
-        .get_inputUsage = &get_inputUsage,
-        .get_oncontextoverflow = &get_oncontextoverflow,
-        .get_onquotaoverflow = &get_onquotaoverflow,
-        .get_samplingMode = &get_samplingMode,
-        .get_temperature = &get_temperature,
-        .get_topK = &get_topK,
+        .get_contextUsage = if (implemented.get_contextUsage) &get_contextUsage else null,
+        .get_contextWindow = if (implemented.get_contextWindow) &get_contextWindow else null,
+        .get_inputQuota = if (implemented.get_inputQuota) &get_inputQuota else null,
+        .get_inputUsage = if (implemented.get_inputUsage) &get_inputUsage else null,
+        .get_oncontextoverflow = if (implemented.get_oncontextoverflow) &get_oncontextoverflow else null,
+        .get_onquotaoverflow = if (implemented.get_onquotaoverflow) &get_onquotaoverflow else null,
+        .get_samplingMode = if (implemented.get_samplingMode) &get_samplingMode else null,
+        .get_temperature = if (implemented.get_temperature) &get_temperature else null,
+        .get_topK = if (implemented.get_topK) &get_topK else null,
 
-        .set_oncontextoverflow = &set_oncontextoverflow,
-        .set_onquotaoverflow = &set_onquotaoverflow,
+        .set_oncontextoverflow = if (implemented.set_oncontextoverflow) &set_oncontextoverflow else null,
+        .set_onquotaoverflow = if (implemented.set_onquotaoverflow) &set_onquotaoverflow else null,
 
-        .call_append = &call_append,
-        .call_clone = &call_clone,
-        .call_destroy = &call_destroy,
-        .call_measureContextUsage = &call_measureContextUsage,
-        .call_measureInputUsage = &call_measureInputUsage,
-        .call_prompt = &call_prompt,
-        .call_promptStreaming = &call_promptStreaming,
+        .call_append = if (implemented.call_append) &call_append else null,
+        .call_clone = if (implemented.call_clone) &call_clone else null,
+        .call_destroy = if (implemented.call_destroy) &call_destroy else null,
+        .call_measureContextUsage = if (implemented.call_measureContextUsage) &call_measureContextUsage else null,
+        .call_measureInputUsage = if (implemented.call_measureInputUsage) &call_measureInputUsage else null,
+        .call_prompt = if (implemented.call_prompt) &call_prompt else null,
+        .call_promptStreaming = if (implemented.call_promptStreaming) &call_promptStreaming else null,
 
         .deinit = &deinit,
     };
@@ -244,10 +246,12 @@ pub const LanguageModel = struct {
     }
 
     pub fn get_contextUsage(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_contextUsage) @compileError("LanguageModelImpl declares no get_contextUsage: LanguageModel.contextUsage is not implemented");
         return try LanguageModelImpl.get_contextUsage(instance);
     }
 
     pub fn get_contextWindow(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_contextWindow) @compileError("LanguageModelImpl declares no get_contextWindow: LanguageModel.contextWindow is not implemented");
         return try LanguageModelImpl.get_contextWindow(instance);
     }
 
@@ -264,10 +268,12 @@ pub const LanguageModel = struct {
     }
 
     pub fn get_inputUsage(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inputUsage) @compileError("LanguageModelImpl declares no get_inputUsage: LanguageModel.inputUsage is not implemented");
         return try LanguageModelImpl.get_inputUsage(instance);
     }
 
     pub fn get_inputQuota(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inputQuota) @compileError("LanguageModelImpl declares no get_inputQuota: LanguageModel.inputQuota is not implemented");
         return try LanguageModelImpl.get_inputQuota(instance);
     }
 
@@ -282,52 +288,72 @@ pub const LanguageModel = struct {
     }
 
     pub fn get_topK(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_topK) @compileError("LanguageModelImpl declares no get_topK: LanguageModel.topK is not implemented");
         return try LanguageModelImpl.get_topK(instance);
     }
 
     pub fn get_temperature(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_temperature) @compileError("LanguageModelImpl declares no get_temperature: LanguageModel.temperature is not implemented");
         return try LanguageModelImpl.get_temperature(instance);
     }
 
     pub fn get_samplingMode(instance: *runtime.Instance) anyerror!?LanguageModelSamplingMode {
+        if (comptime !implemented.get_samplingMode) @compileError("LanguageModelImpl declares no get_samplingMode: LanguageModel.samplingMode is not implemented");
         return try LanguageModelImpl.get_samplingMode(instance);
     }
 
     pub fn call_measureInputUsage(instance: *runtime.Instance, input: LanguageModelPrompt, options: webidl.Opt(LanguageModelPromptOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_measureInputUsage) @compileError("LanguageModelImpl declares no call_measureInputUsage: LanguageModel.measureInputUsage is not implemented");
+
         return try LanguageModelImpl.call_measureInputUsage(instance, input, options);
     }
 
     pub fn call_clone(instance: *runtime.Instance, options: webidl.Opt(LanguageModelCloneOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_clone) @compileError("LanguageModelImpl declares no call_clone: LanguageModel.clone is not implemented");
+
         return try LanguageModelImpl.call_clone(instance, options);
     }
 
     pub const call_destroy = mixins.DestroyableModel.call_destroy;
 
     pub fn call_static_availability(instance: *runtime.Instance, options: webidl.Opt(LanguageModelCreateCoreOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_availability) @compileError("LanguageModelImpl declares no call_static_availability: LanguageModel.availability is not implemented");
+
         return try LanguageModelImpl.call_static_availability(instance, options);
     }
 
     pub fn call_prompt(instance: *runtime.Instance, input: LanguageModelPrompt, options: webidl.Opt(LanguageModelPromptOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_prompt) @compileError("LanguageModelImpl declares no call_prompt: LanguageModel.prompt is not implemented");
+
         return try LanguageModelImpl.call_prompt(instance, input, options);
     }
 
     pub fn call_static_params(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_params) @compileError("LanguageModelImpl declares no call_static_params: LanguageModel.params is not implemented");
         return try LanguageModelImpl.call_static_params(instance);
     }
 
     pub fn call_promptStreaming(instance: *runtime.Instance, input: LanguageModelPrompt, options: webidl.Opt(LanguageModelPromptOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_promptStreaming) @compileError("LanguageModelImpl declares no call_promptStreaming: LanguageModel.promptStreaming is not implemented");
+
         return try LanguageModelImpl.call_promptStreaming(instance, input, options);
     }
 
     pub fn call_static_create(instance: *runtime.Instance, options: webidl.Opt(LanguageModelCreateOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_create) @compileError("LanguageModelImpl declares no call_static_create: LanguageModel.create is not implemented");
+
         return try LanguageModelImpl.call_static_create(instance, options);
     }
 
     pub fn call_append(instance: *runtime.Instance, input: LanguageModelPrompt, options: webidl.Opt(LanguageModelAppendOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_append) @compileError("LanguageModelImpl declares no call_append: LanguageModel.append is not implemented");
+
         return try LanguageModelImpl.call_append(instance, input, options);
     }
 
     pub fn call_measureContextUsage(instance: *runtime.Instance, input: LanguageModelPrompt, options: webidl.Opt(LanguageModelPromptOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_measureContextUsage) @compileError("LanguageModelImpl declares no call_measureContextUsage: LanguageModel.measureContextUsage is not implemented");
+
         return try LanguageModelImpl.call_measureContextUsage(instance, input, options);
     }
 
@@ -345,5 +371,33 @@ pub const LanguageModel = struct {
         "call_static_create",
         "call_append",
         "call_measureContextUsage",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_contextUsage = false, // LanguageModelImpl.get_contextUsage is a NotImplemented stub
+        .get_contextWindow = false, // LanguageModelImpl.get_contextWindow is a NotImplemented stub
+        .get_oncontextoverflow = true,
+        .set_oncontextoverflow = true,
+        .get_inputUsage = false, // LanguageModelImpl.get_inputUsage is a NotImplemented stub
+        .get_inputQuota = false, // LanguageModelImpl.get_inputQuota is a NotImplemented stub
+        .get_onquotaoverflow = true,
+        .set_onquotaoverflow = true,
+        .get_topK = false, // LanguageModelImpl.get_topK is a NotImplemented stub
+        .get_temperature = false, // LanguageModelImpl.get_temperature is a NotImplemented stub
+        .get_samplingMode = false, // LanguageModelImpl.get_samplingMode is a NotImplemented stub
+        .call_measureInputUsage = false, // LanguageModelImpl.call_measureInputUsage is a NotImplemented stub
+        .call_clone = false, // LanguageModelImpl.call_clone is a NotImplemented stub
+        .call_destroy = mixins.DestroyableModel.implemented.call_destroy,
+        .call_static_availability = false, // LanguageModelImpl.call_static_availability is a NotImplemented stub
+        .call_prompt = false, // LanguageModelImpl.call_prompt is a NotImplemented stub
+        .call_static_params = false, // LanguageModelImpl.call_static_params is a NotImplemented stub
+        .call_promptStreaming = false, // LanguageModelImpl.call_promptStreaming is a NotImplemented stub
+        .call_static_create = false, // LanguageModelImpl.call_static_create is a NotImplemented stub
+        .call_append = false, // LanguageModelImpl.call_append is a NotImplemented stub
+        .call_measureContextUsage = false, // LanguageModelImpl.call_measureContextUsage is a NotImplemented stub
     };
 };

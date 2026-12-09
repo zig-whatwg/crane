@@ -33,13 +33,15 @@ pub const EpubReadingSystem = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("EpubReadingSystem", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "hasFeature", "call_hasFeature", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -50,10 +52,10 @@ pub const EpubReadingSystem = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("EpubReadingSystem", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("EpubReadingSystem", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,7 +69,7 @@ pub const EpubReadingSystem = struct {
     );
 
     const delegates = .{
-        .call_hasFeature = &call_hasFeature,
+        .call_hasFeature = if (implemented.call_hasFeature) &call_hasFeature else null,
 
         .deinit = &deinit,
     };
@@ -158,6 +160,16 @@ pub const EpubReadingSystem = struct {
     }
 
     pub fn call_hasFeature(instance: *runtime.Instance, feature: runtime.DOMString, version: webidl.Opt(runtime.DOMString)) anyerror!bool {
+        if (comptime !implemented.call_hasFeature) @compileError("EpubReadingSystemImpl declares no call_hasFeature: EpubReadingSystem.hasFeature is not implemented");
+
         return try EpubReadingSystemImpl.call_hasFeature(instance, feature, version);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_hasFeature = false, // EpubReadingSystemImpl.call_hasFeature is a NotImplemented stub
+    };
 };

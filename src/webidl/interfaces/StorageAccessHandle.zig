@@ -42,24 +42,26 @@ pub const StorageAccessHandle = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("StorageAccessHandle", implemented, .{
             .{ "sessionStorage", "get_sessionStorage", null },
             .{ "localStorage", "get_localStorage", null },
             .{ "indexedDB", "get_indexedDB", null },
             .{ "locks", "get_locks", null },
             .{ "caches", "get_caches", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getDirectory", "call_getDirectory", 0 },
             .{ "estimate", "call_estimate", 0 },
             .{ "createObjectURL", "call_createObjectURL", 1 },
             .{ "revokeObjectURL", "call_revokeObjectURL", 1 },
             .{ "BroadcastChannel", "call_BroadcastChannel", 1 },
             .{ "SharedWorker", "call_SharedWorker", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -75,16 +77,16 @@ pub const StorageAccessHandle = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("StorageAccessHandle", implemented, .{
             .{ "sessionStorage", "get_sessionStorage", null },
             .{ "localStorage", "get_localStorage", null },
             .{ "indexedDB", "get_indexedDB", null },
             .{ "locks", "get_locks", null },
             .{ "caches", "get_caches", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("StorageAccessHandle", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -98,18 +100,18 @@ pub const StorageAccessHandle = struct {
     );
 
     const delegates = .{
-        .get_caches = &get_caches,
-        .get_indexedDB = &get_indexedDB,
-        .get_localStorage = &get_localStorage,
-        .get_locks = &get_locks,
-        .get_sessionStorage = &get_sessionStorage,
+        .get_caches = if (implemented.get_caches) &get_caches else null,
+        .get_indexedDB = if (implemented.get_indexedDB) &get_indexedDB else null,
+        .get_localStorage = if (implemented.get_localStorage) &get_localStorage else null,
+        .get_locks = if (implemented.get_locks) &get_locks else null,
+        .get_sessionStorage = if (implemented.get_sessionStorage) &get_sessionStorage else null,
 
-        .call_BroadcastChannel = &call_BroadcastChannel,
-        .call_SharedWorker = &call_SharedWorker,
-        .call_createObjectURL = &call_createObjectURL,
-        .call_estimate = &call_estimate,
-        .call_getDirectory = &call_getDirectory,
-        .call_revokeObjectURL = &call_revokeObjectURL,
+        .call_BroadcastChannel = if (implemented.call_BroadcastChannel) &call_BroadcastChannel else null,
+        .call_SharedWorker = if (implemented.call_SharedWorker) &call_SharedWorker else null,
+        .call_createObjectURL = if (implemented.call_createObjectURL) &call_createObjectURL else null,
+        .call_estimate = if (implemented.call_estimate) &call_estimate else null,
+        .call_getDirectory = if (implemented.call_getDirectory) &call_getDirectory else null,
+        .call_revokeObjectURL = if (implemented.call_revokeObjectURL) &call_revokeObjectURL else null,
 
         .deinit = &deinit,
     };
@@ -200,46 +202,61 @@ pub const StorageAccessHandle = struct {
     }
 
     pub fn get_sessionStorage(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_sessionStorage) @compileError("StorageAccessHandleImpl declares no get_sessionStorage: StorageAccessHandle.sessionStorage is not implemented");
         return try StorageAccessHandleImpl.get_sessionStorage(instance);
     }
 
     pub fn get_localStorage(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_localStorage) @compileError("StorageAccessHandleImpl declares no get_localStorage: StorageAccessHandle.localStorage is not implemented");
         return try StorageAccessHandleImpl.get_localStorage(instance);
     }
 
     pub fn get_indexedDB(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_indexedDB) @compileError("StorageAccessHandleImpl declares no get_indexedDB: StorageAccessHandle.indexedDB is not implemented");
         return try StorageAccessHandleImpl.get_indexedDB(instance);
     }
 
     pub fn get_locks(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_locks) @compileError("StorageAccessHandleImpl declares no get_locks: StorageAccessHandle.locks is not implemented");
         return try StorageAccessHandleImpl.get_locks(instance);
     }
 
     pub fn get_caches(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_caches) @compileError("StorageAccessHandleImpl declares no get_caches: StorageAccessHandle.caches is not implemented");
         return try StorageAccessHandleImpl.get_caches(instance);
     }
 
     pub fn call_getDirectory(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getDirectory) @compileError("StorageAccessHandleImpl declares no call_getDirectory: StorageAccessHandle.getDirectory is not implemented");
         return try StorageAccessHandleImpl.call_getDirectory(instance);
     }
 
     pub fn call_BroadcastChannel(instance: *runtime.Instance, name: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_BroadcastChannel) @compileError("StorageAccessHandleImpl declares no call_BroadcastChannel: StorageAccessHandle.BroadcastChannel is not implemented");
+
         return try StorageAccessHandleImpl.call_BroadcastChannel(instance, name);
     }
 
     pub fn call_SharedWorker(instance: *runtime.Instance, scriptURL: runtime.USVString, options: webidl.Opt(DOMStringOrSharedWorkerOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_SharedWorker) @compileError("StorageAccessHandleImpl declares no call_SharedWorker: StorageAccessHandle.SharedWorker is not implemented");
+
         return try StorageAccessHandleImpl.call_SharedWorker(instance, scriptURL, options);
     }
 
     pub fn call_createObjectURL(instance: *runtime.Instance, obj: BlobOrMediaSource) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_createObjectURL) @compileError("StorageAccessHandleImpl declares no call_createObjectURL: StorageAccessHandle.createObjectURL is not implemented");
+
         return try StorageAccessHandleImpl.call_createObjectURL(instance, obj);
     }
 
     pub fn call_estimate(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_estimate) @compileError("StorageAccessHandleImpl declares no call_estimate: StorageAccessHandle.estimate is not implemented");
         return try StorageAccessHandleImpl.call_estimate(instance);
     }
 
     pub fn call_revokeObjectURL(instance: *runtime.Instance, url: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_revokeObjectURL) @compileError("StorageAccessHandleImpl declares no call_revokeObjectURL: StorageAccessHandle.revokeObjectURL is not implemented");
+
         return try StorageAccessHandleImpl.call_revokeObjectURL(instance, url);
     }
 
@@ -248,5 +265,23 @@ pub const StorageAccessHandle = struct {
     pub const promise_returning = .{
         "call_getDirectory",
         "call_estimate",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_sessionStorage = false, // StorageAccessHandleImpl.get_sessionStorage is a NotImplemented stub
+        .get_localStorage = false, // StorageAccessHandleImpl.get_localStorage is a NotImplemented stub
+        .get_indexedDB = false, // StorageAccessHandleImpl.get_indexedDB is a NotImplemented stub
+        .get_locks = false, // StorageAccessHandleImpl.get_locks is a NotImplemented stub
+        .get_caches = false, // StorageAccessHandleImpl.get_caches is a NotImplemented stub
+        .call_getDirectory = false, // StorageAccessHandleImpl.call_getDirectory is a NotImplemented stub
+        .call_BroadcastChannel = false, // StorageAccessHandleImpl.call_BroadcastChannel is a NotImplemented stub
+        .call_SharedWorker = false, // StorageAccessHandleImpl.call_SharedWorker is a NotImplemented stub
+        .call_createObjectURL = false, // StorageAccessHandleImpl.call_createObjectURL is a NotImplemented stub
+        .call_estimate = false, // StorageAccessHandleImpl.call_estimate is a NotImplemented stub
+        .call_revokeObjectURL = false, // StorageAccessHandleImpl.call_revokeObjectURL is a NotImplemented stub
     };
 };

@@ -33,21 +33,23 @@ pub const DOMRect = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DOMRect", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "fromRect", "call_static_fromRect", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,17 +62,17 @@ pub const DOMRect = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DOMRect", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DOMRect", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -82,15 +84,15 @@ pub const DOMRect = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
-        .set_height = &set_height,
-        .set_width = &set_width,
-        .set_x = &set_x,
-        .set_y = &set_y,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_width = if (implemented.set_width) &set_width else null,
+        .set_x = if (implemented.set_x) &set_x else null,
+        .set_y = if (implemented.set_y) &set_y else null,
 
         .deinit = &deinit,
     };
@@ -225,6 +227,7 @@ pub const DOMRect = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, x: webidl.Opt(f64), y: webidl.Opt(f64), width: webidl.Opt(f64), height: webidl.Opt(f64)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DOMRectImpl declares no call_constructor: DOMRect's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DOMRectImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -242,39 +245,48 @@ pub const DOMRect = struct {
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_x) @compileError("DOMRectImpl declares no get_x: DOMRect.x is not implemented");
         return try DOMRectImpl.get_x(instance);
     }
 
     pub fn set_x(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_x) @compileError("DOMRectImpl declares no set_x: DOMRect.x is not implemented");
         try DOMRectImpl.set_x(instance, value);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_y) @compileError("DOMRectImpl declares no get_y: DOMRect.y is not implemented");
         return try DOMRectImpl.get_y(instance);
     }
 
     pub fn set_y(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_y) @compileError("DOMRectImpl declares no set_y: DOMRect.y is not implemented");
         try DOMRectImpl.set_y(instance, value);
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_width) @compileError("DOMRectImpl declares no get_width: DOMRect.width is not implemented");
         return try DOMRectImpl.get_width(instance);
     }
 
     pub fn set_width(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_width) @compileError("DOMRectImpl declares no set_width: DOMRect.width is not implemented");
         try DOMRectImpl.set_width(instance, value);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_height) @compileError("DOMRectImpl declares no get_height: DOMRect.height is not implemented");
         return try DOMRectImpl.get_height(instance);
     }
 
     pub fn set_height(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_height) @compileError("DOMRectImpl declares no set_height: DOMRect.height is not implemented");
         try DOMRectImpl.set_height(instance, value);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_static_fromRect(instance: *runtime.Instance, other: webidl.Opt(DOMRectInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_fromRect) @compileError("DOMRectImpl declares no call_static_fromRect: DOMRect.fromRect is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DOMRectImpl.call_static_fromRect(instance, other);
@@ -284,5 +296,22 @@ pub const DOMRect = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_static_fromRect",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(DOMRectImpl, "get_x"),
+        .set_x = @hasDecl(DOMRectImpl, "set_x"),
+        .get_y = @hasDecl(DOMRectImpl, "get_y"),
+        .set_y = @hasDecl(DOMRectImpl, "set_y"),
+        .get_width = @hasDecl(DOMRectImpl, "get_width"),
+        .set_width = @hasDecl(DOMRectImpl, "set_width"),
+        .get_height = @hasDecl(DOMRectImpl, "get_height"),
+        .set_height = @hasDecl(DOMRectImpl, "set_height"),
+        .call_static_fromRect = @hasDecl(DOMRectImpl, "call_static_fromRect"),
+        .call_constructor = @hasDecl(DOMRectImpl, "call_constructor"),
     };
 };

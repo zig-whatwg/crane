@@ -101,12 +101,13 @@ pub const SVGGraphicsElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGGraphicsElement", implemented, .{
             .{ "transform", "get_transform", null },
             .{ "requiredExtensions", "get_requiredExtensions", null },
             .{ "systemLanguage", "get_systemLanguage", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -116,12 +117,13 @@ pub const SVGGraphicsElement = struct {
             "systemLanguage",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getBBox", "call_getBBox", 0 },
             .{ "getCTM", "call_getCTM", 0 },
             .{ "getScreenCTM", "call_getScreenCTM", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -246,14 +248,14 @@ pub const SVGGraphicsElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGGraphicsElement", implemented, .{
             .{ "transform", "get_transform", null },
             .{ "requiredExtensions", "get_requiredExtensions", null },
             .{ "systemLanguage", "get_systemLanguage", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGGraphicsElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -270,13 +272,13 @@ pub const SVGGraphicsElement = struct {
     );
 
     const delegates = .{
-        .get_requiredExtensions = &get_requiredExtensions,
-        .get_systemLanguage = &get_systemLanguage,
-        .get_transform = &get_transform,
+        .get_requiredExtensions = if (implemented.get_requiredExtensions) &get_requiredExtensions else null,
+        .get_systemLanguage = if (implemented.get_systemLanguage) &get_systemLanguage else null,
+        .get_transform = if (implemented.get_transform) &get_transform else null,
 
-        .call_getBBox = &call_getBBox,
-        .call_getCTM = &call_getCTM,
-        .call_getScreenCTM = &call_getScreenCTM,
+        .call_getBBox = if (implemented.call_getBBox) &call_getBBox else null,
+        .call_getCTM = if (implemented.call_getCTM) &call_getCTM else null,
+        .call_getScreenCTM = if (implemented.call_getScreenCTM) &call_getScreenCTM else null,
 
         .deinit = &deinit,
     };
@@ -371,6 +373,7 @@ pub const SVGGraphicsElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_transform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_transform) @compileError("SVGGraphicsElementImpl declares no get_transform: SVGGraphicsElement.transform is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_transform) |cached| {
@@ -409,14 +412,31 @@ pub const SVGGraphicsElement = struct {
     }
 
     pub fn call_getCTM(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getCTM) @compileError("SVGGraphicsElementImpl declares no call_getCTM: SVGGraphicsElement.getCTM is not implemented");
         return try SVGGraphicsElementImpl.call_getCTM(instance);
     }
 
     pub fn call_getScreenCTM(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getScreenCTM) @compileError("SVGGraphicsElementImpl declares no call_getScreenCTM: SVGGraphicsElement.getScreenCTM is not implemented");
         return try SVGGraphicsElementImpl.call_getScreenCTM(instance);
     }
 
     pub fn call_getBBox(instance: *runtime.Instance, options: webidl.Opt(SVGBoundingBoxOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getBBox) @compileError("SVGGraphicsElementImpl declares no call_getBBox: SVGGraphicsElement.getBBox is not implemented");
+
         return try SVGGraphicsElementImpl.call_getBBox(instance, options);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_transform = @hasDecl(SVGGraphicsElementImpl, "get_transform"),
+        .get_requiredExtensions = mixins.SVGTests.implemented.get_requiredExtensions,
+        .get_systemLanguage = mixins.SVGTests.implemented.get_systemLanguage,
+        .call_getCTM = @hasDecl(SVGGraphicsElementImpl, "call_getCTM"),
+        .call_getScreenCTM = @hasDecl(SVGGraphicsElementImpl, "call_getScreenCTM"),
+        .call_getBBox = false, // SVGGraphicsElementImpl.call_getBBox is a NotImplemented stub
+    };
 };

@@ -27,14 +27,16 @@ pub const FragmentResult = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .LayoutWorklet = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FragmentResult", implemented, .{
             .{ "inlineSize", "get_inlineSize", null },
             .{ "blockSize", "get_blockSize", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -43,15 +45,15 @@ pub const FragmentResult = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("FragmentResult", implemented, .{
             .{ "inlineSize", "get_inlineSize", null },
             .{ "blockSize", "get_blockSize", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FragmentResult", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -63,8 +65,8 @@ pub const FragmentResult = struct {
     );
 
     const delegates = .{
-        .get_blockSize = &get_blockSize,
-        .get_inlineSize = &get_inlineSize,
+        .get_blockSize = if (implemented.get_blockSize) &get_blockSize else null,
+        .get_inlineSize = if (implemented.get_inlineSize) &get_inlineSize else null,
 
         .deinit = &deinit,
     };
@@ -160,6 +162,7 @@ pub const FragmentResult = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, options: webidl.Opt(FragmentResultOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("FragmentResultImpl declares no call_constructor: FragmentResult's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(FragmentResultImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -177,10 +180,22 @@ pub const FragmentResult = struct {
     }
 
     pub fn get_inlineSize(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inlineSize) @compileError("FragmentResultImpl declares no get_inlineSize: FragmentResult.inlineSize is not implemented");
         return try FragmentResultImpl.get_inlineSize(instance);
     }
 
     pub fn get_blockSize(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_blockSize) @compileError("FragmentResultImpl declares no get_blockSize: FragmentResult.blockSize is not implemented");
         return try FragmentResultImpl.get_blockSize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_inlineSize = false, // FragmentResultImpl.get_inlineSize is a NotImplemented stub
+        .get_blockSize = false, // FragmentResultImpl.get_blockSize is a NotImplemented stub
+        .call_constructor = @hasDecl(FragmentResultImpl, "call_constructor"),
+    };
 };

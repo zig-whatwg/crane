@@ -30,16 +30,18 @@ pub const HTMLAllCollection = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLAllCollection", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "namedItem", "call_namedItem", 1 },
             .{ "item", "call_item", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,12 +53,12 @@ pub const HTMLAllCollection = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLAllCollection", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLAllCollection", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -65,7 +67,7 @@ pub const HTMLAllCollection = struct {
         /// property handlers from this table (webidl.SpecialOperations).
         pub const special_operations: webidl.SpecialOperations = .{
             .indexed_getter = .{ .function = "call_getter", .implemented = @hasDecl(HTMLAllCollectionImpl, "call_getter") },
-            .named_getter = .{ .function = "call_namedItem" },
+            .named_getter = .{ .function = "call_namedItem", .implemented = false },
             .supported_property_name = .{ .function = "isSupportedPropertyName", .implemented = @hasDecl(HTMLAllCollectionImpl, "isSupportedPropertyName") },
             .legacy_unenumerable_named_properties = true,
         };
@@ -80,10 +82,10 @@ pub const HTMLAllCollection = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
-        .call_item = &call_item,
-        .call_namedItem = &call_namedItem,
+        .call_item = if (implemented.call_item) &call_item else null,
+        .call_namedItem = if (implemented.call_namedItem) &call_namedItem else null,
 
         .deinit = &deinit,
     };
@@ -174,6 +176,7 @@ pub const HTMLAllCollection = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("HTMLAllCollectionImpl declares no get_length: HTMLAllCollection.length is not implemented");
         return try HTMLAllCollectionImpl.get_length(instance);
     }
 
@@ -186,12 +189,26 @@ pub const HTMLAllCollection = struct {
     }
 
     pub fn call_namedItem(instance: *runtime.Instance, name: runtime.DOMString) anyerror!?HTMLCollectionOrElement {
+        if (comptime !implemented.call_namedItem) @compileError("HTMLAllCollectionImpl declares no call_namedItem: HTMLAllCollection.namedItem is not implemented");
+
         return try HTMLAllCollectionImpl.call_namedItem(instance, name);
     }
 
     pub fn call_item(instance: *runtime.Instance, nameOrIndex: webidl.Opt(runtime.DOMString)) anyerror!?HTMLCollectionOrElement {
+        if (comptime !implemented.call_item) @compileError("HTMLAllCollectionImpl declares no call_item: HTMLAllCollection.item is not implemented");
+
         return try HTMLAllCollectionImpl.call_item(instance, nameOrIndex);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = false, // HTMLAllCollectionImpl.get_length is a NotImplemented stub
+        .call_namedItem = false, // HTMLAllCollectionImpl.call_namedItem is a NotImplemented stub
+        .call_item = @hasDecl(HTMLAllCollectionImpl, "call_item"),
+    };
 
     /// Get supported property names for named property enumeration (Reflect.ownKeys, etc.)
     /// Per WebIDL spec §3.9.3, returns names in list order for proper enumeration

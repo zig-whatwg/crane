@@ -34,13 +34,15 @@ pub const PeriodicSyncEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .ServiceWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PeriodicSyncEvent", implemented, .{
             .{ "tag", "get_tag", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -56,14 +58,14 @@ pub const PeriodicSyncEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PeriodicSyncEvent", implemented, .{
             .{ "tag", "get_tag", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PeriodicSyncEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -75,7 +77,7 @@ pub const PeriodicSyncEvent = struct {
     );
 
     const delegates = .{
-        .get_tag = &get_tag,
+        .get_tag = if (implemented.get_tag) &get_tag else null,
 
         .deinit = &deinit,
     };
@@ -173,6 +175,7 @@ pub const PeriodicSyncEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, init_data: PeriodicSyncEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("PeriodicSyncEventImpl declares no call_constructor: PeriodicSyncEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(PeriodicSyncEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -190,6 +193,16 @@ pub const PeriodicSyncEvent = struct {
     }
 
     pub fn get_tag(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_tag) @compileError("PeriodicSyncEventImpl declares no get_tag: PeriodicSyncEvent.tag is not implemented");
         return try PeriodicSyncEventImpl.get_tag(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_tag = false, // PeriodicSyncEventImpl.get_tag is a NotImplemented stub
+        .call_constructor = @hasDecl(PeriodicSyncEventImpl, "call_constructor"),
+    };
 };

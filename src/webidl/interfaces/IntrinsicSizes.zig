@@ -26,14 +26,16 @@ pub const IntrinsicSizes = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .LayoutWorklet = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IntrinsicSizes", implemented, .{
             .{ "minContentSize", "get_minContentSize", null },
             .{ "maxContentSize", "get_maxContentSize", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -42,13 +44,13 @@ pub const IntrinsicSizes = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("IntrinsicSizes", implemented, .{
             .{ "minContentSize", "get_minContentSize", null },
             .{ "maxContentSize", "get_maxContentSize", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IntrinsicSizes", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -62,8 +64,8 @@ pub const IntrinsicSizes = struct {
     );
 
     const delegates = .{
-        .get_maxContentSize = &get_maxContentSize,
-        .get_minContentSize = &get_minContentSize,
+        .get_maxContentSize = if (implemented.get_maxContentSize) &get_maxContentSize else null,
+        .get_minContentSize = if (implemented.get_minContentSize) &get_minContentSize else null,
 
         .deinit = &deinit,
     };
@@ -154,10 +156,21 @@ pub const IntrinsicSizes = struct {
     }
 
     pub fn get_minContentSize(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_minContentSize) @compileError("IntrinsicSizesImpl declares no get_minContentSize: IntrinsicSizes.minContentSize is not implemented");
         return try IntrinsicSizesImpl.get_minContentSize(instance);
     }
 
     pub fn get_maxContentSize(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_maxContentSize) @compileError("IntrinsicSizesImpl declares no get_maxContentSize: IntrinsicSizes.maxContentSize is not implemented");
         return try IntrinsicSizesImpl.get_maxContentSize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_minContentSize = false, // IntrinsicSizesImpl.get_minContentSize is a NotImplemented stub
+        .get_maxContentSize = false, // IntrinsicSizesImpl.get_maxContentSize is a NotImplemented stub
+    };
 };

@@ -33,12 +33,13 @@ pub const CSSContainerRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSContainerRule", implemented, .{
             .{ "containerName", "get_containerName", null },
             .{ "containerQuery", "get_containerQuery", null },
             .{ "conditions", "get_conditions", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -46,8 +47,9 @@ pub const CSSContainerRule = struct {
             "conditions",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -59,14 +61,14 @@ pub const CSSContainerRule = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSContainerRule", implemented, .{
             .{ "containerName", "get_containerName", null },
             .{ "containerQuery", "get_containerQuery", null },
             .{ "conditions", "get_conditions", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSContainerRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -80,9 +82,9 @@ pub const CSSContainerRule = struct {
     );
 
     const delegates = .{
-        .get_conditions = &get_conditions,
-        .get_containerName = &get_containerName,
-        .get_containerQuery = &get_containerQuery,
+        .get_conditions = if (implemented.get_conditions) &get_conditions else null,
+        .get_containerName = if (implemented.get_containerName) &get_containerName else null,
+        .get_containerQuery = if (implemented.get_containerQuery) &get_containerQuery else null,
 
         .deinit = &deinit,
     };
@@ -175,14 +177,27 @@ pub const CSSContainerRule = struct {
     }
 
     pub fn get_containerName(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_containerName) @compileError("CSSContainerRuleImpl declares no get_containerName: CSSContainerRule.containerName is not implemented");
         return try CSSContainerRuleImpl.get_containerName(instance);
     }
 
     pub fn get_containerQuery(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_containerQuery) @compileError("CSSContainerRuleImpl declares no get_containerQuery: CSSContainerRule.containerQuery is not implemented");
         return try CSSContainerRuleImpl.get_containerQuery(instance);
     }
 
     pub fn get_conditions(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_conditions) @compileError("CSSContainerRuleImpl declares no get_conditions: CSSContainerRule.conditions is not implemented");
         return try CSSContainerRuleImpl.get_conditions(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_containerName = @hasDecl(CSSContainerRuleImpl, "get_containerName"),
+        .get_containerQuery = @hasDecl(CSSContainerRuleImpl, "get_containerQuery"),
+        .get_conditions = @hasDecl(CSSContainerRuleImpl, "get_conditions"),
+    };
 };

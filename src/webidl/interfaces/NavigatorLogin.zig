@@ -28,13 +28,15 @@ pub const NavigatorLogin = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigatorLogin", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setStatus", "call_setStatus", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -45,10 +47,10 @@ pub const NavigatorLogin = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("NavigatorLogin", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigatorLogin", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -62,7 +64,7 @@ pub const NavigatorLogin = struct {
     );
 
     const delegates = .{
-        .call_setStatus = &call_setStatus,
+        .call_setStatus = if (implemented.call_setStatus) &call_setStatus else null,
 
         .deinit = &deinit,
     };
@@ -153,6 +155,8 @@ pub const NavigatorLogin = struct {
     }
 
     pub fn call_setStatus(instance: *runtime.Instance, status: LoginStatus) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_setStatus) @compileError("NavigatorLoginImpl declares no call_setStatus: NavigatorLogin.setStatus is not implemented");
+
         return try NavigatorLoginImpl.call_setStatus(instance, status);
     }
 
@@ -160,5 +164,13 @@ pub const NavigatorLogin = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_setStatus",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_setStatus = false, // NavigatorLoginImpl.call_setStatus is a NotImplemented stub
     };
 };

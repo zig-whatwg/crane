@@ -30,14 +30,16 @@ pub const SyncManager = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SyncManager", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "register", "call_register", 1 },
             .{ "getTags", "call_getTags", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -49,10 +51,10 @@ pub const SyncManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("SyncManager", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SyncManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -66,8 +68,8 @@ pub const SyncManager = struct {
     );
 
     const delegates = .{
-        .call_getTags = &call_getTags,
-        .call_register = &call_register,
+        .call_getTags = if (implemented.call_getTags) &call_getTags else null,
+        .call_register = if (implemented.call_register) &call_register else null,
 
         .deinit = &deinit,
     };
@@ -158,10 +160,13 @@ pub const SyncManager = struct {
     }
 
     pub fn call_getTags(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getTags) @compileError("SyncManagerImpl declares no call_getTags: SyncManager.getTags is not implemented");
         return try SyncManagerImpl.call_getTags(instance);
     }
 
     pub fn call_register(instance: *runtime.Instance, tag: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_register) @compileError("SyncManagerImpl declares no call_register: SyncManager.register is not implemented");
+
         return try SyncManagerImpl.call_register(instance, tag);
     }
 
@@ -170,5 +175,14 @@ pub const SyncManager = struct {
     pub const promise_returning = .{
         "call_getTags",
         "call_register",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_getTags = false, // SyncManagerImpl.call_getTags is a NotImplemented stub
+        .call_register = false, // SyncManagerImpl.call_register is a NotImplemented stub
     };
 };

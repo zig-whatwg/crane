@@ -33,16 +33,18 @@ pub const CSSTransformComponent = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSTransformComponent", implemented, .{
             .{ "is2D", "get_is2D", "set_is2D" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toMatrix", "call_toMatrix", 0 },
             .{ "toString", "serialize", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,12 +56,12 @@ pub const CSSTransformComponent = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSTransformComponent", implemented, .{
             .{ "is2D", "get_is2D", "set_is2D" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSTransformComponent", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -73,11 +75,11 @@ pub const CSSTransformComponent = struct {
     );
 
     const delegates = .{
-        .get_is2D = &get_is2D,
+        .get_is2D = if (implemented.get_is2D) &get_is2D else null,
 
-        .set_is2D = &set_is2D,
+        .set_is2D = if (implemented.set_is2D) &set_is2D else null,
 
-        .call_toMatrix = &call_toMatrix,
+        .call_toMatrix = if (implemented.call_toMatrix) &call_toMatrix else null,
 
         .deinit = &deinit,
     };
@@ -168,24 +170,40 @@ pub const CSSTransformComponent = struct {
     }
 
     pub fn get_is2D(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_is2D) @compileError("CSSTransformComponentImpl declares no get_is2D: CSSTransformComponent.is2D is not implemented");
         return try CSSTransformComponentImpl.get_is2D(instance);
     }
 
     pub fn set_is2D(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_is2D) @compileError("CSSTransformComponentImpl declares no set_is2D: CSSTransformComponent.is2D is not implemented");
         try CSSTransformComponentImpl.set_is2D(instance, value);
     }
 
     pub fn call_stringifier(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_stringifier) @compileError("CSSTransformComponentImpl declares no call_stringifier: CSSTransformComponent.stringifier is not implemented");
         return try CSSTransformComponentImpl.call_stringifier(instance);
     }
 
     pub fn call_toMatrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_toMatrix) @compileError("CSSTransformComponentImpl declares no call_toMatrix: CSSTransformComponent.toMatrix is not implemented");
         return try CSSTransformComponentImpl.call_toMatrix(instance);
     }
 
     /// Stringifier delegate - toString() implementation
     /// Per WebIDL spec: https://webidl.spec.whatwg.org/#es-stringifier
     pub fn serialize(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.serialize) @compileError("CSSTransformComponentImpl declares no serialize: CSSTransformComponent.toString is not implemented");
         return try CSSTransformComponentImpl.serialize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_is2D = @hasDecl(CSSTransformComponentImpl, "get_is2D"),
+        .set_is2D = @hasDecl(CSSTransformComponentImpl, "set_is2D"),
+        .call_toMatrix = @hasDecl(CSSTransformComponentImpl, "call_toMatrix"),
+        .serialize = @hasDecl(CSSTransformComponentImpl, "serialize"),
+    };
 };

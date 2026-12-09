@@ -28,14 +28,16 @@ pub const SVGTransformList = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGTransformList", implemented, .{
             .{ "length", "get_length", null },
             .{ "numberOfItems", "get_numberOfItems", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "clear", "call_clear", 0 },
             .{ "initialize", "call_initialize", 1 },
             .{ "getItem", "call_getItem", 1 },
@@ -45,7 +47,7 @@ pub const SVGTransformList = struct {
             .{ "appendItem", "call_appendItem", 1 },
             .{ "createSVGTransformFromMatrix", "call_createSVGTransformFromMatrix", 0 },
             .{ "consolidate", "call_consolidate", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -64,13 +66,13 @@ pub const SVGTransformList = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGTransformList", implemented, .{
             .{ "length", "get_length", null },
             .{ "numberOfItems", "get_numberOfItems", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGTransformList", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -92,18 +94,18 @@ pub const SVGTransformList = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
-        .get_numberOfItems = &get_numberOfItems,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_numberOfItems = if (implemented.get_numberOfItems) &get_numberOfItems else null,
 
-        .call_appendItem = &call_appendItem,
-        .call_clear = &call_clear,
-        .call_consolidate = &call_consolidate,
-        .call_createSVGTransformFromMatrix = &call_createSVGTransformFromMatrix,
-        .call_getItem = &call_getItem,
-        .call_initialize = &call_initialize,
-        .call_insertItemBefore = &call_insertItemBefore,
-        .call_removeItem = &call_removeItem,
-        .call_replaceItem = &call_replaceItem,
+        .call_appendItem = if (implemented.call_appendItem) &call_appendItem else null,
+        .call_clear = if (implemented.call_clear) &call_clear else null,
+        .call_consolidate = if (implemented.call_consolidate) &call_consolidate else null,
+        .call_createSVGTransformFromMatrix = if (implemented.call_createSVGTransformFromMatrix) &call_createSVGTransformFromMatrix else null,
+        .call_getItem = if (implemented.call_getItem) &call_getItem else null,
+        .call_initialize = if (implemented.call_initialize) &call_initialize else null,
+        .call_insertItemBefore = if (implemented.call_insertItemBefore) &call_insertItemBefore else null,
+        .call_removeItem = if (implemented.call_removeItem) &call_removeItem else null,
+        .call_replaceItem = if (implemented.call_replaceItem) &call_replaceItem else null,
 
         .deinit = &deinit,
     };
@@ -194,10 +196,12 @@ pub const SVGTransformList = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("SVGTransformListImpl declares no get_length: SVGTransformList.length is not implemented");
         return try SVGTransformListImpl.get_length(instance);
     }
 
     pub fn get_numberOfItems(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_numberOfItems) @compileError("SVGTransformListImpl declares no get_numberOfItems: SVGTransformList.numberOfItems is not implemented");
         return try SVGTransformListImpl.get_numberOfItems(instance);
     }
 
@@ -210,38 +214,54 @@ pub const SVGTransformList = struct {
     }
 
     pub fn call_removeItem(instance: *runtime.Instance, index: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_removeItem) @compileError("SVGTransformListImpl declares no call_removeItem: SVGTransformList.removeItem is not implemented");
+
         return try SVGTransformListImpl.call_removeItem(instance, index);
     }
 
     pub fn call_clear(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clear) @compileError("SVGTransformListImpl declares no call_clear: SVGTransformList.clear is not implemented");
         return try SVGTransformListImpl.call_clear(instance);
     }
 
     pub fn call_appendItem(instance: *runtime.Instance, newItem: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_appendItem) @compileError("SVGTransformListImpl declares no call_appendItem: SVGTransformList.appendItem is not implemented");
+
         return try SVGTransformListImpl.call_appendItem(instance, newItem);
     }
 
     pub fn call_insertItemBefore(instance: *runtime.Instance, newItem: *runtime.Instance, index: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_insertItemBefore) @compileError("SVGTransformListImpl declares no call_insertItemBefore: SVGTransformList.insertItemBefore is not implemented");
+
         return try SVGTransformListImpl.call_insertItemBefore(instance, newItem, index);
     }
 
     pub fn call_initialize(instance: *runtime.Instance, newItem: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_initialize) @compileError("SVGTransformListImpl declares no call_initialize: SVGTransformList.initialize is not implemented");
+
         return try SVGTransformListImpl.call_initialize(instance, newItem);
     }
 
     pub fn call_createSVGTransformFromMatrix(instance: *runtime.Instance, matrix: webidl.Opt(DOMMatrix2DInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createSVGTransformFromMatrix) @compileError("SVGTransformListImpl declares no call_createSVGTransformFromMatrix: SVGTransformList.createSVGTransformFromMatrix is not implemented");
+
         return try SVGTransformListImpl.call_createSVGTransformFromMatrix(instance, matrix);
     }
 
     pub fn call_consolidate(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_consolidate) @compileError("SVGTransformListImpl declares no call_consolidate: SVGTransformList.consolidate is not implemented");
         return try SVGTransformListImpl.call_consolidate(instance);
     }
 
     pub fn call_getItem(instance: *runtime.Instance, index: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getItem) @compileError("SVGTransformListImpl declares no call_getItem: SVGTransformList.getItem is not implemented");
+
         return try SVGTransformListImpl.call_getItem(instance, index);
     }
 
     pub fn call_replaceItem(instance: *runtime.Instance, newItem: *runtime.Instance, index: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_replaceItem) @compileError("SVGTransformListImpl declares no call_replaceItem: SVGTransformList.replaceItem is not implemented");
+
         return try SVGTransformListImpl.call_replaceItem(instance, newItem, index);
     }
 
@@ -255,5 +275,23 @@ pub const SVGTransformList = struct {
         .{ "call_insertItemBefore", 0, "SVGTransform" },
         .{ "call_initialize", 0, "SVGTransform" },
         .{ "call_replaceItem", 0, "SVGTransform" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(SVGTransformListImpl, "get_length"),
+        .get_numberOfItems = @hasDecl(SVGTransformListImpl, "get_numberOfItems"),
+        .call_removeItem = @hasDecl(SVGTransformListImpl, "call_removeItem"),
+        .call_clear = @hasDecl(SVGTransformListImpl, "call_clear"),
+        .call_appendItem = @hasDecl(SVGTransformListImpl, "call_appendItem"),
+        .call_insertItemBefore = @hasDecl(SVGTransformListImpl, "call_insertItemBefore"),
+        .call_initialize = @hasDecl(SVGTransformListImpl, "call_initialize"),
+        .call_createSVGTransformFromMatrix = @hasDecl(SVGTransformListImpl, "call_createSVGTransformFromMatrix"),
+        .call_consolidate = @hasDecl(SVGTransformListImpl, "call_consolidate"),
+        .call_getItem = @hasDecl(SVGTransformListImpl, "call_getItem"),
+        .call_replaceItem = @hasDecl(SVGTransformListImpl, "call_replaceItem"),
     };
 };

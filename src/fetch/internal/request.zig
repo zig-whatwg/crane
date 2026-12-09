@@ -26,6 +26,7 @@ pub const NetworkContext = @import("../network/network_context.zig").NetworkCont
 pub const CapturedBlobEntry = @import("url_record").URLRecord.BlobEntry;
 
 const fetch_timing = @import("fetch_timing.zig");
+const load_priority = @import("load_priority.zig");
 
 /// What a request's client hears of the request's timing once its response
 /// is over: the arguments Fetch "fetch response handover" step 4.2's report
@@ -597,10 +598,10 @@ pub const InternalRequest = struct {
     /// Priority
     priority: Priority = .auto,
 
-    /// Internal priority (implementation-defined).
-    /// KEEP: Uses *anyopaque because this is explicitly "implementation-defined"
-    /// per the Fetch spec, allowing any internal priority representation.
-    internal_priority: ?*anyopaque = null,
+    /// Internal priority: "null or an implementation-defined object" -
+    /// Crane's is Chrome's urgency and incremental flag (load_priority.zig),
+    /// set by "fetch" step 15 unless the request's maker set it first.
+    internal_priority: ?load_priority.InternalPriority = null,
 
     // === Origin/Policy Fields ===
 

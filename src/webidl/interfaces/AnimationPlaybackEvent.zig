@@ -34,14 +34,16 @@ pub const AnimationPlaybackEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AnimationPlaybackEvent", implemented, .{
             .{ "currentTime", "get_currentTime", null },
             .{ "timelineTime", "get_timelineTime", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -56,15 +58,15 @@ pub const AnimationPlaybackEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AnimationPlaybackEvent", implemented, .{
             .{ "currentTime", "get_currentTime", null },
             .{ "timelineTime", "get_timelineTime", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AnimationPlaybackEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -78,8 +80,8 @@ pub const AnimationPlaybackEvent = struct {
     );
 
     const delegates = .{
-        .get_currentTime = &get_currentTime,
-        .get_timelineTime = &get_timelineTime,
+        .get_currentTime = if (implemented.get_currentTime) &get_currentTime else null,
+        .get_timelineTime = if (implemented.get_timelineTime) &get_timelineTime else null,
 
         .deinit = &deinit,
     };
@@ -177,6 +179,7 @@ pub const AnimationPlaybackEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(AnimationPlaybackEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AnimationPlaybackEventImpl declares no call_constructor: AnimationPlaybackEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AnimationPlaybackEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -194,10 +197,22 @@ pub const AnimationPlaybackEvent = struct {
     }
 
     pub fn get_currentTime(instance: *runtime.Instance) anyerror!?CSSNumberish {
+        if (comptime !implemented.get_currentTime) @compileError("AnimationPlaybackEventImpl declares no get_currentTime: AnimationPlaybackEvent.currentTime is not implemented");
         return try AnimationPlaybackEventImpl.get_currentTime(instance);
     }
 
     pub fn get_timelineTime(instance: *runtime.Instance) anyerror!?CSSNumberish {
+        if (comptime !implemented.get_timelineTime) @compileError("AnimationPlaybackEventImpl declares no get_timelineTime: AnimationPlaybackEvent.timelineTime is not implemented");
         return try AnimationPlaybackEventImpl.get_timelineTime(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_currentTime = @hasDecl(AnimationPlaybackEventImpl, "get_currentTime"),
+        .get_timelineTime = @hasDecl(AnimationPlaybackEventImpl, "get_timelineTime"),
+        .call_constructor = @hasDecl(AnimationPlaybackEventImpl, "call_constructor"),
+    };
 };

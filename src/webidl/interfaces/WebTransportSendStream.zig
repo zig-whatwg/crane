@@ -38,17 +38,19 @@ pub const WebTransportSendStream = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WebTransportSendStream", implemented, .{
             .{ "sendGroup", "get_sendGroup", "set_sendGroup" },
             .{ "sendOrder", "get_sendOrder", "set_sendOrder" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getStats", "call_getStats", 0 },
             .{ "getWriter", "call_getWriter", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -63,13 +65,13 @@ pub const WebTransportSendStream = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WebTransportSendStream", implemented, .{
             .{ "sendGroup", "get_sendGroup", "set_sendGroup" },
             .{ "sendOrder", "get_sendOrder", "set_sendOrder" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WebTransportSendStream", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -83,14 +85,14 @@ pub const WebTransportSendStream = struct {
     );
 
     const delegates = .{
-        .get_sendGroup = &get_sendGroup,
-        .get_sendOrder = &get_sendOrder,
+        .get_sendGroup = if (implemented.get_sendGroup) &get_sendGroup else null,
+        .get_sendOrder = if (implemented.get_sendOrder) &get_sendOrder else null,
 
-        .set_sendGroup = &set_sendGroup,
-        .set_sendOrder = &set_sendOrder,
+        .set_sendGroup = if (implemented.set_sendGroup) &set_sendGroup else null,
+        .set_sendOrder = if (implemented.set_sendOrder) &set_sendOrder else null,
 
-        .call_getStats = &call_getStats,
-        .call_getWriter = &call_getWriter,
+        .call_getStats = if (implemented.call_getStats) &call_getStats else null,
+        .call_getWriter = if (implemented.call_getWriter) &call_getWriter else null,
 
         .deinit = &deinit,
     };
@@ -183,26 +185,32 @@ pub const WebTransportSendStream = struct {
     }
 
     pub fn get_sendGroup(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_sendGroup) @compileError("WebTransportSendStreamImpl declares no get_sendGroup: WebTransportSendStream.sendGroup is not implemented");
         return try WebTransportSendStreamImpl.get_sendGroup(instance);
     }
 
     pub fn set_sendGroup(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_sendGroup) @compileError("WebTransportSendStreamImpl declares no set_sendGroup: WebTransportSendStream.sendGroup is not implemented");
         try WebTransportSendStreamImpl.set_sendGroup(instance, value);
     }
 
     pub fn get_sendOrder(instance: *runtime.Instance) anyerror!i64 {
+        if (comptime !implemented.get_sendOrder) @compileError("WebTransportSendStreamImpl declares no get_sendOrder: WebTransportSendStream.sendOrder is not implemented");
         return try WebTransportSendStreamImpl.get_sendOrder(instance);
     }
 
     pub fn set_sendOrder(instance: *runtime.Instance, value: i64) anyerror!void {
+        if (comptime !implemented.set_sendOrder) @compileError("WebTransportSendStreamImpl declares no set_sendOrder: WebTransportSendStream.sendOrder is not implemented");
         try WebTransportSendStreamImpl.set_sendOrder(instance, value);
     }
 
     pub fn call_getStats(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getStats) @compileError("WebTransportSendStreamImpl declares no call_getStats: WebTransportSendStream.getStats is not implemented");
         return try WebTransportSendStreamImpl.call_getStats(instance);
     }
 
     pub fn call_getWriter(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getWriter) @compileError("WebTransportSendStreamImpl declares no call_getWriter: WebTransportSendStream.getWriter is not implemented");
         return try WebTransportSendStreamImpl.call_getWriter(instance);
     }
 
@@ -218,5 +226,18 @@ pub const WebTransportSendStream = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_getStats",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_sendGroup = false, // hidden: WebTransportSendStreamImpl.set_sendGroup is a NotImplemented stub
+        .set_sendGroup = false, // WebTransportSendStreamImpl.set_sendGroup is a NotImplemented stub
+        .get_sendOrder = false, // WebTransportSendStreamImpl.get_sendOrder is a NotImplemented stub
+        .set_sendOrder = false, // WebTransportSendStreamImpl.set_sendOrder is a NotImplemented stub
+        .call_getStats = false, // WebTransportSendStreamImpl.call_getStats is a NotImplemented stub
+        .call_getWriter = false, // WebTransportSendStreamImpl.call_getWriter is a NotImplemented stub
     };
 };

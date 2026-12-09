@@ -22,13 +22,15 @@ pub const NavigatorCrossOriginStorage = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigatorCrossOriginStorage", implemented, .{
             .{ "crossOriginStorage", "get_crossOriginStorage", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -37,12 +39,12 @@ pub const NavigatorCrossOriginStorage = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NavigatorCrossOriginStorage", implemented, .{
             .{ "crossOriginStorage", "get_crossOriginStorage", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigatorCrossOriginStorage", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -74,6 +76,7 @@ pub const NavigatorCrossOriginStorage = struct {
 
     /// Extended attributes: [SameObject], [SecureContext]
     pub fn get_crossOriginStorage(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_crossOriginStorage) @compileError("NavigatorCrossOriginStorageImpl declares no get_crossOriginStorage: NavigatorCrossOriginStorage.crossOriginStorage is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_crossOriginStorage) |cached| {
@@ -84,4 +87,12 @@ pub const NavigatorCrossOriginStorage = struct {
         state.own.cached_crossOriginStorage = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_crossOriginStorage = false, // NavigatorCrossOriginStorageImpl.get_crossOriginStorage is a NotImplemented stub
+    };
 };

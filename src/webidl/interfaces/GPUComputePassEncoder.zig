@@ -48,13 +48,15 @@ pub const GPUComputePassEncoder = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPUComputePassEncoder", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setPipeline", "call_setPipeline", 1 },
             .{ "dispatchWorkgroups", "call_dispatchWorkgroups", 1 },
             .{ "dispatchWorkgroupsIndirect", "call_dispatchWorkgroupsIndirect", 2 },
@@ -64,7 +66,7 @@ pub const GPUComputePassEncoder = struct {
             .{ "insertDebugMarker", "call_insertDebugMarker", 1 },
             .{ "setBindGroup", "call_setBindGroup", 2 },
             .{ "setImmediates", "call_setImmediates", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -83,12 +85,12 @@ pub const GPUComputePassEncoder = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPUComputePassEncoder", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPUComputePassEncoder", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -102,19 +104,19 @@ pub const GPUComputePassEncoder = struct {
     );
 
     const delegates = .{
-        .get_label = &get_label,
+        .get_label = if (implemented.get_label) &get_label else null,
 
-        .set_label = &set_label,
+        .set_label = if (implemented.set_label) &set_label else null,
 
-        .call_dispatchWorkgroups = &call_dispatchWorkgroups,
-        .call_dispatchWorkgroupsIndirect = &call_dispatchWorkgroupsIndirect,
-        .call_end = &call_end,
-        .call_insertDebugMarker = &call_insertDebugMarker,
-        .call_popDebugGroup = &call_popDebugGroup,
-        .call_pushDebugGroup = &call_pushDebugGroup,
-        .call_setBindGroup = &call_setBindGroup,
-        .call_setImmediates = &call_setImmediates,
-        .call_setPipeline = &call_setPipeline,
+        .call_dispatchWorkgroups = if (implemented.call_dispatchWorkgroups) &call_dispatchWorkgroups else null,
+        .call_dispatchWorkgroupsIndirect = if (implemented.call_dispatchWorkgroupsIndirect) &call_dispatchWorkgroupsIndirect else null,
+        .call_end = if (implemented.call_end) &call_end else null,
+        .call_insertDebugMarker = if (implemented.call_insertDebugMarker) &call_insertDebugMarker else null,
+        .call_popDebugGroup = if (implemented.call_popDebugGroup) &call_popDebugGroup else null,
+        .call_pushDebugGroup = if (implemented.call_pushDebugGroup) &call_pushDebugGroup else null,
+        .call_setBindGroup = if (implemented.call_setBindGroup) &call_setBindGroup else null,
+        .call_setImmediates = if (implemented.call_setImmediates) &call_setImmediates else null,
+        .call_setPipeline = if (implemented.call_setPipeline) &call_setPipeline else null,
 
         .deinit = &deinit,
     };
@@ -208,12 +210,16 @@ pub const GPUComputePassEncoder = struct {
     pub const set_label = mixins.GPUObjectBase.set_label;
 
     pub fn call_dispatchWorkgroupsIndirect(instance: *runtime.Instance, indirectBuffer: *runtime.Instance, indirectOffset: GPUSize64) anyerror!void {
+        if (comptime !implemented.call_dispatchWorkgroupsIndirect) @compileError("GPUComputePassEncoderImpl declares no call_dispatchWorkgroupsIndirect: GPUComputePassEncoder.dispatchWorkgroupsIndirect is not implemented");
+
         return try GPUComputePassEncoderImpl.call_dispatchWorkgroupsIndirect(instance, indirectBuffer, indirectOffset);
     }
 
     pub const call_setBindGroup = mixins.GPUBindingCommandsMixin.call_setBindGroup;
 
     pub fn call_dispatchWorkgroups(instance: *runtime.Instance, workgroupCountX: GPUSize32, workgroupCountY: webidl.Opt(GPUSize32), workgroupCountZ: webidl.Opt(GPUSize32)) anyerror!void {
+        if (comptime !implemented.call_dispatchWorkgroups) @compileError("GPUComputePassEncoderImpl declares no call_dispatchWorkgroups: GPUComputePassEncoder.dispatchWorkgroups is not implemented");
+
         return try GPUComputePassEncoderImpl.call_dispatchWorkgroups(instance, workgroupCountX, workgroupCountY, workgroupCountZ);
     }
 
@@ -224,12 +230,15 @@ pub const GPUComputePassEncoder = struct {
     pub const call_pushDebugGroup = mixins.GPUDebugCommandsMixin.call_pushDebugGroup;
 
     pub fn call_setPipeline(instance: *runtime.Instance, pipeline: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_setPipeline) @compileError("GPUComputePassEncoderImpl declares no call_setPipeline: GPUComputePassEncoder.setPipeline is not implemented");
+
         return try GPUComputePassEncoderImpl.call_setPipeline(instance, pipeline);
     }
 
     pub const call_popDebugGroup = mixins.GPUDebugCommandsMixin.call_popDebugGroup;
 
     pub fn call_end(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_end) @compileError("GPUComputePassEncoderImpl declares no call_end: GPUComputePassEncoder.end is not implemented");
         return try GPUComputePassEncoderImpl.call_end(instance);
     }
 
@@ -255,5 +264,23 @@ pub const GPUComputePassEncoder = struct {
         .{ "call_setBindGroup", 1, "GPUBindGroup" },
         .{ "call_setBindGroup__1", 1, "GPUBindGroup" },
         .{ "call_setPipeline", 0, "GPUComputePipeline" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_label = mixins.GPUObjectBase.implemented.get_label,
+        .set_label = mixins.GPUObjectBase.implemented.set_label,
+        .call_dispatchWorkgroupsIndirect = false, // GPUComputePassEncoderImpl.call_dispatchWorkgroupsIndirect is a NotImplemented stub
+        .call_setBindGroup = mixins.GPUBindingCommandsMixin.implemented.call_setBindGroup,
+        .call_dispatchWorkgroups = false, // GPUComputePassEncoderImpl.call_dispatchWorkgroups is a NotImplemented stub
+        .call_setImmediates = mixins.GPUBindingCommandsMixin.implemented.call_setImmediates,
+        .call_insertDebugMarker = mixins.GPUDebugCommandsMixin.implemented.call_insertDebugMarker,
+        .call_pushDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_pushDebugGroup,
+        .call_setPipeline = false, // GPUComputePassEncoderImpl.call_setPipeline is a NotImplemented stub
+        .call_popDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_popDebugGroup,
+        .call_end = false, // GPUComputePassEncoderImpl.call_end is a NotImplemented stub
     };
 };

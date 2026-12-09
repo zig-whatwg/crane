@@ -73,15 +73,16 @@ pub const AudioContext = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioContext", implemented, .{
             .{ "baseLatency", "get_baseLatency", null },
             .{ "outputLatency", "get_outputLatency", null },
             .{ "sinkId", "get_sinkId", null },
             .{ "onsinkchange", "get_onsinkchange", "set_onsinkchange" },
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "playbackStats", "get_playbackStats", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -89,8 +90,9 @@ pub const AudioContext = struct {
             "playbackStats",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getOutputTimestamp", "call_getOutputTimestamp", 0 },
             .{ "resume", "call_resume", 0 },
             .{ "suspend", "call_suspend", 0 },
@@ -100,7 +102,7 @@ pub const AudioContext = struct {
             .{ "createMediaStreamSource", "call_createMediaStreamSource", 1 },
             .{ "createMediaStreamTrackSource", "call_createMediaStreamTrackSource", 1 },
             .{ "createMediaStreamDestination", "call_createMediaStreamDestination", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -143,19 +145,19 @@ pub const AudioContext = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioContext", implemented, .{
             .{ "baseLatency", "get_baseLatency", null },
             .{ "outputLatency", "get_outputLatency", null },
             .{ "sinkId", "get_sinkId", null },
             .{ "onsinkchange", "get_onsinkchange", "set_onsinkchange" },
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "playbackStats", "get_playbackStats", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioContext", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// [SecureContext] members - their own, their partial interface's or
         /// their mixin's: hidden in a realm that is not a secure context
@@ -176,25 +178,25 @@ pub const AudioContext = struct {
     );
 
     const delegates = .{
-        .get_baseLatency = &get_baseLatency,
-        .get_onerror = &get_onerror,
-        .get_onsinkchange = &get_onsinkchange,
-        .get_outputLatency = &get_outputLatency,
-        .get_playbackStats = &get_playbackStats,
-        .get_sinkId = &get_sinkId,
+        .get_baseLatency = if (implemented.get_baseLatency) &get_baseLatency else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onsinkchange = if (implemented.get_onsinkchange) &get_onsinkchange else null,
+        .get_outputLatency = if (implemented.get_outputLatency) &get_outputLatency else null,
+        .get_playbackStats = if (implemented.get_playbackStats) &get_playbackStats else null,
+        .get_sinkId = if (implemented.get_sinkId) &get_sinkId else null,
 
-        .set_onerror = &set_onerror,
-        .set_onsinkchange = &set_onsinkchange,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onsinkchange = if (implemented.set_onsinkchange) &set_onsinkchange else null,
 
-        .call_close = &call_close,
-        .call_createMediaElementSource = &call_createMediaElementSource,
-        .call_createMediaStreamDestination = &call_createMediaStreamDestination,
-        .call_createMediaStreamSource = &call_createMediaStreamSource,
-        .call_createMediaStreamTrackSource = &call_createMediaStreamTrackSource,
-        .call_getOutputTimestamp = &call_getOutputTimestamp,
-        .call_resume = &call_resume,
-        .call_setSinkId = &call_setSinkId,
-        .call_suspend = &call_suspend,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_createMediaElementSource = if (implemented.call_createMediaElementSource) &call_createMediaElementSource else null,
+        .call_createMediaStreamDestination = if (implemented.call_createMediaStreamDestination) &call_createMediaStreamDestination else null,
+        .call_createMediaStreamSource = if (implemented.call_createMediaStreamSource) &call_createMediaStreamSource else null,
+        .call_createMediaStreamTrackSource = if (implemented.call_createMediaStreamTrackSource) &call_createMediaStreamTrackSource else null,
+        .call_getOutputTimestamp = if (implemented.call_getOutputTimestamp) &call_getOutputTimestamp else null,
+        .call_resume = if (implemented.call_resume) &call_resume else null,
+        .call_setSinkId = if (implemented.call_setSinkId) &call_setSinkId else null,
+        .call_suspend = if (implemented.call_suspend) &call_suspend else null,
 
         .deinit = &deinit,
     };
@@ -293,6 +295,7 @@ pub const AudioContext = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, contextOptions: webidl.Opt(AudioContextOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AudioContextImpl declares no call_constructor: AudioContext's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AudioContextImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -310,42 +313,46 @@ pub const AudioContext = struct {
     }
 
     pub fn get_baseLatency(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_baseLatency) @compileError("AudioContextImpl declares no get_baseLatency: AudioContext.baseLatency is not implemented");
         return try AudioContextImpl.get_baseLatency(instance);
     }
 
     pub fn get_outputLatency(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_outputLatency) @compileError("AudioContextImpl declares no get_outputLatency: AudioContext.outputLatency is not implemented");
         return try AudioContextImpl.get_outputLatency(instance);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn get_sinkId(instance: *runtime.Instance) anyerror!DOMStringOrAudioSinkInfo {
+        if (comptime !implemented.get_sinkId) @compileError("AudioContextImpl declares no get_sinkId: AudioContext.sinkId is not implemented");
         return try AudioContextImpl.get_sinkId(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onsinkchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioContextImpl, "get_onsinkchange")) return try AudioContextImpl.get_onsinkchange(instance);
+        if (comptime !@hasDecl(AudioContextImpl, "get_onsinkchange")) @compileError("AudioContextImpl.get_onsinkchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onsinkchange");
     }
 
     pub fn set_onsinkchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioContextImpl, "set_onsinkchange")) return try AudioContextImpl.set_onsinkchange(instance, value);
+        if (comptime !@hasDecl(AudioContextImpl, "set_onsinkchange")) @compileError("AudioContextImpl.set_onsinkchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onsinkchange", value);
     }
 
     pub fn get_onerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioContextImpl, "get_onerror")) return try AudioContextImpl.get_onerror(instance);
+        if (comptime !@hasDecl(AudioContextImpl, "get_onerror")) @compileError("AudioContextImpl.get_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onerror");
     }
 
     pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioContextImpl, "set_onerror")) return try AudioContextImpl.set_onerror(instance, value);
+        if (comptime !@hasDecl(AudioContextImpl, "set_onerror")) @compileError("AudioContextImpl.set_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onerror", value);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_playbackStats(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_playbackStats) @compileError("AudioContextImpl declares no get_playbackStats: AudioContext.playbackStats is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_playbackStats) |cached| {
@@ -358,39 +365,52 @@ pub const AudioContext = struct {
     }
 
     pub fn call_createMediaStreamTrackSource(instance: *runtime.Instance, mediaStreamTrack: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createMediaStreamTrackSource) @compileError("AudioContextImpl declares no call_createMediaStreamTrackSource: AudioContext.createMediaStreamTrackSource is not implemented");
+
         return try AudioContextImpl.call_createMediaStreamTrackSource(instance, mediaStreamTrack);
     }
 
     pub fn call_createMediaElementSource(instance: *runtime.Instance, mediaElement: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createMediaElementSource) @compileError("AudioContextImpl declares no call_createMediaElementSource: AudioContext.createMediaElementSource is not implemented");
+
         return try AudioContextImpl.call_createMediaElementSource(instance, mediaElement);
     }
 
     pub fn call_createMediaStreamDestination(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createMediaStreamDestination) @compileError("AudioContextImpl declares no call_createMediaStreamDestination: AudioContext.createMediaStreamDestination is not implemented");
         return try AudioContextImpl.call_createMediaStreamDestination(instance);
     }
 
     pub fn call_resume(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_resume) @compileError("AudioContextImpl declares no call_resume: AudioContext.resume is not implemented");
         return try AudioContextImpl.call_resume(instance);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_setSinkId(instance: *runtime.Instance, sinkId: DOMStringOrAudioSinkOptions) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_setSinkId) @compileError("AudioContextImpl declares no call_setSinkId: AudioContext.setSinkId is not implemented");
+
         return try AudioContextImpl.call_setSinkId(instance, sinkId);
     }
 
     pub fn call_suspend(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_suspend) @compileError("AudioContextImpl declares no call_suspend: AudioContext.suspend is not implemented");
         return try AudioContextImpl.call_suspend(instance);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_close) @compileError("AudioContextImpl declares no call_close: AudioContext.close is not implemented");
         return try AudioContextImpl.call_close(instance);
     }
 
     pub fn call_getOutputTimestamp(instance: *runtime.Instance) anyerror!AudioTimestamp {
+        if (comptime !implemented.call_getOutputTimestamp) @compileError("AudioContextImpl declares no call_getOutputTimestamp: AudioContext.getOutputTimestamp is not implemented");
         return try AudioContextImpl.call_getOutputTimestamp(instance);
     }
 
     pub fn call_createMediaStreamSource(instance: *runtime.Instance, mediaStream: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createMediaStreamSource) @compileError("AudioContextImpl declares no call_createMediaStreamSource: AudioContext.createMediaStreamSource is not implemented");
+
         return try AudioContextImpl.call_createMediaStreamSource(instance, mediaStream);
     }
 
@@ -414,5 +434,30 @@ pub const AudioContext = struct {
         "call_setSinkId",
         "call_suspend",
         "call_close",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_baseLatency = false, // AudioContextImpl.get_baseLatency is a NotImplemented stub
+        .get_outputLatency = false, // AudioContextImpl.get_outputLatency is a NotImplemented stub
+        .get_sinkId = false, // AudioContextImpl.get_sinkId is a NotImplemented stub
+        .get_onsinkchange = true,
+        .set_onsinkchange = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_playbackStats = false, // AudioContextImpl.get_playbackStats is a NotImplemented stub
+        .call_createMediaStreamTrackSource = false, // AudioContextImpl.call_createMediaStreamTrackSource is a NotImplemented stub
+        .call_createMediaElementSource = false, // AudioContextImpl.call_createMediaElementSource is a NotImplemented stub
+        .call_createMediaStreamDestination = false, // AudioContextImpl.call_createMediaStreamDestination is a NotImplemented stub
+        .call_resume = false, // AudioContextImpl.call_resume is a NotImplemented stub
+        .call_setSinkId = false, // AudioContextImpl.call_setSinkId is a NotImplemented stub
+        .call_suspend = false, // AudioContextImpl.call_suspend is a NotImplemented stub
+        .call_close = false, // AudioContextImpl.call_close is a NotImplemented stub
+        .call_getOutputTimestamp = false, // AudioContextImpl.call_getOutputTimestamp is a NotImplemented stub
+        .call_createMediaStreamSource = false, // AudioContextImpl.call_createMediaStreamSource is a NotImplemented stub
+        .call_constructor = @hasDecl(AudioContextImpl, "call_constructor"),
     };
 };

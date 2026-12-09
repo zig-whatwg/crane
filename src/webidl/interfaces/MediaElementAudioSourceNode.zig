@@ -42,10 +42,11 @@ pub const MediaElementAudioSourceNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaElementAudioSourceNode", implemented, .{
             .{ "mediaElement", "get_mediaElement", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -53,8 +54,9 @@ pub const MediaElementAudioSourceNode = struct {
             "mediaElement",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -77,14 +79,14 @@ pub const MediaElementAudioSourceNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaElementAudioSourceNode", implemented, .{
             .{ "mediaElement", "get_mediaElement", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaElementAudioSourceNode", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -97,7 +99,7 @@ pub const MediaElementAudioSourceNode = struct {
     );
 
     const delegates = .{
-        .get_mediaElement = &get_mediaElement,
+        .get_mediaElement = if (implemented.get_mediaElement) &get_mediaElement else null,
 
         .deinit = &deinit,
     };
@@ -196,6 +198,7 @@ pub const MediaElementAudioSourceNode = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, context: *runtime.Instance, options: MediaElementAudioSourceOptions) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MediaElementAudioSourceNodeImpl declares no call_constructor: MediaElementAudioSourceNode's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MediaElementAudioSourceNodeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -221,6 +224,7 @@ pub const MediaElementAudioSourceNode = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_mediaElement(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_mediaElement) @compileError("MediaElementAudioSourceNodeImpl declares no get_mediaElement: MediaElementAudioSourceNode.mediaElement is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_mediaElement) |cached| {
@@ -231,4 +235,13 @@ pub const MediaElementAudioSourceNode = struct {
         state.own.cached_mediaElement = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_mediaElement = false, // MediaElementAudioSourceNodeImpl.get_mediaElement is a NotImplemented stub
+        .call_constructor = @hasDecl(MediaElementAudioSourceNodeImpl, "call_constructor"),
+    };
 };

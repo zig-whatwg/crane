@@ -32,16 +32,18 @@ pub const Crypto = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Crypto", implemented, .{
             .{ "subtle", "get_subtle", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getRandomValues", "call_getRandomValues", 1 },
             .{ "randomUUID", "call_randomUUID", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,12 +55,12 @@ pub const Crypto = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Crypto", implemented, .{
             .{ "subtle", "get_subtle", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Crypto", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -80,10 +82,10 @@ pub const Crypto = struct {
     );
 
     const delegates = .{
-        .get_subtle = &get_subtle,
+        .get_subtle = if (implemented.get_subtle) &get_subtle else null,
 
-        .call_getRandomValues = &call_getRandomValues,
-        .call_randomUUID = &call_randomUUID,
+        .call_getRandomValues = if (implemented.call_getRandomValues) &call_getRandomValues else null,
+        .call_randomUUID = if (implemented.call_randomUUID) &call_randomUUID else null,
 
         .deinit = &deinit,
     };
@@ -175,15 +177,29 @@ pub const Crypto = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn get_subtle(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_subtle) @compileError("CryptoImpl declares no get_subtle: Crypto.subtle is not implemented");
         return try CryptoImpl.get_subtle(instance);
     }
 
     pub fn call_getRandomValues(instance: *runtime.Instance, array: ArrayBufferView) anyerror!ArrayBufferView {
+        if (comptime !implemented.call_getRandomValues) @compileError("CryptoImpl declares no call_getRandomValues: Crypto.getRandomValues is not implemented");
+
         return try CryptoImpl.call_getRandomValues(instance, array);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_randomUUID(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_randomUUID) @compileError("CryptoImpl declares no call_randomUUID: Crypto.randomUUID is not implemented");
         return try CryptoImpl.call_randomUUID(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_subtle = @hasDecl(CryptoImpl, "get_subtle"),
+        .call_getRandomValues = @hasDecl(CryptoImpl, "call_getRandomValues"),
+        .call_randomUUID = @hasDecl(CryptoImpl, "call_randomUUID"),
+    };
 };

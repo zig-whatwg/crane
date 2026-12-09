@@ -30,13 +30,15 @@ pub const WebGLObject = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WebGLObject", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -45,12 +47,12 @@ pub const WebGLObject = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WebGLObject", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WebGLObject", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -64,9 +66,9 @@ pub const WebGLObject = struct {
     );
 
     const delegates = .{
-        .get_label = &get_label,
+        .get_label = if (implemented.get_label) &get_label else null,
 
-        .set_label = &set_label,
+        .set_label = if (implemented.set_label) &set_label else null,
 
         .deinit = &deinit,
     };
@@ -157,10 +159,21 @@ pub const WebGLObject = struct {
     }
 
     pub fn get_label(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_label) @compileError("WebGLObjectImpl declares no get_label: WebGLObject.label is not implemented");
         return try WebGLObjectImpl.get_label(instance);
     }
 
     pub fn set_label(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+        if (comptime !implemented.set_label) @compileError("WebGLObjectImpl declares no set_label: WebGLObject.label is not implemented");
         try WebGLObjectImpl.set_label(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_label = false, // WebGLObjectImpl.get_label is a NotImplemented stub
+        .set_label = false, // WebGLObjectImpl.set_label is a NotImplemented stub
+    };
 };

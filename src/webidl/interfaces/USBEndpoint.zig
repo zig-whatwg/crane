@@ -37,16 +37,18 @@ pub const USBEndpoint = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{ "SharedWorker", "ServiceWorker" };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("USBEndpoint", implemented, .{
             .{ "endpointNumber", "get_endpointNumber", null },
             .{ "direction", "get_direction", null },
             .{ "type", "get_type", null },
             .{ "packetSize", "get_packetSize", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -55,17 +57,17 @@ pub const USBEndpoint = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("USBEndpoint", implemented, .{
             .{ "endpointNumber", "get_endpointNumber", null },
             .{ "direction", "get_direction", null },
             .{ "type", "get_type", null },
             .{ "packetSize", "get_packetSize", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("USBEndpoint", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -77,10 +79,10 @@ pub const USBEndpoint = struct {
     );
 
     const delegates = .{
-        .get_direction = &get_direction,
-        .get_endpointNumber = &get_endpointNumber,
-        .get_packetSize = &get_packetSize,
-        .get_type = &get_type,
+        .get_direction = if (implemented.get_direction) &get_direction else null,
+        .get_endpointNumber = if (implemented.get_endpointNumber) &get_endpointNumber else null,
+        .get_packetSize = if (implemented.get_packetSize) &get_packetSize else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
         .deinit = &deinit,
     };
@@ -176,6 +178,7 @@ pub const USBEndpoint = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, alternate: *runtime.Instance, endpointNumber: u8, direction: USBDirection) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("USBEndpointImpl declares no call_constructor: USBEndpoint's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(USBEndpointImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -200,18 +203,34 @@ pub const USBEndpoint = struct {
     };
 
     pub fn get_endpointNumber(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_endpointNumber) @compileError("USBEndpointImpl declares no get_endpointNumber: USBEndpoint.endpointNumber is not implemented");
         return try USBEndpointImpl.get_endpointNumber(instance);
     }
 
     pub fn get_direction(instance: *runtime.Instance) anyerror!USBDirection {
+        if (comptime !implemented.get_direction) @compileError("USBEndpointImpl declares no get_direction: USBEndpoint.direction is not implemented");
         return try USBEndpointImpl.get_direction(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!USBEndpointType {
+        if (comptime !implemented.get_type) @compileError("USBEndpointImpl declares no get_type: USBEndpoint.type is not implemented");
         return try USBEndpointImpl.get_type(instance);
     }
 
     pub fn get_packetSize(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_packetSize) @compileError("USBEndpointImpl declares no get_packetSize: USBEndpoint.packetSize is not implemented");
         return try USBEndpointImpl.get_packetSize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_endpointNumber = false, // USBEndpointImpl.get_endpointNumber is a NotImplemented stub
+        .get_direction = false, // USBEndpointImpl.get_direction is a NotImplemented stub
+        .get_type = false, // USBEndpointImpl.get_type is a NotImplemented stub
+        .get_packetSize = false, // USBEndpointImpl.get_packetSize is a NotImplemented stub
+        .call_constructor = @hasDecl(USBEndpointImpl, "call_constructor"),
+    };
 };

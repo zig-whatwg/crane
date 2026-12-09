@@ -36,13 +36,14 @@ pub const USBInterface = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{ "SharedWorker", "ServiceWorker" };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("USBInterface", implemented, .{
             .{ "interfaceNumber", "get_interfaceNumber", null },
             .{ "alternate", "get_alternate", null },
             .{ "alternates", "get_alternates", null },
             .{ "claimed", "get_claimed", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -50,8 +51,9 @@ pub const USBInterface = struct {
             "alternates",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -60,17 +62,17 @@ pub const USBInterface = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("USBInterface", implemented, .{
             .{ "interfaceNumber", "get_interfaceNumber", null },
             .{ "alternate", "get_alternate", null },
             .{ "alternates", "get_alternates", null },
             .{ "claimed", "get_claimed", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("USBInterface", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -82,10 +84,10 @@ pub const USBInterface = struct {
     );
 
     const delegates = .{
-        .get_alternate = &get_alternate,
-        .get_alternates = &get_alternates,
-        .get_claimed = &get_claimed,
-        .get_interfaceNumber = &get_interfaceNumber,
+        .get_alternate = if (implemented.get_alternate) &get_alternate else null,
+        .get_alternates = if (implemented.get_alternates) &get_alternates else null,
+        .get_claimed = if (implemented.get_claimed) &get_claimed else null,
+        .get_interfaceNumber = if (implemented.get_interfaceNumber) &get_interfaceNumber else null,
 
         .deinit = &deinit,
     };
@@ -181,6 +183,7 @@ pub const USBInterface = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, configuration: *runtime.Instance, interfaceNumber: u8) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("USBInterfaceImpl declares no call_constructor: USBInterface's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(USBInterfaceImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -205,18 +208,34 @@ pub const USBInterface = struct {
     };
 
     pub fn get_interfaceNumber(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_interfaceNumber) @compileError("USBInterfaceImpl declares no get_interfaceNumber: USBInterface.interfaceNumber is not implemented");
         return try USBInterfaceImpl.get_interfaceNumber(instance);
     }
 
     pub fn get_alternate(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_alternate) @compileError("USBInterfaceImpl declares no get_alternate: USBInterface.alternate is not implemented");
         return try USBInterfaceImpl.get_alternate(instance);
     }
 
     pub fn get_alternates(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_alternates) @compileError("USBInterfaceImpl declares no get_alternates: USBInterface.alternates is not implemented");
         return try USBInterfaceImpl.get_alternates(instance);
     }
 
     pub fn get_claimed(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_claimed) @compileError("USBInterfaceImpl declares no get_claimed: USBInterface.claimed is not implemented");
         return try USBInterfaceImpl.get_claimed(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_interfaceNumber = false, // USBInterfaceImpl.get_interfaceNumber is a NotImplemented stub
+        .get_alternate = false, // USBInterfaceImpl.get_alternate is a NotImplemented stub
+        .get_alternates = false, // USBInterfaceImpl.get_alternates is a NotImplemented stub
+        .get_claimed = false, // USBInterfaceImpl.get_claimed is a NotImplemented stub
+        .call_constructor = @hasDecl(USBInterfaceImpl, "call_constructor"),
+    };
 };

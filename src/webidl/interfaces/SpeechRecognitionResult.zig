@@ -28,18 +28,20 @@ pub const SpeechRecognitionResult = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SpeechRecognitionResult", implemented, .{
             .{ "length", "get_length", null },
             .{ "isFinal", "get_isFinal", null },
             .{ "speechStartTime", "get_speechStartTime", null },
             .{ "speechEndTime", "get_speechEndTime", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "item", "call_item", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -50,15 +52,15 @@ pub const SpeechRecognitionResult = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SpeechRecognitionResult", implemented, .{
             .{ "length", "get_length", null },
             .{ "isFinal", "get_isFinal", null },
             .{ "speechStartTime", "get_speechStartTime", null },
             .{ "speechEndTime", "get_speechEndTime", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SpeechRecognitionResult", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -66,7 +68,7 @@ pub const SpeechRecognitionResult = struct {
         /// the function that runs each. The binding installs indexed and named
         /// property handlers from this table (webidl.SpecialOperations).
         pub const special_operations: webidl.SpecialOperations = .{
-            .indexed_getter = .{ .function = "call_item" },
+            .indexed_getter = .{ .function = "call_item", .implemented = false },
         };
     };
 
@@ -79,12 +81,12 @@ pub const SpeechRecognitionResult = struct {
     );
 
     const delegates = .{
-        .get_isFinal = &get_isFinal,
-        .get_length = &get_length,
-        .get_speechEndTime = &get_speechEndTime,
-        .get_speechStartTime = &get_speechStartTime,
+        .get_isFinal = if (implemented.get_isFinal) &get_isFinal else null,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_speechEndTime = if (implemented.get_speechEndTime) &get_speechEndTime else null,
+        .get_speechStartTime = if (implemented.get_speechStartTime) &get_speechStartTime else null,
 
-        .call_item = &call_item,
+        .call_item = if (implemented.call_item) &call_item else null,
 
         .deinit = &deinit,
     };
@@ -175,22 +177,40 @@ pub const SpeechRecognitionResult = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("SpeechRecognitionResultImpl declares no get_length: SpeechRecognitionResult.length is not implemented");
         return try SpeechRecognitionResultImpl.get_length(instance);
     }
 
     pub fn get_isFinal(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isFinal) @compileError("SpeechRecognitionResultImpl declares no get_isFinal: SpeechRecognitionResult.isFinal is not implemented");
         return try SpeechRecognitionResultImpl.get_isFinal(instance);
     }
 
     pub fn get_speechStartTime(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_speechStartTime) @compileError("SpeechRecognitionResultImpl declares no get_speechStartTime: SpeechRecognitionResult.speechStartTime is not implemented");
         return try SpeechRecognitionResultImpl.get_speechStartTime(instance);
     }
 
     pub fn get_speechEndTime(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_speechEndTime) @compileError("SpeechRecognitionResultImpl declares no get_speechEndTime: SpeechRecognitionResult.speechEndTime is not implemented");
         return try SpeechRecognitionResultImpl.get_speechEndTime(instance);
     }
 
     pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_item) @compileError("SpeechRecognitionResultImpl declares no call_item: SpeechRecognitionResult.item is not implemented");
+
         return try SpeechRecognitionResultImpl.call_item(instance, index);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = false, // SpeechRecognitionResultImpl.get_length is a NotImplemented stub
+        .get_isFinal = false, // SpeechRecognitionResultImpl.get_isFinal is a NotImplemented stub
+        .get_speechStartTime = false, // SpeechRecognitionResultImpl.get_speechStartTime is a NotImplemented stub
+        .get_speechEndTime = false, // SpeechRecognitionResultImpl.get_speechEndTime is a NotImplemented stub
+        .call_item = false, // SpeechRecognitionResultImpl.call_item is a NotImplemented stub
+    };
 };

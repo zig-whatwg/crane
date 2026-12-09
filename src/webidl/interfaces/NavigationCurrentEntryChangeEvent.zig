@@ -35,14 +35,16 @@ pub const NavigationCurrentEntryChangeEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigationCurrentEntryChangeEvent", implemented, .{
             .{ "navigationType", "get_navigationType", null },
             .{ "from", "get_from", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -57,15 +59,15 @@ pub const NavigationCurrentEntryChangeEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NavigationCurrentEntryChangeEvent", implemented, .{
             .{ "navigationType", "get_navigationType", null },
             .{ "from", "get_from", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigationCurrentEntryChangeEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -79,8 +81,8 @@ pub const NavigationCurrentEntryChangeEvent = struct {
     );
 
     const delegates = .{
-        .get_from = &get_from,
-        .get_navigationType = &get_navigationType,
+        .get_from = if (implemented.get_from) &get_from else null,
+        .get_navigationType = if (implemented.get_navigationType) &get_navigationType else null,
 
         .deinit = &deinit,
     };
@@ -178,6 +180,7 @@ pub const NavigationCurrentEntryChangeEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: NavigationCurrentEntryChangeEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("NavigationCurrentEntryChangeEventImpl declares no call_constructor: NavigationCurrentEntryChangeEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(NavigationCurrentEntryChangeEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -195,10 +198,22 @@ pub const NavigationCurrentEntryChangeEvent = struct {
     }
 
     pub fn get_navigationType(instance: *runtime.Instance) anyerror!?NavigationType {
+        if (comptime !implemented.get_navigationType) @compileError("NavigationCurrentEntryChangeEventImpl declares no get_navigationType: NavigationCurrentEntryChangeEvent.navigationType is not implemented");
         return try NavigationCurrentEntryChangeEventImpl.get_navigationType(instance);
     }
 
     pub fn get_from(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_from) @compileError("NavigationCurrentEntryChangeEventImpl declares no get_from: NavigationCurrentEntryChangeEvent.from is not implemented");
         return try NavigationCurrentEntryChangeEventImpl.get_from(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_navigationType = @hasDecl(NavigationCurrentEntryChangeEventImpl, "get_navigationType"),
+        .get_from = @hasDecl(NavigationCurrentEntryChangeEventImpl, "get_from"),
+        .call_constructor = @hasDecl(NavigationCurrentEntryChangeEventImpl, "call_constructor"),
+    };
 };

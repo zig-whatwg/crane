@@ -97,8 +97,9 @@ pub const HTMLTableRowElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLTableRowElement", implemented, .{
             .{ "rowIndex", "get_rowIndex", null },
             .{ "sectionRowIndex", "get_sectionRowIndex", null },
             .{ "cells", "get_cells", null },
@@ -107,7 +108,7 @@ pub const HTMLTableRowElement = struct {
             .{ "chOff", "get_chOff", "set_chOff" },
             .{ "vAlign", "get_vAlign", "set_vAlign" },
             .{ "bgColor", "get_bgColor", "set_bgColor" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -115,11 +116,12 @@ pub const HTMLTableRowElement = struct {
             "cells",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "insertCell", "call_insertCell", 0 },
             .{ "deleteCell", "call_deleteCell", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -248,7 +250,7 @@ pub const HTMLTableRowElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLTableRowElement", implemented, .{
             .{ "rowIndex", "get_rowIndex", null },
             .{ "sectionRowIndex", "get_sectionRowIndex", null },
             .{ "cells", "get_cells", null },
@@ -257,12 +259,12 @@ pub const HTMLTableRowElement = struct {
             .{ "chOff", "get_chOff", "set_chOff" },
             .{ "vAlign", "get_vAlign", "set_vAlign" },
             .{ "bgColor", "get_bgColor", "set_bgColor" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLTableRowElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -279,23 +281,23 @@ pub const HTMLTableRowElement = struct {
     );
 
     const delegates = .{
-        .get_align = &get_align,
-        .get_bgColor = &get_bgColor,
-        .get_cells = &get_cells,
-        .get_ch = &get_ch,
-        .get_chOff = &get_chOff,
-        .get_rowIndex = &get_rowIndex,
-        .get_sectionRowIndex = &get_sectionRowIndex,
-        .get_vAlign = &get_vAlign,
+        .get_align = if (implemented.get_align) &get_align else null,
+        .get_bgColor = if (implemented.get_bgColor) &get_bgColor else null,
+        .get_cells = if (implemented.get_cells) &get_cells else null,
+        .get_ch = if (implemented.get_ch) &get_ch else null,
+        .get_chOff = if (implemented.get_chOff) &get_chOff else null,
+        .get_rowIndex = if (implemented.get_rowIndex) &get_rowIndex else null,
+        .get_sectionRowIndex = if (implemented.get_sectionRowIndex) &get_sectionRowIndex else null,
+        .get_vAlign = if (implemented.get_vAlign) &get_vAlign else null,
 
-        .set_align = &set_align,
-        .set_bgColor = &set_bgColor,
-        .set_ch = &set_ch,
-        .set_chOff = &set_chOff,
-        .set_vAlign = &set_vAlign,
+        .set_align = if (implemented.set_align) &set_align else null,
+        .set_bgColor = if (implemented.set_bgColor) &set_bgColor else null,
+        .set_ch = if (implemented.set_ch) &set_ch else null,
+        .set_chOff = if (implemented.set_chOff) &set_chOff else null,
+        .set_vAlign = if (implemented.set_vAlign) &set_vAlign else null,
 
-        .call_deleteCell = &call_deleteCell,
-        .call_insertCell = &call_insertCell,
+        .call_deleteCell = if (implemented.call_deleteCell) &call_deleteCell else null,
+        .call_insertCell = if (implemented.call_insertCell) &call_insertCell else null,
 
         .deinit = &deinit,
     };
@@ -393,6 +395,7 @@ pub const HTMLTableRowElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLTableRowElementImpl declares no call_constructor: HTMLTableRowElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLTableRowElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -410,15 +413,18 @@ pub const HTMLTableRowElement = struct {
     }
 
     pub fn get_rowIndex(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_rowIndex) @compileError("HTMLTableRowElementImpl declares no get_rowIndex: HTMLTableRowElement.rowIndex is not implemented");
         return try HTMLTableRowElementImpl.get_rowIndex(instance);
     }
 
     pub fn get_sectionRowIndex(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_sectionRowIndex) @compileError("HTMLTableRowElementImpl declares no get_sectionRowIndex: HTMLTableRowElement.sectionRowIndex is not implemented");
         return try HTMLTableRowElementImpl.get_sectionRowIndex(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_cells(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_cells) @compileError("HTMLTableRowElementImpl declares no get_cells: HTMLTableRowElement.cells is not implemented");
         return try HTMLTableRowElementImpl.get_cells(instance);
     }
 
@@ -505,11 +511,14 @@ pub const HTMLTableRowElement = struct {
     }
 
     pub fn call_insertCell(instance: *runtime.Instance, index: webidl.Opt(i32)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_insertCell) @compileError("HTMLTableRowElementImpl declares no call_insertCell: HTMLTableRowElement.insertCell is not implemented");
+
         return try HTMLTableRowElementImpl.call_insertCell(instance, index);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_deleteCell(instance: *runtime.Instance, index: i32) anyerror!void {
+        if (comptime !implemented.call_deleteCell) @compileError("HTMLTableRowElementImpl declares no call_deleteCell: HTMLTableRowElement.deleteCell is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -534,5 +543,28 @@ pub const HTMLTableRowElement = struct {
         "set_vAlign",
         "set_bgColor",
         "call_deleteCell",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_rowIndex = @hasDecl(HTMLTableRowElementImpl, "get_rowIndex"),
+        .get_sectionRowIndex = @hasDecl(HTMLTableRowElementImpl, "get_sectionRowIndex"),
+        .get_cells = @hasDecl(HTMLTableRowElementImpl, "get_cells"),
+        .get_align = true,
+        .set_align = true,
+        .get_ch = true,
+        .set_ch = true,
+        .get_chOff = true,
+        .set_chOff = true,
+        .get_vAlign = true,
+        .set_vAlign = true,
+        .get_bgColor = true,
+        .set_bgColor = true,
+        .call_insertCell = @hasDecl(HTMLTableRowElementImpl, "call_insertCell"),
+        .call_deleteCell = @hasDecl(HTMLTableRowElementImpl, "call_deleteCell"),
+        .call_constructor = @hasDecl(HTMLTableRowElementImpl, "call_constructor"),
     };
 };

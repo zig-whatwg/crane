@@ -47,13 +47,15 @@ pub const MIDIInput = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{ "DedicatedWorker", "SharedWorker", "ServiceWorker" };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MIDIInput", implemented, .{
             .{ "onmidimessage", "get_onmidimessage", "set_onmidimessage" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -69,12 +71,12 @@ pub const MIDIInput = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MIDIInput", implemented, .{
             .{ "onmidimessage", "get_onmidimessage", "set_onmidimessage" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MIDIInput", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -88,9 +90,9 @@ pub const MIDIInput = struct {
     );
 
     const delegates = .{
-        .get_onmidimessage = &get_onmidimessage,
+        .get_onmidimessage = if (implemented.get_onmidimessage) &get_onmidimessage else null,
 
-        .set_onmidimessage = &set_onmidimessage,
+        .set_onmidimessage = if (implemented.set_onmidimessage) &set_onmidimessage else null,
 
         .deinit = &deinit,
     };
@@ -185,15 +187,24 @@ pub const MIDIInput = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onmidimessage(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MIDIInputImpl, "get_onmidimessage")) return try MIDIInputImpl.get_onmidimessage(instance);
+        if (comptime !@hasDecl(MIDIInputImpl, "get_onmidimessage")) @compileError("MIDIInputImpl.get_onmidimessage was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onmidimessage");
     }
 
     pub fn set_onmidimessage(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MIDIInputImpl, "set_onmidimessage")) return try MIDIInputImpl.set_onmidimessage(instance, value);
+        if (comptime !@hasDecl(MIDIInputImpl, "set_onmidimessage")) @compileError("MIDIInputImpl.set_onmidimessage was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onmidimessage", value);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onmidimessage"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onmidimessage = true,
+        .set_onmidimessage = true,
+    };
 };

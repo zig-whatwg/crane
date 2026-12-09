@@ -28,15 +28,17 @@ pub const NavigationActivation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigationActivation", implemented, .{
             .{ "from", "get_from", null },
             .{ "entry", "get_entry", null },
             .{ "navigationType", "get_navigationType", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -45,14 +47,14 @@ pub const NavigationActivation = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NavigationActivation", implemented, .{
             .{ "from", "get_from", null },
             .{ "entry", "get_entry", null },
             .{ "navigationType", "get_navigationType", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigationActivation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -66,9 +68,9 @@ pub const NavigationActivation = struct {
     );
 
     const delegates = .{
-        .get_entry = &get_entry,
-        .get_from = &get_from,
-        .get_navigationType = &get_navigationType,
+        .get_entry = if (implemented.get_entry) &get_entry else null,
+        .get_from = if (implemented.get_from) &get_from else null,
+        .get_navigationType = if (implemented.get_navigationType) &get_navigationType else null,
 
         .deinit = &deinit,
     };
@@ -159,14 +161,27 @@ pub const NavigationActivation = struct {
     }
 
     pub fn get_from(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_from) @compileError("NavigationActivationImpl declares no get_from: NavigationActivation.from is not implemented");
         return try NavigationActivationImpl.get_from(instance);
     }
 
     pub fn get_entry(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_entry) @compileError("NavigationActivationImpl declares no get_entry: NavigationActivation.entry is not implemented");
         return try NavigationActivationImpl.get_entry(instance);
     }
 
     pub fn get_navigationType(instance: *runtime.Instance) anyerror!NavigationType {
+        if (comptime !implemented.get_navigationType) @compileError("NavigationActivationImpl declares no get_navigationType: NavigationActivation.navigationType is not implemented");
         return try NavigationActivationImpl.get_navigationType(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_from = @hasDecl(NavigationActivationImpl, "get_from"),
+        .get_entry = @hasDecl(NavigationActivationImpl, "get_entry"),
+        .get_navigationType = @hasDecl(NavigationActivationImpl, "get_navigationType"),
+    };
 };

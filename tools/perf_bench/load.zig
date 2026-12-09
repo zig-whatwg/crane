@@ -4,6 +4,7 @@
 //!   perf_bench load --engine=crane|chrome --bin=<path> --out=<dir>
 //!                   [--ctx] [--concurrency=5] [--pages=40] [--timeout-ms=20000]
 //!                   [--urls=<file>] [--net] [--port=9410] [--no-warmup]
+//!                   [--renderer-process-limit=<n>]
 //!
 //! The external stress harness that found #208 (an automation client's: one
 //! CDP daemon, a list of 12 sites, time to Page.loadEventFired), as a tool:
@@ -19,6 +20,9 @@
 //! A page loaded when Page.loadEventFired came or that readyState was read.
 //! --net enables the Network domain on each page and lists, for a page that
 //! never loaded, the requests still open at its timeout.
+//! --renderer-process-limit=<n> starts the browser with Chrome's switch of
+//! that name: how many renderers a browser context's tabs may run on (Crane:
+//! 1 unless given, GH #208 lane conc1 B2).
 //!
 //! Out: <out>/results.jsonl (one row per page), <out>/summary.json, and one
 //! summary line; the browser's output in <out>/browser.log; the process
@@ -71,6 +75,8 @@ pub const Options = struct {
     warmup_url: ?[]const u8 = "https://example.com/",
     out: []const u8 = "",
     port: u16 = 9410,
+    /// --renderer-process-limit: passed to the browser; null: none.
+    renderer_limit: ?u32 = null,
 };
 
 /// What a page's steps took, ms; null for a step not taken.
@@ -543,11 +549,13 @@ fn hostOf(url: []const u8) []const u8 {
 
 /// The browser's command line: its CDP port, no first-run UI, and (Chrome)
 /// a profile of its own at `profile_dir`.
-pub fn launchArgv(arena: Allocator, engine: Engine, bin: []const u8, port: u16, profile_dir: []const u8) ![]const []const u8 {
+pub fn launchArgv(arena: Allocator, engine: Engine, bin: []const u8, port: u16, profile_dir: []const u8, renderer_limit: ?u32) ![]const []const u8 {
     const port_flag = try std.fmt.allocPrint(arena, "--remote-debugging-port={d}", .{port});
+    // Chrome's switch, which either engine takes.
+    const limit_flag: []const []const u8 = if (renderer_limit) |n| &.{try std.fmt.allocPrint(arena, "--renderer-process-limit={d}", .{n})} else &.{};
     return switch (engine) {
-        .crane => try arena.dupe([]const u8, &.{ bin, "--accept-insecure-certs", port_flag, "--mcp-port=off" }),
-        .chrome => try arena.dupe([]const u8, &.{
+        .crane => try std.mem.concat(arena, []const u8, &.{ &.{ bin, "--accept-insecure-certs", port_flag, "--mcp-port=off" }, limit_flag }),
+        .chrome => try std.mem.concat(arena, []const u8, &.{ &.{
             bin,
             "--headless=new",
             port_flag,
@@ -555,8 +563,7 @@ pub fn launchArgv(arena: Allocator, engine: Engine, bin: []const u8, port: u16, 
             "--no-first-run",
             "--no-default-browser-check",
             "--ignore-certificate-errors",
-            "about:blank",
-        }),
+        }, limit_flag, &.{"about:blank"} }),
     };
 }
 
@@ -724,7 +731,7 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, options: *const Options) !u
     const profile = try std.fmt.allocPrint(arena, "{s}/chrome-profile", .{out_abs});
     out.deleteTree(io, "chrome-profile") catch {};
     defer if (options.engine == .chrome) out.deleteTree(io, "chrome-profile") catch {};
-    const argv = try launchArgv(arena, options.engine, options.bin, options.port, profile);
+    const argv = try launchArgv(arena, options.engine, options.bin, options.port, profile, options.renderer_limit);
     var log_file = try out.createFile(io, "browser.log", .{});
     defer log_file.close(io);
     var browser: Browser = .{
@@ -1276,17 +1283,29 @@ test "the command lines: Crane's CDP port with MCP off; Chrome headless with a p
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const crane = try launchArgv(arena, .crane, "/x/crane", 9410, "/out/profile");
+    const crane = try launchArgv(arena, .crane, "/x/crane", 9410, "/out/profile", null);
     try testing.expectEqual(@as(usize, 4), crane.len);
     try testing.expectEqualStrings("/x/crane", crane[0]);
     try testing.expectEqualStrings("--accept-insecure-certs", crane[1]);
     try testing.expectEqualStrings("--remote-debugging-port=9410", crane[2]);
     try testing.expectEqualStrings("--mcp-port=off", crane[3]);
-    const chrome = try launchArgv(arena, .chrome, "/x/chrome", 9411, "/out/profile");
+    const chrome = try launchArgv(arena, .chrome, "/x/chrome", 9411, "/out/profile", null);
     try testing.expectEqualStrings("/x/chrome", chrome[0]);
     try testing.expectEqualStrings("--headless=new", chrome[1]);
     try testing.expectEqualStrings("--remote-debugging-port=9411", chrome[2]);
     try testing.expectEqualStrings("--user-data-dir=/out/profile", chrome[3]);
+    try testing.expectEqualStrings("about:blank", chrome[chrome.len - 1]);
+}
+
+test "the command lines with --renderer-process-limit: Chrome's switch to either engine, before Chrome's first URL" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const crane = try launchArgv(arena, .crane, "/x/crane", 9410, "/out/profile", 5);
+    try testing.expectEqual(@as(usize, 5), crane.len);
+    try testing.expectEqualStrings("--renderer-process-limit=5", crane[4]);
+    const chrome = try launchArgv(arena, .chrome, "/x/chrome", 9411, "/out/profile", 5);
+    try testing.expectEqualStrings("--renderer-process-limit=5", chrome[chrome.len - 2]);
     try testing.expectEqualStrings("about:blank", chrome[chrome.len - 1]);
 }
 

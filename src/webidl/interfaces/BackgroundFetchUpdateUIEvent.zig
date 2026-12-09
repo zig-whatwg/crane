@@ -36,13 +36,15 @@ pub const BackgroundFetchUpdateUIEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .ServiceWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BackgroundFetchUpdateUIEvent", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "updateUI", "call_updateUI", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,12 +62,12 @@ pub const BackgroundFetchUpdateUIEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("BackgroundFetchUpdateUIEvent", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BackgroundFetchUpdateUIEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -77,7 +79,7 @@ pub const BackgroundFetchUpdateUIEvent = struct {
     );
 
     const delegates = .{
-        .call_updateUI = &call_updateUI,
+        .call_updateUI = if (implemented.call_updateUI) &call_updateUI else null,
 
         .deinit = &deinit,
     };
@@ -175,6 +177,7 @@ pub const BackgroundFetchUpdateUIEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, init_data: BackgroundFetchEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("BackgroundFetchUpdateUIEventImpl declares no call_constructor: BackgroundFetchUpdateUIEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(BackgroundFetchUpdateUIEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -192,6 +195,8 @@ pub const BackgroundFetchUpdateUIEvent = struct {
     }
 
     pub fn call_updateUI(instance: *runtime.Instance, options: webidl.Opt(BackgroundFetchUIOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_updateUI) @compileError("BackgroundFetchUpdateUIEventImpl declares no call_updateUI: BackgroundFetchUpdateUIEvent.updateUI is not implemented");
+
         return try BackgroundFetchUpdateUIEventImpl.call_updateUI(instance, options);
     }
 
@@ -199,5 +204,14 @@ pub const BackgroundFetchUpdateUIEvent = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_updateUI",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_updateUI = false, // BackgroundFetchUpdateUIEventImpl.call_updateUI is a NotImplemented stub
+        .call_constructor = @hasDecl(BackgroundFetchUpdateUIEventImpl, "call_constructor"),
     };
 };

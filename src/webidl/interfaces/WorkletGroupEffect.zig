@@ -27,13 +27,15 @@ pub const WorkletGroupEffect = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .AnimationWorklet = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WorkletGroupEffect", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getChildren", "call_getChildren", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -44,10 +46,10 @@ pub const WorkletGroupEffect = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("WorkletGroupEffect", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WorkletGroupEffect", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -61,7 +63,7 @@ pub const WorkletGroupEffect = struct {
     );
 
     const delegates = .{
-        .call_getChildren = &call_getChildren,
+        .call_getChildren = if (implemented.call_getChildren) &call_getChildren else null,
 
         .deinit = &deinit,
     };
@@ -152,6 +154,15 @@ pub const WorkletGroupEffect = struct {
     }
 
     pub fn call_getChildren(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getChildren) @compileError("WorkletGroupEffectImpl declares no call_getChildren: WorkletGroupEffect.getChildren is not implemented");
         return try WorkletGroupEffectImpl.call_getChildren(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_getChildren = false, // WorkletGroupEffectImpl.call_getChildren is a NotImplemented stub
+    };
 };

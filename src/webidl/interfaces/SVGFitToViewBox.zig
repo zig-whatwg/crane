@@ -23,14 +23,16 @@ pub const SVGFitToViewBox = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFitToViewBox", implemented, .{
             .{ "viewBox", "get_viewBox", null },
             .{ "preserveAspectRatio", "get_preserveAspectRatio", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -39,13 +41,13 @@ pub const SVGFitToViewBox = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFitToViewBox", implemented, .{
             .{ "viewBox", "get_viewBox", null },
             .{ "preserveAspectRatio", "get_preserveAspectRatio", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFitToViewBox", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,6 +73,7 @@ pub const SVGFitToViewBox = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_viewBox(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_viewBox) @compileError("SVGFitToViewBoxImpl declares no get_viewBox: SVGFitToViewBox.viewBox is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_viewBox) |cached| {
@@ -84,6 +87,7 @@ pub const SVGFitToViewBox = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_preserveAspectRatio(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_preserveAspectRatio) @compileError("SVGFitToViewBoxImpl declares no get_preserveAspectRatio: SVGFitToViewBox.preserveAspectRatio is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_preserveAspectRatio) |cached| {
@@ -94,4 +98,13 @@ pub const SVGFitToViewBox = struct {
         state.own.cached_preserveAspectRatio = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_viewBox = @hasDecl(SVGFitToViewBoxImpl, "get_viewBox"),
+        .get_preserveAspectRatio = @hasDecl(SVGFitToViewBoxImpl, "get_preserveAspectRatio"),
+    };
 };

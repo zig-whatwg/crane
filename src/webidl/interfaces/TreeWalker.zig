@@ -28,13 +28,14 @@ pub const TreeWalker = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TreeWalker", implemented, .{
             .{ "root", "get_root", null },
             .{ "whatToShow", "get_whatToShow", null },
             .{ "filter", "get_filter", null },
             .{ "currentNode", "get_currentNode", "set_currentNode" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -42,8 +43,9 @@ pub const TreeWalker = struct {
             "root",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "parentNode", "call_parentNode", 0 },
             .{ "firstChild", "call_firstChild", 0 },
             .{ "lastChild", "call_lastChild", 0 },
@@ -51,7 +53,7 @@ pub const TreeWalker = struct {
             .{ "nextSibling", "call_nextSibling", 0 },
             .{ "previousNode", "call_previousNode", 0 },
             .{ "nextNode", "call_nextNode", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -68,15 +70,15 @@ pub const TreeWalker = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TreeWalker", implemented, .{
             .{ "root", "get_root", null },
             .{ "whatToShow", "get_whatToShow", null },
             .{ "filter", "get_filter", null },
             .{ "currentNode", "get_currentNode", "set_currentNode" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TreeWalker", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -91,20 +93,20 @@ pub const TreeWalker = struct {
     );
 
     const delegates = .{
-        .get_currentNode = &get_currentNode,
-        .get_filter = &get_filter,
-        .get_root = &get_root,
-        .get_whatToShow = &get_whatToShow,
+        .get_currentNode = if (implemented.get_currentNode) &get_currentNode else null,
+        .get_filter = if (implemented.get_filter) &get_filter else null,
+        .get_root = if (implemented.get_root) &get_root else null,
+        .get_whatToShow = if (implemented.get_whatToShow) &get_whatToShow else null,
 
-        .set_currentNode = &set_currentNode,
+        .set_currentNode = if (implemented.set_currentNode) &set_currentNode else null,
 
-        .call_firstChild = &call_firstChild,
-        .call_lastChild = &call_lastChild,
-        .call_nextNode = &call_nextNode,
-        .call_nextSibling = &call_nextSibling,
-        .call_parentNode = &call_parentNode,
-        .call_previousNode = &call_previousNode,
-        .call_previousSibling = &call_previousSibling,
+        .call_firstChild = if (implemented.call_firstChild) &call_firstChild else null,
+        .call_lastChild = if (implemented.call_lastChild) &call_lastChild else null,
+        .call_nextNode = if (implemented.call_nextNode) &call_nextNode else null,
+        .call_nextSibling = if (implemented.call_nextSibling) &call_nextSibling else null,
+        .call_parentNode = if (implemented.call_parentNode) &call_parentNode else null,
+        .call_previousNode = if (implemented.call_previousNode) &call_previousNode else null,
+        .call_previousSibling = if (implemented.call_previousSibling) &call_previousSibling else null,
 
         .deinit = &deinit,
     };
@@ -197,6 +199,7 @@ pub const TreeWalker = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_root(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_root) @compileError("TreeWalkerImpl declares no get_root: TreeWalker.root is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_root) |cached| {
@@ -209,46 +212,57 @@ pub const TreeWalker = struct {
     }
 
     pub fn get_whatToShow(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_whatToShow) @compileError("TreeWalkerImpl declares no get_whatToShow: TreeWalker.whatToShow is not implemented");
         return try TreeWalkerImpl.get_whatToShow(instance);
     }
 
     pub fn get_filter(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_filter) @compileError("TreeWalkerImpl declares no get_filter: TreeWalker.filter is not implemented");
         return try TreeWalkerImpl.get_filter(instance);
     }
 
     pub fn get_currentNode(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_currentNode) @compileError("TreeWalkerImpl declares no get_currentNode: TreeWalker.currentNode is not implemented");
         return try TreeWalkerImpl.get_currentNode(instance);
     }
 
     pub fn set_currentNode(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_currentNode) @compileError("TreeWalkerImpl declares no set_currentNode: TreeWalker.currentNode is not implemented");
         try TreeWalkerImpl.set_currentNode(instance, value);
     }
 
     pub fn call_firstChild(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_firstChild) @compileError("TreeWalkerImpl declares no call_firstChild: TreeWalker.firstChild is not implemented");
         return try TreeWalkerImpl.call_firstChild(instance);
     }
 
     pub fn call_previousSibling(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_previousSibling) @compileError("TreeWalkerImpl declares no call_previousSibling: TreeWalker.previousSibling is not implemented");
         return try TreeWalkerImpl.call_previousSibling(instance);
     }
 
     pub fn call_lastChild(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_lastChild) @compileError("TreeWalkerImpl declares no call_lastChild: TreeWalker.lastChild is not implemented");
         return try TreeWalkerImpl.call_lastChild(instance);
     }
 
     pub fn call_nextNode(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_nextNode) @compileError("TreeWalkerImpl declares no call_nextNode: TreeWalker.nextNode is not implemented");
         return try TreeWalkerImpl.call_nextNode(instance);
     }
 
     pub fn call_previousNode(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_previousNode) @compileError("TreeWalkerImpl declares no call_previousNode: TreeWalker.previousNode is not implemented");
         return try TreeWalkerImpl.call_previousNode(instance);
     }
 
     pub fn call_nextSibling(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_nextSibling) @compileError("TreeWalkerImpl declares no call_nextSibling: TreeWalker.nextSibling is not implemented");
         return try TreeWalkerImpl.call_nextSibling(instance);
     }
 
     pub fn call_parentNode(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_parentNode) @compileError("TreeWalkerImpl declares no call_parentNode: TreeWalker.parentNode is not implemented");
         return try TreeWalkerImpl.call_parentNode(instance);
     }
 
@@ -258,5 +272,24 @@ pub const TreeWalker = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_currentNode", 0, "Node" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_root = @hasDecl(TreeWalkerImpl, "get_root"),
+        .get_whatToShow = @hasDecl(TreeWalkerImpl, "get_whatToShow"),
+        .get_filter = @hasDecl(TreeWalkerImpl, "get_filter"),
+        .get_currentNode = @hasDecl(TreeWalkerImpl, "get_currentNode"),
+        .set_currentNode = @hasDecl(TreeWalkerImpl, "set_currentNode"),
+        .call_firstChild = @hasDecl(TreeWalkerImpl, "call_firstChild"),
+        .call_previousSibling = @hasDecl(TreeWalkerImpl, "call_previousSibling"),
+        .call_lastChild = @hasDecl(TreeWalkerImpl, "call_lastChild"),
+        .call_nextNode = @hasDecl(TreeWalkerImpl, "call_nextNode"),
+        .call_previousNode = @hasDecl(TreeWalkerImpl, "call_previousNode"),
+        .call_nextSibling = @hasDecl(TreeWalkerImpl, "call_nextSibling"),
+        .call_parentNode = @hasDecl(TreeWalkerImpl, "call_parentNode"),
     };
 };

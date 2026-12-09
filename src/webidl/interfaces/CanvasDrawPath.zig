@@ -23,18 +23,20 @@ pub const CanvasDrawPath = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CanvasDrawPath", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "beginPath", "call_beginPath", 0 },
             .{ "fill", "call_fill", 0 },
             .{ "stroke", "call_stroke", 0 },
             .{ "clip", "call_clip", 0 },
             .{ "isPointInPath", "call_isPointInPath", 2 },
             .{ "isPointInStroke", "call_isPointInStroke", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -50,10 +52,10 @@ pub const CanvasDrawPath = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("CanvasDrawPath", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CanvasDrawPath", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -76,26 +78,36 @@ pub const CanvasDrawPath = struct {
     }
 
     pub fn call_clip(instance: *runtime.Instance, fillRule: webidl.Opt(CanvasFillRule)) anyerror!void {
+        if (comptime !implemented.call_clip) @compileError("CanvasDrawPathImpl declares no call_clip: CanvasDrawPath.clip is not implemented");
+
         return try CanvasDrawPathImpl.call_clip(instance, fillRule);
     }
 
     pub fn call_isPointInStroke(instance: *runtime.Instance, x: f64, y: f64) anyerror!bool {
+        if (comptime !implemented.call_isPointInStroke) @compileError("CanvasDrawPathImpl declares no call_isPointInStroke: CanvasDrawPath.isPointInStroke is not implemented");
+
         return try CanvasDrawPathImpl.call_isPointInStroke(instance, x, y);
     }
 
     pub fn call_beginPath(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_beginPath) @compileError("CanvasDrawPathImpl declares no call_beginPath: CanvasDrawPath.beginPath is not implemented");
         return try CanvasDrawPathImpl.call_beginPath(instance);
     }
 
     pub fn call_isPointInPath(instance: *runtime.Instance, x: f64, y: f64, fillRule: webidl.Opt(CanvasFillRule)) anyerror!bool {
+        if (comptime !implemented.call_isPointInPath) @compileError("CanvasDrawPathImpl declares no call_isPointInPath: CanvasDrawPath.isPointInPath is not implemented");
+
         return try CanvasDrawPathImpl.call_isPointInPath(instance, x, y, fillRule);
     }
 
     pub fn call_fill(instance: *runtime.Instance, fillRule: webidl.Opt(CanvasFillRule)) anyerror!void {
+        if (comptime !implemented.call_fill) @compileError("CanvasDrawPathImpl declares no call_fill: CanvasDrawPath.fill is not implemented");
+
         return try CanvasDrawPathImpl.call_fill(instance, fillRule);
     }
 
     pub fn call_stroke(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_stroke) @compileError("CanvasDrawPathImpl declares no call_stroke: CanvasDrawPath.stroke is not implemented");
         return try CanvasDrawPathImpl.call_stroke(instance);
     }
 
@@ -176,5 +188,18 @@ pub const CanvasDrawPath = struct {
         .{ "call_isPointInStroke__1", 0, "Path2D" },
         .{ "call_fill__1", 0, "Path2D" },
         .{ "call_clip__1", 0, "Path2D" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_clip = webidl.exposure.overloadSet("CanvasDrawPath", "clip", .{ false, @hasDecl(CanvasDrawPathImpl, "call_clip__1") }),
+        .call_isPointInStroke = webidl.exposure.overloadSet("CanvasDrawPath", "isPointInStroke", .{ false, @hasDecl(CanvasDrawPathImpl, "call_isPointInStroke__1") }),
+        .call_beginPath = false, // CanvasDrawPathImpl.call_beginPath is a NotImplemented stub
+        .call_isPointInPath = webidl.exposure.overloadSet("CanvasDrawPath", "isPointInPath", .{ false, @hasDecl(CanvasDrawPathImpl, "call_isPointInPath__1") }),
+        .call_fill = webidl.exposure.overloadSet("CanvasDrawPath", "fill", .{ false, @hasDecl(CanvasDrawPathImpl, "call_fill__1") }),
+        .call_stroke = webidl.exposure.overloadSet("CanvasDrawPath", "stroke", .{ false, @hasDecl(CanvasDrawPathImpl, "call_stroke__1") }),
     };
 };

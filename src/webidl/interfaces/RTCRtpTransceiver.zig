@@ -31,14 +31,15 @@ pub const RTCRtpTransceiver = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCRtpTransceiver", implemented, .{
             .{ "mid", "get_mid", null },
             .{ "sender", "get_sender", null },
             .{ "receiver", "get_receiver", null },
             .{ "direction", "get_direction", "set_direction" },
             .{ "currentDirection", "get_currentDirection", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -47,11 +48,12 @@ pub const RTCRtpTransceiver = struct {
             "receiver",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "stop", "call_stop", 0 },
             .{ "setCodecPreferences", "call_setCodecPreferences", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -63,16 +65,16 @@ pub const RTCRtpTransceiver = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCRtpTransceiver", implemented, .{
             .{ "mid", "get_mid", null },
             .{ "sender", "get_sender", null },
             .{ "receiver", "get_receiver", null },
             .{ "direction", "get_direction", "set_direction" },
             .{ "currentDirection", "get_currentDirection", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCRtpTransceiver", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -88,16 +90,16 @@ pub const RTCRtpTransceiver = struct {
     );
 
     const delegates = .{
-        .get_currentDirection = &get_currentDirection,
-        .get_direction = &get_direction,
-        .get_mid = &get_mid,
-        .get_receiver = &get_receiver,
-        .get_sender = &get_sender,
+        .get_currentDirection = if (implemented.get_currentDirection) &get_currentDirection else null,
+        .get_direction = if (implemented.get_direction) &get_direction else null,
+        .get_mid = if (implemented.get_mid) &get_mid else null,
+        .get_receiver = if (implemented.get_receiver) &get_receiver else null,
+        .get_sender = if (implemented.get_sender) &get_sender else null,
 
-        .set_direction = &set_direction,
+        .set_direction = if (implemented.set_direction) &set_direction else null,
 
-        .call_setCodecPreferences = &call_setCodecPreferences,
-        .call_stop = &call_stop,
+        .call_setCodecPreferences = if (implemented.call_setCodecPreferences) &call_setCodecPreferences else null,
+        .call_stop = if (implemented.call_stop) &call_stop else null,
 
         .deinit = &deinit,
     };
@@ -189,11 +191,13 @@ pub const RTCRtpTransceiver = struct {
     }
 
     pub fn get_mid(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_mid) @compileError("RTCRtpTransceiverImpl declares no get_mid: RTCRtpTransceiver.mid is not implemented");
         return try RTCRtpTransceiverImpl.get_mid(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_sender(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_sender) @compileError("RTCRtpTransceiverImpl declares no get_sender: RTCRtpTransceiver.sender is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_sender) |cached| {
@@ -207,6 +211,7 @@ pub const RTCRtpTransceiver = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_receiver(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_receiver) @compileError("RTCRtpTransceiverImpl declares no get_receiver: RTCRtpTransceiver.receiver is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_receiver) |cached| {
@@ -219,22 +224,43 @@ pub const RTCRtpTransceiver = struct {
     }
 
     pub fn get_direction(instance: *runtime.Instance) anyerror!RTCRtpTransceiverDirection {
+        if (comptime !implemented.get_direction) @compileError("RTCRtpTransceiverImpl declares no get_direction: RTCRtpTransceiver.direction is not implemented");
         return try RTCRtpTransceiverImpl.get_direction(instance);
     }
 
     pub fn set_direction(instance: *runtime.Instance, value: RTCRtpTransceiverDirection) anyerror!void {
+        if (comptime !implemented.set_direction) @compileError("RTCRtpTransceiverImpl declares no set_direction: RTCRtpTransceiver.direction is not implemented");
         try RTCRtpTransceiverImpl.set_direction(instance, value);
     }
 
     pub fn get_currentDirection(instance: *runtime.Instance) anyerror!?RTCRtpTransceiverDirection {
+        if (comptime !implemented.get_currentDirection) @compileError("RTCRtpTransceiverImpl declares no get_currentDirection: RTCRtpTransceiver.currentDirection is not implemented");
         return try RTCRtpTransceiverImpl.get_currentDirection(instance);
     }
 
     pub fn call_stop(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_stop) @compileError("RTCRtpTransceiverImpl declares no call_stop: RTCRtpTransceiver.stop is not implemented");
         return try RTCRtpTransceiverImpl.call_stop(instance);
     }
 
     pub fn call_setCodecPreferences(instance: *runtime.Instance, codecs: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_setCodecPreferences) @compileError("RTCRtpTransceiverImpl declares no call_setCodecPreferences: RTCRtpTransceiver.setCodecPreferences is not implemented");
+
         return try RTCRtpTransceiverImpl.call_setCodecPreferences(instance, codecs);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_mid = @hasDecl(RTCRtpTransceiverImpl, "get_mid"),
+        .get_sender = false, // RTCRtpTransceiverImpl.get_sender is a NotImplemented stub
+        .get_receiver = false, // RTCRtpTransceiverImpl.get_receiver is a NotImplemented stub
+        .get_direction = false, // RTCRtpTransceiverImpl.get_direction is a NotImplemented stub
+        .set_direction = false, // RTCRtpTransceiverImpl.set_direction is a NotImplemented stub
+        .get_currentDirection = @hasDecl(RTCRtpTransceiverImpl, "get_currentDirection"),
+        .call_stop = false, // RTCRtpTransceiverImpl.call_stop is a NotImplemented stub
+        .call_setCodecPreferences = false, // RTCRtpTransceiverImpl.call_setCodecPreferences is a NotImplemented stub
+    };
 };

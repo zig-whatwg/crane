@@ -30,16 +30,18 @@ pub const CSSPropertyRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSPropertyRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "syntax", "get_syntax", null },
             .{ "inherits", "get_inherits", null },
             .{ "initialValue", "get_initialValue", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -48,15 +50,15 @@ pub const CSSPropertyRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSPropertyRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "syntax", "get_syntax", null },
             .{ "inherits", "get_inherits", null },
             .{ "initialValue", "get_initialValue", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSPropertyRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,10 +72,10 @@ pub const CSSPropertyRule = struct {
     );
 
     const delegates = .{
-        .get_inherits = &get_inherits,
-        .get_initialValue = &get_initialValue,
-        .get_name = &get_name,
-        .get_syntax = &get_syntax,
+        .get_inherits = if (implemented.get_inherits) &get_inherits else null,
+        .get_initialValue = if (implemented.get_initialValue) &get_initialValue else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_syntax = if (implemented.get_syntax) &get_syntax else null,
 
         .deinit = &deinit,
     };
@@ -166,18 +168,33 @@ pub const CSSPropertyRule = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_name) @compileError("CSSPropertyRuleImpl declares no get_name: CSSPropertyRule.name is not implemented");
         return try CSSPropertyRuleImpl.get_name(instance);
     }
 
     pub fn get_syntax(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_syntax) @compileError("CSSPropertyRuleImpl declares no get_syntax: CSSPropertyRule.syntax is not implemented");
         return try CSSPropertyRuleImpl.get_syntax(instance);
     }
 
     pub fn get_inherits(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_inherits) @compileError("CSSPropertyRuleImpl declares no get_inherits: CSSPropertyRule.inherits is not implemented");
         return try CSSPropertyRuleImpl.get_inherits(instance);
     }
 
     pub fn get_initialValue(instance: *runtime.Instance) anyerror!?CSSOMString {
+        if (comptime !implemented.get_initialValue) @compileError("CSSPropertyRuleImpl declares no get_initialValue: CSSPropertyRule.initialValue is not implemented");
         return try CSSPropertyRuleImpl.get_initialValue(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(CSSPropertyRuleImpl, "get_name"),
+        .get_syntax = @hasDecl(CSSPropertyRuleImpl, "get_syntax"),
+        .get_inherits = @hasDecl(CSSPropertyRuleImpl, "get_inherits"),
+        .get_initialValue = @hasDecl(CSSPropertyRuleImpl, "get_initialValue"),
+    };
 };

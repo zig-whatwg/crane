@@ -35,18 +35,20 @@ pub const FileSystemHandle = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FileSystemHandle", implemented, .{
             .{ "kind", "get_kind", null },
             .{ "name", "get_name", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "isSameEntry", "call_isSameEntry", 1 },
             .{ "queryPermission", "call_queryPermission", 0 },
             .{ "requestPermission", "call_requestPermission", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -59,13 +61,13 @@ pub const FileSystemHandle = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("FileSystemHandle", implemented, .{
             .{ "kind", "get_kind", null },
             .{ "name", "get_name", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FileSystemHandle", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -92,12 +94,12 @@ pub const FileSystemHandle = struct {
     );
 
     const delegates = .{
-        .get_kind = &get_kind,
-        .get_name = &get_name,
+        .get_kind = if (implemented.get_kind) &get_kind else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
-        .call_isSameEntry = &call_isSameEntry,
-        .call_queryPermission = &call_queryPermission,
-        .call_requestPermission = &call_requestPermission,
+        .call_isSameEntry = if (implemented.call_isSameEntry) &call_isSameEntry else null,
+        .call_queryPermission = if (implemented.call_queryPermission) &call_queryPermission else null,
+        .call_requestPermission = if (implemented.call_requestPermission) &call_requestPermission else null,
 
         .deinit = &deinit,
     };
@@ -225,24 +227,32 @@ pub const FileSystemHandle = struct {
     };
 
     pub fn get_kind(instance: *runtime.Instance) anyerror!FileSystemHandleKind {
+        if (comptime !implemented.get_kind) @compileError("FileSystemHandleImpl declares no get_kind: FileSystemHandle.kind is not implemented");
         return try FileSystemHandleImpl.get_kind(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_name) @compileError("FileSystemHandleImpl declares no get_name: FileSystemHandle.name is not implemented");
         return try FileSystemHandleImpl.get_name(instance);
     }
 
     /// Extended attributes: [Exposed=(Window,Worker)], [SecureContext]
     pub fn call_queryPermission(instance: *runtime.Instance, descriptor: webidl.Opt(FileSystemHandlePermissionDescriptor)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_queryPermission) @compileError("FileSystemHandleImpl declares no call_queryPermission: FileSystemHandle.queryPermission is not implemented");
+
         return try FileSystemHandleImpl.call_queryPermission(instance, descriptor);
     }
 
     pub fn call_isSameEntry(instance: *runtime.Instance, other: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_isSameEntry) @compileError("FileSystemHandleImpl declares no call_isSameEntry: FileSystemHandle.isSameEntry is not implemented");
+
         return try FileSystemHandleImpl.call_isSameEntry(instance, other);
     }
 
     /// Extended attributes: [Exposed=(Window,Worker)], [SecureContext]
     pub fn call_requestPermission(instance: *runtime.Instance, descriptor: webidl.Opt(FileSystemHandlePermissionDescriptor)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestPermission) @compileError("FileSystemHandleImpl declares no call_requestPermission: FileSystemHandle.requestPermission is not implemented");
+
         return try FileSystemHandleImpl.call_requestPermission(instance, descriptor);
     }
 
@@ -260,5 +270,17 @@ pub const FileSystemHandle = struct {
         "call_queryPermission",
         "call_isSameEntry",
         "call_requestPermission",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_kind = false, // FileSystemHandleImpl.get_kind is a NotImplemented stub
+        .get_name = false, // FileSystemHandleImpl.get_name is a NotImplemented stub
+        .call_queryPermission = false, // FileSystemHandleImpl.call_queryPermission is a NotImplemented stub
+        .call_isSameEntry = false, // FileSystemHandleImpl.call_isSameEntry is a NotImplemented stub
+        .call_requestPermission = false, // FileSystemHandleImpl.call_requestPermission is a NotImplemented stub
     };
 };

@@ -23,10 +23,13 @@ pub fn installHooks() void {
 }
 
 pub fn call_clearAppBadge(instance: *runtime.Instance) anyerror!runtime.JSValue {
+    if (comptime !implemented.call_clearAppBadge) @compileError("NavigatorBadgeImpl declares no call_clearAppBadge: NavigatorBadge.clearAppBadge is not implemented");
     return try NavigatorBadgeImpl.call_clearAppBadge(instance);
 }
 
 pub fn call_setAppBadge(instance: *runtime.Instance, contents: webidl.Opt(u64)) anyerror!runtime.JSValue {
+    if (comptime !implemented.call_setAppBadge) @compileError("NavigatorBadgeImpl declares no call_setAppBadge: NavigatorBadge.setAppBadge is not implemented");
+
     return try NavigatorBadgeImpl.call_setAppBadge(instance, contents);
 }
 
@@ -42,4 +45,13 @@ pub const enforce_range = .{
 pub const promise_returning = .{
     "call_clearAppBadge",
     "call_setAppBadge",
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .call_clearAppBadge = false, // NavigatorBadgeImpl.call_clearAppBadge is a NotImplemented stub
+    .call_setAppBadge = false, // NavigatorBadgeImpl.call_setAppBadge is a NotImplemented stub
 };

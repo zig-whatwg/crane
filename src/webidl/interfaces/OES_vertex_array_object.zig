@@ -33,16 +33,18 @@ pub const OES_vertex_array_object = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("OES_vertex_array_object", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createVertexArrayOES", "call_createVertexArrayOES", 0 },
             .{ "deleteVertexArrayOES", "call_deleteVertexArrayOES", 1 },
             .{ "isVertexArrayOES", "call_isVertexArrayOES", 1 },
             .{ "bindVertexArrayOES", "call_bindVertexArrayOES", 1 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -61,10 +63,10 @@ pub const OES_vertex_array_object = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("OES_vertex_array_object", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("OES_vertex_array_object", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -89,10 +91,10 @@ pub const OES_vertex_array_object = struct {
     const delegates = .{
         .get_VERTEX_ARRAY_BINDING_OES = &get_VERTEX_ARRAY_BINDING_OES,
 
-        .call_bindVertexArrayOES = &call_bindVertexArrayOES,
-        .call_createVertexArrayOES = &call_createVertexArrayOES,
-        .call_deleteVertexArrayOES = &call_deleteVertexArrayOES,
-        .call_isVertexArrayOES = &call_isVertexArrayOES,
+        .call_bindVertexArrayOES = if (implemented.call_bindVertexArrayOES) &call_bindVertexArrayOES else null,
+        .call_createVertexArrayOES = if (implemented.call_createVertexArrayOES) &call_createVertexArrayOES else null,
+        .call_deleteVertexArrayOES = if (implemented.call_deleteVertexArrayOES) &call_deleteVertexArrayOES else null,
+        .call_isVertexArrayOES = if (implemented.call_isVertexArrayOES) &call_isVertexArrayOES else null,
 
         .deinit = &deinit,
     };
@@ -183,19 +185,26 @@ pub const OES_vertex_array_object = struct {
     }
 
     pub fn call_createVertexArrayOES(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createVertexArrayOES) @compileError("OES_vertex_array_objectImpl declares no call_createVertexArrayOES: OES_vertex_array_object.createVertexArrayOES is not implemented");
         return try OES_vertex_array_objectImpl.call_createVertexArrayOES(instance);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_isVertexArrayOES(instance: *runtime.Instance, arrayObject: ?*runtime.Instance) anyerror!GLboolean {
+        if (comptime !implemented.call_isVertexArrayOES) @compileError("OES_vertex_array_objectImpl declares no call_isVertexArrayOES: OES_vertex_array_object.isVertexArrayOES is not implemented");
+
         return try OES_vertex_array_objectImpl.call_isVertexArrayOES(instance, arrayObject);
     }
 
     pub fn call_deleteVertexArrayOES(instance: *runtime.Instance, arrayObject: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteVertexArrayOES) @compileError("OES_vertex_array_objectImpl declares no call_deleteVertexArrayOES: OES_vertex_array_object.deleteVertexArrayOES is not implemented");
+
         return try OES_vertex_array_objectImpl.call_deleteVertexArrayOES(instance, arrayObject);
     }
 
     pub fn call_bindVertexArrayOES(instance: *runtime.Instance, arrayObject: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_bindVertexArrayOES) @compileError("OES_vertex_array_objectImpl declares no call_bindVertexArrayOES: OES_vertex_array_object.bindVertexArrayOES is not implemented");
+
         return try OES_vertex_array_objectImpl.call_bindVertexArrayOES(instance, arrayObject);
     }
 
@@ -207,5 +216,16 @@ pub const OES_vertex_array_object = struct {
         .{ "call_isVertexArrayOES", 0, "WebGLVertexArrayObjectOES" },
         .{ "call_deleteVertexArrayOES", 0, "WebGLVertexArrayObjectOES" },
         .{ "call_bindVertexArrayOES", 0, "WebGLVertexArrayObjectOES" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_createVertexArrayOES = false, // OES_vertex_array_objectImpl.call_createVertexArrayOES is a NotImplemented stub
+        .call_isVertexArrayOES = false, // OES_vertex_array_objectImpl.call_isVertexArrayOES is a NotImplemented stub
+        .call_deleteVertexArrayOES = false, // OES_vertex_array_objectImpl.call_deleteVertexArrayOES is a NotImplemented stub
+        .call_bindVertexArrayOES = false, // OES_vertex_array_objectImpl.call_bindVertexArrayOES is a NotImplemented stub
     };
 };

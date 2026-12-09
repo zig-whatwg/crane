@@ -39,22 +39,24 @@ pub const CaptureController = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CaptureController", implemented, .{
             .{ "oncapturedmousechange", "get_oncapturedmousechange", "set_oncapturedmousechange" },
             .{ "zoomLevel", "get_zoomLevel", null },
             .{ "onzoomlevelchange", "get_onzoomlevelchange", "set_onzoomlevelchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setFocusBehavior", "call_setFocusBehavior", 1 },
             .{ "getSupportedZoomLevels", "call_getSupportedZoomLevels", 0 },
             .{ "increaseZoomLevel", "call_increaseZoomLevel", 0 },
             .{ "decreaseZoomLevel", "call_decreaseZoomLevel", 0 },
             .{ "resetZoomLevel", "call_resetZoomLevel", 0 },
             .{ "forwardWheel", "call_forwardWheel", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -75,16 +77,16 @@ pub const CaptureController = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CaptureController", implemented, .{
             .{ "oncapturedmousechange", "get_oncapturedmousechange", "set_oncapturedmousechange" },
             .{ "zoomLevel", "get_zoomLevel", null },
             .{ "onzoomlevelchange", "get_onzoomlevelchange", "set_onzoomlevelchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CaptureController", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -96,19 +98,19 @@ pub const CaptureController = struct {
     );
 
     const delegates = .{
-        .get_oncapturedmousechange = &get_oncapturedmousechange,
-        .get_onzoomlevelchange = &get_onzoomlevelchange,
-        .get_zoomLevel = &get_zoomLevel,
+        .get_oncapturedmousechange = if (implemented.get_oncapturedmousechange) &get_oncapturedmousechange else null,
+        .get_onzoomlevelchange = if (implemented.get_onzoomlevelchange) &get_onzoomlevelchange else null,
+        .get_zoomLevel = if (implemented.get_zoomLevel) &get_zoomLevel else null,
 
-        .set_oncapturedmousechange = &set_oncapturedmousechange,
-        .set_onzoomlevelchange = &set_onzoomlevelchange,
+        .set_oncapturedmousechange = if (implemented.set_oncapturedmousechange) &set_oncapturedmousechange else null,
+        .set_onzoomlevelchange = if (implemented.set_onzoomlevelchange) &set_onzoomlevelchange else null,
 
-        .call_decreaseZoomLevel = &call_decreaseZoomLevel,
-        .call_forwardWheel = &call_forwardWheel,
-        .call_getSupportedZoomLevels = &call_getSupportedZoomLevels,
-        .call_increaseZoomLevel = &call_increaseZoomLevel,
-        .call_resetZoomLevel = &call_resetZoomLevel,
-        .call_setFocusBehavior = &call_setFocusBehavior,
+        .call_decreaseZoomLevel = if (implemented.call_decreaseZoomLevel) &call_decreaseZoomLevel else null,
+        .call_forwardWheel = if (implemented.call_forwardWheel) &call_forwardWheel else null,
+        .call_getSupportedZoomLevels = if (implemented.call_getSupportedZoomLevels) &call_getSupportedZoomLevels else null,
+        .call_increaseZoomLevel = if (implemented.call_increaseZoomLevel) &call_increaseZoomLevel else null,
+        .call_resetZoomLevel = if (implemented.call_resetZoomLevel) &call_resetZoomLevel else null,
+        .call_setFocusBehavior = if (implemented.call_setFocusBehavior) &call_setFocusBehavior else null,
 
         .deinit = &deinit,
     };
@@ -206,6 +208,7 @@ pub const CaptureController = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CaptureControllerImpl declares no call_constructor: CaptureController's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CaptureControllerImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -225,50 +228,59 @@ pub const CaptureController = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_oncapturedmousechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(CaptureControllerImpl, "get_oncapturedmousechange")) return try CaptureControllerImpl.get_oncapturedmousechange(instance);
+        if (comptime !@hasDecl(CaptureControllerImpl, "get_oncapturedmousechange")) @compileError("CaptureControllerImpl.get_oncapturedmousechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncapturedmousechange");
     }
 
     pub fn set_oncapturedmousechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(CaptureControllerImpl, "set_oncapturedmousechange")) return try CaptureControllerImpl.set_oncapturedmousechange(instance, value);
+        if (comptime !@hasDecl(CaptureControllerImpl, "set_oncapturedmousechange")) @compileError("CaptureControllerImpl.set_oncapturedmousechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncapturedmousechange", value);
     }
 
     pub fn get_zoomLevel(instance: *runtime.Instance) anyerror!?i32 {
+        if (comptime !implemented.get_zoomLevel) @compileError("CaptureControllerImpl declares no get_zoomLevel: CaptureController.zoomLevel is not implemented");
         return try CaptureControllerImpl.get_zoomLevel(instance);
     }
 
     pub fn get_onzoomlevelchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(CaptureControllerImpl, "get_onzoomlevelchange")) return try CaptureControllerImpl.get_onzoomlevelchange(instance);
+        if (comptime !@hasDecl(CaptureControllerImpl, "get_onzoomlevelchange")) @compileError("CaptureControllerImpl.get_onzoomlevelchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onzoomlevelchange");
     }
 
     pub fn set_onzoomlevelchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(CaptureControllerImpl, "set_onzoomlevelchange")) return try CaptureControllerImpl.set_onzoomlevelchange(instance, value);
+        if (comptime !@hasDecl(CaptureControllerImpl, "set_onzoomlevelchange")) @compileError("CaptureControllerImpl.set_onzoomlevelchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onzoomlevelchange", value);
     }
 
     pub fn call_forwardWheel(instance: *runtime.Instance, element: ?*runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_forwardWheel) @compileError("CaptureControllerImpl declares no call_forwardWheel: CaptureController.forwardWheel is not implemented");
+
         return try CaptureControllerImpl.call_forwardWheel(instance, element);
     }
 
     pub fn call_setFocusBehavior(instance: *runtime.Instance, focusBehavior: CaptureStartFocusBehavior) anyerror!void {
+        if (comptime !implemented.call_setFocusBehavior) @compileError("CaptureControllerImpl declares no call_setFocusBehavior: CaptureController.setFocusBehavior is not implemented");
+
         return try CaptureControllerImpl.call_setFocusBehavior(instance, focusBehavior);
     }
 
     pub fn call_increaseZoomLevel(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_increaseZoomLevel) @compileError("CaptureControllerImpl declares no call_increaseZoomLevel: CaptureController.increaseZoomLevel is not implemented");
         return try CaptureControllerImpl.call_increaseZoomLevel(instance);
     }
 
     pub fn call_decreaseZoomLevel(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_decreaseZoomLevel) @compileError("CaptureControllerImpl declares no call_decreaseZoomLevel: CaptureController.decreaseZoomLevel is not implemented");
         return try CaptureControllerImpl.call_decreaseZoomLevel(instance);
     }
 
     pub fn call_resetZoomLevel(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_resetZoomLevel) @compileError("CaptureControllerImpl declares no call_resetZoomLevel: CaptureController.resetZoomLevel is not implemented");
         return try CaptureControllerImpl.call_resetZoomLevel(instance);
     }
 
     pub fn call_getSupportedZoomLevels(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getSupportedZoomLevels) @compileError("CaptureControllerImpl declares no call_getSupportedZoomLevels: CaptureController.getSupportedZoomLevels is not implemented");
         return try CaptureControllerImpl.call_getSupportedZoomLevels(instance);
     }
 
@@ -290,5 +302,24 @@ pub const CaptureController = struct {
         "call_increaseZoomLevel",
         "call_decreaseZoomLevel",
         "call_resetZoomLevel",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_oncapturedmousechange = true,
+        .set_oncapturedmousechange = true,
+        .get_zoomLevel = @hasDecl(CaptureControllerImpl, "get_zoomLevel"),
+        .get_onzoomlevelchange = true,
+        .set_onzoomlevelchange = true,
+        .call_forwardWheel = false, // CaptureControllerImpl.call_forwardWheel is a NotImplemented stub
+        .call_setFocusBehavior = false, // CaptureControllerImpl.call_setFocusBehavior is a NotImplemented stub
+        .call_increaseZoomLevel = false, // CaptureControllerImpl.call_increaseZoomLevel is a NotImplemented stub
+        .call_decreaseZoomLevel = false, // CaptureControllerImpl.call_decreaseZoomLevel is a NotImplemented stub
+        .call_resetZoomLevel = false, // CaptureControllerImpl.call_resetZoomLevel is a NotImplemented stub
+        .call_getSupportedZoomLevels = false, // CaptureControllerImpl.call_getSupportedZoomLevels is a NotImplemented stub
+        .call_constructor = @hasDecl(CaptureControllerImpl, "call_constructor"),
     };
 };

@@ -40,14 +40,15 @@ pub const MessageEvent = struct {
             .AudioWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MessageEvent", implemented, .{
             .{ "data", "get_data", null },
             .{ "origin", "get_origin", null },
             .{ "lastEventId", "get_lastEventId", null },
             .{ "source", "get_source", null },
             .{ "ports", "get_ports", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -55,10 +56,11 @@ pub const MessageEvent = struct {
             "ports",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "initMessageEvent", "call_initMessageEvent", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -75,18 +77,18 @@ pub const MessageEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MessageEvent", implemented, .{
             .{ "data", "get_data", null },
             .{ "origin", "get_origin", null },
             .{ "lastEventId", "get_lastEventId", null },
             .{ "source", "get_source", null },
             .{ "ports", "get_ports", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MessageEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -103,13 +105,13 @@ pub const MessageEvent = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
-        .get_lastEventId = &get_lastEventId,
-        .get_origin = &get_origin,
-        .get_ports = &get_ports,
-        .get_source = &get_source,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_lastEventId = if (implemented.get_lastEventId) &get_lastEventId else null,
+        .get_origin = if (implemented.get_origin) &get_origin else null,
+        .get_ports = if (implemented.get_ports) &get_ports else null,
+        .get_source = if (implemented.get_source) &get_source else null,
 
-        .call_initMessageEvent = &call_initMessageEvent,
+        .call_initMessageEvent = if (implemented.call_initMessageEvent) &call_initMessageEvent else null,
 
         .deinit = &deinit,
     };
@@ -207,6 +209,7 @@ pub const MessageEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(MessageEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MessageEventImpl declares no call_constructor: MessageEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MessageEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -224,26 +227,33 @@ pub const MessageEvent = struct {
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_data) @compileError("MessageEventImpl declares no get_data: MessageEvent.data is not implemented");
         return try MessageEventImpl.get_data(instance);
     }
 
     pub fn get_origin(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_origin) @compileError("MessageEventImpl declares no get_origin: MessageEvent.origin is not implemented");
         return try MessageEventImpl.get_origin(instance);
     }
 
     pub fn get_lastEventId(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_lastEventId) @compileError("MessageEventImpl declares no get_lastEventId: MessageEvent.lastEventId is not implemented");
         return try MessageEventImpl.get_lastEventId(instance);
     }
 
     pub fn get_source(instance: *runtime.Instance) anyerror!?MessageEventSource {
+        if (comptime !implemented.get_source) @compileError("MessageEventImpl declares no get_source: MessageEvent.source is not implemented");
         return try MessageEventImpl.get_source(instance);
     }
 
     pub fn get_ports(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_ports) @compileError("MessageEventImpl declares no get_ports: MessageEvent.ports is not implemented");
         return try MessageEventImpl.get_ports(instance);
     }
 
     pub fn call_initMessageEvent(instance: *runtime.Instance, @"type": runtime.DOMString, bubbles: webidl.Opt(bool), cancelable: webidl.Opt(bool), data: webidl.Opt(runtime.JSValue), origin: webidl.Opt(runtime.USVString), lastEventId: webidl.Opt(runtime.DOMString), source: webidl.Opt(?MessageEventSource), ports: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_initMessageEvent) @compileError("MessageEventImpl declares no call_initMessageEvent: MessageEvent.initMessageEvent is not implemented");
+
         return try MessageEventImpl.call_initMessageEvent(instance, @"type", bubbles, cancelable, data, origin, lastEventId, source, ports);
     }
 
@@ -253,5 +263,19 @@ pub const MessageEvent = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_initMessageEvent", 7, "MessagePort" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_data = @hasDecl(MessageEventImpl, "get_data"),
+        .get_origin = @hasDecl(MessageEventImpl, "get_origin"),
+        .get_lastEventId = @hasDecl(MessageEventImpl, "get_lastEventId"),
+        .get_source = @hasDecl(MessageEventImpl, "get_source"),
+        .get_ports = @hasDecl(MessageEventImpl, "get_ports"),
+        .call_initMessageEvent = @hasDecl(MessageEventImpl, "call_initMessageEvent"),
+        .call_constructor = @hasDecl(MessageEventImpl, "call_constructor"),
     };
 };

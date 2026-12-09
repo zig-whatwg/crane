@@ -34,11 +34,13 @@ pub const Cache = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Cache", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "match", "call_match", 1 },
             .{ "matchAll", "call_matchAll", 0 },
             .{ "add", "call_add", 1 },
@@ -46,7 +48,7 @@ pub const Cache = struct {
             .{ "put", "call_put", 2 },
             .{ "delete", "call_delete", 1 },
             .{ "keys", "call_keys", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -63,10 +65,10 @@ pub const Cache = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Cache", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Cache", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -80,13 +82,13 @@ pub const Cache = struct {
     );
 
     const delegates = .{
-        .call_add = &call_add,
-        .call_addAll = &call_addAll,
-        .call_delete = &call_delete,
-        .call_keys = &call_keys,
-        .call_match = &call_match,
-        .call_matchAll = &call_matchAll,
-        .call_put = &call_put,
+        .call_add = if (implemented.call_add) &call_add else null,
+        .call_addAll = if (implemented.call_addAll) &call_addAll else null,
+        .call_delete = if (implemented.call_delete) &call_delete else null,
+        .call_keys = if (implemented.call_keys) &call_keys else null,
+        .call_match = if (implemented.call_match) &call_match else null,
+        .call_matchAll = if (implemented.call_matchAll) &call_matchAll else null,
+        .call_put = if (implemented.call_put) &call_put else null,
 
         .deinit = &deinit,
     };
@@ -178,6 +180,7 @@ pub const Cache = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_match(instance: *runtime.Instance, request: RequestInfo, options: webidl.Opt(CacheQueryOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_match) @compileError("CacheImpl declares no call_match: Cache.match is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try CacheImpl.call_match(instance, request, options);
@@ -185,6 +188,7 @@ pub const Cache = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_delete(instance: *runtime.Instance, request: RequestInfo, options: webidl.Opt(CacheQueryOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_delete) @compileError("CacheImpl declares no call_delete: Cache.delete is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try CacheImpl.call_delete(instance, request, options);
@@ -192,6 +196,7 @@ pub const Cache = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_matchAll(instance: *runtime.Instance, request: webidl.Opt(RequestInfo), options: webidl.Opt(CacheQueryOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_matchAll) @compileError("CacheImpl declares no call_matchAll: Cache.matchAll is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try CacheImpl.call_matchAll(instance, request, options);
@@ -199,6 +204,7 @@ pub const Cache = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_addAll(instance: *runtime.Instance, requests: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_addAll) @compileError("CacheImpl declares no call_addAll: Cache.addAll is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try CacheImpl.call_addAll(instance, requests);
@@ -206,6 +212,7 @@ pub const Cache = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_put(instance: *runtime.Instance, request: RequestInfo, response: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_put) @compileError("CacheImpl declares no call_put: Cache.put is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try CacheImpl.call_put(instance, request, response);
@@ -213,6 +220,7 @@ pub const Cache = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_keys(instance: *runtime.Instance, request: webidl.Opt(RequestInfo), options: webidl.Opt(CacheQueryOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_keys) @compileError("CacheImpl declares no call_keys: Cache.keys is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try CacheImpl.call_keys(instance, request, options);
@@ -220,6 +228,7 @@ pub const Cache = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_add(instance: *runtime.Instance, request: RequestInfo) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_add) @compileError("CacheImpl declares no call_add: Cache.add is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try CacheImpl.call_add(instance, request);
@@ -243,5 +252,19 @@ pub const Cache = struct {
         "call_put",
         "call_keys",
         "call_add",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_match = @hasDecl(CacheImpl, "call_match"),
+        .call_delete = @hasDecl(CacheImpl, "call_delete"),
+        .call_matchAll = @hasDecl(CacheImpl, "call_matchAll"),
+        .call_addAll = @hasDecl(CacheImpl, "call_addAll"),
+        .call_put = @hasDecl(CacheImpl, "call_put"),
+        .call_keys = @hasDecl(CacheImpl, "call_keys"),
+        .call_add = @hasDecl(CacheImpl, "call_add"),
     };
 };

@@ -100,8 +100,9 @@ pub const HTMLLinkElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLLinkElement", implemented, .{
             .{ "href", "get_href", "set_href" },
             .{ "crossOrigin", "get_crossOrigin", "set_crossOrigin" },
             .{ "rel", "get_rel", "set_rel" },
@@ -122,7 +123,7 @@ pub const HTMLLinkElement = struct {
             .{ "rev", "get_rev", "set_rev" },
             .{ "target", "get_target", "set_target" },
             .{ "sheet", "get_sheet", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -134,14 +135,15 @@ pub const HTMLLinkElement = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "relList", "value" },
-            .{ "sizes", "value" },
-            .{ "blocking", "value" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_relList, .{ "relList", "value" } },
+            .{ implemented.get_sizes, .{ "sizes", "value" } },
+            .{ implemented.get_blocking, .{ "blocking", "value" } },
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -267,7 +269,7 @@ pub const HTMLLinkElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLLinkElement", implemented, .{
             .{ "href", "get_href", "set_href" },
             .{ "crossOrigin", "get_crossOrigin", "set_crossOrigin" },
             .{ "rel", "get_rel", "set_rel" },
@@ -288,12 +290,12 @@ pub const HTMLLinkElement = struct {
             .{ "rev", "get_rev", "set_rev" },
             .{ "target", "get_target", "set_target" },
             .{ "sheet", "get_sheet", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLLinkElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -313,46 +315,46 @@ pub const HTMLLinkElement = struct {
     );
 
     const delegates = .{
-        .get_as = &get_as,
-        .get_blocking = &get_blocking,
-        .get_charset = &get_charset,
-        .get_crossOrigin = &get_crossOrigin,
-        .get_disabled = &get_disabled,
-        .get_fetchPriority = &get_fetchPriority,
-        .get_href = &get_href,
-        .get_hreflang = &get_hreflang,
-        .get_imageSizes = &get_imageSizes,
-        .get_imageSrcset = &get_imageSrcset,
-        .get_integrity = &get_integrity,
-        .get_media = &get_media,
-        .get_referrerPolicy = &get_referrerPolicy,
-        .get_rel = &get_rel,
-        .get_relList = &get_relList,
-        .get_rev = &get_rev,
-        .get_sheet = &get_sheet,
-        .get_sizes = &get_sizes,
-        .get_target = &get_target,
-        .get_type = &get_type,
+        .get_as = if (implemented.get_as) &get_as else null,
+        .get_blocking = if (implemented.get_blocking) &get_blocking else null,
+        .get_charset = if (implemented.get_charset) &get_charset else null,
+        .get_crossOrigin = if (implemented.get_crossOrigin) &get_crossOrigin else null,
+        .get_disabled = if (implemented.get_disabled) &get_disabled else null,
+        .get_fetchPriority = if (implemented.get_fetchPriority) &get_fetchPriority else null,
+        .get_href = if (implemented.get_href) &get_href else null,
+        .get_hreflang = if (implemented.get_hreflang) &get_hreflang else null,
+        .get_imageSizes = if (implemented.get_imageSizes) &get_imageSizes else null,
+        .get_imageSrcset = if (implemented.get_imageSrcset) &get_imageSrcset else null,
+        .get_integrity = if (implemented.get_integrity) &get_integrity else null,
+        .get_media = if (implemented.get_media) &get_media else null,
+        .get_referrerPolicy = if (implemented.get_referrerPolicy) &get_referrerPolicy else null,
+        .get_rel = if (implemented.get_rel) &get_rel else null,
+        .get_relList = if (implemented.get_relList) &get_relList else null,
+        .get_rev = if (implemented.get_rev) &get_rev else null,
+        .get_sheet = if (implemented.get_sheet) &get_sheet else null,
+        .get_sizes = if (implemented.get_sizes) &get_sizes else null,
+        .get_target = if (implemented.get_target) &get_target else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_as = &set_as,
-        .set_blocking = &set_blocking,
-        .set_charset = &set_charset,
-        .set_crossOrigin = &set_crossOrigin,
-        .set_disabled = &set_disabled,
-        .set_fetchPriority = &set_fetchPriority,
-        .set_href = &set_href,
-        .set_hreflang = &set_hreflang,
-        .set_imageSizes = &set_imageSizes,
-        .set_imageSrcset = &set_imageSrcset,
-        .set_integrity = &set_integrity,
-        .set_media = &set_media,
-        .set_referrerPolicy = &set_referrerPolicy,
-        .set_rel = &set_rel,
-        .set_relList = &set_relList,
-        .set_rev = &set_rev,
-        .set_sizes = &set_sizes,
-        .set_target = &set_target,
-        .set_type = &set_type,
+        .set_as = if (implemented.set_as) &set_as else null,
+        .set_blocking = if (implemented.set_blocking) &set_blocking else null,
+        .set_charset = if (implemented.set_charset) &set_charset else null,
+        .set_crossOrigin = if (implemented.set_crossOrigin) &set_crossOrigin else null,
+        .set_disabled = if (implemented.set_disabled) &set_disabled else null,
+        .set_fetchPriority = if (implemented.set_fetchPriority) &set_fetchPriority else null,
+        .set_href = if (implemented.set_href) &set_href else null,
+        .set_hreflang = if (implemented.set_hreflang) &set_hreflang else null,
+        .set_imageSizes = if (implemented.set_imageSizes) &set_imageSizes else null,
+        .set_imageSrcset = if (implemented.set_imageSrcset) &set_imageSrcset else null,
+        .set_integrity = if (implemented.set_integrity) &set_integrity else null,
+        .set_media = if (implemented.set_media) &set_media else null,
+        .set_referrerPolicy = if (implemented.set_referrerPolicy) &set_referrerPolicy else null,
+        .set_rel = if (implemented.set_rel) &set_rel else null,
+        .set_relList = if (implemented.set_relList) &set_relList else null,
+        .set_rev = if (implemented.set_rev) &set_rev else null,
+        .set_sizes = if (implemented.set_sizes) &set_sizes else null,
+        .set_target = if (implemented.set_target) &set_target else null,
+        .set_type = if (implemented.set_type) &set_type else null,
 
         .deinit = &deinit,
     };
@@ -451,6 +453,7 @@ pub const HTMLLinkElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLLinkElementImpl declares no call_constructor: HTMLLinkElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLLinkElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -487,11 +490,13 @@ pub const HTMLLinkElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_crossOrigin(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_crossOrigin) @compileError("HTMLLinkElementImpl declares no get_crossOrigin: HTMLLinkElement.crossOrigin is not implemented");
         return try HTMLLinkElementImpl.get_crossOrigin(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_crossOrigin(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_crossOrigin) @compileError("HTMLLinkElementImpl declares no set_crossOrigin: HTMLLinkElement.crossOrigin is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -517,11 +522,13 @@ pub const HTMLLinkElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_as(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_as) @compileError("HTMLLinkElementImpl declares no get_as: HTMLLinkElement.as is not implemented");
         return try HTMLLinkElementImpl.get_as(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_as(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_as) @compileError("HTMLLinkElementImpl declares no set_as: HTMLLinkElement.as is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -675,11 +682,13 @@ pub const HTMLLinkElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_referrerPolicy) @compileError("HTMLLinkElementImpl declares no get_referrerPolicy: HTMLLinkElement.referrerPolicy is not implemented");
         return try HTMLLinkElementImpl.get_referrerPolicy(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_referrerPolicy) @compileError("HTMLLinkElementImpl declares no set_referrerPolicy: HTMLLinkElement.referrerPolicy is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -729,11 +738,13 @@ pub const HTMLLinkElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_fetchPriority(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_fetchPriority) @compileError("HTMLLinkElementImpl declares no get_fetchPriority: HTMLLinkElement.fetchPriority is not implemented");
         return try HTMLLinkElementImpl.get_fetchPriority(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_fetchPriority(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_fetchPriority) @compileError("HTMLLinkElementImpl declares no set_fetchPriority: HTMLLinkElement.fetchPriority is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -812,5 +823,52 @@ pub const HTMLLinkElement = struct {
         "set_charset",
         "set_rev",
         "set_target",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_href = true,
+        .set_href = true,
+        .get_crossOrigin = @hasDecl(HTMLLinkElementImpl, "get_crossOrigin"),
+        .set_crossOrigin = @hasDecl(HTMLLinkElementImpl, "set_crossOrigin"),
+        .get_rel = true,
+        .set_rel = true,
+        .get_as = @hasDecl(HTMLLinkElementImpl, "get_as"),
+        .set_as = @hasDecl(HTMLLinkElementImpl, "set_as"),
+        .get_relList = true,
+        .set_relList = true,
+        .get_media = true,
+        .set_media = true,
+        .get_integrity = true,
+        .set_integrity = true,
+        .get_hreflang = true,
+        .set_hreflang = true,
+        .get_type = true,
+        .set_type = true,
+        .get_sizes = true,
+        .set_sizes = true,
+        .get_imageSrcset = true,
+        .set_imageSrcset = true,
+        .get_imageSizes = true,
+        .set_imageSizes = true,
+        .get_referrerPolicy = @hasDecl(HTMLLinkElementImpl, "get_referrerPolicy"),
+        .set_referrerPolicy = @hasDecl(HTMLLinkElementImpl, "set_referrerPolicy"),
+        .get_blocking = true,
+        .set_blocking = true,
+        .get_disabled = true,
+        .set_disabled = true,
+        .get_fetchPriority = @hasDecl(HTMLLinkElementImpl, "get_fetchPriority"),
+        .set_fetchPriority = @hasDecl(HTMLLinkElementImpl, "set_fetchPriority"),
+        .get_charset = true,
+        .set_charset = true,
+        .get_rev = true,
+        .set_rev = true,
+        .get_target = true,
+        .set_target = true,
+        .get_sheet = mixins.LinkStyle.implemented.get_sheet,
+        .call_constructor = @hasDecl(HTMLLinkElementImpl, "call_constructor"),
     };
 };

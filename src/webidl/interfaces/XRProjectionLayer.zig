@@ -38,18 +38,20 @@ pub const XRProjectionLayer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRProjectionLayer", implemented, .{
             .{ "textureWidth", "get_textureWidth", null },
             .{ "textureHeight", "get_textureHeight", null },
             .{ "textureArrayLength", "get_textureArrayLength", null },
             .{ "ignoreDepthValues", "get_ignoreDepthValues", null },
             .{ "fixedFoveation", "get_fixedFoveation", "set_fixedFoveation" },
             .{ "deltaPose", "get_deltaPose", "set_deltaPose" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -64,17 +66,17 @@ pub const XRProjectionLayer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRProjectionLayer", implemented, .{
             .{ "textureWidth", "get_textureWidth", null },
             .{ "textureHeight", "get_textureHeight", null },
             .{ "textureArrayLength", "get_textureArrayLength", null },
             .{ "ignoreDepthValues", "get_ignoreDepthValues", null },
             .{ "fixedFoveation", "get_fixedFoveation", "set_fixedFoveation" },
             .{ "deltaPose", "get_deltaPose", "set_deltaPose" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRProjectionLayer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -88,15 +90,15 @@ pub const XRProjectionLayer = struct {
     );
 
     const delegates = .{
-        .get_deltaPose = &get_deltaPose,
-        .get_fixedFoveation = &get_fixedFoveation,
-        .get_ignoreDepthValues = &get_ignoreDepthValues,
-        .get_textureArrayLength = &get_textureArrayLength,
-        .get_textureHeight = &get_textureHeight,
-        .get_textureWidth = &get_textureWidth,
+        .get_deltaPose = if (implemented.get_deltaPose) &get_deltaPose else null,
+        .get_fixedFoveation = if (implemented.get_fixedFoveation) &get_fixedFoveation else null,
+        .get_ignoreDepthValues = if (implemented.get_ignoreDepthValues) &get_ignoreDepthValues else null,
+        .get_textureArrayLength = if (implemented.get_textureArrayLength) &get_textureArrayLength else null,
+        .get_textureHeight = if (implemented.get_textureHeight) &get_textureHeight else null,
+        .get_textureWidth = if (implemented.get_textureWidth) &get_textureWidth else null,
 
-        .set_deltaPose = &set_deltaPose,
-        .set_fixedFoveation = &set_fixedFoveation,
+        .set_deltaPose = if (implemented.set_deltaPose) &set_deltaPose else null,
+        .set_fixedFoveation = if (implemented.set_fixedFoveation) &set_fixedFoveation else null,
 
         .deinit = &deinit,
     };
@@ -189,34 +191,42 @@ pub const XRProjectionLayer = struct {
     }
 
     pub fn get_textureWidth(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_textureWidth) @compileError("XRProjectionLayerImpl declares no get_textureWidth: XRProjectionLayer.textureWidth is not implemented");
         return try XRProjectionLayerImpl.get_textureWidth(instance);
     }
 
     pub fn get_textureHeight(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_textureHeight) @compileError("XRProjectionLayerImpl declares no get_textureHeight: XRProjectionLayer.textureHeight is not implemented");
         return try XRProjectionLayerImpl.get_textureHeight(instance);
     }
 
     pub fn get_textureArrayLength(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_textureArrayLength) @compileError("XRProjectionLayerImpl declares no get_textureArrayLength: XRProjectionLayer.textureArrayLength is not implemented");
         return try XRProjectionLayerImpl.get_textureArrayLength(instance);
     }
 
     pub fn get_ignoreDepthValues(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_ignoreDepthValues) @compileError("XRProjectionLayerImpl declares no get_ignoreDepthValues: XRProjectionLayer.ignoreDepthValues is not implemented");
         return try XRProjectionLayerImpl.get_ignoreDepthValues(instance);
     }
 
     pub fn get_fixedFoveation(instance: *runtime.Instance) anyerror!?f32 {
+        if (comptime !implemented.get_fixedFoveation) @compileError("XRProjectionLayerImpl declares no get_fixedFoveation: XRProjectionLayer.fixedFoveation is not implemented");
         return try XRProjectionLayerImpl.get_fixedFoveation(instance);
     }
 
     pub fn set_fixedFoveation(instance: *runtime.Instance, value: ?f32) anyerror!void {
+        if (comptime !implemented.set_fixedFoveation) @compileError("XRProjectionLayerImpl declares no set_fixedFoveation: XRProjectionLayer.fixedFoveation is not implemented");
         try XRProjectionLayerImpl.set_fixedFoveation(instance, value);
     }
 
     pub fn get_deltaPose(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_deltaPose) @compileError("XRProjectionLayerImpl declares no get_deltaPose: XRProjectionLayer.deltaPose is not implemented");
         return try XRProjectionLayerImpl.get_deltaPose(instance);
     }
 
     pub fn set_deltaPose(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_deltaPose) @compileError("XRProjectionLayerImpl declares no set_deltaPose: XRProjectionLayer.deltaPose is not implemented");
         try XRProjectionLayerImpl.set_deltaPose(instance, value);
     }
 
@@ -233,5 +243,20 @@ pub const XRProjectionLayer = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_deltaPose", 0, "XRRigidTransform" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_textureWidth = false, // XRProjectionLayerImpl.get_textureWidth is a NotImplemented stub
+        .get_textureHeight = false, // XRProjectionLayerImpl.get_textureHeight is a NotImplemented stub
+        .get_textureArrayLength = false, // XRProjectionLayerImpl.get_textureArrayLength is a NotImplemented stub
+        .get_ignoreDepthValues = false, // XRProjectionLayerImpl.get_ignoreDepthValues is a NotImplemented stub
+        .get_fixedFoveation = false, // hidden: XRProjectionLayerImpl.set_fixedFoveation is a NotImplemented stub
+        .set_fixedFoveation = false, // XRProjectionLayerImpl.set_fixedFoveation is a NotImplemented stub
+        .get_deltaPose = false, // hidden: XRProjectionLayerImpl.set_deltaPose is a NotImplemented stub
+        .set_deltaPose = false, // XRProjectionLayerImpl.set_deltaPose is a NotImplemented stub
     };
 };

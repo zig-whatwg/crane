@@ -25,16 +25,19 @@ pub fn installHooks() void {
 }
 
 pub fn get_origin(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_origin) @compileError("HyperlinkElementUtilsImpl declares no get_origin: HyperlinkElementUtils.origin is not implemented");
     return try HyperlinkElementUtilsImpl.get_origin(instance);
 }
 
 /// Extended attributes: [CEReactions]
 pub fn get_protocol(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_protocol) @compileError("HyperlinkElementUtilsImpl declares no get_protocol: HyperlinkElementUtils.protocol is not implemented");
     return try HyperlinkElementUtilsImpl.get_protocol(instance);
 }
 
 /// Extended attributes: [CEReactions]
 pub fn set_protocol(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+    if (comptime !implemented.set_protocol) @compileError("HyperlinkElementUtilsImpl declares no set_protocol: HyperlinkElementUtils.protocol is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -44,11 +47,13 @@ pub fn set_protocol(instance: *runtime.Instance, value: runtime.USVString) anyer
 
 /// Extended attributes: [CEReactions]
 pub fn get_username(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_username) @compileError("HyperlinkElementUtilsImpl declares no get_username: HyperlinkElementUtils.username is not implemented");
     return try HyperlinkElementUtilsImpl.get_username(instance);
 }
 
 /// Extended attributes: [CEReactions]
 pub fn set_username(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+    if (comptime !implemented.set_username) @compileError("HyperlinkElementUtilsImpl declares no set_username: HyperlinkElementUtils.username is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -58,11 +63,13 @@ pub fn set_username(instance: *runtime.Instance, value: runtime.USVString) anyer
 
 /// Extended attributes: [CEReactions]
 pub fn get_password(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_password) @compileError("HyperlinkElementUtilsImpl declares no get_password: HyperlinkElementUtils.password is not implemented");
     return try HyperlinkElementUtilsImpl.get_password(instance);
 }
 
 /// Extended attributes: [CEReactions]
 pub fn set_password(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+    if (comptime !implemented.set_password) @compileError("HyperlinkElementUtilsImpl declares no set_password: HyperlinkElementUtils.password is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -72,11 +79,13 @@ pub fn set_password(instance: *runtime.Instance, value: runtime.USVString) anyer
 
 /// Extended attributes: [CEReactions]
 pub fn get_host(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_host) @compileError("HyperlinkElementUtilsImpl declares no get_host: HyperlinkElementUtils.host is not implemented");
     return try HyperlinkElementUtilsImpl.get_host(instance);
 }
 
 /// Extended attributes: [CEReactions]
 pub fn set_host(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+    if (comptime !implemented.set_host) @compileError("HyperlinkElementUtilsImpl declares no set_host: HyperlinkElementUtils.host is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -86,11 +95,13 @@ pub fn set_host(instance: *runtime.Instance, value: runtime.USVString) anyerror!
 
 /// Extended attributes: [CEReactions]
 pub fn get_hostname(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_hostname) @compileError("HyperlinkElementUtilsImpl declares no get_hostname: HyperlinkElementUtils.hostname is not implemented");
     return try HyperlinkElementUtilsImpl.get_hostname(instance);
 }
 
 /// Extended attributes: [CEReactions]
 pub fn set_hostname(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+    if (comptime !implemented.set_hostname) @compileError("HyperlinkElementUtilsImpl declares no set_hostname: HyperlinkElementUtils.hostname is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -100,11 +111,13 @@ pub fn set_hostname(instance: *runtime.Instance, value: runtime.USVString) anyer
 
 /// Extended attributes: [CEReactions]
 pub fn get_port(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_port) @compileError("HyperlinkElementUtilsImpl declares no get_port: HyperlinkElementUtils.port is not implemented");
     return try HyperlinkElementUtilsImpl.get_port(instance);
 }
 
 /// Extended attributes: [CEReactions]
 pub fn set_port(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+    if (comptime !implemented.set_port) @compileError("HyperlinkElementUtilsImpl declares no set_port: HyperlinkElementUtils.port is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -114,11 +127,13 @@ pub fn set_port(instance: *runtime.Instance, value: runtime.USVString) anyerror!
 
 /// Extended attributes: [CEReactions]
 pub fn get_pathname(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_pathname) @compileError("HyperlinkElementUtilsImpl declares no get_pathname: HyperlinkElementUtils.pathname is not implemented");
     return try HyperlinkElementUtilsImpl.get_pathname(instance);
 }
 
 /// Extended attributes: [CEReactions]
 pub fn set_pathname(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+    if (comptime !implemented.set_pathname) @compileError("HyperlinkElementUtilsImpl declares no set_pathname: HyperlinkElementUtils.pathname is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -128,11 +143,13 @@ pub fn set_pathname(instance: *runtime.Instance, value: runtime.USVString) anyer
 
 /// Extended attributes: [CEReactions]
 pub fn get_search(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_search) @compileError("HyperlinkElementUtilsImpl declares no get_search: HyperlinkElementUtils.search is not implemented");
     return try HyperlinkElementUtilsImpl.get_search(instance);
 }
 
 /// Extended attributes: [CEReactions]
 pub fn set_search(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+    if (comptime !implemented.set_search) @compileError("HyperlinkElementUtilsImpl declares no set_search: HyperlinkElementUtils.search is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -142,11 +159,13 @@ pub fn set_search(instance: *runtime.Instance, value: runtime.USVString) anyerro
 
 /// Extended attributes: [CEReactions]
 pub fn get_hash(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_hash) @compileError("HyperlinkElementUtilsImpl declares no get_hash: HyperlinkElementUtils.hash is not implemented");
     return try HyperlinkElementUtilsImpl.get_hash(instance);
 }
 
 /// Extended attributes: [CEReactions]
 pub fn set_hash(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+    if (comptime !implemented.set_hash) @compileError("HyperlinkElementUtilsImpl declares no set_hash: HyperlinkElementUtils.hash is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -204,4 +223,34 @@ pub const ce_reactions = .{
     "set_hash",
     "set_hreflang",
     "set_type",
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_origin = @hasDecl(HyperlinkElementUtilsImpl, "get_origin"),
+    .get_protocol = @hasDecl(HyperlinkElementUtilsImpl, "get_protocol"),
+    .set_protocol = @hasDecl(HyperlinkElementUtilsImpl, "set_protocol"),
+    .get_username = @hasDecl(HyperlinkElementUtilsImpl, "get_username"),
+    .set_username = @hasDecl(HyperlinkElementUtilsImpl, "set_username"),
+    .get_password = @hasDecl(HyperlinkElementUtilsImpl, "get_password"),
+    .set_password = @hasDecl(HyperlinkElementUtilsImpl, "set_password"),
+    .get_host = @hasDecl(HyperlinkElementUtilsImpl, "get_host"),
+    .set_host = @hasDecl(HyperlinkElementUtilsImpl, "set_host"),
+    .get_hostname = @hasDecl(HyperlinkElementUtilsImpl, "get_hostname"),
+    .set_hostname = @hasDecl(HyperlinkElementUtilsImpl, "set_hostname"),
+    .get_port = @hasDecl(HyperlinkElementUtilsImpl, "get_port"),
+    .set_port = @hasDecl(HyperlinkElementUtilsImpl, "set_port"),
+    .get_pathname = @hasDecl(HyperlinkElementUtilsImpl, "get_pathname"),
+    .set_pathname = @hasDecl(HyperlinkElementUtilsImpl, "set_pathname"),
+    .get_search = @hasDecl(HyperlinkElementUtilsImpl, "get_search"),
+    .set_search = @hasDecl(HyperlinkElementUtilsImpl, "set_search"),
+    .get_hash = @hasDecl(HyperlinkElementUtilsImpl, "get_hash"),
+    .set_hash = @hasDecl(HyperlinkElementUtilsImpl, "set_hash"),
+    .get_hreflang = true,
+    .set_hreflang = true,
+    .get_type = true,
+    .set_type = true,
 };

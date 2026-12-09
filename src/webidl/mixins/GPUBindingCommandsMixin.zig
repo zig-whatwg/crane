@@ -29,10 +29,14 @@ pub fn installHooks() void {
 }
 
 pub fn call_setImmediates(instance: *runtime.Instance, rangeOffset: GPUSize32, data: AllowSharedBufferSource, dataOffset: webidl.Opt(GPUSize64), dataSize: webidl.Opt(GPUSize64)) anyerror!void {
+    if (comptime !implemented.call_setImmediates) @compileError("GPUBindingCommandsMixinImpl declares no call_setImmediates: GPUBindingCommandsMixin.setImmediates is not implemented");
+
     return try GPUBindingCommandsMixinImpl.call_setImmediates(instance, rangeOffset, data, dataOffset, dataSize);
 }
 
 pub fn call_setBindGroup(instance: *runtime.Instance, index: GPUIndex32, bindGroup: ?*runtime.Instance, dynamicOffsets: webidl.Opt(runtime.JSValue)) anyerror!void {
+    if (comptime !implemented.call_setBindGroup) @compileError("GPUBindingCommandsMixinImpl declares no call_setBindGroup: GPUBindingCommandsMixin.setBindGroup is not implemented");
+
     return try GPUBindingCommandsMixinImpl.call_setBindGroup(instance, index, bindGroup, dynamicOffsets);
 }
 
@@ -62,4 +66,13 @@ pub const overloads = .{
 pub const interface_arguments = .{
     .{ "call_setBindGroup", 1, "GPUBindGroup" },
     .{ "call_setBindGroup__1", 1, "GPUBindGroup" },
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .call_setImmediates = false, // GPUBindingCommandsMixinImpl.call_setImmediates is a NotImplemented stub
+    .call_setBindGroup = webidl.exposure.overloadSet("GPUBindingCommandsMixin", "setBindGroup", .{ false, @hasDecl(GPUBindingCommandsMixinImpl, "call_setBindGroup__1") }),
 };

@@ -33,17 +33,19 @@ pub const MediaStreamTrackVideoStats = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"DedicatedWorker"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaStreamTrackVideoStats", implemented, .{
             .{ "deliveredFrames", "get_deliveredFrames", null },
             .{ "discardedFrames", "get_discardedFrames", null },
             .{ "totalFrames", "get_totalFrames", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,14 +56,14 @@ pub const MediaStreamTrackVideoStats = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaStreamTrackVideoStats", implemented, .{
             .{ "deliveredFrames", "get_deliveredFrames", null },
             .{ "discardedFrames", "get_discardedFrames", null },
             .{ "totalFrames", "get_totalFrames", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaStreamTrackVideoStats", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -76,16 +78,16 @@ pub const MediaStreamTrackVideoStats = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "deliveredFrames", @import("interfaces").MediaStreamTrackVideoStats, "get_deliveredFrames" },
-        .{ "discardedFrames", @import("interfaces").MediaStreamTrackVideoStats, "get_discardedFrames" },
-        .{ "totalFrames", @import("interfaces").MediaStreamTrackVideoStats, "get_totalFrames" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").MediaStreamTrackVideoStats.implemented.get_deliveredFrames, .{ "deliveredFrames", @import("interfaces").MediaStreamTrackVideoStats, "get_deliveredFrames" } },
+        .{ @import("interfaces").MediaStreamTrackVideoStats.implemented.get_discardedFrames, .{ "discardedFrames", @import("interfaces").MediaStreamTrackVideoStats, "get_discardedFrames" } },
+        .{ @import("interfaces").MediaStreamTrackVideoStats.implemented.get_totalFrames, .{ "totalFrames", @import("interfaces").MediaStreamTrackVideoStats, "get_totalFrames" } },
+    });
 
     const delegates = .{
-        .get_deliveredFrames = &get_deliveredFrames,
-        .get_discardedFrames = &get_discardedFrames,
-        .get_totalFrames = &get_totalFrames,
+        .get_deliveredFrames = if (implemented.get_deliveredFrames) &get_deliveredFrames else null,
+        .get_discardedFrames = if (implemented.get_discardedFrames) &get_discardedFrames else null,
+        .get_totalFrames = if (implemented.get_totalFrames) &get_totalFrames else null,
 
         .deinit = &deinit,
     };
@@ -176,14 +178,28 @@ pub const MediaStreamTrackVideoStats = struct {
     }
 
     pub fn get_deliveredFrames(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_deliveredFrames) @compileError("MediaStreamTrackVideoStatsImpl declares no get_deliveredFrames: MediaStreamTrackVideoStats.deliveredFrames is not implemented");
         return try MediaStreamTrackVideoStatsImpl.get_deliveredFrames(instance);
     }
 
     pub fn get_discardedFrames(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_discardedFrames) @compileError("MediaStreamTrackVideoStatsImpl declares no get_discardedFrames: MediaStreamTrackVideoStats.discardedFrames is not implemented");
         return try MediaStreamTrackVideoStatsImpl.get_discardedFrames(instance);
     }
 
     pub fn get_totalFrames(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_totalFrames) @compileError("MediaStreamTrackVideoStatsImpl declares no get_totalFrames: MediaStreamTrackVideoStats.totalFrames is not implemented");
         return try MediaStreamTrackVideoStatsImpl.get_totalFrames(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_deliveredFrames = false, // MediaStreamTrackVideoStatsImpl.get_deliveredFrames is a NotImplemented stub
+        .get_discardedFrames = false, // MediaStreamTrackVideoStatsImpl.get_discardedFrames is a NotImplemented stub
+        .get_totalFrames = false, // MediaStreamTrackVideoStatsImpl.get_totalFrames is a NotImplemented stub
+        .call_toJSON = true,
+    };
 };

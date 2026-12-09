@@ -35,14 +35,16 @@ pub const MediaKeyMessageEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaKeyMessageEvent", implemented, .{
             .{ "messageType", "get_messageType", null },
             .{ "message", "get_message", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -57,15 +59,15 @@ pub const MediaKeyMessageEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaKeyMessageEvent", implemented, .{
             .{ "messageType", "get_messageType", null },
             .{ "message", "get_message", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaKeyMessageEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -77,8 +79,8 @@ pub const MediaKeyMessageEvent = struct {
     );
 
     const delegates = .{
-        .get_message = &get_message,
-        .get_messageType = &get_messageType,
+        .get_message = if (implemented.get_message) &get_message else null,
+        .get_messageType = if (implemented.get_messageType) &get_messageType else null,
 
         .deinit = &deinit,
     };
@@ -176,6 +178,7 @@ pub const MediaKeyMessageEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: MediaKeyMessageEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MediaKeyMessageEventImpl declares no call_constructor: MediaKeyMessageEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MediaKeyMessageEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -193,10 +196,22 @@ pub const MediaKeyMessageEvent = struct {
     }
 
     pub fn get_messageType(instance: *runtime.Instance) anyerror!MediaKeyMessageType {
+        if (comptime !implemented.get_messageType) @compileError("MediaKeyMessageEventImpl declares no get_messageType: MediaKeyMessageEvent.messageType is not implemented");
         return try MediaKeyMessageEventImpl.get_messageType(instance);
     }
 
     pub fn get_message(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_message) @compileError("MediaKeyMessageEventImpl declares no get_message: MediaKeyMessageEvent.message is not implemented");
         return try MediaKeyMessageEventImpl.get_message(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_messageType = false, // MediaKeyMessageEventImpl.get_messageType is a NotImplemented stub
+        .get_message = false, // MediaKeyMessageEventImpl.get_message is a NotImplemented stub
+        .call_constructor = @hasDecl(MediaKeyMessageEventImpl, "call_constructor"),
+    };
 };

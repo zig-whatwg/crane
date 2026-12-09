@@ -30,16 +30,18 @@ pub const CredentialsContainer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CredentialsContainer", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "get", "call_get", 0 },
             .{ "store", "call_store", 1 },
             .{ "create", "call_create", 0 },
             .{ "preventSilentAccess", "call_preventSilentAccess", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,10 +55,10 @@ pub const CredentialsContainer = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("CredentialsContainer", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CredentialsContainer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,10 +72,10 @@ pub const CredentialsContainer = struct {
     );
 
     const delegates = .{
-        .call_create = &call_create,
-        .call_get = &call_get,
-        .call_preventSilentAccess = &call_preventSilentAccess,
-        .call_store = &call_store,
+        .call_create = if (implemented.call_create) &call_create else null,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_preventSilentAccess = if (implemented.call_preventSilentAccess) &call_preventSilentAccess else null,
+        .call_store = if (implemented.call_store) &call_store else null,
 
         .deinit = &deinit,
     };
@@ -164,18 +166,25 @@ pub const CredentialsContainer = struct {
     }
 
     pub fn call_get(instance: *runtime.Instance, options: webidl.Opt(CredentialRequestOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_get) @compileError("CredentialsContainerImpl declares no call_get: CredentialsContainer.get is not implemented");
+
         return try CredentialsContainerImpl.call_get(instance, options);
     }
 
     pub fn call_store(instance: *runtime.Instance, credential: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_store) @compileError("CredentialsContainerImpl declares no call_store: CredentialsContainer.store is not implemented");
+
         return try CredentialsContainerImpl.call_store(instance, credential);
     }
 
     pub fn call_preventSilentAccess(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_preventSilentAccess) @compileError("CredentialsContainerImpl declares no call_preventSilentAccess: CredentialsContainer.preventSilentAccess is not implemented");
         return try CredentialsContainerImpl.call_preventSilentAccess(instance);
     }
 
     pub fn call_create(instance: *runtime.Instance, options: webidl.Opt(CredentialCreationOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_create) @compileError("CredentialsContainerImpl declares no call_create: CredentialsContainer.create is not implemented");
+
         return try CredentialsContainerImpl.call_create(instance, options);
     }
 
@@ -194,5 +203,16 @@ pub const CredentialsContainer = struct {
         "call_store",
         "call_preventSilentAccess",
         "call_create",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_get = @hasDecl(CredentialsContainerImpl, "call_get"),
+        .call_store = @hasDecl(CredentialsContainerImpl, "call_store"),
+        .call_preventSilentAccess = @hasDecl(CredentialsContainerImpl, "call_preventSilentAccess"),
+        .call_create = @hasDecl(CredentialsContainerImpl, "call_create"),
     };
 };

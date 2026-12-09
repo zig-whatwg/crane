@@ -29,13 +29,15 @@ pub const DOMParser = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DOMParser", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "parseFromString", "call_parseFromString", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -46,12 +48,12 @@ pub const DOMParser = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("DOMParser", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DOMParser", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -63,7 +65,7 @@ pub const DOMParser = struct {
     );
 
     const delegates = .{
-        .call_parseFromString = &call_parseFromString,
+        .call_parseFromString = if (implemented.call_parseFromString) &call_parseFromString else null,
 
         .deinit = &deinit,
     };
@@ -159,6 +161,7 @@ pub const DOMParser = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DOMParserImpl declares no call_constructor: DOMParser's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DOMParserImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -177,6 +180,7 @@ pub const DOMParser = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_parseFromString(instance: *runtime.Instance, string: TrustedHTMLOrDOMString, @"type": DOMParserSupportedType) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_parseFromString) @compileError("DOMParserImpl declares no call_parseFromString: DOMParser.parseFromString is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DOMParserImpl.call_parseFromString(instance, string, @"type");
@@ -186,5 +190,14 @@ pub const DOMParser = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_parseFromString",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_parseFromString = @hasDecl(DOMParserImpl, "call_parseFromString"),
+        .call_constructor = @hasDecl(DOMParserImpl, "call_constructor"),
     };
 };

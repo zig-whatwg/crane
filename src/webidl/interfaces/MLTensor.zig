@@ -35,14 +35,15 @@ pub const MLTensor = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MLTensor", implemented, .{
             .{ "dataType", "get_dataType", null },
             .{ "shape", "get_shape", null },
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
             .{ "constant", "get_constant", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -50,10 +51,11 @@ pub const MLTensor = struct {
             "shape",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "destroy", "call_destroy", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -64,16 +66,16 @@ pub const MLTensor = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MLTensor", implemented, .{
             .{ "dataType", "get_dataType", null },
             .{ "shape", "get_shape", null },
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
             .{ "constant", "get_constant", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MLTensor", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -87,13 +89,13 @@ pub const MLTensor = struct {
     );
 
     const delegates = .{
-        .get_constant = &get_constant,
-        .get_dataType = &get_dataType,
-        .get_readable = &get_readable,
-        .get_shape = &get_shape,
-        .get_writable = &get_writable,
+        .get_constant = if (implemented.get_constant) &get_constant else null,
+        .get_dataType = if (implemented.get_dataType) &get_dataType else null,
+        .get_readable = if (implemented.get_readable) &get_readable else null,
+        .get_shape = if (implemented.get_shape) &get_shape else null,
+        .get_writable = if (implemented.get_writable) &get_writable else null,
 
-        .call_destroy = &call_destroy,
+        .call_destroy = if (implemented.call_destroy) &call_destroy else null,
 
         .deinit = &deinit,
     };
@@ -184,26 +186,45 @@ pub const MLTensor = struct {
     }
 
     pub fn get_dataType(instance: *runtime.Instance) anyerror!MLOperandDataType {
+        if (comptime !implemented.get_dataType) @compileError("MLTensorImpl declares no get_dataType: MLTensor.dataType is not implemented");
         return try MLTensorImpl.get_dataType(instance);
     }
 
     pub fn get_shape(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_shape) @compileError("MLTensorImpl declares no get_shape: MLTensor.shape is not implemented");
         return try MLTensorImpl.get_shape(instance);
     }
 
     pub fn get_readable(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_readable) @compileError("MLTensorImpl declares no get_readable: MLTensor.readable is not implemented");
         return try MLTensorImpl.get_readable(instance);
     }
 
     pub fn get_writable(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_writable) @compileError("MLTensorImpl declares no get_writable: MLTensor.writable is not implemented");
         return try MLTensorImpl.get_writable(instance);
     }
 
     pub fn get_constant(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_constant) @compileError("MLTensorImpl declares no get_constant: MLTensor.constant is not implemented");
         return try MLTensorImpl.get_constant(instance);
     }
 
     pub fn call_destroy(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_destroy) @compileError("MLTensorImpl declares no call_destroy: MLTensor.destroy is not implemented");
         return try MLTensorImpl.call_destroy(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_dataType = false, // MLTensorImpl.get_dataType is a NotImplemented stub
+        .get_shape = false, // MLTensorImpl.get_shape is a NotImplemented stub
+        .get_readable = false, // MLTensorImpl.get_readable is a NotImplemented stub
+        .get_writable = false, // MLTensorImpl.get_writable is a NotImplemented stub
+        .get_constant = false, // MLTensorImpl.get_constant is a NotImplemented stub
+        .call_destroy = false, // MLTensorImpl.call_destroy is a NotImplemented stub
+    };
 };

@@ -96,14 +96,16 @@ pub const HTMLModElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLModElement", implemented, .{
             .{ "cite", "get_cite", "set_cite" },
             .{ "dateTime", "get_dateTime", "set_dateTime" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -229,15 +231,15 @@ pub const HTMLModElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLModElement", implemented, .{
             .{ "cite", "get_cite", "set_cite" },
             .{ "dateTime", "get_dateTime", "set_dateTime" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLModElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -254,11 +256,11 @@ pub const HTMLModElement = struct {
     );
 
     const delegates = .{
-        .get_cite = &get_cite,
-        .get_dateTime = &get_dateTime,
+        .get_cite = if (implemented.get_cite) &get_cite else null,
+        .get_dateTime = if (implemented.get_dateTime) &get_dateTime else null,
 
-        .set_cite = &set_cite,
-        .set_dateTime = &set_dateTime,
+        .set_cite = if (implemented.set_cite) &set_cite else null,
+        .set_dateTime = if (implemented.set_dateTime) &set_dateTime else null,
 
         .deinit = &deinit,
     };
@@ -356,6 +358,7 @@ pub const HTMLModElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLModElementImpl declares no call_constructor: HTMLModElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLModElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -413,5 +416,17 @@ pub const HTMLModElement = struct {
     pub const ce_reactions = .{
         "set_cite",
         "set_dateTime",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_cite = true,
+        .set_cite = true,
+        .get_dateTime = true,
+        .set_dateTime = true,
+        .call_constructor = @hasDecl(HTMLModElementImpl, "call_constructor"),
     };
 };

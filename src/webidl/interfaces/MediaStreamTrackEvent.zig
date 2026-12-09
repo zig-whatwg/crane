@@ -34,10 +34,11 @@ pub const MediaStreamTrackEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaStreamTrackEvent", implemented, .{
             .{ "track", "get_track", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -45,8 +46,9 @@ pub const MediaStreamTrackEvent = struct {
             "track",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -61,14 +63,14 @@ pub const MediaStreamTrackEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaStreamTrackEvent", implemented, .{
             .{ "track", "get_track", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaStreamTrackEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -81,7 +83,7 @@ pub const MediaStreamTrackEvent = struct {
     );
 
     const delegates = .{
-        .get_track = &get_track,
+        .get_track = if (implemented.get_track) &get_track else null,
 
         .deinit = &deinit,
     };
@@ -180,6 +182,7 @@ pub const MediaStreamTrackEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: MediaStreamTrackEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MediaStreamTrackEventImpl declares no call_constructor: MediaStreamTrackEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MediaStreamTrackEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -198,6 +201,7 @@ pub const MediaStreamTrackEvent = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_track(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_track) @compileError("MediaStreamTrackEventImpl declares no get_track: MediaStreamTrackEvent.track is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_track) |cached| {
@@ -208,4 +212,13 @@ pub const MediaStreamTrackEvent = struct {
         state.own.cached_track = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_track = false, // MediaStreamTrackEventImpl.get_track is a NotImplemented stub
+        .call_constructor = @hasDecl(MediaStreamTrackEventImpl, "call_constructor"),
+    };
 };

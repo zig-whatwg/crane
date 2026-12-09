@@ -31,15 +31,17 @@ pub const PeriodicSyncManager = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PeriodicSyncManager", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "register", "call_register", 1 },
             .{ "getTags", "call_getTags", 0 },
             .{ "unregister", "call_unregister", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,10 +54,10 @@ pub const PeriodicSyncManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("PeriodicSyncManager", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PeriodicSyncManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -69,9 +71,9 @@ pub const PeriodicSyncManager = struct {
     );
 
     const delegates = .{
-        .call_getTags = &call_getTags,
-        .call_register = &call_register,
-        .call_unregister = &call_unregister,
+        .call_getTags = if (implemented.call_getTags) &call_getTags else null,
+        .call_register = if (implemented.call_register) &call_register else null,
+        .call_unregister = if (implemented.call_unregister) &call_unregister else null,
 
         .deinit = &deinit,
     };
@@ -162,14 +164,19 @@ pub const PeriodicSyncManager = struct {
     }
 
     pub fn call_unregister(instance: *runtime.Instance, tag: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_unregister) @compileError("PeriodicSyncManagerImpl declares no call_unregister: PeriodicSyncManager.unregister is not implemented");
+
         return try PeriodicSyncManagerImpl.call_unregister(instance, tag);
     }
 
     pub fn call_getTags(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getTags) @compileError("PeriodicSyncManagerImpl declares no call_getTags: PeriodicSyncManager.getTags is not implemented");
         return try PeriodicSyncManagerImpl.call_getTags(instance);
     }
 
     pub fn call_register(instance: *runtime.Instance, tag: runtime.DOMString, options: webidl.Opt(BackgroundSyncOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_register) @compileError("PeriodicSyncManagerImpl declares no call_register: PeriodicSyncManager.register is not implemented");
+
         return try PeriodicSyncManagerImpl.call_register(instance, tag, options);
     }
 
@@ -179,5 +186,15 @@ pub const PeriodicSyncManager = struct {
         "call_unregister",
         "call_getTags",
         "call_register",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_unregister = false, // PeriodicSyncManagerImpl.call_unregister is a NotImplemented stub
+        .call_getTags = false, // PeriodicSyncManagerImpl.call_getTags is a NotImplemented stub
+        .call_register = false, // PeriodicSyncManagerImpl.call_register is a NotImplemented stub
     };
 };

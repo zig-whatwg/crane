@@ -105,8 +105,9 @@ pub const HTMLInputElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLInputElement", implemented, .{
             .{ "accept", "get_accept", "set_accept" },
             .{ "alpha", "get_alpha", "set_alpha" },
             .{ "alt", "get_alt", "set_alt" },
@@ -161,7 +162,7 @@ pub const HTMLInputElement = struct {
             .{ "vspace", "get_vspace", "set_vspace" },
             .{ "popoverTargetElement", "get_popoverTargetElement", "set_popoverTargetElement" },
             .{ "popoverTargetAction", "get_popoverTargetAction", "set_popoverTargetAction" },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -169,8 +170,9 @@ pub const HTMLInputElement = struct {
             "webkitEntries",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "stepUp", "call_stepUp", 0 },
             .{ "stepDown", "call_stepDown", 0 },
             .{ "checkValidity", "call_checkValidity", 0 },
@@ -180,7 +182,7 @@ pub const HTMLInputElement = struct {
             .{ "setRangeText", "call_setRangeText", 1 },
             .{ "setSelectionRange", "call_setSelectionRange", 2 },
             .{ "showPicker", "call_showPicker", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -316,7 +318,7 @@ pub const HTMLInputElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLInputElement", implemented, .{
             .{ "accept", "get_accept", "set_accept" },
             .{ "alpha", "get_alpha", "set_alpha" },
             .{ "alt", "get_alt", "set_alt" },
@@ -371,12 +373,12 @@ pub const HTMLInputElement = struct {
             .{ "vspace", "get_vspace", "set_vspace" },
             .{ "popoverTargetElement", "get_popoverTargetElement", "set_popoverTargetElement" },
             .{ "popoverTargetAction", "get_popoverTargetAction", "set_popoverTargetAction" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLInputElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -393,118 +395,118 @@ pub const HTMLInputElement = struct {
     );
 
     const delegates = .{
-        .get_accept = &get_accept,
-        .get_align = &get_align,
-        .get_alpha = &get_alpha,
-        .get_alt = &get_alt,
-        .get_autocomplete = &get_autocomplete,
-        .get_capture = &get_capture,
-        .get_checked = &get_checked,
-        .get_colorSpace = &get_colorSpace,
-        .get_defaultChecked = &get_defaultChecked,
-        .get_defaultValue = &get_defaultValue,
-        .get_dirName = &get_dirName,
-        .get_disabled = &get_disabled,
-        .get_files = &get_files,
-        .get_form = &get_form,
-        .get_formAction = &get_formAction,
-        .get_formEnctype = &get_formEnctype,
-        .get_formMethod = &get_formMethod,
-        .get_formNoValidate = &get_formNoValidate,
-        .get_formTarget = &get_formTarget,
-        .get_height = &get_height,
-        .get_hspace = &get_hspace,
-        .get_indeterminate = &get_indeterminate,
-        .get_labels = &get_labels,
-        .get_list = &get_list,
-        .get_max = &get_max,
-        .get_maxLength = &get_maxLength,
-        .get_min = &get_min,
-        .get_minLength = &get_minLength,
-        .get_multiple = &get_multiple,
-        .get_name = &get_name,
-        .get_pattern = &get_pattern,
-        .get_placeholder = &get_placeholder,
-        .get_popoverTargetAction = &get_popoverTargetAction,
-        .get_popoverTargetElement = &get_popoverTargetElement,
-        .get_readOnly = &get_readOnly,
-        .get_required = &get_required,
-        .get_selectionDirection = &get_selectionDirection,
-        .get_selectionEnd = &get_selectionEnd,
-        .get_selectionStart = &get_selectionStart,
-        .get_size = &get_size,
-        .get_src = &get_src,
-        .get_step = &get_step,
-        .get_type = &get_type,
-        .get_useMap = &get_useMap,
-        .get_validationMessage = &get_validationMessage,
-        .get_validity = &get_validity,
-        .get_value = &get_value,
-        .get_valueAsDate = &get_valueAsDate,
-        .get_valueAsNumber = &get_valueAsNumber,
-        .get_vspace = &get_vspace,
-        .get_webkitEntries = &get_webkitEntries,
-        .get_webkitdirectory = &get_webkitdirectory,
-        .get_width = &get_width,
-        .get_willValidate = &get_willValidate,
+        .get_accept = if (implemented.get_accept) &get_accept else null,
+        .get_align = if (implemented.get_align) &get_align else null,
+        .get_alpha = if (implemented.get_alpha) &get_alpha else null,
+        .get_alt = if (implemented.get_alt) &get_alt else null,
+        .get_autocomplete = if (implemented.get_autocomplete) &get_autocomplete else null,
+        .get_capture = if (implemented.get_capture) &get_capture else null,
+        .get_checked = if (implemented.get_checked) &get_checked else null,
+        .get_colorSpace = if (implemented.get_colorSpace) &get_colorSpace else null,
+        .get_defaultChecked = if (implemented.get_defaultChecked) &get_defaultChecked else null,
+        .get_defaultValue = if (implemented.get_defaultValue) &get_defaultValue else null,
+        .get_dirName = if (implemented.get_dirName) &get_dirName else null,
+        .get_disabled = if (implemented.get_disabled) &get_disabled else null,
+        .get_files = if (implemented.get_files) &get_files else null,
+        .get_form = if (implemented.get_form) &get_form else null,
+        .get_formAction = if (implemented.get_formAction) &get_formAction else null,
+        .get_formEnctype = if (implemented.get_formEnctype) &get_formEnctype else null,
+        .get_formMethod = if (implemented.get_formMethod) &get_formMethod else null,
+        .get_formNoValidate = if (implemented.get_formNoValidate) &get_formNoValidate else null,
+        .get_formTarget = if (implemented.get_formTarget) &get_formTarget else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_hspace = if (implemented.get_hspace) &get_hspace else null,
+        .get_indeterminate = if (implemented.get_indeterminate) &get_indeterminate else null,
+        .get_labels = if (implemented.get_labels) &get_labels else null,
+        .get_list = if (implemented.get_list) &get_list else null,
+        .get_max = if (implemented.get_max) &get_max else null,
+        .get_maxLength = if (implemented.get_maxLength) &get_maxLength else null,
+        .get_min = if (implemented.get_min) &get_min else null,
+        .get_minLength = if (implemented.get_minLength) &get_minLength else null,
+        .get_multiple = if (implemented.get_multiple) &get_multiple else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_pattern = if (implemented.get_pattern) &get_pattern else null,
+        .get_placeholder = if (implemented.get_placeholder) &get_placeholder else null,
+        .get_popoverTargetAction = if (implemented.get_popoverTargetAction) &get_popoverTargetAction else null,
+        .get_popoverTargetElement = if (implemented.get_popoverTargetElement) &get_popoverTargetElement else null,
+        .get_readOnly = if (implemented.get_readOnly) &get_readOnly else null,
+        .get_required = if (implemented.get_required) &get_required else null,
+        .get_selectionDirection = if (implemented.get_selectionDirection) &get_selectionDirection else null,
+        .get_selectionEnd = if (implemented.get_selectionEnd) &get_selectionEnd else null,
+        .get_selectionStart = if (implemented.get_selectionStart) &get_selectionStart else null,
+        .get_size = if (implemented.get_size) &get_size else null,
+        .get_src = if (implemented.get_src) &get_src else null,
+        .get_step = if (implemented.get_step) &get_step else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_useMap = if (implemented.get_useMap) &get_useMap else null,
+        .get_validationMessage = if (implemented.get_validationMessage) &get_validationMessage else null,
+        .get_validity = if (implemented.get_validity) &get_validity else null,
+        .get_value = if (implemented.get_value) &get_value else null,
+        .get_valueAsDate = if (implemented.get_valueAsDate) &get_valueAsDate else null,
+        .get_valueAsNumber = if (implemented.get_valueAsNumber) &get_valueAsNumber else null,
+        .get_vspace = if (implemented.get_vspace) &get_vspace else null,
+        .get_webkitEntries = if (implemented.get_webkitEntries) &get_webkitEntries else null,
+        .get_webkitdirectory = if (implemented.get_webkitdirectory) &get_webkitdirectory else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_willValidate = if (implemented.get_willValidate) &get_willValidate else null,
 
-        .set_accept = &set_accept,
-        .set_align = &set_align,
-        .set_alpha = &set_alpha,
-        .set_alt = &set_alt,
-        .set_autocomplete = &set_autocomplete,
-        .set_capture = &set_capture,
-        .set_checked = &set_checked,
-        .set_colorSpace = &set_colorSpace,
-        .set_defaultChecked = &set_defaultChecked,
-        .set_defaultValue = &set_defaultValue,
-        .set_dirName = &set_dirName,
-        .set_disabled = &set_disabled,
-        .set_files = &set_files,
-        .set_formAction = &set_formAction,
-        .set_formEnctype = &set_formEnctype,
-        .set_formMethod = &set_formMethod,
-        .set_formNoValidate = &set_formNoValidate,
-        .set_formTarget = &set_formTarget,
-        .set_height = &set_height,
-        .set_hspace = &set_hspace,
-        .set_indeterminate = &set_indeterminate,
-        .set_max = &set_max,
-        .set_maxLength = &set_maxLength,
-        .set_min = &set_min,
-        .set_minLength = &set_minLength,
-        .set_multiple = &set_multiple,
-        .set_name = &set_name,
-        .set_pattern = &set_pattern,
-        .set_placeholder = &set_placeholder,
-        .set_popoverTargetAction = &set_popoverTargetAction,
-        .set_popoverTargetElement = &set_popoverTargetElement,
-        .set_readOnly = &set_readOnly,
-        .set_required = &set_required,
-        .set_selectionDirection = &set_selectionDirection,
-        .set_selectionEnd = &set_selectionEnd,
-        .set_selectionStart = &set_selectionStart,
-        .set_size = &set_size,
-        .set_src = &set_src,
-        .set_step = &set_step,
-        .set_type = &set_type,
-        .set_useMap = &set_useMap,
-        .set_value = &set_value,
-        .set_valueAsDate = &set_valueAsDate,
-        .set_valueAsNumber = &set_valueAsNumber,
-        .set_vspace = &set_vspace,
-        .set_webkitdirectory = &set_webkitdirectory,
-        .set_width = &set_width,
+        .set_accept = if (implemented.set_accept) &set_accept else null,
+        .set_align = if (implemented.set_align) &set_align else null,
+        .set_alpha = if (implemented.set_alpha) &set_alpha else null,
+        .set_alt = if (implemented.set_alt) &set_alt else null,
+        .set_autocomplete = if (implemented.set_autocomplete) &set_autocomplete else null,
+        .set_capture = if (implemented.set_capture) &set_capture else null,
+        .set_checked = if (implemented.set_checked) &set_checked else null,
+        .set_colorSpace = if (implemented.set_colorSpace) &set_colorSpace else null,
+        .set_defaultChecked = if (implemented.set_defaultChecked) &set_defaultChecked else null,
+        .set_defaultValue = if (implemented.set_defaultValue) &set_defaultValue else null,
+        .set_dirName = if (implemented.set_dirName) &set_dirName else null,
+        .set_disabled = if (implemented.set_disabled) &set_disabled else null,
+        .set_files = if (implemented.set_files) &set_files else null,
+        .set_formAction = if (implemented.set_formAction) &set_formAction else null,
+        .set_formEnctype = if (implemented.set_formEnctype) &set_formEnctype else null,
+        .set_formMethod = if (implemented.set_formMethod) &set_formMethod else null,
+        .set_formNoValidate = if (implemented.set_formNoValidate) &set_formNoValidate else null,
+        .set_formTarget = if (implemented.set_formTarget) &set_formTarget else null,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_hspace = if (implemented.set_hspace) &set_hspace else null,
+        .set_indeterminate = if (implemented.set_indeterminate) &set_indeterminate else null,
+        .set_max = if (implemented.set_max) &set_max else null,
+        .set_maxLength = if (implemented.set_maxLength) &set_maxLength else null,
+        .set_min = if (implemented.set_min) &set_min else null,
+        .set_minLength = if (implemented.set_minLength) &set_minLength else null,
+        .set_multiple = if (implemented.set_multiple) &set_multiple else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_pattern = if (implemented.set_pattern) &set_pattern else null,
+        .set_placeholder = if (implemented.set_placeholder) &set_placeholder else null,
+        .set_popoverTargetAction = if (implemented.set_popoverTargetAction) &set_popoverTargetAction else null,
+        .set_popoverTargetElement = if (implemented.set_popoverTargetElement) &set_popoverTargetElement else null,
+        .set_readOnly = if (implemented.set_readOnly) &set_readOnly else null,
+        .set_required = if (implemented.set_required) &set_required else null,
+        .set_selectionDirection = if (implemented.set_selectionDirection) &set_selectionDirection else null,
+        .set_selectionEnd = if (implemented.set_selectionEnd) &set_selectionEnd else null,
+        .set_selectionStart = if (implemented.set_selectionStart) &set_selectionStart else null,
+        .set_size = if (implemented.set_size) &set_size else null,
+        .set_src = if (implemented.set_src) &set_src else null,
+        .set_step = if (implemented.set_step) &set_step else null,
+        .set_type = if (implemented.set_type) &set_type else null,
+        .set_useMap = if (implemented.set_useMap) &set_useMap else null,
+        .set_value = if (implemented.set_value) &set_value else null,
+        .set_valueAsDate = if (implemented.set_valueAsDate) &set_valueAsDate else null,
+        .set_valueAsNumber = if (implemented.set_valueAsNumber) &set_valueAsNumber else null,
+        .set_vspace = if (implemented.set_vspace) &set_vspace else null,
+        .set_webkitdirectory = if (implemented.set_webkitdirectory) &set_webkitdirectory else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
-        .call_checkValidity = &call_checkValidity,
-        .call_reportValidity = &call_reportValidity,
-        .call_select = &call_select,
-        .call_setCustomValidity = &call_setCustomValidity,
-        .call_setRangeText = &call_setRangeText,
-        .call_setSelectionRange = &call_setSelectionRange,
-        .call_showPicker = &call_showPicker,
-        .call_stepDown = &call_stepDown,
-        .call_stepUp = &call_stepUp,
+        .call_checkValidity = if (implemented.call_checkValidity) &call_checkValidity else null,
+        .call_reportValidity = if (implemented.call_reportValidity) &call_reportValidity else null,
+        .call_select = if (implemented.call_select) &call_select else null,
+        .call_setCustomValidity = if (implemented.call_setCustomValidity) &call_setCustomValidity else null,
+        .call_setRangeText = if (implemented.call_setRangeText) &call_setRangeText else null,
+        .call_setSelectionRange = if (implemented.call_setSelectionRange) &call_setSelectionRange else null,
+        .call_showPicker = if (implemented.call_showPicker) &call_showPicker else null,
+        .call_stepDown = if (implemented.call_stepDown) &call_stepDown else null,
+        .call_stepUp = if (implemented.call_stepUp) &call_stepUp else null,
 
         .deinit = &deinit,
     };
@@ -602,6 +604,7 @@ pub const HTMLInputElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLInputElementImpl declares no call_constructor: HTMLInputElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLInputElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -670,6 +673,7 @@ pub const HTMLInputElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_autocomplete(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_autocomplete) @compileError("HTMLInputElementImpl declares no get_autocomplete: HTMLInputElement.autocomplete is not implemented");
         return try HTMLInputElementImpl.get_autocomplete(instance);
     }
 
@@ -700,20 +704,24 @@ pub const HTMLInputElement = struct {
     }
 
     pub fn get_checked(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_checked) @compileError("HTMLInputElementImpl declares no get_checked: HTMLInputElement.checked is not implemented");
         return try HTMLInputElementImpl.get_checked(instance);
     }
 
     pub fn set_checked(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_checked) @compileError("HTMLInputElementImpl declares no set_checked: HTMLInputElement.checked is not implemented");
         try HTMLInputElementImpl.set_checked(instance, value);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_colorSpace(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_colorSpace) @compileError("HTMLInputElementImpl declares no get_colorSpace: HTMLInputElement.colorSpace is not implemented");
         return try HTMLInputElementImpl.get_colorSpace(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_colorSpace(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_colorSpace) @compileError("HTMLInputElementImpl declares no set_colorSpace: HTMLInputElement.colorSpace is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -754,19 +762,23 @@ pub const HTMLInputElement = struct {
     }
 
     pub fn get_form(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_form) @compileError("HTMLInputElementImpl declares no get_form: HTMLInputElement.form is not implemented");
         return try HTMLInputElementImpl.get_form(instance);
     }
 
     pub fn get_files(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_files) @compileError("HTMLInputElementImpl declares no get_files: HTMLInputElement.files is not implemented");
         return try HTMLInputElementImpl.get_files(instance);
     }
 
     pub fn set_files(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_files) @compileError("HTMLInputElementImpl declares no set_files: HTMLInputElement.files is not implemented");
         try HTMLInputElementImpl.set_files(instance, value);
     }
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_formAction(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_formAction) @compileError("HTMLInputElementImpl declares no get_formAction: HTMLInputElement.formAction is not implemented");
         return try HTMLInputElementImpl.get_formAction(instance);
     }
 
@@ -782,11 +794,13 @@ pub const HTMLInputElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_formEnctype(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_formEnctype) @compileError("HTMLInputElementImpl declares no get_formEnctype: HTMLInputElement.formEnctype is not implemented");
         return try HTMLInputElementImpl.get_formEnctype(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_formEnctype(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_formEnctype) @compileError("HTMLInputElementImpl declares no set_formEnctype: HTMLInputElement.formEnctype is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -796,11 +810,13 @@ pub const HTMLInputElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_formMethod(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_formMethod) @compileError("HTMLInputElementImpl declares no get_formMethod: HTMLInputElement.formMethod is not implemented");
         return try HTMLInputElementImpl.get_formMethod(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_formMethod(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_formMethod) @compileError("HTMLInputElementImpl declares no set_formMethod: HTMLInputElement.formMethod is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -842,6 +858,7 @@ pub const HTMLInputElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_height(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_height) @compileError("HTMLInputElementImpl declares no get_height: HTMLInputElement.height is not implemented");
         return try HTMLInputElementImpl.get_height(instance);
     }
 
@@ -856,14 +873,17 @@ pub const HTMLInputElement = struct {
     }
 
     pub fn get_indeterminate(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_indeterminate) @compileError("HTMLInputElementImpl declares no get_indeterminate: HTMLInputElement.indeterminate is not implemented");
         return try HTMLInputElementImpl.get_indeterminate(instance);
     }
 
     pub fn set_indeterminate(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_indeterminate) @compileError("HTMLInputElementImpl declares no set_indeterminate: HTMLInputElement.indeterminate is not implemented");
         try HTMLInputElementImpl.set_indeterminate(instance, value);
     }
 
     pub fn get_list(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_list) @compileError("HTMLInputElementImpl declares no get_list: HTMLInputElement.list is not implemented");
         return try HTMLInputElementImpl.get_list(instance);
     }
 
@@ -1077,11 +1097,13 @@ pub const HTMLInputElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("HTMLInputElementImpl declares no get_type: HTMLInputElement.type is not implemented");
         return try HTMLInputElementImpl.get_type(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_type(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_type) @compileError("HTMLInputElementImpl declares no set_type: HTMLInputElement.type is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1107,11 +1129,13 @@ pub const HTMLInputElement = struct {
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn get_value(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_value) @compileError("HTMLInputElementImpl declares no get_value: HTMLInputElement.value is not implemented");
         return try HTMLInputElementImpl.get_value(instance);
     }
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn set_value(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_value) @compileError("HTMLInputElementImpl declares no set_value: HTMLInputElement.value is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1120,23 +1144,28 @@ pub const HTMLInputElement = struct {
     }
 
     pub fn get_valueAsDate(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_valueAsDate) @compileError("HTMLInputElementImpl declares no get_valueAsDate: HTMLInputElement.valueAsDate is not implemented");
         return try HTMLInputElementImpl.get_valueAsDate(instance);
     }
 
     pub fn set_valueAsDate(instance: *runtime.Instance, value: ?runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_valueAsDate) @compileError("HTMLInputElementImpl declares no set_valueAsDate: HTMLInputElement.valueAsDate is not implemented");
         try HTMLInputElementImpl.set_valueAsDate(instance, value);
     }
 
     pub fn get_valueAsNumber(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_valueAsNumber) @compileError("HTMLInputElementImpl declares no get_valueAsNumber: HTMLInputElement.valueAsNumber is not implemented");
         return try HTMLInputElementImpl.get_valueAsNumber(instance);
     }
 
     pub fn set_valueAsNumber(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_valueAsNumber) @compileError("HTMLInputElementImpl declares no set_valueAsNumber: HTMLInputElement.valueAsNumber is not implemented");
         try HTMLInputElementImpl.set_valueAsNumber(instance, value);
     }
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_width(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_width) @compileError("HTMLInputElementImpl declares no get_width: HTMLInputElement.width is not implemented");
         return try HTMLInputElementImpl.get_width(instance);
     }
 
@@ -1151,64 +1180,79 @@ pub const HTMLInputElement = struct {
     }
 
     pub fn get_willValidate(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_willValidate) @compileError("HTMLInputElementImpl declares no get_willValidate: HTMLInputElement.willValidate is not implemented");
         return try HTMLInputElementImpl.get_willValidate(instance);
     }
 
     pub fn get_validity(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_validity) @compileError("HTMLInputElementImpl declares no get_validity: HTMLInputElement.validity is not implemented");
         return try HTMLInputElementImpl.get_validity(instance);
     }
 
     pub fn get_validationMessage(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_validationMessage) @compileError("HTMLInputElementImpl declares no get_validationMessage: HTMLInputElement.validationMessage is not implemented");
         return try HTMLInputElementImpl.get_validationMessage(instance);
     }
 
     pub fn get_labels(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_labels) @compileError("HTMLInputElementImpl declares no get_labels: HTMLInputElement.labels is not implemented");
         return try HTMLInputElementImpl.get_labels(instance);
     }
 
     pub fn get_selectionStart(instance: *runtime.Instance) anyerror!?u32 {
+        if (comptime !implemented.get_selectionStart) @compileError("HTMLInputElementImpl declares no get_selectionStart: HTMLInputElement.selectionStart is not implemented");
         return try HTMLInputElementImpl.get_selectionStart(instance);
     }
 
     pub fn set_selectionStart(instance: *runtime.Instance, value: ?u32) anyerror!void {
+        if (comptime !implemented.set_selectionStart) @compileError("HTMLInputElementImpl declares no set_selectionStart: HTMLInputElement.selectionStart is not implemented");
         try HTMLInputElementImpl.set_selectionStart(instance, value);
     }
 
     pub fn get_selectionEnd(instance: *runtime.Instance) anyerror!?u32 {
+        if (comptime !implemented.get_selectionEnd) @compileError("HTMLInputElementImpl declares no get_selectionEnd: HTMLInputElement.selectionEnd is not implemented");
         return try HTMLInputElementImpl.get_selectionEnd(instance);
     }
 
     pub fn set_selectionEnd(instance: *runtime.Instance, value: ?u32) anyerror!void {
+        if (comptime !implemented.set_selectionEnd) @compileError("HTMLInputElementImpl declares no set_selectionEnd: HTMLInputElement.selectionEnd is not implemented");
         try HTMLInputElementImpl.set_selectionEnd(instance, value);
     }
 
     pub fn get_selectionDirection(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_selectionDirection) @compileError("HTMLInputElementImpl declares no get_selectionDirection: HTMLInputElement.selectionDirection is not implemented");
         return try HTMLInputElementImpl.get_selectionDirection(instance);
     }
 
     pub fn set_selectionDirection(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_selectionDirection) @compileError("HTMLInputElementImpl declares no set_selectionDirection: HTMLInputElement.selectionDirection is not implemented");
         try HTMLInputElementImpl.set_selectionDirection(instance, value);
     }
 
     pub fn get_webkitdirectory(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_webkitdirectory) @compileError("HTMLInputElementImpl declares no get_webkitdirectory: HTMLInputElement.webkitdirectory is not implemented");
         return try HTMLInputElementImpl.get_webkitdirectory(instance);
     }
 
     pub fn set_webkitdirectory(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_webkitdirectory) @compileError("HTMLInputElementImpl declares no set_webkitdirectory: HTMLInputElement.webkitdirectory is not implemented");
         try HTMLInputElementImpl.set_webkitdirectory(instance, value);
     }
 
     pub fn get_webkitEntries(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_webkitEntries) @compileError("HTMLInputElementImpl declares no get_webkitEntries: HTMLInputElement.webkitEntries is not implemented");
         return try HTMLInputElementImpl.get_webkitEntries(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_capture(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_capture) @compileError("HTMLInputElementImpl declares no get_capture: HTMLInputElement.capture is not implemented");
         return try HTMLInputElementImpl.get_capture(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_capture(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_capture) @compileError("HTMLInputElementImpl declares no set_capture: HTMLInputElement.capture is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -1289,38 +1333,52 @@ pub const HTMLInputElement = struct {
     pub const set_popoverTargetAction = mixins.PopoverTargetAttributes.set_popoverTargetAction;
 
     pub fn call_stepDown(instance: *runtime.Instance, n: webidl.Opt(i32)) anyerror!void {
+        if (comptime !implemented.call_stepDown) @compileError("HTMLInputElementImpl declares no call_stepDown: HTMLInputElement.stepDown is not implemented");
+
         return try HTMLInputElementImpl.call_stepDown(instance, n);
     }
 
     pub fn call_setCustomValidity(instance: *runtime.Instance, @"error": runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setCustomValidity) @compileError("HTMLInputElementImpl declares no call_setCustomValidity: HTMLInputElement.setCustomValidity is not implemented");
+
         return try HTMLInputElementImpl.call_setCustomValidity(instance, @"error");
     }
 
     pub fn call_reportValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_reportValidity) @compileError("HTMLInputElementImpl declares no call_reportValidity: HTMLInputElement.reportValidity is not implemented");
         return try HTMLInputElementImpl.call_reportValidity(instance);
     }
 
     pub fn call_setSelectionRange(instance: *runtime.Instance, start: u32, end: u32, direction: webidl.Opt(runtime.DOMString)) anyerror!void {
+        if (comptime !implemented.call_setSelectionRange) @compileError("HTMLInputElementImpl declares no call_setSelectionRange: HTMLInputElement.setSelectionRange is not implemented");
+
         return try HTMLInputElementImpl.call_setSelectionRange(instance, start, end, direction);
     }
 
     pub fn call_checkValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_checkValidity) @compileError("HTMLInputElementImpl declares no call_checkValidity: HTMLInputElement.checkValidity is not implemented");
         return try HTMLInputElementImpl.call_checkValidity(instance);
     }
 
     pub fn call_setRangeText(instance: *runtime.Instance, replacement: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setRangeText) @compileError("HTMLInputElementImpl declares no call_setRangeText: HTMLInputElement.setRangeText is not implemented");
+
         return try HTMLInputElementImpl.call_setRangeText(instance, replacement);
     }
 
     pub fn call_stepUp(instance: *runtime.Instance, n: webidl.Opt(i32)) anyerror!void {
+        if (comptime !implemented.call_stepUp) @compileError("HTMLInputElementImpl declares no call_stepUp: HTMLInputElement.stepUp is not implemented");
+
         return try HTMLInputElementImpl.call_stepUp(instance, n);
     }
 
     pub fn call_select(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_select) @compileError("HTMLInputElementImpl declares no call_select: HTMLInputElement.select is not implemented");
         return try HTMLInputElementImpl.call_select(instance);
     }
 
     pub fn call_showPicker(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_showPicker) @compileError("HTMLInputElementImpl declares no call_showPicker: HTMLInputElement.showPicker is not implemented");
         return try HTMLInputElementImpl.call_showPicker(instance);
     }
 
@@ -1401,5 +1459,123 @@ pub const HTMLInputElement = struct {
         "set_vspace",
         "set_popoverTargetElement",
         "set_popoverTargetAction",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_accept = true,
+        .set_accept = true,
+        .get_alpha = true,
+        .set_alpha = true,
+        .get_alt = true,
+        .set_alt = true,
+        .get_autocomplete = @hasDecl(HTMLInputElementImpl, "get_autocomplete"),
+        .set_autocomplete = true,
+        .get_defaultChecked = true,
+        .set_defaultChecked = true,
+        .get_checked = @hasDecl(HTMLInputElementImpl, "get_checked"),
+        .set_checked = @hasDecl(HTMLInputElementImpl, "set_checked"),
+        .get_colorSpace = @hasDecl(HTMLInputElementImpl, "get_colorSpace"),
+        .set_colorSpace = @hasDecl(HTMLInputElementImpl, "set_colorSpace"),
+        .get_dirName = true,
+        .set_dirName = true,
+        .get_disabled = true,
+        .set_disabled = true,
+        .get_form = @hasDecl(HTMLInputElementImpl, "get_form"),
+        .get_files = @hasDecl(HTMLInputElementImpl, "get_files"),
+        .set_files = @hasDecl(HTMLInputElementImpl, "set_files"),
+        .get_formAction = @hasDecl(HTMLInputElementImpl, "get_formAction"),
+        .set_formAction = true,
+        .get_formEnctype = @hasDecl(HTMLInputElementImpl, "get_formEnctype"),
+        .set_formEnctype = @hasDecl(HTMLInputElementImpl, "set_formEnctype"),
+        .get_formMethod = @hasDecl(HTMLInputElementImpl, "get_formMethod"),
+        .set_formMethod = @hasDecl(HTMLInputElementImpl, "set_formMethod"),
+        .get_formNoValidate = true,
+        .set_formNoValidate = true,
+        .get_formTarget = true,
+        .set_formTarget = true,
+        .get_height = @hasDecl(HTMLInputElementImpl, "get_height"),
+        .set_height = true,
+        .get_indeterminate = @hasDecl(HTMLInputElementImpl, "get_indeterminate"),
+        .set_indeterminate = @hasDecl(HTMLInputElementImpl, "set_indeterminate"),
+        .get_list = @hasDecl(HTMLInputElementImpl, "get_list"),
+        .get_max = true,
+        .set_max = true,
+        .get_maxLength = true,
+        .set_maxLength = true,
+        .get_min = true,
+        .set_min = true,
+        .get_minLength = true,
+        .set_minLength = true,
+        .get_multiple = true,
+        .set_multiple = true,
+        .get_name = true,
+        .set_name = true,
+        .get_pattern = true,
+        .set_pattern = true,
+        .get_placeholder = true,
+        .set_placeholder = true,
+        .get_readOnly = true,
+        .set_readOnly = true,
+        .get_required = true,
+        .set_required = true,
+        .get_size = true,
+        .set_size = true,
+        .get_src = true,
+        .set_src = true,
+        .get_step = true,
+        .set_step = true,
+        .get_type = @hasDecl(HTMLInputElementImpl, "get_type"),
+        .set_type = @hasDecl(HTMLInputElementImpl, "set_type"),
+        .get_defaultValue = true,
+        .set_defaultValue = true,
+        .get_value = @hasDecl(HTMLInputElementImpl, "get_value"),
+        .set_value = @hasDecl(HTMLInputElementImpl, "set_value"),
+        .get_valueAsDate = @hasDecl(HTMLInputElementImpl, "get_valueAsDate"),
+        .set_valueAsDate = @hasDecl(HTMLInputElementImpl, "set_valueAsDate"),
+        .get_valueAsNumber = @hasDecl(HTMLInputElementImpl, "get_valueAsNumber"),
+        .set_valueAsNumber = @hasDecl(HTMLInputElementImpl, "set_valueAsNumber"),
+        .get_width = @hasDecl(HTMLInputElementImpl, "get_width"),
+        .set_width = true,
+        .get_willValidate = @hasDecl(HTMLInputElementImpl, "get_willValidate"),
+        .get_validity = @hasDecl(HTMLInputElementImpl, "get_validity"),
+        .get_validationMessage = @hasDecl(HTMLInputElementImpl, "get_validationMessage"),
+        .get_labels = @hasDecl(HTMLInputElementImpl, "get_labels"),
+        .get_selectionStart = @hasDecl(HTMLInputElementImpl, "get_selectionStart"),
+        .set_selectionStart = @hasDecl(HTMLInputElementImpl, "set_selectionStart"),
+        .get_selectionEnd = @hasDecl(HTMLInputElementImpl, "get_selectionEnd"),
+        .set_selectionEnd = @hasDecl(HTMLInputElementImpl, "set_selectionEnd"),
+        .get_selectionDirection = @hasDecl(HTMLInputElementImpl, "get_selectionDirection"),
+        .set_selectionDirection = @hasDecl(HTMLInputElementImpl, "set_selectionDirection"),
+        .get_webkitdirectory = false, // HTMLInputElementImpl.get_webkitdirectory is a NotImplemented stub
+        .set_webkitdirectory = false, // HTMLInputElementImpl.set_webkitdirectory is a NotImplemented stub
+        .get_webkitEntries = false, // HTMLInputElementImpl.get_webkitEntries is a NotImplemented stub
+        .get_capture = @hasDecl(HTMLInputElementImpl, "get_capture"),
+        .set_capture = @hasDecl(HTMLInputElementImpl, "set_capture"),
+        .get_align = true,
+        .set_align = true,
+        .get_useMap = true,
+        .set_useMap = true,
+        .get_hspace = true,
+        .set_hspace = true,
+        .get_vspace = true,
+        .set_vspace = true,
+        .get_popoverTargetElement = mixins.PopoverTargetAttributes.implemented.get_popoverTargetElement,
+        .set_popoverTargetElement = mixins.PopoverTargetAttributes.implemented.set_popoverTargetElement,
+        .get_popoverTargetAction = mixins.PopoverTargetAttributes.implemented.get_popoverTargetAction,
+        .set_popoverTargetAction = mixins.PopoverTargetAttributes.implemented.set_popoverTargetAction,
+        .call_stepDown = @hasDecl(HTMLInputElementImpl, "call_stepDown"),
+        .call_setCustomValidity = @hasDecl(HTMLInputElementImpl, "call_setCustomValidity"),
+        .call_reportValidity = @hasDecl(HTMLInputElementImpl, "call_reportValidity"),
+        .call_setSelectionRange = @hasDecl(HTMLInputElementImpl, "call_setSelectionRange"),
+        .call_checkValidity = @hasDecl(HTMLInputElementImpl, "call_checkValidity"),
+        .call_setRangeText = webidl.exposure.overloadSet("HTMLInputElement", "setRangeText", .{ @hasDecl(HTMLInputElementImpl, "call_setRangeText"), @hasDecl(HTMLInputElementImpl, "call_setRangeText__1") }),
+        .call_stepUp = @hasDecl(HTMLInputElementImpl, "call_stepUp"),
+        .call_select = @hasDecl(HTMLInputElementImpl, "call_select"),
+        .call_showPicker = @hasDecl(HTMLInputElementImpl, "call_showPicker"),
+        .call_constructor = @hasDecl(HTMLInputElementImpl, "call_constructor"),
     };
 };

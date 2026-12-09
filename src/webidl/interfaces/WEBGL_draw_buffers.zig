@@ -31,13 +31,15 @@ pub const WEBGL_draw_buffers = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WEBGL_draw_buffers", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "drawBuffersWEBGL", "call_drawBuffersWEBGL", 1 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -86,10 +88,10 @@ pub const WEBGL_draw_buffers = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("WEBGL_draw_buffers", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WEBGL_draw_buffers", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -312,7 +314,7 @@ pub const WEBGL_draw_buffers = struct {
         .get_MAX_COLOR_ATTACHMENTS_WEBGL = &get_MAX_COLOR_ATTACHMENTS_WEBGL,
         .get_MAX_DRAW_BUFFERS_WEBGL = &get_MAX_DRAW_BUFFERS_WEBGL,
 
-        .call_drawBuffersWEBGL = &call_drawBuffersWEBGL,
+        .call_drawBuffersWEBGL = if (implemented.call_drawBuffersWEBGL) &call_drawBuffersWEBGL else null,
 
         .deinit = &deinit,
     };
@@ -403,6 +405,16 @@ pub const WEBGL_draw_buffers = struct {
     }
 
     pub fn call_drawBuffersWEBGL(instance: *runtime.Instance, buffers: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_drawBuffersWEBGL) @compileError("WEBGL_draw_buffersImpl declares no call_drawBuffersWEBGL: WEBGL_draw_buffers.drawBuffersWEBGL is not implemented");
+
         return try WEBGL_draw_buffersImpl.call_drawBuffersWEBGL(instance, buffers);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_drawBuffersWEBGL = false, // WEBGL_draw_buffersImpl.call_drawBuffersWEBGL is a NotImplemented stub
+    };
 };

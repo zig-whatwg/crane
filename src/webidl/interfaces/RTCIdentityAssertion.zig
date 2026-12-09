@@ -31,14 +31,16 @@ pub const RTCIdentityAssertion = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCIdentityAssertion", implemented, .{
             .{ "idp", "get_idp", "set_idp" },
             .{ "name", "get_name", "set_name" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -47,15 +49,15 @@ pub const RTCIdentityAssertion = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCIdentityAssertion", implemented, .{
             .{ "idp", "get_idp", "set_idp" },
             .{ "name", "get_name", "set_name" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCIdentityAssertion", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -67,11 +69,11 @@ pub const RTCIdentityAssertion = struct {
     );
 
     const delegates = .{
-        .get_idp = &get_idp,
-        .get_name = &get_name,
+        .get_idp = if (implemented.get_idp) &get_idp else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
-        .set_idp = &set_idp,
-        .set_name = &set_name,
+        .set_idp = if (implemented.set_idp) &set_idp else null,
+        .set_name = if (implemented.set_name) &set_name else null,
 
         .deinit = &deinit,
     };
@@ -167,6 +169,7 @@ pub const RTCIdentityAssertion = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, idp: runtime.DOMString, name: runtime.DOMString) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RTCIdentityAssertionImpl declares no call_constructor: RTCIdentityAssertion's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RTCIdentityAssertionImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -184,18 +187,34 @@ pub const RTCIdentityAssertion = struct {
     }
 
     pub fn get_idp(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_idp) @compileError("RTCIdentityAssertionImpl declares no get_idp: RTCIdentityAssertion.idp is not implemented");
         return try RTCIdentityAssertionImpl.get_idp(instance);
     }
 
     pub fn set_idp(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_idp) @compileError("RTCIdentityAssertionImpl declares no set_idp: RTCIdentityAssertion.idp is not implemented");
         try RTCIdentityAssertionImpl.set_idp(instance, value);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("RTCIdentityAssertionImpl declares no get_name: RTCIdentityAssertion.name is not implemented");
         return try RTCIdentityAssertionImpl.get_name(instance);
     }
 
     pub fn set_name(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_name) @compileError("RTCIdentityAssertionImpl declares no set_name: RTCIdentityAssertion.name is not implemented");
         try RTCIdentityAssertionImpl.set_name(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_idp = false, // RTCIdentityAssertionImpl.get_idp is a NotImplemented stub
+        .set_idp = false, // RTCIdentityAssertionImpl.set_idp is a NotImplemented stub
+        .get_name = false, // RTCIdentityAssertionImpl.get_name is a NotImplemented stub
+        .set_name = false, // RTCIdentityAssertionImpl.set_name is a NotImplemented stub
+        .call_constructor = @hasDecl(RTCIdentityAssertionImpl, "call_constructor"),
+    };
 };

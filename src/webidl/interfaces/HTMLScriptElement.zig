@@ -98,8 +98,9 @@ pub const HTMLScriptElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLScriptElement", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "src", "get_src", "set_src" },
             .{ "noModule", "get_noModule", "set_noModule" },
@@ -116,7 +117,7 @@ pub const HTMLScriptElement = struct {
             .{ "charset", "get_charset", "set_charset" },
             .{ "event", "get_event", "set_event" },
             .{ "htmlFor", "get_htmlFor", "set_htmlFor" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -126,17 +127,18 @@ pub const HTMLScriptElement = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "blocking", "value" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_blocking, .{ "blocking", "value" } },
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "supports", "call_static_supports", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -264,7 +266,7 @@ pub const HTMLScriptElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLScriptElement", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "src", "get_src", "set_src" },
             .{ "noModule", "get_noModule", "set_noModule" },
@@ -281,12 +283,12 @@ pub const HTMLScriptElement = struct {
             .{ "charset", "get_charset", "set_charset" },
             .{ "event", "get_event", "set_event" },
             .{ "htmlFor", "get_htmlFor", "set_htmlFor" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLScriptElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -304,39 +306,39 @@ pub const HTMLScriptElement = struct {
     );
 
     const delegates = .{
-        .get_async = &get_async,
-        .get_blocking = &get_blocking,
-        .get_charset = &get_charset,
-        .get_crossOrigin = &get_crossOrigin,
-        .get_defer = &get_defer,
-        .get_event = &get_event,
-        .get_fetchPriority = &get_fetchPriority,
-        .get_htmlFor = &get_htmlFor,
-        .get_innerText = &get_innerText,
-        .get_integrity = &get_integrity,
-        .get_noModule = &get_noModule,
-        .get_referrerPolicy = &get_referrerPolicy,
-        .get_src = &get_src,
-        .get_text = &get_text,
-        .get_textContent = &get_textContent,
-        .get_type = &get_type,
+        .get_async = if (implemented.get_async) &get_async else null,
+        .get_blocking = if (implemented.get_blocking) &get_blocking else null,
+        .get_charset = if (implemented.get_charset) &get_charset else null,
+        .get_crossOrigin = if (implemented.get_crossOrigin) &get_crossOrigin else null,
+        .get_defer = if (implemented.get_defer) &get_defer else null,
+        .get_event = if (implemented.get_event) &get_event else null,
+        .get_fetchPriority = if (implemented.get_fetchPriority) &get_fetchPriority else null,
+        .get_htmlFor = if (implemented.get_htmlFor) &get_htmlFor else null,
+        .get_innerText = if (implemented.get_innerText) &get_innerText else null,
+        .get_integrity = if (implemented.get_integrity) &get_integrity else null,
+        .get_noModule = if (implemented.get_noModule) &get_noModule else null,
+        .get_referrerPolicy = if (implemented.get_referrerPolicy) &get_referrerPolicy else null,
+        .get_src = if (implemented.get_src) &get_src else null,
+        .get_text = if (implemented.get_text) &get_text else null,
+        .get_textContent = if (implemented.get_textContent) &get_textContent else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_async = &set_async,
-        .set_blocking = &set_blocking,
-        .set_charset = &set_charset,
-        .set_crossOrigin = &set_crossOrigin,
-        .set_defer = &set_defer,
-        .set_event = &set_event,
-        .set_fetchPriority = &set_fetchPriority,
-        .set_htmlFor = &set_htmlFor,
-        .set_innerText = &set_innerText,
-        .set_integrity = &set_integrity,
-        .set_noModule = &set_noModule,
-        .set_referrerPolicy = &set_referrerPolicy,
-        .set_src = &set_src,
-        .set_text = &set_text,
-        .set_textContent = &set_textContent,
-        .set_type = &set_type,
+        .set_async = if (implemented.set_async) &set_async else null,
+        .set_blocking = if (implemented.set_blocking) &set_blocking else null,
+        .set_charset = if (implemented.set_charset) &set_charset else null,
+        .set_crossOrigin = if (implemented.set_crossOrigin) &set_crossOrigin else null,
+        .set_defer = if (implemented.set_defer) &set_defer else null,
+        .set_event = if (implemented.set_event) &set_event else null,
+        .set_fetchPriority = if (implemented.set_fetchPriority) &set_fetchPriority else null,
+        .set_htmlFor = if (implemented.set_htmlFor) &set_htmlFor else null,
+        .set_innerText = if (implemented.set_innerText) &set_innerText else null,
+        .set_integrity = if (implemented.set_integrity) &set_integrity else null,
+        .set_noModule = if (implemented.set_noModule) &set_noModule else null,
+        .set_referrerPolicy = if (implemented.set_referrerPolicy) &set_referrerPolicy else null,
+        .set_src = if (implemented.set_src) &set_src else null,
+        .set_text = if (implemented.set_text) &set_text else null,
+        .set_textContent = if (implemented.set_textContent) &set_textContent else null,
+        .set_type = if (implemented.set_type) &set_type else null,
 
         .deinit = &deinit,
     };
@@ -435,6 +437,7 @@ pub const HTMLScriptElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLScriptElementImpl declares no call_constructor: HTMLScriptElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLScriptElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -471,11 +474,13 @@ pub const HTMLScriptElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_src(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_src) @compileError("HTMLScriptElementImpl declares no get_src: HTMLScriptElement.src is not implemented");
         return try HTMLScriptElementImpl.get_src(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_src(instance: *runtime.Instance, value: typedefs.TrustedScriptURLOrUSVString) anyerror!void {
+        if (comptime !implemented.set_src) @compileError("HTMLScriptElementImpl declares no set_src: HTMLScriptElement.src is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -501,11 +506,13 @@ pub const HTMLScriptElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_async(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_async) @compileError("HTMLScriptElementImpl declares no get_async: HTMLScriptElement.async is not implemented");
         return try HTMLScriptElementImpl.get_async(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_async(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_async) @compileError("HTMLScriptElementImpl declares no set_async: HTMLScriptElement.async is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -555,11 +562,13 @@ pub const HTMLScriptElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_crossOrigin(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_crossOrigin) @compileError("HTMLScriptElementImpl declares no get_crossOrigin: HTMLScriptElement.crossOrigin is not implemented");
         return try HTMLScriptElementImpl.get_crossOrigin(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_crossOrigin(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_crossOrigin) @compileError("HTMLScriptElementImpl declares no set_crossOrigin: HTMLScriptElement.crossOrigin is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -569,11 +578,13 @@ pub const HTMLScriptElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_referrerPolicy) @compileError("HTMLScriptElementImpl declares no get_referrerPolicy: HTMLScriptElement.referrerPolicy is not implemented");
         return try HTMLScriptElementImpl.get_referrerPolicy(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_referrerPolicy) @compileError("HTMLScriptElementImpl declares no set_referrerPolicy: HTMLScriptElement.referrerPolicy is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -599,11 +610,13 @@ pub const HTMLScriptElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_fetchPriority(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_fetchPriority) @compileError("HTMLScriptElementImpl declares no get_fetchPriority: HTMLScriptElement.fetchPriority is not implemented");
         return try HTMLScriptElementImpl.get_fetchPriority(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_fetchPriority(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_fetchPriority) @compileError("HTMLScriptElementImpl declares no set_fetchPriority: HTMLScriptElement.fetchPriority is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -613,11 +626,13 @@ pub const HTMLScriptElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_innerText(instance: *runtime.Instance) anyerror!DOMString {
+        if (comptime !implemented.get_innerText) @compileError("HTMLScriptElementImpl declares no get_innerText: HTMLScriptElement.innerText is not implemented");
         return try HTMLScriptElementImpl.get_innerText(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_innerText(instance: *runtime.Instance, value: typedefs.TrustedScriptOrDOMString) anyerror!void {
+        if (comptime !implemented.set_innerText) @compileError("HTMLScriptElementImpl declares no set_innerText: HTMLScriptElement.innerText is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -627,11 +642,13 @@ pub const HTMLScriptElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_textContent(instance: *runtime.Instance) anyerror!?DOMString {
+        if (comptime !implemented.get_textContent) @compileError("HTMLScriptElementImpl declares no get_textContent: HTMLScriptElement.textContent is not implemented");
         return try HTMLScriptElementImpl.get_textContent(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_textContent(instance: *runtime.Instance, value: ?typedefs.TrustedScriptOrDOMString) anyerror!void {
+        if (comptime !implemented.set_textContent) @compileError("HTMLScriptElementImpl declares no set_textContent: HTMLScriptElement.textContent is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -641,11 +658,13 @@ pub const HTMLScriptElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_text(instance: *runtime.Instance) anyerror!DOMString {
+        if (comptime !implemented.get_text) @compileError("HTMLScriptElementImpl declares no get_text: HTMLScriptElement.text is not implemented");
         return try HTMLScriptElementImpl.get_text(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_text(instance: *runtime.Instance, value: typedefs.TrustedScriptOrDOMString) anyerror!void {
+        if (comptime !implemented.set_text) @compileError("HTMLScriptElementImpl declares no set_text: HTMLScriptElement.text is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -702,6 +721,8 @@ pub const HTMLScriptElement = struct {
     }
 
     pub fn call_static_supports(instance: *runtime.Instance, @"type": runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_static_supports) @compileError("HTMLScriptElementImpl declares no call_static_supports: HTMLScriptElement.supports is not implemented");
+
         return try HTMLScriptElementImpl.call_static_supports(instance, @"type");
     }
 
@@ -731,5 +752,46 @@ pub const HTMLScriptElement = struct {
         "set_charset",
         "set_event",
         "set_htmlFor",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = true,
+        .set_type = true,
+        .get_src = @hasDecl(HTMLScriptElementImpl, "get_src"),
+        .set_src = @hasDecl(HTMLScriptElementImpl, "set_src"),
+        .get_noModule = true,
+        .set_noModule = true,
+        .get_async = @hasDecl(HTMLScriptElementImpl, "get_async"),
+        .set_async = @hasDecl(HTMLScriptElementImpl, "set_async"),
+        .get_defer = true,
+        .set_defer = true,
+        .get_blocking = true,
+        .set_blocking = true,
+        .get_crossOrigin = @hasDecl(HTMLScriptElementImpl, "get_crossOrigin"),
+        .set_crossOrigin = @hasDecl(HTMLScriptElementImpl, "set_crossOrigin"),
+        .get_referrerPolicy = @hasDecl(HTMLScriptElementImpl, "get_referrerPolicy"),
+        .set_referrerPolicy = @hasDecl(HTMLScriptElementImpl, "set_referrerPolicy"),
+        .get_integrity = true,
+        .set_integrity = true,
+        .get_fetchPriority = @hasDecl(HTMLScriptElementImpl, "get_fetchPriority"),
+        .set_fetchPriority = @hasDecl(HTMLScriptElementImpl, "set_fetchPriority"),
+        .get_innerText = @hasDecl(HTMLScriptElementImpl, "get_innerText"),
+        .set_innerText = @hasDecl(HTMLScriptElementImpl, "set_innerText"),
+        .get_textContent = @hasDecl(HTMLScriptElementImpl, "get_textContent"),
+        .set_textContent = @hasDecl(HTMLScriptElementImpl, "set_textContent"),
+        .get_text = @hasDecl(HTMLScriptElementImpl, "get_text"),
+        .set_text = @hasDecl(HTMLScriptElementImpl, "set_text"),
+        .get_charset = true,
+        .set_charset = true,
+        .get_event = true,
+        .set_event = true,
+        .get_htmlFor = true,
+        .set_htmlFor = true,
+        .call_static_supports = @hasDecl(HTMLScriptElementImpl, "call_static_supports"),
+        .call_constructor = @hasDecl(HTMLScriptElementImpl, "call_constructor"),
     };
 };

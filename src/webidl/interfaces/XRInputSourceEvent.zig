@@ -36,11 +36,12 @@ pub const XRInputSourceEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRInputSourceEvent", implemented, .{
             .{ "frame", "get_frame", null },
             .{ "inputSource", "get_inputSource", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -49,8 +50,9 @@ pub const XRInputSourceEvent = struct {
             "inputSource",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -65,15 +67,15 @@ pub const XRInputSourceEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRInputSourceEvent", implemented, .{
             .{ "frame", "get_frame", null },
             .{ "inputSource", "get_inputSource", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRInputSourceEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -87,8 +89,8 @@ pub const XRInputSourceEvent = struct {
     );
 
     const delegates = .{
-        .get_frame = &get_frame,
-        .get_inputSource = &get_inputSource,
+        .get_frame = if (implemented.get_frame) &get_frame else null,
+        .get_inputSource = if (implemented.get_inputSource) &get_inputSource else null,
 
         .deinit = &deinit,
     };
@@ -187,6 +189,7 @@ pub const XRInputSourceEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: XRInputSourceEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("XRInputSourceEventImpl declares no call_constructor: XRInputSourceEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(XRInputSourceEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -205,6 +208,7 @@ pub const XRInputSourceEvent = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_frame(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_frame) @compileError("XRInputSourceEventImpl declares no get_frame: XRInputSourceEvent.frame is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_frame) |cached| {
@@ -218,6 +222,7 @@ pub const XRInputSourceEvent = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_inputSource(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_inputSource) @compileError("XRInputSourceEventImpl declares no get_inputSource: XRInputSourceEvent.inputSource is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_inputSource) |cached| {
@@ -228,4 +233,14 @@ pub const XRInputSourceEvent = struct {
         state.own.cached_inputSource = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_frame = false, // XRInputSourceEventImpl.get_frame is a NotImplemented stub
+        .get_inputSource = false, // XRInputSourceEventImpl.get_inputSource is a NotImplemented stub
+        .call_constructor = @hasDecl(XRInputSourceEventImpl, "call_constructor"),
+    };
 };

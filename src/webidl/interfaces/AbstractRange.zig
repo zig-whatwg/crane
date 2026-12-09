@@ -27,17 +27,19 @@ pub const AbstractRange = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AbstractRange", implemented, .{
             .{ "startContainer", "get_startContainer", null },
             .{ "startOffset", "get_startOffset", null },
             .{ "endContainer", "get_endContainer", null },
             .{ "endOffset", "get_endOffset", null },
             .{ "collapsed", "get_collapsed", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -46,16 +48,16 @@ pub const AbstractRange = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AbstractRange", implemented, .{
             .{ "startContainer", "get_startContainer", null },
             .{ "startOffset", "get_startOffset", null },
             .{ "endContainer", "get_endContainer", null },
             .{ "endOffset", "get_endOffset", null },
             .{ "collapsed", "get_collapsed", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AbstractRange", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -69,11 +71,11 @@ pub const AbstractRange = struct {
     );
 
     const delegates = .{
-        .get_collapsed = &get_collapsed,
-        .get_endContainer = &get_endContainer,
-        .get_endOffset = &get_endOffset,
-        .get_startContainer = &get_startContainer,
-        .get_startOffset = &get_startOffset,
+        .get_collapsed = if (implemented.get_collapsed) &get_collapsed else null,
+        .get_endContainer = if (implemented.get_endContainer) &get_endContainer else null,
+        .get_endOffset = if (implemented.get_endOffset) &get_endOffset else null,
+        .get_startContainer = if (implemented.get_startContainer) &get_startContainer else null,
+        .get_startOffset = if (implemented.get_startOffset) &get_startOffset else null,
 
         .deinit = &deinit,
     };
@@ -164,22 +166,39 @@ pub const AbstractRange = struct {
     }
 
     pub fn get_startContainer(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_startContainer) @compileError("AbstractRangeImpl declares no get_startContainer: AbstractRange.startContainer is not implemented");
         return try AbstractRangeImpl.get_startContainer(instance);
     }
 
     pub fn get_startOffset(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_startOffset) @compileError("AbstractRangeImpl declares no get_startOffset: AbstractRange.startOffset is not implemented");
         return try AbstractRangeImpl.get_startOffset(instance);
     }
 
     pub fn get_endContainer(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_endContainer) @compileError("AbstractRangeImpl declares no get_endContainer: AbstractRange.endContainer is not implemented");
         return try AbstractRangeImpl.get_endContainer(instance);
     }
 
     pub fn get_endOffset(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_endOffset) @compileError("AbstractRangeImpl declares no get_endOffset: AbstractRange.endOffset is not implemented");
         return try AbstractRangeImpl.get_endOffset(instance);
     }
 
     pub fn get_collapsed(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_collapsed) @compileError("AbstractRangeImpl declares no get_collapsed: AbstractRange.collapsed is not implemented");
         return try AbstractRangeImpl.get_collapsed(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_startContainer = @hasDecl(AbstractRangeImpl, "get_startContainer"),
+        .get_startOffset = @hasDecl(AbstractRangeImpl, "get_startOffset"),
+        .get_endContainer = @hasDecl(AbstractRangeImpl, "get_endContainer"),
+        .get_endOffset = @hasDecl(AbstractRangeImpl, "get_endOffset"),
+        .get_collapsed = @hasDecl(AbstractRangeImpl, "get_collapsed"),
+    };
 };

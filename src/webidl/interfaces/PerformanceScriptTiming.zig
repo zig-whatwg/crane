@@ -33,8 +33,9 @@ pub const PerformanceScriptTiming = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceScriptTiming", implemented, .{
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
             .{ "name", "get_name", null },
@@ -53,12 +54,13 @@ pub const PerformanceScriptTiming = struct {
             .{ "forcedLayoutDuration", "get_forcedLayoutDuration", null },
             .{ "window", "get_window", null },
             .{ "windowAttribution", "get_windowAttribution", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -69,7 +71,7 @@ pub const PerformanceScriptTiming = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PerformanceScriptTiming", implemented, .{
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
             .{ "name", "get_name", null },
@@ -88,10 +90,10 @@ pub const PerformanceScriptTiming = struct {
             .{ "forcedLayoutDuration", "get_forcedLayoutDuration", null },
             .{ "window", "get_window", null },
             .{ "windowAttribution", "get_windowAttribution", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceScriptTiming", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -106,51 +108,51 @@ pub const PerformanceScriptTiming = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-        .{ "startTime", @import("interfaces").PerformanceScriptTiming, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceScriptTiming, "get_duration" },
-        .{ "name", @import("interfaces").PerformanceScriptTiming, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceScriptTiming, "get_entryType" },
-        .{ "invokerType", @import("interfaces").PerformanceScriptTiming, "get_invokerType" },
-        .{ "invoker", @import("interfaces").PerformanceScriptTiming, "get_invoker" },
-        .{ "executionStart", @import("interfaces").PerformanceScriptTiming, "get_executionStart" },
-        .{ "sourceURL", @import("interfaces").PerformanceScriptTiming, "get_sourceURL" },
-        .{ "sourceFunctionName", @import("interfaces").PerformanceScriptTiming, "get_sourceFunctionName" },
-        .{ "sourceCharPosition", @import("interfaces").PerformanceScriptTiming, "get_sourceCharPosition" },
-        .{ "sourceLine", @import("interfaces").PerformanceScriptTiming, "get_sourceLine" },
-        .{ "sourceColumn", @import("interfaces").PerformanceScriptTiming, "get_sourceColumn" },
-        .{ "pauseDuration", @import("interfaces").PerformanceScriptTiming, "get_pauseDuration" },
-        .{ "forcedStyleAndLayoutDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedStyleAndLayoutDuration" },
-        .{ "forcedStyleDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedStyleDuration" },
-        .{ "forcedLayoutDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedLayoutDuration" },
-        .{ "windowAttribution", @import("interfaces").PerformanceScriptTiming, "get_windowAttribution" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceScriptTiming, "get_startTime" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceScriptTiming, "get_duration" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_name, .{ "name", @import("interfaces").PerformanceScriptTiming, "get_name" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceScriptTiming, "get_entryType" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_invokerType, .{ "invokerType", @import("interfaces").PerformanceScriptTiming, "get_invokerType" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_invoker, .{ "invoker", @import("interfaces").PerformanceScriptTiming, "get_invoker" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_executionStart, .{ "executionStart", @import("interfaces").PerformanceScriptTiming, "get_executionStart" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_sourceURL, .{ "sourceURL", @import("interfaces").PerformanceScriptTiming, "get_sourceURL" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_sourceFunctionName, .{ "sourceFunctionName", @import("interfaces").PerformanceScriptTiming, "get_sourceFunctionName" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_sourceCharPosition, .{ "sourceCharPosition", @import("interfaces").PerformanceScriptTiming, "get_sourceCharPosition" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_sourceLine, .{ "sourceLine", @import("interfaces").PerformanceScriptTiming, "get_sourceLine" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_sourceColumn, .{ "sourceColumn", @import("interfaces").PerformanceScriptTiming, "get_sourceColumn" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_pauseDuration, .{ "pauseDuration", @import("interfaces").PerformanceScriptTiming, "get_pauseDuration" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_forcedStyleAndLayoutDuration, .{ "forcedStyleAndLayoutDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedStyleAndLayoutDuration" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_forcedStyleDuration, .{ "forcedStyleDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedStyleDuration" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_forcedLayoutDuration, .{ "forcedLayoutDuration", @import("interfaces").PerformanceScriptTiming, "get_forcedLayoutDuration" } },
+        .{ @import("interfaces").PerformanceScriptTiming.implemented.get_windowAttribution, .{ "windowAttribution", @import("interfaces").PerformanceScriptTiming, "get_windowAttribution" } },
+    });
 
     const delegates = .{
-        .get_duration = &get_duration,
-        .get_entryType = &get_entryType,
-        .get_executionStart = &get_executionStart,
-        .get_forcedLayoutDuration = &get_forcedLayoutDuration,
-        .get_forcedStyleAndLayoutDuration = &get_forcedStyleAndLayoutDuration,
-        .get_forcedStyleDuration = &get_forcedStyleDuration,
-        .get_invoker = &get_invoker,
-        .get_invokerType = &get_invokerType,
-        .get_name = &get_name,
-        .get_pauseDuration = &get_pauseDuration,
-        .get_sourceCharPosition = &get_sourceCharPosition,
-        .get_sourceColumn = &get_sourceColumn,
-        .get_sourceFunctionName = &get_sourceFunctionName,
-        .get_sourceLine = &get_sourceLine,
-        .get_sourceURL = &get_sourceURL,
-        .get_startTime = &get_startTime,
-        .get_window = &get_window,
-        .get_windowAttribution = &get_windowAttribution,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_entryType = if (implemented.get_entryType) &get_entryType else null,
+        .get_executionStart = if (implemented.get_executionStart) &get_executionStart else null,
+        .get_forcedLayoutDuration = if (implemented.get_forcedLayoutDuration) &get_forcedLayoutDuration else null,
+        .get_forcedStyleAndLayoutDuration = if (implemented.get_forcedStyleAndLayoutDuration) &get_forcedStyleAndLayoutDuration else null,
+        .get_forcedStyleDuration = if (implemented.get_forcedStyleDuration) &get_forcedStyleDuration else null,
+        .get_invoker = if (implemented.get_invoker) &get_invoker else null,
+        .get_invokerType = if (implemented.get_invokerType) &get_invokerType else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_pauseDuration = if (implemented.get_pauseDuration) &get_pauseDuration else null,
+        .get_sourceCharPosition = if (implemented.get_sourceCharPosition) &get_sourceCharPosition else null,
+        .get_sourceColumn = if (implemented.get_sourceColumn) &get_sourceColumn else null,
+        .get_sourceFunctionName = if (implemented.get_sourceFunctionName) &get_sourceFunctionName else null,
+        .get_sourceLine = if (implemented.get_sourceLine) &get_sourceLine else null,
+        .get_sourceURL = if (implemented.get_sourceURL) &get_sourceURL else null,
+        .get_startTime = if (implemented.get_startTime) &get_startTime else null,
+        .get_window = if (implemented.get_window) &get_window else null,
+        .get_windowAttribution = if (implemented.get_windowAttribution) &get_windowAttribution else null,
 
         .deinit = &deinit,
     };
@@ -243,74 +245,118 @@ pub const PerformanceScriptTiming = struct {
     }
 
     pub fn get_startTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_startTime) @compileError("PerformanceScriptTimingImpl declares no get_startTime: PerformanceScriptTiming.startTime is not implemented");
         return try PerformanceScriptTimingImpl.get_startTime(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_duration) @compileError("PerformanceScriptTimingImpl declares no get_duration: PerformanceScriptTiming.duration is not implemented");
         return try PerformanceScriptTimingImpl.get_duration(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("PerformanceScriptTimingImpl declares no get_name: PerformanceScriptTiming.name is not implemented");
         return try PerformanceScriptTimingImpl.get_name(instance);
     }
 
     pub fn get_entryType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_entryType) @compileError("PerformanceScriptTimingImpl declares no get_entryType: PerformanceScriptTiming.entryType is not implemented");
         return try PerformanceScriptTimingImpl.get_entryType(instance);
     }
 
     pub fn get_invokerType(instance: *runtime.Instance) anyerror!ScriptInvokerType {
+        if (comptime !implemented.get_invokerType) @compileError("PerformanceScriptTimingImpl declares no get_invokerType: PerformanceScriptTiming.invokerType is not implemented");
         return try PerformanceScriptTimingImpl.get_invokerType(instance);
     }
 
     pub fn get_invoker(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_invoker) @compileError("PerformanceScriptTimingImpl declares no get_invoker: PerformanceScriptTiming.invoker is not implemented");
         return try PerformanceScriptTimingImpl.get_invoker(instance);
     }
 
     pub fn get_executionStart(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_executionStart) @compileError("PerformanceScriptTimingImpl declares no get_executionStart: PerformanceScriptTiming.executionStart is not implemented");
         return try PerformanceScriptTimingImpl.get_executionStart(instance);
     }
 
     pub fn get_sourceURL(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_sourceURL) @compileError("PerformanceScriptTimingImpl declares no get_sourceURL: PerformanceScriptTiming.sourceURL is not implemented");
         return try PerformanceScriptTimingImpl.get_sourceURL(instance);
     }
 
     pub fn get_sourceFunctionName(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_sourceFunctionName) @compileError("PerformanceScriptTimingImpl declares no get_sourceFunctionName: PerformanceScriptTiming.sourceFunctionName is not implemented");
         return try PerformanceScriptTimingImpl.get_sourceFunctionName(instance);
     }
 
     pub fn get_sourceCharPosition(instance: *runtime.Instance) anyerror!i64 {
+        if (comptime !implemented.get_sourceCharPosition) @compileError("PerformanceScriptTimingImpl declares no get_sourceCharPosition: PerformanceScriptTiming.sourceCharPosition is not implemented");
         return try PerformanceScriptTimingImpl.get_sourceCharPosition(instance);
     }
 
     pub fn get_sourceLine(instance: *runtime.Instance) anyerror!i64 {
+        if (comptime !implemented.get_sourceLine) @compileError("PerformanceScriptTimingImpl declares no get_sourceLine: PerformanceScriptTiming.sourceLine is not implemented");
         return try PerformanceScriptTimingImpl.get_sourceLine(instance);
     }
 
     pub fn get_sourceColumn(instance: *runtime.Instance) anyerror!i64 {
+        if (comptime !implemented.get_sourceColumn) @compileError("PerformanceScriptTimingImpl declares no get_sourceColumn: PerformanceScriptTiming.sourceColumn is not implemented");
         return try PerformanceScriptTimingImpl.get_sourceColumn(instance);
     }
 
     pub fn get_pauseDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_pauseDuration) @compileError("PerformanceScriptTimingImpl declares no get_pauseDuration: PerformanceScriptTiming.pauseDuration is not implemented");
         return try PerformanceScriptTimingImpl.get_pauseDuration(instance);
     }
 
     pub fn get_forcedStyleAndLayoutDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_forcedStyleAndLayoutDuration) @compileError("PerformanceScriptTimingImpl declares no get_forcedStyleAndLayoutDuration: PerformanceScriptTiming.forcedStyleAndLayoutDuration is not implemented");
         return try PerformanceScriptTimingImpl.get_forcedStyleAndLayoutDuration(instance);
     }
 
     pub fn get_forcedStyleDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_forcedStyleDuration) @compileError("PerformanceScriptTimingImpl declares no get_forcedStyleDuration: PerformanceScriptTiming.forcedStyleDuration is not implemented");
         return try PerformanceScriptTimingImpl.get_forcedStyleDuration(instance);
     }
 
     pub fn get_forcedLayoutDuration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_forcedLayoutDuration) @compileError("PerformanceScriptTimingImpl declares no get_forcedLayoutDuration: PerformanceScriptTiming.forcedLayoutDuration is not implemented");
         return try PerformanceScriptTimingImpl.get_forcedLayoutDuration(instance);
     }
 
     pub fn get_window(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_window) @compileError("PerformanceScriptTimingImpl declares no get_window: PerformanceScriptTiming.window is not implemented");
         return try PerformanceScriptTimingImpl.get_window(instance);
     }
 
     pub fn get_windowAttribution(instance: *runtime.Instance) anyerror!ScriptWindowAttribution {
+        if (comptime !implemented.get_windowAttribution) @compileError("PerformanceScriptTimingImpl declares no get_windowAttribution: PerformanceScriptTiming.windowAttribution is not implemented");
         return try PerformanceScriptTimingImpl.get_windowAttribution(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_startTime = @hasDecl(PerformanceScriptTimingImpl, "get_startTime"),
+        .get_duration = @hasDecl(PerformanceScriptTimingImpl, "get_duration"),
+        .get_name = @hasDecl(PerformanceScriptTimingImpl, "get_name"),
+        .get_entryType = @hasDecl(PerformanceScriptTimingImpl, "get_entryType"),
+        .get_invokerType = @hasDecl(PerformanceScriptTimingImpl, "get_invokerType"),
+        .get_invoker = @hasDecl(PerformanceScriptTimingImpl, "get_invoker"),
+        .get_executionStart = @hasDecl(PerformanceScriptTimingImpl, "get_executionStart"),
+        .get_sourceURL = @hasDecl(PerformanceScriptTimingImpl, "get_sourceURL"),
+        .get_sourceFunctionName = @hasDecl(PerformanceScriptTimingImpl, "get_sourceFunctionName"),
+        .get_sourceCharPosition = @hasDecl(PerformanceScriptTimingImpl, "get_sourceCharPosition"),
+        .get_sourceLine = @hasDecl(PerformanceScriptTimingImpl, "get_sourceLine"),
+        .get_sourceColumn = @hasDecl(PerformanceScriptTimingImpl, "get_sourceColumn"),
+        .get_pauseDuration = @hasDecl(PerformanceScriptTimingImpl, "get_pauseDuration"),
+        .get_forcedStyleAndLayoutDuration = @hasDecl(PerformanceScriptTimingImpl, "get_forcedStyleAndLayoutDuration"),
+        .get_forcedStyleDuration = @hasDecl(PerformanceScriptTimingImpl, "get_forcedStyleDuration"),
+        .get_forcedLayoutDuration = @hasDecl(PerformanceScriptTimingImpl, "get_forcedLayoutDuration"),
+        .get_window = @hasDecl(PerformanceScriptTimingImpl, "get_window"),
+        .get_windowAttribution = @hasDecl(PerformanceScriptTimingImpl, "get_windowAttribution"),
+        .call_toJSON = true,
+    };
 };

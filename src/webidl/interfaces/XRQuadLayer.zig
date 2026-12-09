@@ -40,17 +40,19 @@ pub const XRQuadLayer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRQuadLayer", implemented, .{
             .{ "space", "get_space", "set_space" },
             .{ "transform", "get_transform", "set_transform" },
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
             .{ "onredraw", "get_onredraw", "set_onredraw" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -65,16 +67,16 @@ pub const XRQuadLayer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRQuadLayer", implemented, .{
             .{ "space", "get_space", "set_space" },
             .{ "transform", "get_transform", "set_transform" },
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
             .{ "onredraw", "get_onredraw", "set_onredraw" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRQuadLayer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -88,17 +90,17 @@ pub const XRQuadLayer = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_onredraw = &get_onredraw,
-        .get_space = &get_space,
-        .get_transform = &get_transform,
-        .get_width = &get_width,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_onredraw = if (implemented.get_onredraw) &get_onredraw else null,
+        .get_space = if (implemented.get_space) &get_space else null,
+        .get_transform = if (implemented.get_transform) &get_transform else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_height = &set_height,
-        .set_onredraw = &set_onredraw,
-        .set_space = &set_space,
-        .set_transform = &set_transform,
-        .set_width = &set_width,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_onredraw = if (implemented.set_onredraw) &set_onredraw else null,
+        .set_space = if (implemented.set_space) &set_space else null,
+        .set_transform = if (implemented.set_transform) &set_transform else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
         .deinit = &deinit,
     };
@@ -191,46 +193,54 @@ pub const XRQuadLayer = struct {
     }
 
     pub fn get_space(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_space) @compileError("XRQuadLayerImpl declares no get_space: XRQuadLayer.space is not implemented");
         return try XRQuadLayerImpl.get_space(instance);
     }
 
     pub fn set_space(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_space) @compileError("XRQuadLayerImpl declares no set_space: XRQuadLayer.space is not implemented");
         try XRQuadLayerImpl.set_space(instance, value);
     }
 
     pub fn get_transform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_transform) @compileError("XRQuadLayerImpl declares no get_transform: XRQuadLayer.transform is not implemented");
         return try XRQuadLayerImpl.get_transform(instance);
     }
 
     pub fn set_transform(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_transform) @compileError("XRQuadLayerImpl declares no set_transform: XRQuadLayer.transform is not implemented");
         try XRQuadLayerImpl.set_transform(instance, value);
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_width) @compileError("XRQuadLayerImpl declares no get_width: XRQuadLayer.width is not implemented");
         return try XRQuadLayerImpl.get_width(instance);
     }
 
     pub fn set_width(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_width) @compileError("XRQuadLayerImpl declares no set_width: XRQuadLayer.width is not implemented");
         try XRQuadLayerImpl.set_width(instance, value);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_height) @compileError("XRQuadLayerImpl declares no get_height: XRQuadLayer.height is not implemented");
         return try XRQuadLayerImpl.get_height(instance);
     }
 
     pub fn set_height(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_height) @compileError("XRQuadLayerImpl declares no set_height: XRQuadLayer.height is not implemented");
         try XRQuadLayerImpl.set_height(instance, value);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onredraw(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRQuadLayerImpl, "get_onredraw")) return try XRQuadLayerImpl.get_onredraw(instance);
+        if (comptime !@hasDecl(XRQuadLayerImpl, "get_onredraw")) @compileError("XRQuadLayerImpl.get_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onredraw");
     }
 
     pub fn set_onredraw(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRQuadLayerImpl, "set_onredraw")) return try XRQuadLayerImpl.set_onredraw(instance, value);
+        if (comptime !@hasDecl(XRQuadLayerImpl, "set_onredraw")) @compileError("XRQuadLayerImpl.set_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onredraw", value);
     }
 
@@ -252,5 +262,22 @@ pub const XRQuadLayer = struct {
     pub const interface_arguments = .{
         .{ "set_space", 0, "XRSpace" },
         .{ "set_transform", 0, "XRRigidTransform" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_space = false, // XRQuadLayerImpl.get_space is a NotImplemented stub
+        .set_space = false, // XRQuadLayerImpl.set_space is a NotImplemented stub
+        .get_transform = false, // XRQuadLayerImpl.get_transform is a NotImplemented stub
+        .set_transform = false, // XRQuadLayerImpl.set_transform is a NotImplemented stub
+        .get_width = false, // XRQuadLayerImpl.get_width is a NotImplemented stub
+        .set_width = false, // XRQuadLayerImpl.set_width is a NotImplemented stub
+        .get_height = false, // XRQuadLayerImpl.get_height is a NotImplemented stub
+        .set_height = false, // XRQuadLayerImpl.set_height is a NotImplemented stub
+        .get_onredraw = true,
+        .set_onredraw = true,
     };
 };

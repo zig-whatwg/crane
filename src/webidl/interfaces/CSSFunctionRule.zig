@@ -33,16 +33,18 @@ pub const CSSFunctionRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSFunctionRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "returnType", "get_returnType", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getParameters", "call_getParameters", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -56,13 +58,13 @@ pub const CSSFunctionRule = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSFunctionRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "returnType", "get_returnType", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSFunctionRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -76,10 +78,10 @@ pub const CSSFunctionRule = struct {
     );
 
     const delegates = .{
-        .get_name = &get_name,
-        .get_returnType = &get_returnType,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_returnType = if (implemented.get_returnType) &get_returnType else null,
 
-        .call_getParameters = &call_getParameters,
+        .call_getParameters = if (implemented.call_getParameters) &call_getParameters else null,
 
         .deinit = &deinit,
     };
@@ -172,14 +174,27 @@ pub const CSSFunctionRule = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_name) @compileError("CSSFunctionRuleImpl declares no get_name: CSSFunctionRule.name is not implemented");
         return try CSSFunctionRuleImpl.get_name(instance);
     }
 
     pub fn get_returnType(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_returnType) @compileError("CSSFunctionRuleImpl declares no get_returnType: CSSFunctionRule.returnType is not implemented");
         return try CSSFunctionRuleImpl.get_returnType(instance);
     }
 
     pub fn call_getParameters(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getParameters) @compileError("CSSFunctionRuleImpl declares no call_getParameters: CSSFunctionRule.getParameters is not implemented");
         return try CSSFunctionRuleImpl.call_getParameters(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = false, // CSSFunctionRuleImpl.get_name is a NotImplemented stub
+        .get_returnType = false, // CSSFunctionRuleImpl.get_returnType is a NotImplemented stub
+        .call_getParameters = false, // CSSFunctionRuleImpl.call_getParameters is a NotImplemented stub
+    };
 };

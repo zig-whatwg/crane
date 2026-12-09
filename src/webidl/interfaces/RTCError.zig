@@ -31,18 +31,20 @@ pub const RTCError = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCError", implemented, .{
             .{ "errorDetail", "get_errorDetail", null },
             .{ "sdpLineNumber", "get_sdpLineNumber", null },
             .{ "sctpCauseCode", "get_sctpCauseCode", null },
             .{ "receivedAlert", "get_receivedAlert", null },
             .{ "sentAlert", "get_sentAlert", null },
             .{ "httpRequestStatusCode", "get_httpRequestStatusCode", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -51,19 +53,19 @@ pub const RTCError = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCError", implemented, .{
             .{ "errorDetail", "get_errorDetail", null },
             .{ "sdpLineNumber", "get_sdpLineNumber", null },
             .{ "sctpCauseCode", "get_sctpCauseCode", null },
             .{ "receivedAlert", "get_receivedAlert", null },
             .{ "sentAlert", "get_sentAlert", null },
             .{ "httpRequestStatusCode", "get_httpRequestStatusCode", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCError", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -75,12 +77,12 @@ pub const RTCError = struct {
     );
 
     const delegates = .{
-        .get_errorDetail = &get_errorDetail,
-        .get_httpRequestStatusCode = &get_httpRequestStatusCode,
-        .get_receivedAlert = &get_receivedAlert,
-        .get_sctpCauseCode = &get_sctpCauseCode,
-        .get_sdpLineNumber = &get_sdpLineNumber,
-        .get_sentAlert = &get_sentAlert,
+        .get_errorDetail = if (implemented.get_errorDetail) &get_errorDetail else null,
+        .get_httpRequestStatusCode = if (implemented.get_httpRequestStatusCode) &get_httpRequestStatusCode else null,
+        .get_receivedAlert = if (implemented.get_receivedAlert) &get_receivedAlert else null,
+        .get_sctpCauseCode = if (implemented.get_sctpCauseCode) &get_sctpCauseCode else null,
+        .get_sdpLineNumber = if (implemented.get_sdpLineNumber) &get_sdpLineNumber else null,
+        .get_sentAlert = if (implemented.get_sentAlert) &get_sentAlert else null,
 
         .deinit = &deinit,
     };
@@ -178,6 +180,7 @@ pub const RTCError = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: RTCErrorInit, message: webidl.Opt(runtime.DOMString)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RTCErrorImpl declares no call_constructor: RTCError's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RTCErrorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -195,26 +198,46 @@ pub const RTCError = struct {
     }
 
     pub fn get_errorDetail(instance: *runtime.Instance) anyerror!RTCErrorDetailType {
+        if (comptime !implemented.get_errorDetail) @compileError("RTCErrorImpl declares no get_errorDetail: RTCError.errorDetail is not implemented");
         return try RTCErrorImpl.get_errorDetail(instance);
     }
 
     pub fn get_sdpLineNumber(instance: *runtime.Instance) anyerror!?i32 {
+        if (comptime !implemented.get_sdpLineNumber) @compileError("RTCErrorImpl declares no get_sdpLineNumber: RTCError.sdpLineNumber is not implemented");
         return try RTCErrorImpl.get_sdpLineNumber(instance);
     }
 
     pub fn get_sctpCauseCode(instance: *runtime.Instance) anyerror!?i32 {
+        if (comptime !implemented.get_sctpCauseCode) @compileError("RTCErrorImpl declares no get_sctpCauseCode: RTCError.sctpCauseCode is not implemented");
         return try RTCErrorImpl.get_sctpCauseCode(instance);
     }
 
     pub fn get_receivedAlert(instance: *runtime.Instance) anyerror!?u32 {
+        if (comptime !implemented.get_receivedAlert) @compileError("RTCErrorImpl declares no get_receivedAlert: RTCError.receivedAlert is not implemented");
         return try RTCErrorImpl.get_receivedAlert(instance);
     }
 
     pub fn get_sentAlert(instance: *runtime.Instance) anyerror!?u32 {
+        if (comptime !implemented.get_sentAlert) @compileError("RTCErrorImpl declares no get_sentAlert: RTCError.sentAlert is not implemented");
         return try RTCErrorImpl.get_sentAlert(instance);
     }
 
     pub fn get_httpRequestStatusCode(instance: *runtime.Instance) anyerror!?i32 {
+        if (comptime !implemented.get_httpRequestStatusCode) @compileError("RTCErrorImpl declares no get_httpRequestStatusCode: RTCError.httpRequestStatusCode is not implemented");
         return try RTCErrorImpl.get_httpRequestStatusCode(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_errorDetail = false, // RTCErrorImpl.get_errorDetail is a NotImplemented stub
+        .get_sdpLineNumber = @hasDecl(RTCErrorImpl, "get_sdpLineNumber"),
+        .get_sctpCauseCode = @hasDecl(RTCErrorImpl, "get_sctpCauseCode"),
+        .get_receivedAlert = @hasDecl(RTCErrorImpl, "get_receivedAlert"),
+        .get_sentAlert = @hasDecl(RTCErrorImpl, "get_sentAlert"),
+        .get_httpRequestStatusCode = @hasDecl(RTCErrorImpl, "get_httpRequestStatusCode"),
+        .call_constructor = @hasDecl(RTCErrorImpl, "call_constructor"),
+    };
 };

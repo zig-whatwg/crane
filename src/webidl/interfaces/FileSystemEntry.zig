@@ -30,19 +30,21 @@ pub const FileSystemEntry = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FileSystemEntry", implemented, .{
             .{ "isFile", "get_isFile", null },
             .{ "isDirectory", "get_isDirectory", null },
             .{ "name", "get_name", null },
             .{ "fullPath", "get_fullPath", null },
             .{ "filesystem", "get_filesystem", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getParent", "call_getParent", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,16 +55,16 @@ pub const FileSystemEntry = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("FileSystemEntry", implemented, .{
             .{ "isFile", "get_isFile", null },
             .{ "isDirectory", "get_isDirectory", null },
             .{ "name", "get_name", null },
             .{ "fullPath", "get_fullPath", null },
             .{ "filesystem", "get_filesystem", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FileSystemEntry", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -76,13 +78,13 @@ pub const FileSystemEntry = struct {
     );
 
     const delegates = .{
-        .get_filesystem = &get_filesystem,
-        .get_fullPath = &get_fullPath,
-        .get_isDirectory = &get_isDirectory,
-        .get_isFile = &get_isFile,
-        .get_name = &get_name,
+        .get_filesystem = if (implemented.get_filesystem) &get_filesystem else null,
+        .get_fullPath = if (implemented.get_fullPath) &get_fullPath else null,
+        .get_isDirectory = if (implemented.get_isDirectory) &get_isDirectory else null,
+        .get_isFile = if (implemented.get_isFile) &get_isFile else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
-        .call_getParent = &call_getParent,
+        .call_getParent = if (implemented.call_getParent) &call_getParent else null,
 
         .deinit = &deinit,
     };
@@ -173,26 +175,46 @@ pub const FileSystemEntry = struct {
     }
 
     pub fn get_isFile(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isFile) @compileError("FileSystemEntryImpl declares no get_isFile: FileSystemEntry.isFile is not implemented");
         return try FileSystemEntryImpl.get_isFile(instance);
     }
 
     pub fn get_isDirectory(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isDirectory) @compileError("FileSystemEntryImpl declares no get_isDirectory: FileSystemEntry.isDirectory is not implemented");
         return try FileSystemEntryImpl.get_isDirectory(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_name) @compileError("FileSystemEntryImpl declares no get_name: FileSystemEntry.name is not implemented");
         return try FileSystemEntryImpl.get_name(instance);
     }
 
     pub fn get_fullPath(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_fullPath) @compileError("FileSystemEntryImpl declares no get_fullPath: FileSystemEntry.fullPath is not implemented");
         return try FileSystemEntryImpl.get_fullPath(instance);
     }
 
     pub fn get_filesystem(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_filesystem) @compileError("FileSystemEntryImpl declares no get_filesystem: FileSystemEntry.filesystem is not implemented");
         return try FileSystemEntryImpl.get_filesystem(instance);
     }
 
     pub fn call_getParent(instance: *runtime.Instance, successCallback: webidl.Opt(FileSystemEntryCallback), errorCallback: webidl.Opt(ErrorCallback)) anyerror!void {
+        if (comptime !implemented.call_getParent) @compileError("FileSystemEntryImpl declares no call_getParent: FileSystemEntry.getParent is not implemented");
+
         return try FileSystemEntryImpl.call_getParent(instance, successCallback, errorCallback);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_isFile = false, // FileSystemEntryImpl.get_isFile is a NotImplemented stub
+        .get_isDirectory = false, // FileSystemEntryImpl.get_isDirectory is a NotImplemented stub
+        .get_name = false, // FileSystemEntryImpl.get_name is a NotImplemented stub
+        .get_fullPath = false, // FileSystemEntryImpl.get_fullPath is a NotImplemented stub
+        .get_filesystem = false, // FileSystemEntryImpl.get_filesystem is a NotImplemented stub
+        .call_getParent = false, // FileSystemEntryImpl.call_getParent is a NotImplemented stub
+    };
 };

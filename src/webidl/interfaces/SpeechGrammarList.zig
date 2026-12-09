@@ -28,17 +28,19 @@ pub const SpeechGrammarList = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SpeechGrammarList", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "item", "call_item", 1 },
             .{ "addFromUri", "call_addFromUri", 1 },
             .{ "addFromString", "call_addFromString", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,20 +53,20 @@ pub const SpeechGrammarList = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SpeechGrammarList", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SpeechGrammarList", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// WebIDL 2.5.6 special operations, own or inherited (the derived-most):
         /// the function that runs each. The binding installs indexed and named
         /// property handlers from this table (webidl.SpecialOperations).
         pub const special_operations: webidl.SpecialOperations = .{
-            .indexed_getter = .{ .function = "call_item" },
+            .indexed_getter = .{ .function = "call_item", .implemented = false },
         };
     };
 
@@ -77,11 +79,11 @@ pub const SpeechGrammarList = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
-        .call_addFromString = &call_addFromString,
-        .call_addFromUri = &call_addFromUri,
-        .call_item = &call_item,
+        .call_addFromString = if (implemented.call_addFromString) &call_addFromString else null,
+        .call_addFromUri = if (implemented.call_addFromUri) &call_addFromUri else null,
+        .call_item = if (implemented.call_item) &call_item else null,
 
         .deinit = &deinit,
     };
@@ -177,6 +179,7 @@ pub const SpeechGrammarList = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("SpeechGrammarListImpl declares no call_constructor: SpeechGrammarList's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(SpeechGrammarListImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -194,18 +197,25 @@ pub const SpeechGrammarList = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("SpeechGrammarListImpl declares no get_length: SpeechGrammarList.length is not implemented");
         return try SpeechGrammarListImpl.get_length(instance);
     }
 
     pub fn call_addFromString(instance: *runtime.Instance, string: runtime.DOMString, weight: webidl.Opt(f32)) anyerror!void {
+        if (comptime !implemented.call_addFromString) @compileError("SpeechGrammarListImpl declares no call_addFromString: SpeechGrammarList.addFromString is not implemented");
+
         return try SpeechGrammarListImpl.call_addFromString(instance, string, weight);
     }
 
     pub fn call_addFromUri(instance: *runtime.Instance, src: runtime.DOMString, weight: webidl.Opt(f32)) anyerror!void {
+        if (comptime !implemented.call_addFromUri) @compileError("SpeechGrammarListImpl declares no call_addFromUri: SpeechGrammarList.addFromUri is not implemented");
+
         return try SpeechGrammarListImpl.call_addFromUri(instance, src, weight);
     }
 
     pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_item) @compileError("SpeechGrammarListImpl declares no call_item: SpeechGrammarList.item is not implemented");
+
         return try SpeechGrammarListImpl.call_item(instance, index);
     }
 
@@ -215,5 +225,17 @@ pub const SpeechGrammarList = struct {
     pub const restricted_floats = .{
         .{ "call_addFromString", 0b10 },
         .{ "call_addFromUri", 0b10 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = false, // SpeechGrammarListImpl.get_length is a NotImplemented stub
+        .call_addFromString = false, // SpeechGrammarListImpl.call_addFromString is a NotImplemented stub
+        .call_addFromUri = false, // SpeechGrammarListImpl.call_addFromUri is a NotImplemented stub
+        .call_item = false, // SpeechGrammarListImpl.call_item is a NotImplemented stub
+        .call_constructor = @hasDecl(SpeechGrammarListImpl, "call_constructor"),
     };
 };

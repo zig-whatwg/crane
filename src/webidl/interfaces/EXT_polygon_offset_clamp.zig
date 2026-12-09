@@ -32,13 +32,15 @@ pub const EXT_polygon_offset_clamp = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("EXT_polygon_offset_clamp", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "polygonOffsetClampEXT", "call_polygonOffsetClampEXT", 3 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -54,10 +56,10 @@ pub const EXT_polygon_offset_clamp = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("EXT_polygon_offset_clamp", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("EXT_polygon_offset_clamp", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -82,7 +84,7 @@ pub const EXT_polygon_offset_clamp = struct {
     const delegates = .{
         .get_POLYGON_OFFSET_CLAMP_EXT = &get_POLYGON_OFFSET_CLAMP_EXT,
 
-        .call_polygonOffsetClampEXT = &call_polygonOffsetClampEXT,
+        .call_polygonOffsetClampEXT = if (implemented.call_polygonOffsetClampEXT) &call_polygonOffsetClampEXT else null,
 
         .deinit = &deinit,
     };
@@ -173,6 +175,16 @@ pub const EXT_polygon_offset_clamp = struct {
     }
 
     pub fn call_polygonOffsetClampEXT(instance: *runtime.Instance, factor: GLfloat, units: GLfloat, clamp: GLfloat) anyerror!void {
+        if (comptime !implemented.call_polygonOffsetClampEXT) @compileError("EXT_polygon_offset_clampImpl declares no call_polygonOffsetClampEXT: EXT_polygon_offset_clamp.polygonOffsetClampEXT is not implemented");
+
         return try EXT_polygon_offset_clampImpl.call_polygonOffsetClampEXT(instance, factor, units, clamp);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_polygonOffsetClampEXT = false, // EXT_polygon_offset_clampImpl.call_polygonOffsetClampEXT is a NotImplemented stub
+    };
 };

@@ -97,15 +97,16 @@ pub const SVGRadialGradientElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGRadialGradientElement", implemented, .{
             .{ "cx", "get_cx", null },
             .{ "cy", "get_cy", null },
             .{ "r", "get_r", null },
             .{ "fx", "get_fx", null },
             .{ "fy", "get_fy", null },
             .{ "fr", "get_fr", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -118,8 +119,9 @@ pub const SVGRadialGradientElement = struct {
             "fr",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -240,17 +242,17 @@ pub const SVGRadialGradientElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGRadialGradientElement", implemented, .{
             .{ "cx", "get_cx", null },
             .{ "cy", "get_cy", null },
             .{ "r", "get_r", null },
             .{ "fx", "get_fx", null },
             .{ "fy", "get_fy", null },
             .{ "fr", "get_fr", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGRadialGradientElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -270,12 +272,12 @@ pub const SVGRadialGradientElement = struct {
     );
 
     const delegates = .{
-        .get_cx = &get_cx,
-        .get_cy = &get_cy,
-        .get_fr = &get_fr,
-        .get_fx = &get_fx,
-        .get_fy = &get_fy,
-        .get_r = &get_r,
+        .get_cx = if (implemented.get_cx) &get_cx else null,
+        .get_cy = if (implemented.get_cy) &get_cy else null,
+        .get_fr = if (implemented.get_fr) &get_fr else null,
+        .get_fx = if (implemented.get_fx) &get_fx else null,
+        .get_fy = if (implemented.get_fy) &get_fy else null,
+        .get_r = if (implemented.get_r) &get_r else null,
 
         .deinit = &deinit,
     };
@@ -370,6 +372,7 @@ pub const SVGRadialGradientElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_cx(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_cx) @compileError("SVGRadialGradientElementImpl declares no get_cx: SVGRadialGradientElement.cx is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_cx) |cached| {
@@ -383,6 +386,7 @@ pub const SVGRadialGradientElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_cy(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_cy) @compileError("SVGRadialGradientElementImpl declares no get_cy: SVGRadialGradientElement.cy is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_cy) |cached| {
@@ -396,6 +400,7 @@ pub const SVGRadialGradientElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_r(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_r) @compileError("SVGRadialGradientElementImpl declares no get_r: SVGRadialGradientElement.r is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_r) |cached| {
@@ -409,6 +414,7 @@ pub const SVGRadialGradientElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_fx(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_fx) @compileError("SVGRadialGradientElementImpl declares no get_fx: SVGRadialGradientElement.fx is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_fx) |cached| {
@@ -422,6 +428,7 @@ pub const SVGRadialGradientElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_fy(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_fy) @compileError("SVGRadialGradientElementImpl declares no get_fy: SVGRadialGradientElement.fy is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_fy) |cached| {
@@ -435,6 +442,7 @@ pub const SVGRadialGradientElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_fr(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_fr) @compileError("SVGRadialGradientElementImpl declares no get_fr: SVGRadialGradientElement.fr is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_fr) |cached| {
@@ -445,4 +453,17 @@ pub const SVGRadialGradientElement = struct {
         state.own.cached_fr = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_cx = @hasDecl(SVGRadialGradientElementImpl, "get_cx"),
+        .get_cy = @hasDecl(SVGRadialGradientElementImpl, "get_cy"),
+        .get_r = @hasDecl(SVGRadialGradientElementImpl, "get_r"),
+        .get_fx = @hasDecl(SVGRadialGradientElementImpl, "get_fx"),
+        .get_fy = @hasDecl(SVGRadialGradientElementImpl, "get_fy"),
+        .get_fr = @hasDecl(SVGRadialGradientElementImpl, "get_fr"),
+    };
 };

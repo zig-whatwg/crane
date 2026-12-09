@@ -31,16 +31,18 @@ pub const LayoutChild = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .LayoutWorklet = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LayoutChild", implemented, .{
             .{ "styleMap", "get_styleMap", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "intrinsicSizes", "call_intrinsicSizes", 0 },
             .{ "layoutNextFragment", "call_layoutNextFragment", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,12 +54,12 @@ pub const LayoutChild = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LayoutChild", implemented, .{
             .{ "styleMap", "get_styleMap", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LayoutChild", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,10 +73,10 @@ pub const LayoutChild = struct {
     );
 
     const delegates = .{
-        .get_styleMap = &get_styleMap,
+        .get_styleMap = if (implemented.get_styleMap) &get_styleMap else null,
 
-        .call_intrinsicSizes = &call_intrinsicSizes,
-        .call_layoutNextFragment = &call_layoutNextFragment,
+        .call_intrinsicSizes = if (implemented.call_intrinsicSizes) &call_intrinsicSizes else null,
+        .call_layoutNextFragment = if (implemented.call_layoutNextFragment) &call_layoutNextFragment else null,
 
         .deinit = &deinit,
     };
@@ -165,14 +167,18 @@ pub const LayoutChild = struct {
     }
 
     pub fn get_styleMap(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_styleMap) @compileError("LayoutChildImpl declares no get_styleMap: LayoutChild.styleMap is not implemented");
         return try LayoutChildImpl.get_styleMap(instance);
     }
 
     pub fn call_intrinsicSizes(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_intrinsicSizes) @compileError("LayoutChildImpl declares no call_intrinsicSizes: LayoutChild.intrinsicSizes is not implemented");
         return try LayoutChildImpl.call_intrinsicSizes(instance);
     }
 
     pub fn call_layoutNextFragment(instance: *runtime.Instance, constraints: LayoutConstraintsOptions, breakToken: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_layoutNextFragment) @compileError("LayoutChildImpl declares no call_layoutNextFragment: LayoutChild.layoutNextFragment is not implemented");
+
         return try LayoutChildImpl.call_layoutNextFragment(instance, constraints, breakToken);
     }
 
@@ -189,5 +195,15 @@ pub const LayoutChild = struct {
     pub const promise_returning = .{
         "call_intrinsicSizes",
         "call_layoutNextFragment",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_styleMap = false, // LayoutChildImpl.get_styleMap is a NotImplemented stub
+        .call_intrinsicSizes = false, // LayoutChildImpl.call_intrinsicSizes is a NotImplemented stub
+        .call_layoutNextFragment = false, // LayoutChildImpl.call_layoutNextFragment is a NotImplemented stub
     };
 };

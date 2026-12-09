@@ -28,15 +28,17 @@ pub const TextTrackCueList = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TextTrackCueList", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getCueById", "call_getCueById", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -47,12 +49,12 @@ pub const TextTrackCueList = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TextTrackCueList", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TextTrackCueList", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -73,9 +75,9 @@ pub const TextTrackCueList = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
-        .call_getCueById = &call_getCueById,
+        .call_getCueById = if (implemented.call_getCueById) &call_getCueById else null,
 
         .deinit = &deinit,
     };
@@ -166,6 +168,7 @@ pub const TextTrackCueList = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("TextTrackCueListImpl declares no get_length: TextTrackCueList.length is not implemented");
         return try TextTrackCueListImpl.get_length(instance);
     }
 
@@ -178,6 +181,17 @@ pub const TextTrackCueList = struct {
     }
 
     pub fn call_getCueById(instance: *runtime.Instance, id: runtime.DOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getCueById) @compileError("TextTrackCueListImpl declares no call_getCueById: TextTrackCueList.getCueById is not implemented");
+
         return try TextTrackCueListImpl.call_getCueById(instance, id);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(TextTrackCueListImpl, "get_length"),
+        .call_getCueById = @hasDecl(TextTrackCueListImpl, "call_getCueById"),
+    };
 };

@@ -31,14 +31,16 @@ pub const BackgroundFetchRecord = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BackgroundFetchRecord", implemented, .{
             .{ "request", "get_request", null },
             .{ "responseReady", "get_responseReady", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -47,13 +49,13 @@ pub const BackgroundFetchRecord = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BackgroundFetchRecord", implemented, .{
             .{ "request", "get_request", null },
             .{ "responseReady", "get_responseReady", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BackgroundFetchRecord", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,8 +69,8 @@ pub const BackgroundFetchRecord = struct {
     );
 
     const delegates = .{
-        .get_request = &get_request,
-        .get_responseReady = &get_responseReady,
+        .get_request = if (implemented.get_request) &get_request else null,
+        .get_responseReady = if (implemented.get_responseReady) &get_responseReady else null,
 
         .deinit = &deinit,
     };
@@ -159,10 +161,12 @@ pub const BackgroundFetchRecord = struct {
     }
 
     pub fn get_request(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_request) @compileError("BackgroundFetchRecordImpl declares no get_request: BackgroundFetchRecord.request is not implemented");
         return try BackgroundFetchRecordImpl.get_request(instance);
     }
 
     pub fn get_responseReady(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_responseReady) @compileError("BackgroundFetchRecordImpl declares no get_responseReady: BackgroundFetchRecord.responseReady is not implemented");
         return try BackgroundFetchRecordImpl.get_responseReady(instance);
     }
 
@@ -171,5 +175,14 @@ pub const BackgroundFetchRecord = struct {
     /// So does a promise-typed attribute's getter.
     pub const promise_returning = .{
         "get_responseReady",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_request = false, // BackgroundFetchRecordImpl.get_request is a NotImplemented stub
+        .get_responseReady = false, // BackgroundFetchRecordImpl.get_responseReady is a NotImplemented stub
     };
 };

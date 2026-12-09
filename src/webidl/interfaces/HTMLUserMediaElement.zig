@@ -99,19 +99,21 @@ pub const HTMLUserMediaElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLUserMediaElement", implemented, .{
             .{ "stream", "get_stream", null },
             .{ "error", "get_error", null },
             .{ "onstream", "get_onstream", "set_onstream" },
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "oncancel", "get_oncancel", "set_oncancel" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setConstraints", "call_setConstraints", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -239,18 +241,18 @@ pub const HTMLUserMediaElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLUserMediaElement", implemented, .{
             .{ "stream", "get_stream", null },
             .{ "error", "get_error", null },
             .{ "onstream", "get_onstream", "set_onstream" },
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "oncancel", "get_oncancel", "set_oncancel" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLUserMediaElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -267,17 +269,17 @@ pub const HTMLUserMediaElement = struct {
     );
 
     const delegates = .{
-        .get_error = &get_error,
-        .get_oncancel = &get_oncancel,
-        .get_onerror = &get_onerror,
-        .get_onstream = &get_onstream,
-        .get_stream = &get_stream,
+        .get_error = if (implemented.get_error) &get_error else null,
+        .get_oncancel = if (implemented.get_oncancel) &get_oncancel else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onstream = if (implemented.get_onstream) &get_onstream else null,
+        .get_stream = if (implemented.get_stream) &get_stream else null,
 
-        .set_oncancel = &set_oncancel,
-        .set_onerror = &set_onerror,
-        .set_onstream = &set_onstream,
+        .set_oncancel = if (implemented.set_oncancel) &set_oncancel else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onstream = if (implemented.set_onstream) &set_onstream else null,
 
-        .call_setConstraints = &call_setConstraints,
+        .call_setConstraints = if (implemented.call_setConstraints) &call_setConstraints else null,
 
         .deinit = &deinit,
     };
@@ -375,6 +377,7 @@ pub const HTMLUserMediaElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLUserMediaElementImpl declares no call_constructor: HTMLUserMediaElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLUserMediaElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -392,10 +395,12 @@ pub const HTMLUserMediaElement = struct {
     }
 
     pub fn get_stream(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_stream) @compileError("HTMLUserMediaElementImpl declares no get_stream: HTMLUserMediaElement.stream is not implemented");
         return try HTMLUserMediaElementImpl.get_stream(instance);
     }
 
     pub fn get_error(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_error) @compileError("HTMLUserMediaElementImpl declares no get_error: HTMLUserMediaElement.error is not implemented");
         return try HTMLUserMediaElementImpl.get_error(instance);
     }
 
@@ -432,9 +437,28 @@ pub const HTMLUserMediaElement = struct {
     }
 
     pub fn call_setConstraints(instance: *runtime.Instance, constraints: webidl.Opt(HTMLMediaStreamConstraints)) anyerror!void {
+        if (comptime !implemented.call_setConstraints) @compileError("HTMLUserMediaElementImpl declares no call_setConstraints: HTMLUserMediaElement.setConstraints is not implemented");
+
         return try HTMLUserMediaElementImpl.call_setConstraints(instance, constraints);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onstream", "set_onerror", "set_oncancel" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_stream = @hasDecl(HTMLUserMediaElementImpl, "get_stream"),
+        .get_error = @hasDecl(HTMLUserMediaElementImpl, "get_error"),
+        .get_onstream = true,
+        .set_onstream = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_oncancel = true,
+        .set_oncancel = true,
+        .call_setConstraints = false, // HTMLUserMediaElementImpl.call_setConstraints is a NotImplemented stub
+        .call_constructor = @hasDecl(HTMLUserMediaElementImpl, "call_constructor"),
+    };
 };

@@ -35,10 +35,11 @@ pub const PresentationConnectionAvailableEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PresentationConnectionAvailableEvent", implemented, .{
             .{ "connection", "get_connection", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -46,8 +47,9 @@ pub const PresentationConnectionAvailableEvent = struct {
             "connection",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -62,14 +64,14 @@ pub const PresentationConnectionAvailableEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PresentationConnectionAvailableEvent", implemented, .{
             .{ "connection", "get_connection", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PresentationConnectionAvailableEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -82,7 +84,7 @@ pub const PresentationConnectionAvailableEvent = struct {
     );
 
     const delegates = .{
-        .get_connection = &get_connection,
+        .get_connection = if (implemented.get_connection) &get_connection else null,
 
         .deinit = &deinit,
     };
@@ -181,6 +183,7 @@ pub const PresentationConnectionAvailableEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: PresentationConnectionAvailableEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("PresentationConnectionAvailableEventImpl declares no call_constructor: PresentationConnectionAvailableEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(PresentationConnectionAvailableEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -199,6 +202,7 @@ pub const PresentationConnectionAvailableEvent = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_connection(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_connection) @compileError("PresentationConnectionAvailableEventImpl declares no get_connection: PresentationConnectionAvailableEvent.connection is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_connection) |cached| {
@@ -209,4 +213,13 @@ pub const PresentationConnectionAvailableEvent = struct {
         state.own.cached_connection = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_connection = false, // PresentationConnectionAvailableEventImpl.get_connection is a NotImplemented stub
+        .call_constructor = @hasDecl(PresentationConnectionAvailableEventImpl, "call_constructor"),
+    };
 };

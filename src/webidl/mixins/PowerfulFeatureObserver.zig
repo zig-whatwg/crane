@@ -25,10 +25,12 @@ pub fn installHooks() void {
 }
 
 pub fn get_initialPermissionStatus(instance: *runtime.Instance) anyerror!PermissionState {
+    if (comptime !implemented.get_initialPermissionStatus) @compileError("PowerfulFeatureObserverImpl declares no get_initialPermissionStatus: PowerfulFeatureObserver.initialPermissionStatus is not implemented");
     return try PowerfulFeatureObserverImpl.get_initialPermissionStatus(instance);
 }
 
 pub fn get_permissionStatus(instance: *runtime.Instance) anyerror!PermissionState {
+    if (comptime !implemented.get_permissionStatus) @compileError("PowerfulFeatureObserverImpl declares no get_permissionStatus: PowerfulFeatureObserver.permissionStatus is not implemented");
     return try PowerfulFeatureObserverImpl.get_permissionStatus(instance);
 }
 
@@ -56,3 +58,16 @@ pub fn set_onpromptdismiss(instance: *runtime.Instance, value: EventHandler) any
 
 /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
 pub const legacy_treat_non_object_as_null = .{ "set_onpromptaction", "set_onpromptdismiss" };
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_initialPermissionStatus = false, // PowerfulFeatureObserverImpl.get_initialPermissionStatus is a NotImplemented stub
+    .get_permissionStatus = false, // PowerfulFeatureObserverImpl.get_permissionStatus is a NotImplemented stub
+    .get_onpromptaction = true,
+    .set_onpromptaction = true,
+    .get_onpromptdismiss = true,
+    .set_onpromptdismiss = true,
+};

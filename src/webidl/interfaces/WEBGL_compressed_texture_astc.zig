@@ -32,13 +32,15 @@ pub const WEBGL_compressed_texture_astc = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WEBGL_compressed_texture_astc", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getSupportedProfiles", "call_getSupportedProfiles", 0 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -81,10 +83,10 @@ pub const WEBGL_compressed_texture_astc = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("WEBGL_compressed_texture_astc", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WEBGL_compressed_texture_astc", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -271,7 +273,7 @@ pub const WEBGL_compressed_texture_astc = struct {
         .get_COMPRESSED_SRGB8_ALPHA8_ASTC_8x6_KHR = &get_COMPRESSED_SRGB8_ALPHA8_ASTC_8x6_KHR,
         .get_COMPRESSED_SRGB8_ALPHA8_ASTC_8x8_KHR = &get_COMPRESSED_SRGB8_ALPHA8_ASTC_8x8_KHR,
 
-        .call_getSupportedProfiles = &call_getSupportedProfiles,
+        .call_getSupportedProfiles = if (implemented.call_getSupportedProfiles) &call_getSupportedProfiles else null,
 
         .deinit = &deinit,
     };
@@ -362,6 +364,15 @@ pub const WEBGL_compressed_texture_astc = struct {
     }
 
     pub fn call_getSupportedProfiles(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getSupportedProfiles) @compileError("WEBGL_compressed_texture_astcImpl declares no call_getSupportedProfiles: WEBGL_compressed_texture_astc.getSupportedProfiles is not implemented");
         return try WEBGL_compressed_texture_astcImpl.call_getSupportedProfiles(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_getSupportedProfiles = false, // WEBGL_compressed_texture_astcImpl.call_getSupportedProfiles is a NotImplemented stub
+    };
 };

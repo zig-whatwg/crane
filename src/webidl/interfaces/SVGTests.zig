@@ -22,14 +22,16 @@ pub const SVGTests = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGTests", implemented, .{
             .{ "requiredExtensions", "get_requiredExtensions", null },
             .{ "systemLanguage", "get_systemLanguage", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -38,13 +40,13 @@ pub const SVGTests = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGTests", implemented, .{
             .{ "requiredExtensions", "get_requiredExtensions", null },
             .{ "systemLanguage", "get_systemLanguage", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGTests", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,6 +72,7 @@ pub const SVGTests = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_requiredExtensions(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_requiredExtensions) @compileError("SVGTestsImpl declares no get_requiredExtensions: SVGTests.requiredExtensions is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_requiredExtensions) |cached| {
@@ -83,6 +86,7 @@ pub const SVGTests = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_systemLanguage(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_systemLanguage) @compileError("SVGTestsImpl declares no get_systemLanguage: SVGTests.systemLanguage is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_systemLanguage) |cached| {
@@ -93,4 +97,13 @@ pub const SVGTests = struct {
         state.own.cached_systemLanguage = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_requiredExtensions = @hasDecl(SVGTestsImpl, "get_requiredExtensions"),
+        .get_systemLanguage = @hasDecl(SVGTestsImpl, "get_systemLanguage"),
+    };
 };

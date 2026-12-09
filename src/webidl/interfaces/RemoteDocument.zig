@@ -27,17 +27,19 @@ pub const RemoteDocument = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .JsonLd = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RemoteDocument", implemented, .{
             .{ "contentType", "get_contentType", null },
             .{ "contextUrl", "get_contextUrl", null },
             .{ "document", "get_document", "set_document" },
             .{ "documentUrl", "get_documentUrl", null },
             .{ "profile", "get_profile", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -46,18 +48,18 @@ pub const RemoteDocument = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RemoteDocument", implemented, .{
             .{ "contentType", "get_contentType", null },
             .{ "contextUrl", "get_contextUrl", null },
             .{ "document", "get_document", "set_document" },
             .{ "documentUrl", "get_documentUrl", null },
             .{ "profile", "get_profile", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RemoteDocument", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -69,13 +71,13 @@ pub const RemoteDocument = struct {
     );
 
     const delegates = .{
-        .get_contentType = &get_contentType,
-        .get_contextUrl = &get_contextUrl,
-        .get_document = &get_document,
-        .get_documentUrl = &get_documentUrl,
-        .get_profile = &get_profile,
+        .get_contentType = if (implemented.get_contentType) &get_contentType else null,
+        .get_contextUrl = if (implemented.get_contextUrl) &get_contextUrl else null,
+        .get_document = if (implemented.get_document) &get_document else null,
+        .get_documentUrl = if (implemented.get_documentUrl) &get_documentUrl else null,
+        .get_profile = if (implemented.get_profile) &get_profile else null,
 
-        .set_document = &set_document,
+        .set_document = if (implemented.set_document) &set_document else null,
 
         .deinit = &deinit,
     };
@@ -171,6 +173,7 @@ pub const RemoteDocument = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RemoteDocumentImpl declares no call_constructor: RemoteDocument's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RemoteDocumentImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -188,26 +191,46 @@ pub const RemoteDocument = struct {
     }
 
     pub fn get_contentType(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_contentType) @compileError("RemoteDocumentImpl declares no get_contentType: RemoteDocument.contentType is not implemented");
         return try RemoteDocumentImpl.get_contentType(instance);
     }
 
     pub fn get_contextUrl(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_contextUrl) @compileError("RemoteDocumentImpl declares no get_contextUrl: RemoteDocument.contextUrl is not implemented");
         return try RemoteDocumentImpl.get_contextUrl(instance);
     }
 
     pub fn get_document(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_document) @compileError("RemoteDocumentImpl declares no get_document: RemoteDocument.document is not implemented");
         return try RemoteDocumentImpl.get_document(instance);
     }
 
     pub fn set_document(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_document) @compileError("RemoteDocumentImpl declares no set_document: RemoteDocument.document is not implemented");
         try RemoteDocumentImpl.set_document(instance, value);
     }
 
     pub fn get_documentUrl(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_documentUrl) @compileError("RemoteDocumentImpl declares no get_documentUrl: RemoteDocument.documentUrl is not implemented");
         return try RemoteDocumentImpl.get_documentUrl(instance);
     }
 
     pub fn get_profile(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_profile) @compileError("RemoteDocumentImpl declares no get_profile: RemoteDocument.profile is not implemented");
         return try RemoteDocumentImpl.get_profile(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_contentType = false, // RemoteDocumentImpl.get_contentType is a NotImplemented stub
+        .get_contextUrl = false, // RemoteDocumentImpl.get_contextUrl is a NotImplemented stub
+        .get_document = false, // RemoteDocumentImpl.get_document is a NotImplemented stub
+        .set_document = false, // RemoteDocumentImpl.set_document is a NotImplemented stub
+        .get_documentUrl = false, // RemoteDocumentImpl.get_documentUrl is a NotImplemented stub
+        .get_profile = false, // RemoteDocumentImpl.get_profile is a NotImplemented stub
+        .call_constructor = @hasDecl(RemoteDocumentImpl, "call_constructor"),
+    };
 };

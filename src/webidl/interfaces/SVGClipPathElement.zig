@@ -95,11 +95,12 @@ pub const SVGClipPathElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGClipPathElement", implemented, .{
             .{ "clipPathUnits", "get_clipPathUnits", null },
             .{ "transform", "get_transform", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -108,8 +109,9 @@ pub const SVGClipPathElement = struct {
             "transform",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -230,13 +232,13 @@ pub const SVGClipPathElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGClipPathElement", implemented, .{
             .{ "clipPathUnits", "get_clipPathUnits", null },
             .{ "transform", "get_transform", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGClipPathElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -252,8 +254,8 @@ pub const SVGClipPathElement = struct {
     );
 
     const delegates = .{
-        .get_clipPathUnits = &get_clipPathUnits,
-        .get_transform = &get_transform,
+        .get_clipPathUnits = if (implemented.get_clipPathUnits) &get_clipPathUnits else null,
+        .get_transform = if (implemented.get_transform) &get_transform else null,
 
         .deinit = &deinit,
     };
@@ -348,6 +350,7 @@ pub const SVGClipPathElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_clipPathUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_clipPathUnits) @compileError("SVGClipPathElementImpl declares no get_clipPathUnits: SVGClipPathElement.clipPathUnits is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_clipPathUnits) |cached| {
@@ -361,6 +364,7 @@ pub const SVGClipPathElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_transform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_transform) @compileError("SVGClipPathElementImpl declares no get_transform: SVGClipPathElement.transform is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_transform) |cached| {
@@ -371,4 +375,13 @@ pub const SVGClipPathElement = struct {
         state.own.cached_transform = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_clipPathUnits = @hasDecl(SVGClipPathElementImpl, "get_clipPathUnits"),
+        .get_transform = @hasDecl(SVGClipPathElementImpl, "get_transform"),
+    };
 };

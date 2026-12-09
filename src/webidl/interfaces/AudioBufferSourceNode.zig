@@ -43,20 +43,22 @@ pub const AudioBufferSourceNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioBufferSourceNode", implemented, .{
             .{ "buffer", "get_buffer", "set_buffer" },
             .{ "playbackRate", "get_playbackRate", null },
             .{ "detune", "get_detune", null },
             .{ "loop", "get_loop", "set_loop" },
             .{ "loopStart", "get_loopStart", "set_loopStart" },
             .{ "loopEnd", "get_loopEnd", "set_loopEnd" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "start", "call_start", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -82,19 +84,19 @@ pub const AudioBufferSourceNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioBufferSourceNode", implemented, .{
             .{ "buffer", "get_buffer", "set_buffer" },
             .{ "playbackRate", "get_playbackRate", null },
             .{ "detune", "get_detune", null },
             .{ "loop", "get_loop", "set_loop" },
             .{ "loopStart", "get_loopStart", "set_loopStart" },
             .{ "loopEnd", "get_loopEnd", "set_loopEnd" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioBufferSourceNode", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -106,19 +108,19 @@ pub const AudioBufferSourceNode = struct {
     );
 
     const delegates = .{
-        .get_buffer = &get_buffer,
-        .get_detune = &get_detune,
-        .get_loop = &get_loop,
-        .get_loopEnd = &get_loopEnd,
-        .get_loopStart = &get_loopStart,
-        .get_playbackRate = &get_playbackRate,
+        .get_buffer = if (implemented.get_buffer) &get_buffer else null,
+        .get_detune = if (implemented.get_detune) &get_detune else null,
+        .get_loop = if (implemented.get_loop) &get_loop else null,
+        .get_loopEnd = if (implemented.get_loopEnd) &get_loopEnd else null,
+        .get_loopStart = if (implemented.get_loopStart) &get_loopStart else null,
+        .get_playbackRate = if (implemented.get_playbackRate) &get_playbackRate else null,
 
-        .set_buffer = &set_buffer,
-        .set_loop = &set_loop,
-        .set_loopEnd = &set_loopEnd,
-        .set_loopStart = &set_loopStart,
+        .set_buffer = if (implemented.set_buffer) &set_buffer else null,
+        .set_loop = if (implemented.set_loop) &set_loop else null,
+        .set_loopEnd = if (implemented.set_loopEnd) &set_loopEnd else null,
+        .set_loopStart = if (implemented.set_loopStart) &set_loopStart else null,
 
-        .call_start = &call_start,
+        .call_start = if (implemented.call_start) &call_start else null,
 
         .deinit = &deinit,
     };
@@ -216,6 +218,7 @@ pub const AudioBufferSourceNode = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, context: *runtime.Instance, options: webidl.Opt(AudioBufferSourceOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AudioBufferSourceNodeImpl declares no call_constructor: AudioBufferSourceNode's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AudioBufferSourceNodeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -240,46 +243,58 @@ pub const AudioBufferSourceNode = struct {
     };
 
     pub fn get_buffer(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_buffer) @compileError("AudioBufferSourceNodeImpl declares no get_buffer: AudioBufferSourceNode.buffer is not implemented");
         return try AudioBufferSourceNodeImpl.get_buffer(instance);
     }
 
     pub fn set_buffer(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_buffer) @compileError("AudioBufferSourceNodeImpl declares no set_buffer: AudioBufferSourceNode.buffer is not implemented");
         try AudioBufferSourceNodeImpl.set_buffer(instance, value);
     }
 
     pub fn get_playbackRate(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_playbackRate) @compileError("AudioBufferSourceNodeImpl declares no get_playbackRate: AudioBufferSourceNode.playbackRate is not implemented");
         return try AudioBufferSourceNodeImpl.get_playbackRate(instance);
     }
 
     pub fn get_detune(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_detune) @compileError("AudioBufferSourceNodeImpl declares no get_detune: AudioBufferSourceNode.detune is not implemented");
         return try AudioBufferSourceNodeImpl.get_detune(instance);
     }
 
     pub fn get_loop(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_loop) @compileError("AudioBufferSourceNodeImpl declares no get_loop: AudioBufferSourceNode.loop is not implemented");
         return try AudioBufferSourceNodeImpl.get_loop(instance);
     }
 
     pub fn set_loop(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_loop) @compileError("AudioBufferSourceNodeImpl declares no set_loop: AudioBufferSourceNode.loop is not implemented");
         try AudioBufferSourceNodeImpl.set_loop(instance, value);
     }
 
     pub fn get_loopStart(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_loopStart) @compileError("AudioBufferSourceNodeImpl declares no get_loopStart: AudioBufferSourceNode.loopStart is not implemented");
         return try AudioBufferSourceNodeImpl.get_loopStart(instance);
     }
 
     pub fn set_loopStart(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_loopStart) @compileError("AudioBufferSourceNodeImpl declares no set_loopStart: AudioBufferSourceNode.loopStart is not implemented");
         try AudioBufferSourceNodeImpl.set_loopStart(instance, value);
     }
 
     pub fn get_loopEnd(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_loopEnd) @compileError("AudioBufferSourceNodeImpl declares no get_loopEnd: AudioBufferSourceNode.loopEnd is not implemented");
         return try AudioBufferSourceNodeImpl.get_loopEnd(instance);
     }
 
     pub fn set_loopEnd(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_loopEnd) @compileError("AudioBufferSourceNodeImpl declares no set_loopEnd: AudioBufferSourceNode.loopEnd is not implemented");
         try AudioBufferSourceNodeImpl.set_loopEnd(instance, value);
     }
 
     pub fn call_start(instance: *runtime.Instance, when: webidl.Opt(f64), offset: webidl.Opt(f64), duration: webidl.Opt(f64)) anyerror!void {
+        if (comptime !implemented.call_start) @compileError("AudioBufferSourceNodeImpl declares no call_start: AudioBufferSourceNode.start is not implemented");
+
         return try AudioBufferSourceNodeImpl.call_start(instance, when, offset, duration);
     }
 
@@ -298,5 +313,24 @@ pub const AudioBufferSourceNode = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_buffer", 0, "AudioBuffer" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_buffer = false, // hidden: AudioBufferSourceNodeImpl.set_buffer is a NotImplemented stub
+        .set_buffer = false, // AudioBufferSourceNodeImpl.set_buffer is a NotImplemented stub
+        .get_playbackRate = false, // AudioBufferSourceNodeImpl.get_playbackRate is a NotImplemented stub
+        .get_detune = false, // AudioBufferSourceNodeImpl.get_detune is a NotImplemented stub
+        .get_loop = false, // AudioBufferSourceNodeImpl.get_loop is a NotImplemented stub
+        .set_loop = false, // AudioBufferSourceNodeImpl.set_loop is a NotImplemented stub
+        .get_loopStart = false, // AudioBufferSourceNodeImpl.get_loopStart is a NotImplemented stub
+        .set_loopStart = false, // AudioBufferSourceNodeImpl.set_loopStart is a NotImplemented stub
+        .get_loopEnd = false, // AudioBufferSourceNodeImpl.get_loopEnd is a NotImplemented stub
+        .set_loopEnd = false, // AudioBufferSourceNodeImpl.set_loopEnd is a NotImplemented stub
+        .call_start = false, // AudioBufferSourceNodeImpl.call_start is a NotImplemented stub
+        .call_constructor = @hasDecl(AudioBufferSourceNodeImpl, "call_constructor"),
     };
 };

@@ -28,19 +28,21 @@ pub const BluetoothUUID = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BluetoothUUID", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "getService", "call_static_getService", 1 },
             .{ "getCharacteristic", "call_static_getCharacteristic", 1 },
             .{ "getDescriptor", "call_static_getDescriptor", 1 },
             .{ "canonicalUUID", "call_static_canonicalUUID", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,10 +56,10 @@ pub const BluetoothUUID = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("BluetoothUUID", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BluetoothUUID", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -160,18 +162,26 @@ pub const BluetoothUUID = struct {
     }
 
     pub fn call_static_getService(instance: *runtime.Instance, name: DOMStringOrUnsignedLong) anyerror!UUID {
+        if (comptime !implemented.call_static_getService) @compileError("BluetoothUUIDImpl declares no call_static_getService: BluetoothUUID.getService is not implemented");
+
         return try BluetoothUUIDImpl.call_static_getService(instance, name);
     }
 
     pub fn call_static_canonicalUUID(instance: *runtime.Instance, alias: u32) anyerror!UUID {
+        if (comptime !implemented.call_static_canonicalUUID) @compileError("BluetoothUUIDImpl declares no call_static_canonicalUUID: BluetoothUUID.canonicalUUID is not implemented");
+
         return try BluetoothUUIDImpl.call_static_canonicalUUID(instance, alias);
     }
 
     pub fn call_static_getCharacteristic(instance: *runtime.Instance, name: DOMStringOrUnsignedLong) anyerror!UUID {
+        if (comptime !implemented.call_static_getCharacteristic) @compileError("BluetoothUUIDImpl declares no call_static_getCharacteristic: BluetoothUUID.getCharacteristic is not implemented");
+
         return try BluetoothUUIDImpl.call_static_getCharacteristic(instance, name);
     }
 
     pub fn call_static_getDescriptor(instance: *runtime.Instance, name: DOMStringOrUnsignedLong) anyerror!UUID {
+        if (comptime !implemented.call_static_getDescriptor) @compileError("BluetoothUUIDImpl declares no call_static_getDescriptor: BluetoothUUID.getDescriptor is not implemented");
+
         return try BluetoothUUIDImpl.call_static_getDescriptor(instance, name);
     }
 
@@ -180,5 +190,16 @@ pub const BluetoothUUID = struct {
     /// an attribute setter's value is bit 0).
     pub const enforce_range = .{
         .{ "call_static_canonicalUUID", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_static_getService = false, // BluetoothUUIDImpl.call_static_getService is a NotImplemented stub
+        .call_static_canonicalUUID = false, // BluetoothUUIDImpl.call_static_canonicalUUID is a NotImplemented stub
+        .call_static_getCharacteristic = false, // BluetoothUUIDImpl.call_static_getCharacteristic is a NotImplemented stub
+        .call_static_getDescriptor = false, // BluetoothUUIDImpl.call_static_getDescriptor is a NotImplemented stub
     };
 };

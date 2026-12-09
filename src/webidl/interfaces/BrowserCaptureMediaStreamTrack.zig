@@ -45,15 +45,17 @@ pub const BrowserCaptureMediaStreamTrack = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BrowserCaptureMediaStreamTrack", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "cropTo", "call_cropTo", 1 },
             .{ "clone", "call_clone", 0 },
             .{ "restrictTo", "call_restrictTo", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -79,10 +81,10 @@ pub const BrowserCaptureMediaStreamTrack = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("BrowserCaptureMediaStreamTrack", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BrowserCaptureMediaStreamTrack", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -100,9 +102,9 @@ pub const BrowserCaptureMediaStreamTrack = struct {
     );
 
     const delegates = .{
-        .call_clone = &call_clone,
-        .call_cropTo = &call_cropTo,
-        .call_restrictTo = &call_restrictTo,
+        .call_clone = if (implemented.call_clone) &call_clone else null,
+        .call_cropTo = if (implemented.call_cropTo) &call_cropTo else null,
+        .call_restrictTo = if (implemented.call_restrictTo) &call_restrictTo else null,
 
         .deinit = &deinit,
     };
@@ -195,15 +197,20 @@ pub const BrowserCaptureMediaStreamTrack = struct {
     }
 
     pub fn call_cropTo(instance: *runtime.Instance, cropTarget: ?*runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_cropTo) @compileError("BrowserCaptureMediaStreamTrackImpl declares no call_cropTo: BrowserCaptureMediaStreamTrack.cropTo is not implemented");
+
         return try BrowserCaptureMediaStreamTrackImpl.call_cropTo(instance, cropTarget);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_restrictTo(instance: *runtime.Instance, restrictiontarget_param: ?*runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_restrictTo) @compileError("BrowserCaptureMediaStreamTrackImpl declares no call_restrictTo: BrowserCaptureMediaStreamTrack.restrictTo is not implemented");
+
         return try BrowserCaptureMediaStreamTrackImpl.call_restrictTo(instance, restrictiontarget_param);
     }
 
     pub fn call_clone(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_clone) @compileError("BrowserCaptureMediaStreamTrackImpl declares no call_clone: BrowserCaptureMediaStreamTrack.clone is not implemented");
         return try BrowserCaptureMediaStreamTrackImpl.call_clone(instance);
     }
 
@@ -221,5 +228,15 @@ pub const BrowserCaptureMediaStreamTrack = struct {
     pub const promise_returning = .{
         "call_cropTo",
         "call_restrictTo",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_cropTo = false, // BrowserCaptureMediaStreamTrackImpl.call_cropTo is a NotImplemented stub
+        .call_restrictTo = false, // BrowserCaptureMediaStreamTrackImpl.call_restrictTo is a NotImplemented stub
+        .call_clone = false, // BrowserCaptureMediaStreamTrackImpl.call_clone is a NotImplemented stub
     };
 };

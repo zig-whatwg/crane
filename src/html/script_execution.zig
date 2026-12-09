@@ -3557,6 +3557,9 @@ fn setUpScriptRequest(request: *fetch.internal.InternalRequest, element: *runtim
     request.parser_metadata = if (parser_inserted) .parser_inserted else .not_parser_inserted;
     request.render_blocking = if (state) |s| s.fetch_render_blocking else false;
     request.referrer_policy = fetch.internal.policy_container.referrerPolicyFromAttribute(getAttribute(element, "referrerpolicy"));
+    // "... and its priority to options's fetch priority": prepare step 31's
+    // "the current state of el's fetchpriority content attribute".
+    request.priority = script_request.fetchPriorityFromAttribute(getAttribute(element, "fetchpriority"));
 }
 
 /// HTML "prepare the script element" step 25.
@@ -3637,7 +3640,6 @@ pub fn decodeClassicScript(allocator: std.mem.Allocator, bytes: []const u8, head
 /// Never fails: running out of memory is reported the way the spec reports any
 /// other failed fetch, with a null body.
 ///
-/// Deviation, stated: step 4's request setup sets no priority.
 fn fetchClassicScript(allocator: std.mem.Allocator, element: *runtime.Instance, document: ?*runtime.Instance, url: []const u8, encoding: script_encodings.Encoding) ExternalScriptFetchResult {
     var result = ExternalScriptFetchResult{
         .body = null,
@@ -3659,6 +3661,7 @@ fn fetchClassicScript(allocator: std.mem.Allocator, element: *runtime.Instance, 
     if (document) |doc| script_request.populateRequestFromClient(request, doc.ctx) catch return result;
     // Step 3: "Set request's initiator type to "script"."
     request.initiator_type = .script;
+    script_request.setClassicScriptPriority(request, hasAsyncAttribute(element) or hasDeferAttribute(element));
 
     // Step 5: "Fetch request". A network error - a transport failure, a CORS
     // failure, or main fetch step 19's MIME type / nosniff blocking, which
@@ -3862,6 +3865,7 @@ fn startScriptFetch(element: *runtime.Instance, document: *runtime.Instance, url
         return abandonStart(self);
     };
     request.initiator_type = .script;
+    script_request.setClassicScriptPriority(request, hasAsyncAttribute(element) or hasDeferAttribute(element));
     // The fetch owns the request from here, even when it fails to start.
     self.fetch = AsyncFetch.start(allocator, request, .{}, dom.agent_fetches.of(document.ctx), self.client()) catch
         return abandonStart(self);

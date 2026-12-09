@@ -27,14 +27,16 @@ pub const GPUBindingCommandsMixin = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPUBindingCommandsMixin", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setBindGroup", "call_setBindGroup", 2 },
             .{ "setImmediates", "call_setImmediates", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -46,10 +48,10 @@ pub const GPUBindingCommandsMixin = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("GPUBindingCommandsMixin", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPUBindingCommandsMixin", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -72,10 +74,14 @@ pub const GPUBindingCommandsMixin = struct {
     }
 
     pub fn call_setImmediates(instance: *runtime.Instance, rangeOffset: GPUSize32, data: AllowSharedBufferSource, dataOffset: webidl.Opt(GPUSize64), dataSize: webidl.Opt(GPUSize64)) anyerror!void {
+        if (comptime !implemented.call_setImmediates) @compileError("GPUBindingCommandsMixinImpl declares no call_setImmediates: GPUBindingCommandsMixin.setImmediates is not implemented");
+
         return try GPUBindingCommandsMixinImpl.call_setImmediates(instance, rangeOffset, data, dataOffset, dataSize);
     }
 
     pub fn call_setBindGroup(instance: *runtime.Instance, index: GPUIndex32, bindGroup: ?*runtime.Instance, dynamicOffsets: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_setBindGroup) @compileError("GPUBindingCommandsMixinImpl declares no call_setBindGroup: GPUBindingCommandsMixin.setBindGroup is not implemented");
+
         return try GPUBindingCommandsMixinImpl.call_setBindGroup(instance, index, bindGroup, dynamicOffsets);
     }
 
@@ -105,5 +111,14 @@ pub const GPUBindingCommandsMixin = struct {
     pub const interface_arguments = .{
         .{ "call_setBindGroup", 1, "GPUBindGroup" },
         .{ "call_setBindGroup__1", 1, "GPUBindGroup" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_setImmediates = false, // GPUBindingCommandsMixinImpl.call_setImmediates is a NotImplemented stub
+        .call_setBindGroup = webidl.exposure.overloadSet("GPUBindingCommandsMixin", "setBindGroup", .{ false, @hasDecl(GPUBindingCommandsMixinImpl, "call_setBindGroup__1") }),
     };
 };

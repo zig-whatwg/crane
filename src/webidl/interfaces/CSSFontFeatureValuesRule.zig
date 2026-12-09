@@ -31,8 +31,9 @@ pub const CSSFontFeatureValuesRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSFontFeatureValuesRule", implemented, .{
             .{ "fontFamily", "get_fontFamily", "set_fontFamily" },
             .{ "annotation", "get_annotation", null },
             .{ "ornaments", "get_ornaments", null },
@@ -41,10 +42,11 @@ pub const CSSFontFeatureValuesRule = struct {
             .{ "characterVariant", "get_characterVariant", null },
             .{ "styleset", "get_styleset", null },
             .{ "historicalForms", "get_historicalForms", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -53,7 +55,7 @@ pub const CSSFontFeatureValuesRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSFontFeatureValuesRule", implemented, .{
             .{ "fontFamily", "get_fontFamily", "set_fontFamily" },
             .{ "annotation", "get_annotation", null },
             .{ "ornaments", "get_ornaments", null },
@@ -62,10 +64,10 @@ pub const CSSFontFeatureValuesRule = struct {
             .{ "characterVariant", "get_characterVariant", null },
             .{ "styleset", "get_styleset", null },
             .{ "historicalForms", "get_historicalForms", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSFontFeatureValuesRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -79,16 +81,16 @@ pub const CSSFontFeatureValuesRule = struct {
     );
 
     const delegates = .{
-        .get_annotation = &get_annotation,
-        .get_characterVariant = &get_characterVariant,
-        .get_fontFamily = &get_fontFamily,
-        .get_historicalForms = &get_historicalForms,
-        .get_ornaments = &get_ornaments,
-        .get_styleset = &get_styleset,
-        .get_stylistic = &get_stylistic,
-        .get_swash = &get_swash,
+        .get_annotation = if (implemented.get_annotation) &get_annotation else null,
+        .get_characterVariant = if (implemented.get_characterVariant) &get_characterVariant else null,
+        .get_fontFamily = if (implemented.get_fontFamily) &get_fontFamily else null,
+        .get_historicalForms = if (implemented.get_historicalForms) &get_historicalForms else null,
+        .get_ornaments = if (implemented.get_ornaments) &get_ornaments else null,
+        .get_styleset = if (implemented.get_styleset) &get_styleset else null,
+        .get_stylistic = if (implemented.get_stylistic) &get_stylistic else null,
+        .get_swash = if (implemented.get_swash) &get_swash else null,
 
-        .set_fontFamily = &set_fontFamily,
+        .set_fontFamily = if (implemented.set_fontFamily) &set_fontFamily else null,
 
         .deinit = &deinit,
     };
@@ -181,38 +183,63 @@ pub const CSSFontFeatureValuesRule = struct {
     }
 
     pub fn get_fontFamily(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_fontFamily) @compileError("CSSFontFeatureValuesRuleImpl declares no get_fontFamily: CSSFontFeatureValuesRule.fontFamily is not implemented");
         return try CSSFontFeatureValuesRuleImpl.get_fontFamily(instance);
     }
 
     pub fn set_fontFamily(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_fontFamily) @compileError("CSSFontFeatureValuesRuleImpl declares no set_fontFamily: CSSFontFeatureValuesRule.fontFamily is not implemented");
         try CSSFontFeatureValuesRuleImpl.set_fontFamily(instance, value);
     }
 
     pub fn get_annotation(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_annotation) @compileError("CSSFontFeatureValuesRuleImpl declares no get_annotation: CSSFontFeatureValuesRule.annotation is not implemented");
         return try CSSFontFeatureValuesRuleImpl.get_annotation(instance);
     }
 
     pub fn get_ornaments(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_ornaments) @compileError("CSSFontFeatureValuesRuleImpl declares no get_ornaments: CSSFontFeatureValuesRule.ornaments is not implemented");
         return try CSSFontFeatureValuesRuleImpl.get_ornaments(instance);
     }
 
     pub fn get_stylistic(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_stylistic) @compileError("CSSFontFeatureValuesRuleImpl declares no get_stylistic: CSSFontFeatureValuesRule.stylistic is not implemented");
         return try CSSFontFeatureValuesRuleImpl.get_stylistic(instance);
     }
 
     pub fn get_swash(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_swash) @compileError("CSSFontFeatureValuesRuleImpl declares no get_swash: CSSFontFeatureValuesRule.swash is not implemented");
         return try CSSFontFeatureValuesRuleImpl.get_swash(instance);
     }
 
     pub fn get_characterVariant(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_characterVariant) @compileError("CSSFontFeatureValuesRuleImpl declares no get_characterVariant: CSSFontFeatureValuesRule.characterVariant is not implemented");
         return try CSSFontFeatureValuesRuleImpl.get_characterVariant(instance);
     }
 
     pub fn get_styleset(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_styleset) @compileError("CSSFontFeatureValuesRuleImpl declares no get_styleset: CSSFontFeatureValuesRule.styleset is not implemented");
         return try CSSFontFeatureValuesRuleImpl.get_styleset(instance);
     }
 
     pub fn get_historicalForms(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_historicalForms) @compileError("CSSFontFeatureValuesRuleImpl declares no get_historicalForms: CSSFontFeatureValuesRule.historicalForms is not implemented");
         return try CSSFontFeatureValuesRuleImpl.get_historicalForms(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_fontFamily = @hasDecl(CSSFontFeatureValuesRuleImpl, "get_fontFamily"),
+        .set_fontFamily = @hasDecl(CSSFontFeatureValuesRuleImpl, "set_fontFamily"),
+        .get_annotation = @hasDecl(CSSFontFeatureValuesRuleImpl, "get_annotation"),
+        .get_ornaments = @hasDecl(CSSFontFeatureValuesRuleImpl, "get_ornaments"),
+        .get_stylistic = @hasDecl(CSSFontFeatureValuesRuleImpl, "get_stylistic"),
+        .get_swash = @hasDecl(CSSFontFeatureValuesRuleImpl, "get_swash"),
+        .get_characterVariant = @hasDecl(CSSFontFeatureValuesRuleImpl, "get_characterVariant"),
+        .get_styleset = @hasDecl(CSSFontFeatureValuesRuleImpl, "get_styleset"),
+        .get_historicalForms = false, // CSSFontFeatureValuesRuleImpl.get_historicalForms is a NotImplemented stub
+    };
 };

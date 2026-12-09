@@ -35,12 +35,13 @@ pub const PushSubscription = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PushSubscription", implemented, .{
             .{ "endpoint", "get_endpoint", null },
             .{ "expirationTime", "get_expirationTime", null },
             .{ "options", "get_options", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -48,12 +49,13 @@ pub const PushSubscription = struct {
             "options",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getKey", "call_getKey", 1 },
             .{ "unsubscribe", "call_unsubscribe", 0 },
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -66,14 +68,14 @@ pub const PushSubscription = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PushSubscription", implemented, .{
             .{ "endpoint", "get_endpoint", null },
             .{ "expirationTime", "get_expirationTime", null },
             .{ "options", "get_options", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PushSubscription", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -88,13 +90,13 @@ pub const PushSubscription = struct {
     );
 
     const delegates = .{
-        .get_endpoint = &get_endpoint,
-        .get_expirationTime = &get_expirationTime,
-        .get_options = &get_options,
+        .get_endpoint = if (implemented.get_endpoint) &get_endpoint else null,
+        .get_expirationTime = if (implemented.get_expirationTime) &get_expirationTime else null,
+        .get_options = if (implemented.get_options) &get_options else null,
 
-        .call_getKey = &call_getKey,
-        .call_toJSON = &call_toJSON,
-        .call_unsubscribe = &call_unsubscribe,
+        .call_getKey = if (implemented.call_getKey) &call_getKey else null,
+        .call_toJSON = if (implemented.call_toJSON) &call_toJSON else null,
+        .call_unsubscribe = if (implemented.call_unsubscribe) &call_unsubscribe else null,
 
         .deinit = &deinit,
     };
@@ -186,15 +188,18 @@ pub const PushSubscription = struct {
     }
 
     pub fn get_endpoint(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_endpoint) @compileError("PushSubscriptionImpl declares no get_endpoint: PushSubscription.endpoint is not implemented");
         return try PushSubscriptionImpl.get_endpoint(instance);
     }
 
     pub fn get_expirationTime(instance: *runtime.Instance) anyerror!?EpochTimeStamp {
+        if (comptime !implemented.get_expirationTime) @compileError("PushSubscriptionImpl declares no get_expirationTime: PushSubscription.expirationTime is not implemented");
         return try PushSubscriptionImpl.get_expirationTime(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_options(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_options) @compileError("PushSubscriptionImpl declares no get_options: PushSubscription.options is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_options) |cached| {
@@ -207,14 +212,18 @@ pub const PushSubscription = struct {
     }
 
     pub fn call_toJSON(instance: *runtime.Instance) anyerror!PushSubscriptionJSON {
+        if (comptime !implemented.call_toJSON) @compileError("PushSubscriptionImpl declares no call_toJSON: PushSubscription.toJSON is not implemented");
         return try PushSubscriptionImpl.call_toJSON(instance);
     }
 
     pub fn call_unsubscribe(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_unsubscribe) @compileError("PushSubscriptionImpl declares no call_unsubscribe: PushSubscription.unsubscribe is not implemented");
         return try PushSubscriptionImpl.call_unsubscribe(instance);
     }
 
     pub fn call_getKey(instance: *runtime.Instance, name: PushEncryptionKeyName) anyerror!?runtime.JSValue {
+        if (comptime !implemented.call_getKey) @compileError("PushSubscriptionImpl declares no call_getKey: PushSubscription.getKey is not implemented");
+
         return try PushSubscriptionImpl.call_getKey(instance, name);
     }
 
@@ -222,5 +231,18 @@ pub const PushSubscription = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_unsubscribe",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_endpoint = false, // PushSubscriptionImpl.get_endpoint is a NotImplemented stub
+        .get_expirationTime = @hasDecl(PushSubscriptionImpl, "get_expirationTime"),
+        .get_options = false, // PushSubscriptionImpl.get_options is a NotImplemented stub
+        .call_toJSON = false, // PushSubscriptionImpl.call_toJSON is a NotImplemented stub
+        .call_unsubscribe = false, // PushSubscriptionImpl.call_unsubscribe is a NotImplemented stub
+        .call_getKey = @hasDecl(PushSubscriptionImpl, "call_getKey"),
     };
 };

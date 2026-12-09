@@ -32,20 +32,22 @@ pub const IdentityCredential = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IdentityCredential", implemented, .{
             .{ "token", "get_token", null },
             .{ "isAutoSelected", "get_isAutoSelected", null },
             .{ "configURL", "get_configURL", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "disconnect", "call_static_disconnect", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,14 +60,14 @@ pub const IdentityCredential = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("IdentityCredential", implemented, .{
             .{ "token", "get_token", null },
             .{ "isAutoSelected", "get_isAutoSelected", null },
             .{ "configURL", "get_configURL", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IdentityCredential", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -79,9 +81,9 @@ pub const IdentityCredential = struct {
     );
 
     const delegates = .{
-        .get_configURL = &get_configURL,
-        .get_isAutoSelected = &get_isAutoSelected,
-        .get_token = &get_token,
+        .get_configURL = if (implemented.get_configURL) &get_configURL else null,
+        .get_isAutoSelected = if (implemented.get_isAutoSelected) &get_isAutoSelected else null,
+        .get_token = if (implemented.get_token) &get_token else null,
 
         .deinit = &deinit,
     };
@@ -174,18 +176,23 @@ pub const IdentityCredential = struct {
     }
 
     pub fn get_token(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_token) @compileError("IdentityCredentialImpl declares no get_token: IdentityCredential.token is not implemented");
         return try IdentityCredentialImpl.get_token(instance);
     }
 
     pub fn get_isAutoSelected(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isAutoSelected) @compileError("IdentityCredentialImpl declares no get_isAutoSelected: IdentityCredential.isAutoSelected is not implemented");
         return try IdentityCredentialImpl.get_isAutoSelected(instance);
     }
 
     pub fn get_configURL(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_configURL) @compileError("IdentityCredentialImpl declares no get_configURL: IdentityCredential.configURL is not implemented");
         return try IdentityCredentialImpl.get_configURL(instance);
     }
 
     pub fn call_static_disconnect(instance: *runtime.Instance, options: IdentityCredentialDisconnectOptions) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_disconnect) @compileError("IdentityCredentialImpl declares no call_static_disconnect: IdentityCredential.disconnect is not implemented");
+
         return try IdentityCredentialImpl.call_static_disconnect(instance, options);
     }
 
@@ -193,5 +200,16 @@ pub const IdentityCredential = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_static_disconnect",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_token = false, // IdentityCredentialImpl.get_token is a NotImplemented stub
+        .get_isAutoSelected = false, // IdentityCredentialImpl.get_isAutoSelected is a NotImplemented stub
+        .get_configURL = false, // IdentityCredentialImpl.get_configURL is a NotImplemented stub
+        .call_static_disconnect = false, // IdentityCredentialImpl.call_static_disconnect is a NotImplemented stub
     };
 };

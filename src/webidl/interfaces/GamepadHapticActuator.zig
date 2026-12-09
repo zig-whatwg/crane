@@ -29,10 +29,11 @@ pub const GamepadHapticActuator = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GamepadHapticActuator", implemented, .{
             .{ "effects", "get_effects", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -40,12 +41,13 @@ pub const GamepadHapticActuator = struct {
             "effects",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "playEffect", "call_playEffect", 1 },
             .{ "reset", "call_reset", 0 },
             .{ "pulse", "call_pulse", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,12 +60,12 @@ pub const GamepadHapticActuator = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GamepadHapticActuator", implemented, .{
             .{ "effects", "get_effects", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GamepadHapticActuator", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -82,11 +84,11 @@ pub const GamepadHapticActuator = struct {
     );
 
     const delegates = .{
-        .get_effects = &get_effects,
+        .get_effects = if (implemented.get_effects) &get_effects else null,
 
-        .call_playEffect = &call_playEffect,
-        .call_pulse = &call_pulse,
-        .call_reset = &call_reset,
+        .call_playEffect = if (implemented.call_playEffect) &call_playEffect else null,
+        .call_pulse = if (implemented.call_pulse) &call_pulse else null,
+        .call_reset = if (implemented.call_reset) &call_reset else null,
 
         .deinit = &deinit,
     };
@@ -179,19 +181,25 @@ pub const GamepadHapticActuator = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_effects(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_effects) @compileError("GamepadHapticActuatorImpl declares no get_effects: GamepadHapticActuator.effects is not implemented");
         return try GamepadHapticActuatorImpl.get_effects(instance);
     }
 
     pub fn call_reset(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_reset) @compileError("GamepadHapticActuatorImpl declares no call_reset: GamepadHapticActuator.reset is not implemented");
         return try GamepadHapticActuatorImpl.call_reset(instance);
     }
 
     pub fn call_playEffect(instance: *runtime.Instance, @"type": GamepadHapticEffectType, params: webidl.Opt(GamepadEffectParameters)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_playEffect) @compileError("GamepadHapticActuatorImpl declares no call_playEffect: GamepadHapticActuator.playEffect is not implemented");
+
         return try GamepadHapticActuatorImpl.call_playEffect(instance, @"type", params);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_pulse(instance: *runtime.Instance, value: f64, duration: f64) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_pulse) @compileError("GamepadHapticActuatorImpl declares no call_pulse: GamepadHapticActuator.pulse is not implemented");
+
         return try GamepadHapticActuatorImpl.call_pulse(instance, value, duration);
     }
 
@@ -208,5 +216,16 @@ pub const GamepadHapticActuator = struct {
         "call_reset",
         "call_playEffect",
         "call_pulse",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_effects = false, // GamepadHapticActuatorImpl.get_effects is a NotImplemented stub
+        .call_reset = false, // GamepadHapticActuatorImpl.call_reset is a NotImplemented stub
+        .call_playEffect = false, // GamepadHapticActuatorImpl.call_playEffect is a NotImplemented stub
+        .call_pulse = false, // GamepadHapticActuatorImpl.call_pulse is a NotImplemented stub
     };
 };

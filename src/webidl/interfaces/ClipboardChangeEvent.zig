@@ -33,11 +33,12 @@ pub const ClipboardChangeEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ClipboardChangeEvent", implemented, .{
             .{ "types", "get_types", null },
             .{ "changeId", "get_changeId", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -45,8 +46,9 @@ pub const ClipboardChangeEvent = struct {
             "types",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -61,15 +63,15 @@ pub const ClipboardChangeEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ClipboardChangeEvent", implemented, .{
             .{ "types", "get_types", null },
             .{ "changeId", "get_changeId", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ClipboardChangeEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -81,8 +83,8 @@ pub const ClipboardChangeEvent = struct {
     );
 
     const delegates = .{
-        .get_changeId = &get_changeId,
-        .get_types = &get_types,
+        .get_changeId = if (implemented.get_changeId) &get_changeId else null,
+        .get_types = if (implemented.get_types) &get_types else null,
 
         .deinit = &deinit,
     };
@@ -180,6 +182,7 @@ pub const ClipboardChangeEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(ClipboardChangeEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ClipboardChangeEventImpl declares no call_constructor: ClipboardChangeEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ClipboardChangeEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -197,10 +200,22 @@ pub const ClipboardChangeEvent = struct {
     }
 
     pub fn get_types(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_types) @compileError("ClipboardChangeEventImpl declares no get_types: ClipboardChangeEvent.types is not implemented");
         return try ClipboardChangeEventImpl.get_types(instance);
     }
 
     pub fn get_changeId(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_changeId) @compileError("ClipboardChangeEventImpl declares no get_changeId: ClipboardChangeEvent.changeId is not implemented");
         return try ClipboardChangeEventImpl.get_changeId(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_types = false, // ClipboardChangeEventImpl.get_types is a NotImplemented stub
+        .get_changeId = false, // ClipboardChangeEventImpl.get_changeId is a NotImplemented stub
+        .call_constructor = @hasDecl(ClipboardChangeEventImpl, "call_constructor"),
+    };
 };

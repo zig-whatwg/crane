@@ -24,9 +24,20 @@ pub fn installHooks() void {
 }
 
 pub fn get_paintTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+    if (comptime !implemented.get_paintTime) @compileError("PaintTimingMixinImpl declares no get_paintTime: PaintTimingMixin.paintTime is not implemented");
     return try PaintTimingMixinImpl.get_paintTime(instance);
 }
 
 pub fn get_presentationTime(instance: *runtime.Instance) anyerror!?DOMHighResTimeStamp {
+    if (comptime !implemented.get_presentationTime) @compileError("PaintTimingMixinImpl declares no get_presentationTime: PaintTimingMixin.presentationTime is not implemented");
     return try PaintTimingMixinImpl.get_presentationTime(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_paintTime = @hasDecl(PaintTimingMixinImpl, "get_paintTime"),
+    .get_presentationTime = @hasDecl(PaintTimingMixinImpl, "get_presentationTime"),
+};

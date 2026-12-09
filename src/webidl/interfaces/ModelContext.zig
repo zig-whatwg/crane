@@ -46,19 +46,21 @@ pub const ModelContext = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ModelContext", implemented, .{
             .{ "ontoolchange", "get_ontoolchange", "set_ontoolchange" },
             .{ "ontoolactivated", "get_ontoolactivated", "set_ontoolactivated" },
             .{ "ontoolcancel", "get_ontoolcancel", "set_ontoolcancel" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "registerTool", "call_registerTool", 1 },
             .{ "getTools", "call_getTools", 0 },
             .{ "executeTool", "call_executeTool", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -76,14 +78,14 @@ pub const ModelContext = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ModelContext", implemented, .{
             .{ "ontoolchange", "get_ontoolchange", "set_ontoolchange" },
             .{ "ontoolactivated", "get_ontoolactivated", "set_ontoolactivated" },
             .{ "ontoolcancel", "get_ontoolcancel", "set_ontoolcancel" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ModelContext", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -97,17 +99,17 @@ pub const ModelContext = struct {
     );
 
     const delegates = .{
-        .get_ontoolactivated = &get_ontoolactivated,
-        .get_ontoolcancel = &get_ontoolcancel,
-        .get_ontoolchange = &get_ontoolchange,
+        .get_ontoolactivated = if (implemented.get_ontoolactivated) &get_ontoolactivated else null,
+        .get_ontoolcancel = if (implemented.get_ontoolcancel) &get_ontoolcancel else null,
+        .get_ontoolchange = if (implemented.get_ontoolchange) &get_ontoolchange else null,
 
-        .set_ontoolactivated = &set_ontoolactivated,
-        .set_ontoolcancel = &set_ontoolcancel,
-        .set_ontoolchange = &set_ontoolchange,
+        .set_ontoolactivated = if (implemented.set_ontoolactivated) &set_ontoolactivated else null,
+        .set_ontoolcancel = if (implemented.set_ontoolcancel) &set_ontoolcancel else null,
+        .set_ontoolchange = if (implemented.set_ontoolchange) &set_ontoolchange else null,
 
-        .call_executeTool = &call_executeTool,
-        .call_getTools = &call_getTools,
-        .call_registerTool = &call_registerTool,
+        .call_executeTool = if (implemented.call_executeTool) &call_executeTool else null,
+        .call_getTools = if (implemented.call_getTools) &call_getTools else null,
+        .call_registerTool = if (implemented.call_registerTool) &call_registerTool else null,
 
         .deinit = &deinit,
     };
@@ -232,14 +234,20 @@ pub const ModelContext = struct {
     }
 
     pub fn call_getTools(instance: *runtime.Instance, options: webidl.Opt(ModelContextGetToolOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getTools) @compileError("ModelContextImpl declares no call_getTools: ModelContext.getTools is not implemented");
+
         return try ModelContextImpl.call_getTools(instance, options);
     }
 
     pub fn call_registerTool(instance: *runtime.Instance, tool: ModelContextTool, options: webidl.Opt(ModelContextRegisterToolOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_registerTool) @compileError("ModelContextImpl declares no call_registerTool: ModelContext.registerTool is not implemented");
+
         return try ModelContextImpl.call_registerTool(instance, tool, options);
     }
 
     pub fn call_executeTool(instance: *runtime.Instance, tool: RegisteredTool, inputObject: webidl.Opt(runtime.JSValue), options: webidl.Opt(ModelContextExecuteToolOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_executeTool) @compileError("ModelContextImpl declares no call_executeTool: ModelContext.executeTool is not implemented");
+
         return try ModelContextImpl.call_executeTool(instance, tool, inputObject, options);
     }
 
@@ -258,5 +266,21 @@ pub const ModelContext = struct {
         "call_getTools",
         "call_registerTool",
         "call_executeTool",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_ontoolchange = true,
+        .set_ontoolchange = true,
+        .get_ontoolactivated = true,
+        .set_ontoolactivated = true,
+        .get_ontoolcancel = true,
+        .set_ontoolcancel = true,
+        .call_getTools = false, // ModelContextImpl.call_getTools is a NotImplemented stub
+        .call_registerTool = false, // ModelContextImpl.call_registerTool is a NotImplemented stub
+        .call_executeTool = false, // ModelContextImpl.call_executeTool is a NotImplemented stub
     };
 };

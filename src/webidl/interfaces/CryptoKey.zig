@@ -32,16 +32,18 @@ pub const CryptoKey = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CryptoKey", implemented, .{
             .{ "type", "get_type", null },
             .{ "extractable", "get_extractable", null },
             .{ "algorithm", "get_algorithm", null },
             .{ "usages", "get_usages", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -50,15 +52,15 @@ pub const CryptoKey = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CryptoKey", implemented, .{
             .{ "type", "get_type", null },
             .{ "extractable", "get_extractable", null },
             .{ "algorithm", "get_algorithm", null },
             .{ "usages", "get_usages", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CryptoKey", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -72,10 +74,10 @@ pub const CryptoKey = struct {
     );
 
     const delegates = .{
-        .get_algorithm = &get_algorithm,
-        .get_extractable = &get_extractable,
-        .get_type = &get_type,
-        .get_usages = &get_usages,
+        .get_algorithm = if (implemented.get_algorithm) &get_algorithm else null,
+        .get_extractable = if (implemented.get_extractable) &get_extractable else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_usages = if (implemented.get_usages) &get_usages else null,
 
         .deinit = &deinit,
     };
@@ -203,18 +205,33 @@ pub const CryptoKey = struct {
     };
 
     pub fn get_type(instance: *runtime.Instance) anyerror!KeyType {
+        if (comptime !implemented.get_type) @compileError("CryptoKeyImpl declares no get_type: CryptoKey.type is not implemented");
         return try CryptoKeyImpl.get_type(instance);
     }
 
     pub fn get_extractable(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_extractable) @compileError("CryptoKeyImpl declares no get_extractable: CryptoKey.extractable is not implemented");
         return try CryptoKeyImpl.get_extractable(instance);
     }
 
     pub fn get_algorithm(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_algorithm) @compileError("CryptoKeyImpl declares no get_algorithm: CryptoKey.algorithm is not implemented");
         return try CryptoKeyImpl.get_algorithm(instance);
     }
 
     pub fn get_usages(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_usages) @compileError("CryptoKeyImpl declares no get_usages: CryptoKey.usages is not implemented");
         return try CryptoKeyImpl.get_usages(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = @hasDecl(CryptoKeyImpl, "get_type"),
+        .get_extractable = @hasDecl(CryptoKeyImpl, "get_extractable"),
+        .get_algorithm = @hasDecl(CryptoKeyImpl, "get_algorithm"),
+        .get_usages = @hasDecl(CryptoKeyImpl, "get_usages"),
+    };
 };

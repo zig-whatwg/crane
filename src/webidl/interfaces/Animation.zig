@@ -42,8 +42,9 @@ pub const Animation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Animation", implemented, .{
             .{ "id", "get_id", "set_id" },
             .{ "effect", "get_effect", "set_effect" },
             .{ "timeline", "get_timeline", "set_timeline" },
@@ -60,10 +61,11 @@ pub const Animation = struct {
             .{ "currentTime", "get_currentTime", "set_currentTime" },
             .{ "trigger", "get_trigger", "set_trigger" },
             .{ "overallProgress", "get_overallProgress", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "cancel", "call_cancel", 0 },
             .{ "finish", "call_finish", 0 },
             .{ "play", "call_play", 0 },
@@ -72,7 +74,7 @@ pub const Animation = struct {
             .{ "reverse", "call_reverse", 0 },
             .{ "persist", "call_persist", 0 },
             .{ "commitStyles", "call_commitStyles", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -95,7 +97,7 @@ pub const Animation = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Animation", implemented, .{
             .{ "id", "get_id", "set_id" },
             .{ "effect", "get_effect", "set_effect" },
             .{ "timeline", "get_timeline", "set_timeline" },
@@ -112,12 +114,12 @@ pub const Animation = struct {
             .{ "currentTime", "get_currentTime", "set_currentTime" },
             .{ "trigger", "get_trigger", "set_trigger" },
             .{ "overallProgress", "get_overallProgress", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Animation", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
         pub const exposed_members = .{
             .{ "startTime", .{"Window"} },
@@ -136,42 +138,42 @@ pub const Animation = struct {
     );
 
     const delegates = .{
-        .get_currentTime = &get_currentTime,
-        .get_effect = &get_effect,
-        .get_finished = &get_finished,
-        .get_id = &get_id,
-        .get_oncancel = &get_oncancel,
-        .get_onfinish = &get_onfinish,
-        .get_onremove = &get_onremove,
-        .get_overallProgress = &get_overallProgress,
-        .get_pending = &get_pending,
-        .get_playState = &get_playState,
-        .get_playbackRate = &get_playbackRate,
-        .get_ready = &get_ready,
-        .get_replaceState = &get_replaceState,
-        .get_startTime = &get_startTime,
-        .get_timeline = &get_timeline,
-        .get_trigger = &get_trigger,
+        .get_currentTime = if (implemented.get_currentTime) &get_currentTime else null,
+        .get_effect = if (implemented.get_effect) &get_effect else null,
+        .get_finished = if (implemented.get_finished) &get_finished else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_oncancel = if (implemented.get_oncancel) &get_oncancel else null,
+        .get_onfinish = if (implemented.get_onfinish) &get_onfinish else null,
+        .get_onremove = if (implemented.get_onremove) &get_onremove else null,
+        .get_overallProgress = if (implemented.get_overallProgress) &get_overallProgress else null,
+        .get_pending = if (implemented.get_pending) &get_pending else null,
+        .get_playState = if (implemented.get_playState) &get_playState else null,
+        .get_playbackRate = if (implemented.get_playbackRate) &get_playbackRate else null,
+        .get_ready = if (implemented.get_ready) &get_ready else null,
+        .get_replaceState = if (implemented.get_replaceState) &get_replaceState else null,
+        .get_startTime = if (implemented.get_startTime) &get_startTime else null,
+        .get_timeline = if (implemented.get_timeline) &get_timeline else null,
+        .get_trigger = if (implemented.get_trigger) &get_trigger else null,
 
-        .set_currentTime = &set_currentTime,
-        .set_effect = &set_effect,
-        .set_id = &set_id,
-        .set_oncancel = &set_oncancel,
-        .set_onfinish = &set_onfinish,
-        .set_onremove = &set_onremove,
-        .set_playbackRate = &set_playbackRate,
-        .set_startTime = &set_startTime,
-        .set_timeline = &set_timeline,
-        .set_trigger = &set_trigger,
+        .set_currentTime = if (implemented.set_currentTime) &set_currentTime else null,
+        .set_effect = if (implemented.set_effect) &set_effect else null,
+        .set_id = if (implemented.set_id) &set_id else null,
+        .set_oncancel = if (implemented.set_oncancel) &set_oncancel else null,
+        .set_onfinish = if (implemented.set_onfinish) &set_onfinish else null,
+        .set_onremove = if (implemented.set_onremove) &set_onremove else null,
+        .set_playbackRate = if (implemented.set_playbackRate) &set_playbackRate else null,
+        .set_startTime = if (implemented.set_startTime) &set_startTime else null,
+        .set_timeline = if (implemented.set_timeline) &set_timeline else null,
+        .set_trigger = if (implemented.set_trigger) &set_trigger else null,
 
-        .call_cancel = &call_cancel,
-        .call_commitStyles = &call_commitStyles,
-        .call_finish = &call_finish,
-        .call_pause = &call_pause,
-        .call_persist = &call_persist,
-        .call_play = &call_play,
-        .call_reverse = &call_reverse,
-        .call_updatePlaybackRate = &call_updatePlaybackRate,
+        .call_cancel = if (implemented.call_cancel) &call_cancel else null,
+        .call_commitStyles = if (implemented.call_commitStyles) &call_commitStyles else null,
+        .call_finish = if (implemented.call_finish) &call_finish else null,
+        .call_pause = if (implemented.call_pause) &call_pause else null,
+        .call_persist = if (implemented.call_persist) &call_persist else null,
+        .call_play = if (implemented.call_play) &call_play else null,
+        .call_reverse = if (implemented.call_reverse) &call_reverse else null,
+        .call_updatePlaybackRate = if (implemented.call_updatePlaybackRate) &call_updatePlaybackRate else null,
 
         .deinit = &deinit,
     };
@@ -269,6 +271,7 @@ pub const Animation = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, effect: webidl.Opt(?*runtime.Instance), timeline: webidl.Opt(?*runtime.Instance)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AnimationImpl declares no call_constructor: Animation's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AnimationImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -294,54 +297,67 @@ pub const Animation = struct {
     };
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("AnimationImpl declares no get_id: Animation.id is not implemented");
         return try AnimationImpl.get_id(instance);
     }
 
     pub fn set_id(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_id) @compileError("AnimationImpl declares no set_id: Animation.id is not implemented");
         try AnimationImpl.set_id(instance, value);
     }
 
     pub fn get_effect(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_effect) @compileError("AnimationImpl declares no get_effect: Animation.effect is not implemented");
         return try AnimationImpl.get_effect(instance);
     }
 
     pub fn set_effect(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_effect) @compileError("AnimationImpl declares no set_effect: Animation.effect is not implemented");
         try AnimationImpl.set_effect(instance, value);
     }
 
     pub fn get_timeline(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_timeline) @compileError("AnimationImpl declares no get_timeline: Animation.timeline is not implemented");
         return try AnimationImpl.get_timeline(instance);
     }
 
     pub fn set_timeline(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_timeline) @compileError("AnimationImpl declares no set_timeline: Animation.timeline is not implemented");
         try AnimationImpl.set_timeline(instance, value);
     }
 
     pub fn get_playbackRate(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_playbackRate) @compileError("AnimationImpl declares no get_playbackRate: Animation.playbackRate is not implemented");
         return try AnimationImpl.get_playbackRate(instance);
     }
 
     pub fn set_playbackRate(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_playbackRate) @compileError("AnimationImpl declares no set_playbackRate: Animation.playbackRate is not implemented");
         try AnimationImpl.set_playbackRate(instance, value);
     }
 
     pub fn get_playState(instance: *runtime.Instance) anyerror!AnimationPlayState {
+        if (comptime !implemented.get_playState) @compileError("AnimationImpl declares no get_playState: Animation.playState is not implemented");
         return try AnimationImpl.get_playState(instance);
     }
 
     pub fn get_replaceState(instance: *runtime.Instance) anyerror!AnimationReplaceState {
+        if (comptime !implemented.get_replaceState) @compileError("AnimationImpl declares no get_replaceState: Animation.replaceState is not implemented");
         return try AnimationImpl.get_replaceState(instance);
     }
 
     pub fn get_pending(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_pending) @compileError("AnimationImpl declares no get_pending: Animation.pending is not implemented");
         return try AnimationImpl.get_pending(instance);
     }
 
     pub fn get_ready(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_ready) @compileError("AnimationImpl declares no get_ready: Animation.ready is not implemented");
         return try AnimationImpl.get_ready(instance);
     }
 
     pub fn get_finished(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_finished) @compileError("AnimationImpl declares no get_finished: Animation.finished is not implemented");
         return try AnimationImpl.get_finished(instance);
     }
 
@@ -379,65 +395,80 @@ pub const Animation = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_startTime(instance: *runtime.Instance) anyerror!?CSSNumberish {
+        if (comptime !implemented.get_startTime) @compileError("AnimationImpl declares no get_startTime: Animation.startTime is not implemented");
         return try AnimationImpl.get_startTime(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn set_startTime(instance: *runtime.Instance, value: ?CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_startTime) @compileError("AnimationImpl declares no set_startTime: Animation.startTime is not implemented");
         try AnimationImpl.set_startTime(instance, value);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_currentTime(instance: *runtime.Instance) anyerror!?CSSNumberish {
+        if (comptime !implemented.get_currentTime) @compileError("AnimationImpl declares no get_currentTime: Animation.currentTime is not implemented");
         return try AnimationImpl.get_currentTime(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn set_currentTime(instance: *runtime.Instance, value: ?CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_currentTime) @compileError("AnimationImpl declares no set_currentTime: Animation.currentTime is not implemented");
         try AnimationImpl.set_currentTime(instance, value);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_trigger(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_trigger) @compileError("AnimationImpl declares no get_trigger: Animation.trigger is not implemented");
         return try AnimationImpl.get_trigger(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn set_trigger(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_trigger) @compileError("AnimationImpl declares no set_trigger: Animation.trigger is not implemented");
         try AnimationImpl.set_trigger(instance, value);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_overallProgress(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_overallProgress) @compileError("AnimationImpl declares no get_overallProgress: Animation.overallProgress is not implemented");
         return try AnimationImpl.get_overallProgress(instance);
     }
 
     pub fn call_finish(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_finish) @compileError("AnimationImpl declares no call_finish: Animation.finish is not implemented");
         return try AnimationImpl.call_finish(instance);
     }
 
     pub fn call_pause(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_pause) @compileError("AnimationImpl declares no call_pause: Animation.pause is not implemented");
         return try AnimationImpl.call_pause(instance);
     }
 
     pub fn call_persist(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_persist) @compileError("AnimationImpl declares no call_persist: Animation.persist is not implemented");
         return try AnimationImpl.call_persist(instance);
     }
 
     pub fn call_play(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_play) @compileError("AnimationImpl declares no call_play: Animation.play is not implemented");
         return try AnimationImpl.call_play(instance);
     }
 
     pub fn call_reverse(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_reverse) @compileError("AnimationImpl declares no call_reverse: Animation.reverse is not implemented");
         return try AnimationImpl.call_reverse(instance);
     }
 
     pub fn call_updatePlaybackRate(instance: *runtime.Instance, playbackRate: f64) anyerror!void {
+        if (comptime !implemented.call_updatePlaybackRate) @compileError("AnimationImpl declares no call_updatePlaybackRate: Animation.updatePlaybackRate is not implemented");
+
         return try AnimationImpl.call_updatePlaybackRate(instance, playbackRate);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_commitStyles(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_commitStyles) @compileError("AnimationImpl declares no call_commitStyles: Animation.commitStyles is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -446,6 +477,7 @@ pub const Animation = struct {
     }
 
     pub fn call_cancel(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_cancel) @compileError("AnimationImpl declares no call_cancel: Animation.cancel is not implemented");
         return try AnimationImpl.call_cancel(instance);
     }
 
@@ -484,5 +516,47 @@ pub const Animation = struct {
     /// pending.
     pub const ce_reactions = .{
         "call_commitStyles",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_id = @hasDecl(AnimationImpl, "get_id"),
+        .set_id = @hasDecl(AnimationImpl, "set_id"),
+        .get_effect = @hasDecl(AnimationImpl, "get_effect"),
+        .set_effect = @hasDecl(AnimationImpl, "set_effect"),
+        .get_timeline = @hasDecl(AnimationImpl, "get_timeline"),
+        .set_timeline = @hasDecl(AnimationImpl, "set_timeline"),
+        .get_playbackRate = @hasDecl(AnimationImpl, "get_playbackRate"),
+        .set_playbackRate = @hasDecl(AnimationImpl, "set_playbackRate"),
+        .get_playState = @hasDecl(AnimationImpl, "get_playState"),
+        .get_replaceState = @hasDecl(AnimationImpl, "get_replaceState"),
+        .get_pending = @hasDecl(AnimationImpl, "get_pending"),
+        .get_ready = @hasDecl(AnimationImpl, "get_ready"),
+        .get_finished = @hasDecl(AnimationImpl, "get_finished"),
+        .get_onfinish = true,
+        .set_onfinish = true,
+        .get_oncancel = true,
+        .set_oncancel = true,
+        .get_onremove = true,
+        .set_onremove = true,
+        .get_startTime = @hasDecl(AnimationImpl, "get_startTime"),
+        .set_startTime = @hasDecl(AnimationImpl, "set_startTime"),
+        .get_currentTime = @hasDecl(AnimationImpl, "get_currentTime"),
+        .set_currentTime = @hasDecl(AnimationImpl, "set_currentTime"),
+        .get_trigger = false, // hidden: AnimationImpl.set_trigger is a NotImplemented stub
+        .set_trigger = false, // AnimationImpl.set_trigger is a NotImplemented stub
+        .get_overallProgress = @hasDecl(AnimationImpl, "get_overallProgress"),
+        .call_finish = @hasDecl(AnimationImpl, "call_finish"),
+        .call_pause = @hasDecl(AnimationImpl, "call_pause"),
+        .call_persist = @hasDecl(AnimationImpl, "call_persist"),
+        .call_play = @hasDecl(AnimationImpl, "call_play"),
+        .call_reverse = @hasDecl(AnimationImpl, "call_reverse"),
+        .call_updatePlaybackRate = @hasDecl(AnimationImpl, "call_updatePlaybackRate"),
+        .call_commitStyles = @hasDecl(AnimationImpl, "call_commitStyles"),
+        .call_cancel = @hasDecl(AnimationImpl, "call_cancel"),
+        .call_constructor = @hasDecl(AnimationImpl, "call_constructor"),
     };
 };

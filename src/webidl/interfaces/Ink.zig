@@ -28,13 +28,15 @@ pub const Ink = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Ink", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "requestPresenter", "call_requestPresenter", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -45,10 +47,10 @@ pub const Ink = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Ink", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Ink", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -62,7 +64,7 @@ pub const Ink = struct {
     );
 
     const delegates = .{
-        .call_requestPresenter = &call_requestPresenter,
+        .call_requestPresenter = if (implemented.call_requestPresenter) &call_requestPresenter else null,
 
         .deinit = &deinit,
     };
@@ -153,6 +155,8 @@ pub const Ink = struct {
     }
 
     pub fn call_requestPresenter(instance: *runtime.Instance, param: webidl.Opt(InkPresenterParam)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestPresenter) @compileError("InkImpl declares no call_requestPresenter: Ink.requestPresenter is not implemented");
+
         return try InkImpl.call_requestPresenter(instance, param);
     }
 
@@ -160,5 +164,13 @@ pub const Ink = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_requestPresenter",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_requestPresenter = false, // InkImpl.call_requestPresenter is a NotImplemented stub
     };
 };

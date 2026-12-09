@@ -100,20 +100,22 @@ pub const HTMLCanvasElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLCanvasElement", implemented, .{
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getContext", "call_getContext", 1 },
             .{ "toDataURL", "call_toDataURL", 0 },
             .{ "toBlob", "call_toBlob", 1 },
             .{ "transferControlToOffscreen", "call_transferControlToOffscreen", 0 },
             .{ "captureStream", "call_captureStream", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -245,15 +247,15 @@ pub const HTMLCanvasElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLCanvasElement", implemented, .{
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLCanvasElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -270,17 +272,17 @@ pub const HTMLCanvasElement = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_width = &get_width,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_height = &set_height,
-        .set_width = &set_width,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
-        .call_captureStream = &call_captureStream,
-        .call_getContext = &call_getContext,
-        .call_toBlob = &call_toBlob,
-        .call_toDataURL = &call_toDataURL,
-        .call_transferControlToOffscreen = &call_transferControlToOffscreen,
+        .call_captureStream = if (implemented.call_captureStream) &call_captureStream else null,
+        .call_getContext = if (implemented.call_getContext) &call_getContext else null,
+        .call_toBlob = if (implemented.call_toBlob) &call_toBlob else null,
+        .call_toDataURL = if (implemented.call_toDataURL) &call_toDataURL else null,
+        .call_transferControlToOffscreen = if (implemented.call_transferControlToOffscreen) &call_transferControlToOffscreen else null,
 
         .deinit = &deinit,
     };
@@ -378,6 +380,7 @@ pub const HTMLCanvasElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLCanvasElementImpl declares no call_constructor: HTMLCanvasElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLCanvasElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -396,11 +399,13 @@ pub const HTMLCanvasElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_width(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_width) @compileError("HTMLCanvasElementImpl declares no get_width: HTMLCanvasElement.width is not implemented");
         return try HTMLCanvasElementImpl.get_width(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_width(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_width) @compileError("HTMLCanvasElementImpl declares no set_width: HTMLCanvasElement.width is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -410,11 +415,13 @@ pub const HTMLCanvasElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_height(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_height) @compileError("HTMLCanvasElementImpl declares no get_height: HTMLCanvasElement.height is not implemented");
         return try HTMLCanvasElementImpl.get_height(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_height(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_height) @compileError("HTMLCanvasElementImpl declares no set_height: HTMLCanvasElement.height is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -423,22 +430,31 @@ pub const HTMLCanvasElement = struct {
     }
 
     pub fn call_getContext(instance: *runtime.Instance, contextId: runtime.DOMString, options: webidl.Opt(runtime.JSValue)) anyerror!?RenderingContext {
+        if (comptime !implemented.call_getContext) @compileError("HTMLCanvasElementImpl declares no call_getContext: HTMLCanvasElement.getContext is not implemented");
+
         return try HTMLCanvasElementImpl.call_getContext(instance, contextId, options);
     }
 
     pub fn call_transferControlToOffscreen(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_transferControlToOffscreen) @compileError("HTMLCanvasElementImpl declares no call_transferControlToOffscreen: HTMLCanvasElement.transferControlToOffscreen is not implemented");
         return try HTMLCanvasElementImpl.call_transferControlToOffscreen(instance);
     }
 
     pub fn call_toBlob(instance: *runtime.Instance, callback: BlobCallback, @"type": webidl.Opt(runtime.DOMString), quality: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_toBlob) @compileError("HTMLCanvasElementImpl declares no call_toBlob: HTMLCanvasElement.toBlob is not implemented");
+
         return try HTMLCanvasElementImpl.call_toBlob(instance, callback, @"type", quality);
     }
 
     pub fn call_captureStream(instance: *runtime.Instance, frameRequestRate: webidl.Opt(f64)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_captureStream) @compileError("HTMLCanvasElementImpl declares no call_captureStream: HTMLCanvasElement.captureStream is not implemented");
+
         return try HTMLCanvasElementImpl.call_captureStream(instance, frameRequestRate);
     }
 
     pub fn call_toDataURL(instance: *runtime.Instance, @"type": webidl.Opt(runtime.DOMString), quality: webidl.Opt(runtime.JSValue)) anyerror!runtime.USVString {
+        if (comptime !implemented.call_toDataURL) @compileError("HTMLCanvasElementImpl declares no call_toDataURL: HTMLCanvasElement.toDataURL is not implemented");
+
         return try HTMLCanvasElementImpl.call_toDataURL(instance, @"type", quality);
     }
 
@@ -456,5 +472,22 @@ pub const HTMLCanvasElement = struct {
     pub const ce_reactions = .{
         "set_width",
         "set_height",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_width = @hasDecl(HTMLCanvasElementImpl, "get_width"),
+        .set_width = @hasDecl(HTMLCanvasElementImpl, "set_width"),
+        .get_height = @hasDecl(HTMLCanvasElementImpl, "get_height"),
+        .set_height = @hasDecl(HTMLCanvasElementImpl, "set_height"),
+        .call_getContext = @hasDecl(HTMLCanvasElementImpl, "call_getContext"),
+        .call_transferControlToOffscreen = false, // HTMLCanvasElementImpl.call_transferControlToOffscreen is a NotImplemented stub
+        .call_toBlob = @hasDecl(HTMLCanvasElementImpl, "call_toBlob"),
+        .call_captureStream = false, // HTMLCanvasElementImpl.call_captureStream is a NotImplemented stub
+        .call_toDataURL = @hasDecl(HTMLCanvasElementImpl, "call_toDataURL"),
+        .call_constructor = @hasDecl(HTMLCanvasElementImpl, "call_constructor"),
     };
 };

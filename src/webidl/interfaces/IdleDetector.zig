@@ -44,22 +44,24 @@ pub const IdleDetector = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IdleDetector", implemented, .{
             .{ "userState", "get_userState", null },
             .{ "screenState", "get_screenState", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "start", "call_start", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "requestPermission", "call_static_requestPermission", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -76,16 +78,16 @@ pub const IdleDetector = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("IdleDetector", implemented, .{
             .{ "userState", "get_userState", null },
             .{ "screenState", "get_screenState", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IdleDetector", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
         pub const exposed_static_members = .{
             .{ "requestPermission", .{"Window"} },
@@ -101,13 +103,13 @@ pub const IdleDetector = struct {
     );
 
     const delegates = .{
-        .get_onchange = &get_onchange,
-        .get_screenState = &get_screenState,
-        .get_userState = &get_userState,
+        .get_onchange = if (implemented.get_onchange) &get_onchange else null,
+        .get_screenState = if (implemented.get_screenState) &get_screenState else null,
+        .get_userState = if (implemented.get_userState) &get_userState else null,
 
-        .set_onchange = &set_onchange,
+        .set_onchange = if (implemented.set_onchange) &set_onchange else null,
 
-        .call_start = &call_start,
+        .call_start = if (implemented.call_start) &call_start else null,
 
         .deinit = &deinit,
     };
@@ -205,6 +207,7 @@ pub const IdleDetector = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("IdleDetectorImpl declares no call_constructor: IdleDetector's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(IdleDetectorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -222,31 +225,36 @@ pub const IdleDetector = struct {
     }
 
     pub fn get_userState(instance: *runtime.Instance) anyerror!?UserIdleState {
+        if (comptime !implemented.get_userState) @compileError("IdleDetectorImpl declares no get_userState: IdleDetector.userState is not implemented");
         return try IdleDetectorImpl.get_userState(instance);
     }
 
     pub fn get_screenState(instance: *runtime.Instance) anyerror!?ScreenIdleState {
+        if (comptime !implemented.get_screenState) @compileError("IdleDetectorImpl declares no get_screenState: IdleDetector.screenState is not implemented");
         return try IdleDetectorImpl.get_screenState(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(IdleDetectorImpl, "get_onchange")) return try IdleDetectorImpl.get_onchange(instance);
+        if (comptime !@hasDecl(IdleDetectorImpl, "get_onchange")) @compileError("IdleDetectorImpl.get_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onchange");
     }
 
     pub fn set_onchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(IdleDetectorImpl, "set_onchange")) return try IdleDetectorImpl.set_onchange(instance, value);
+        if (comptime !@hasDecl(IdleDetectorImpl, "set_onchange")) @compileError("IdleDetectorImpl.set_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onchange", value);
     }
 
     pub fn call_start(instance: *runtime.Instance, options: webidl.Opt(IdleOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_start) @compileError("IdleDetectorImpl declares no call_start: IdleDetector.start is not implemented");
+
         return try IdleDetectorImpl.call_start(instance, options);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_static_requestPermission(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_requestPermission) @compileError("IdleDetectorImpl declares no call_static_requestPermission: IdleDetector.requestPermission is not implemented");
         return try IdleDetectorImpl.call_static_requestPermission(instance);
     }
 
@@ -258,5 +266,19 @@ pub const IdleDetector = struct {
     pub const promise_returning = .{
         "call_start",
         "call_static_requestPermission",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_userState = @hasDecl(IdleDetectorImpl, "get_userState"),
+        .get_screenState = @hasDecl(IdleDetectorImpl, "get_screenState"),
+        .get_onchange = true,
+        .set_onchange = true,
+        .call_start = false, // IdleDetectorImpl.call_start is a NotImplemented stub
+        .call_static_requestPermission = false, // IdleDetectorImpl.call_static_requestPermission is a NotImplemented stub
+        .call_constructor = @hasDecl(IdleDetectorImpl, "call_constructor"),
     };
 };

@@ -46,8 +46,9 @@ pub const BluetoothDevice = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BluetoothDevice", implemented, .{
             .{ "id", "get_id", null },
             .{ "name", "get_name", null },
             .{ "gatt", "get_gatt", null },
@@ -58,13 +59,14 @@ pub const BluetoothDevice = struct {
             .{ "onserviceadded", "get_onserviceadded", "set_onserviceadded" },
             .{ "onservicechanged", "get_onservicechanged", "set_onservicechanged" },
             .{ "onserviceremoved", "get_onserviceremoved", "set_onserviceremoved" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "forget", "call_forget", 0 },
             .{ "watchAdvertisements", "call_watchAdvertisements", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -81,7 +83,7 @@ pub const BluetoothDevice = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BluetoothDevice", implemented, .{
             .{ "id", "get_id", null },
             .{ "name", "get_name", null },
             .{ "gatt", "get_gatt", null },
@@ -92,10 +94,10 @@ pub const BluetoothDevice = struct {
             .{ "onserviceadded", "get_onserviceadded", "set_onserviceadded" },
             .{ "onservicechanged", "get_onservicechanged", "set_onservicechanged" },
             .{ "onserviceremoved", "get_onserviceremoved", "set_onserviceremoved" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BluetoothDevice", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -121,26 +123,26 @@ pub const BluetoothDevice = struct {
     );
 
     const delegates = .{
-        .get_gatt = &get_gatt,
-        .get_id = &get_id,
-        .get_name = &get_name,
-        .get_onadvertisementreceived = &get_onadvertisementreceived,
-        .get_oncharacteristicvaluechanged = &get_oncharacteristicvaluechanged,
-        .get_ongattserverdisconnected = &get_ongattserverdisconnected,
-        .get_onserviceadded = &get_onserviceadded,
-        .get_onservicechanged = &get_onservicechanged,
-        .get_onserviceremoved = &get_onserviceremoved,
-        .get_watchingAdvertisements = &get_watchingAdvertisements,
+        .get_gatt = if (implemented.get_gatt) &get_gatt else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_onadvertisementreceived = if (implemented.get_onadvertisementreceived) &get_onadvertisementreceived else null,
+        .get_oncharacteristicvaluechanged = if (implemented.get_oncharacteristicvaluechanged) &get_oncharacteristicvaluechanged else null,
+        .get_ongattserverdisconnected = if (implemented.get_ongattserverdisconnected) &get_ongattserverdisconnected else null,
+        .get_onserviceadded = if (implemented.get_onserviceadded) &get_onserviceadded else null,
+        .get_onservicechanged = if (implemented.get_onservicechanged) &get_onservicechanged else null,
+        .get_onserviceremoved = if (implemented.get_onserviceremoved) &get_onserviceremoved else null,
+        .get_watchingAdvertisements = if (implemented.get_watchingAdvertisements) &get_watchingAdvertisements else null,
 
-        .set_onadvertisementreceived = &set_onadvertisementreceived,
-        .set_oncharacteristicvaluechanged = &set_oncharacteristicvaluechanged,
-        .set_ongattserverdisconnected = &set_ongattserverdisconnected,
-        .set_onserviceadded = &set_onserviceadded,
-        .set_onservicechanged = &set_onservicechanged,
-        .set_onserviceremoved = &set_onserviceremoved,
+        .set_onadvertisementreceived = if (implemented.set_onadvertisementreceived) &set_onadvertisementreceived else null,
+        .set_oncharacteristicvaluechanged = if (implemented.set_oncharacteristicvaluechanged) &set_oncharacteristicvaluechanged else null,
+        .set_ongattserverdisconnected = if (implemented.set_ongattserverdisconnected) &set_ongattserverdisconnected else null,
+        .set_onserviceadded = if (implemented.set_onserviceadded) &set_onserviceadded else null,
+        .set_onservicechanged = if (implemented.set_onservicechanged) &set_onservicechanged else null,
+        .set_onserviceremoved = if (implemented.set_onserviceremoved) &set_onserviceremoved else null,
 
-        .call_forget = &call_forget,
-        .call_watchAdvertisements = &call_watchAdvertisements,
+        .call_forget = if (implemented.call_forget) &call_forget else null,
+        .call_watchAdvertisements = if (implemented.call_watchAdvertisements) &call_watchAdvertisements else null,
 
         .deinit = &deinit,
     };
@@ -233,18 +235,22 @@ pub const BluetoothDevice = struct {
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("BluetoothDeviceImpl declares no get_id: BluetoothDevice.id is not implemented");
         return try BluetoothDeviceImpl.get_id(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("BluetoothDeviceImpl declares no get_name: BluetoothDevice.name is not implemented");
         return try BluetoothDeviceImpl.get_name(instance);
     }
 
     pub fn get_gatt(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_gatt) @compileError("BluetoothDeviceImpl declares no get_gatt: BluetoothDevice.gatt is not implemented");
         return try BluetoothDeviceImpl.get_gatt(instance);
     }
 
     pub fn get_watchingAdvertisements(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_watchingAdvertisements) @compileError("BluetoothDeviceImpl declares no get_watchingAdvertisements: BluetoothDevice.watchingAdvertisements is not implemented");
         return try BluetoothDeviceImpl.get_watchingAdvertisements(instance);
     }
 
@@ -273,10 +279,13 @@ pub const BluetoothDevice = struct {
     pub const set_onserviceremoved = mixins.ServiceEventHandlers.set_onserviceremoved;
 
     pub fn call_forget(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_forget) @compileError("BluetoothDeviceImpl declares no call_forget: BluetoothDevice.forget is not implemented");
         return try BluetoothDeviceImpl.call_forget(instance);
     }
 
     pub fn call_watchAdvertisements(instance: *runtime.Instance, options: webidl.Opt(WatchAdvertisementsOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_watchAdvertisements) @compileError("BluetoothDeviceImpl declares no call_watchAdvertisements: BluetoothDevice.watchAdvertisements is not implemented");
+
         return try BluetoothDeviceImpl.call_watchAdvertisements(instance, options);
     }
 
@@ -288,5 +297,30 @@ pub const BluetoothDevice = struct {
     pub const promise_returning = .{
         "call_forget",
         "call_watchAdvertisements",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_id = false, // BluetoothDeviceImpl.get_id is a NotImplemented stub
+        .get_name = @hasDecl(BluetoothDeviceImpl, "get_name"),
+        .get_gatt = @hasDecl(BluetoothDeviceImpl, "get_gatt"),
+        .get_watchingAdvertisements = false, // BluetoothDeviceImpl.get_watchingAdvertisements is a NotImplemented stub
+        .get_onadvertisementreceived = mixins.BluetoothDeviceEventHandlers.implemented.get_onadvertisementreceived,
+        .set_onadvertisementreceived = mixins.BluetoothDeviceEventHandlers.implemented.set_onadvertisementreceived,
+        .get_ongattserverdisconnected = mixins.BluetoothDeviceEventHandlers.implemented.get_ongattserverdisconnected,
+        .set_ongattserverdisconnected = mixins.BluetoothDeviceEventHandlers.implemented.set_ongattserverdisconnected,
+        .get_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.get_oncharacteristicvaluechanged,
+        .set_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.set_oncharacteristicvaluechanged,
+        .get_onserviceadded = mixins.ServiceEventHandlers.implemented.get_onserviceadded,
+        .set_onserviceadded = mixins.ServiceEventHandlers.implemented.set_onserviceadded,
+        .get_onservicechanged = mixins.ServiceEventHandlers.implemented.get_onservicechanged,
+        .set_onservicechanged = mixins.ServiceEventHandlers.implemented.set_onservicechanged,
+        .get_onserviceremoved = mixins.ServiceEventHandlers.implemented.get_onserviceremoved,
+        .set_onserviceremoved = mixins.ServiceEventHandlers.implemented.set_onserviceremoved,
+        .call_forget = false, // BluetoothDeviceImpl.call_forget is a NotImplemented stub
+        .call_watchAdvertisements = false, // BluetoothDeviceImpl.call_watchAdvertisements is a NotImplemented stub
     };
 };

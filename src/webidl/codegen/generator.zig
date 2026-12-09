@@ -1767,6 +1767,9 @@ fn generateInterfaceFile(
         writer.isCSSDeclarationInterface(interface.name),
     );
     defer special.deinit(allocator);
+    // GH #216: an own anonymous one whose impl function is a NotImplemented
+    // stub is not implemented.
+    try special_operations.markStubs(&special, if (ir) |model| model.stubs else null, interface.name);
 
     // Generate metadata with property/method hints for V8 bindings
     try writer.writeMetadata(
@@ -1897,6 +1900,7 @@ fn generateInterfaceFile(
         .reflect_on_element = if (ir) |ir_ptr| reflectsOnElement(ir_ptr, interface.name) else false,
         .model = ir,
         .owner = same_object_owner,
+        .constructor = has_constructor,
     });
     if (base_info.is_interface) {
         try special_operations.writeInherited(w, &special, base_info.inheritance.?, own_ops.items, own_attrs.items, all_attrs.items);
@@ -3781,6 +3785,9 @@ fn writeNamespaceOperation(
     try w.writeAll(" {\n");
 
     const indent = if (k == 0) "        " else "            ";
+    // GH #216: with no impl function the operation is not exposed, and its
+    // delegate refuses to compile (the namespace's `implemented`).
+    if (k == 0) try w.print("        if (comptime !implemented.{s}) @compileError(\"{s}_impl declares no {s}: {s}.{s} is not implemented\");\n", .{ fn_name, namespace_name, fn_name, namespace_name, name });
     if (k != 0) try w.print("        if (comptime @hasDecl({s}_impl, \"{s}\")) {{\n", .{ namespace_name, fn_name });
     if (isZigKeyword(fn_name)) {
         try w.print("{s}return try {s}_impl.@\"{s}\"(ctx", .{ indent, namespace_name, fn_name });
@@ -3796,6 +3803,14 @@ fn writeNamespaceOperation(
         try w.writeAll("        }\n");
     }
     try w.writeAll("    }\n\n");
+}
+
+/// Whether namespace `name`'s impl declares `function` as a whole-body
+/// NotImplemented stub (GH #216, stubs.zig): not implemented.
+fn namespaceStub(model: ?*const ir_mod.IR, name: []const u8, function: []const u8) !bool {
+    const m = model orelse return false;
+    const index = m.stubs orelse return false;
+    return index.isStub(name, function);
 }
 
 pub fn generateNamespace(
@@ -3879,8 +3894,9 @@ pub fn generateNamespace(
     try w.writeAll("        pub const BaseType = null;\n");
     try w.writeAll("        pub const MixinTypes = &.{};\n");
     try w.writeAll("        \n");
-    try w.writeAll("        /// Method binding hints (JS name, Zig function name, WebIDL length)\n");
-    try w.writeAll("        pub const methods = .{\n");
+    try w.writeAll("        /// Method binding hints (JS name, Zig function name, WebIDL length),\n");
+    try w.writeAll("        /// only those implemented (GH #216: webidl.exposure)\n");
+    try w.writeAll("        pub const methods = webidl.exposure.operations(implemented, .{\n");
     // One entry per operation name: an overloaded operation is bound once,
     // as its first overload, which forwards to the one the arguments select.
     // Its length (WebIDL 3.7.6 "create an operation function"): the
@@ -3893,7 +3909,7 @@ pub fn generateNamespace(
         if (set.operations.len == 0) length = 0;
         try w.print("            .{{ \"{s}\", \"call_{s}\", {d} }},\n", .{ set.name, set.name, length });
     }
-    try w.writeAll("        };\n");
+    try w.writeAll("        });\n");
     try w.writeAll("        \n");
     try w.writeAll("        pub const has_constructor = false;\n");
     try w.writeAll("        pub const properties = .{};\n");
@@ -3912,11 +3928,52 @@ pub fn generateNamespace(
         for (namespace.members) |member| {
             if (member.type != .attribute) continue;
             const attr = member.attribute orelse continue;
-            try w.print("            .{{ \"{s}\", \"get_{s}\", @hasDecl({s}_impl, \"get_{s}\") }},\n", .{ attr.name, attr.name, namespace.name, attr.name });
+            // GH #216: a whole-body NotImplemented stub is not implemented.
+            const getter = try std.fmt.allocPrint(allocator, "get_{s}", .{attr.name});
+            defer allocator.free(getter);
+            if (try namespaceStub(model, namespace.name, getter)) {
+                try w.print("            .{{ \"{s}\", \"get_{s}\", false }}, // {s}_impl.get_{s} is a NotImplemented stub\n", .{ attr.name, attr.name, namespace.name, attr.name });
+            } else {
+                try w.print("            .{{ \"{s}\", \"get_{s}\", @hasDecl({s}_impl, \"get_{s}\") }},\n", .{ attr.name, attr.name, namespace.name, attr.name });
+            }
         }
         try w.writeAll("        };\n");
     }
     try w.writeAll("    };\n\n");
+
+    // GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): an
+    // operation is exposed if and only if its impl function exists - an
+    // overload set if its first overload's does (webidl.exposure.overloadSet).
+    try w.writeAll("    /// GH #216 (src/webidl/AGENTS.md, \"Names are the binding map\"): whether\n");
+    try w.writeAll("    /// each operation's impl function exists. An operation is exposed if and\n");
+    try w.writeAll("    /// only if it does: Meta.methods keeps only these rows (webidl.exposure).\n");
+    if (overload_sets.len == 0) {
+        try w.writeAll("    pub const implemented = .{};\n\n");
+    } else {
+        try w.writeAll("    pub const implemented = .{\n");
+        for (overload_sets) |set| {
+            if (set.isOverloaded()) {
+                try w.print("        .call_{s} = webidl.exposure.overloadSet(\"{s}\", \"{s}\", .{{ ", .{ set.name, namespace.name, set.name });
+                for (0..set.operations.len) |k| {
+                    const function = if (k == 0) try std.fmt.allocPrint(allocator, "call_{s}", .{set.name}) else try std.fmt.allocPrint(allocator, "call_{s}__{d}", .{ set.name, k });
+                    defer allocator.free(function);
+                    if (k != 0) try w.writeAll(", ");
+                    // A stub overload is absent (GH #216, stubs.zig).
+                    if (try namespaceStub(model, namespace.name, function)) try w.writeAll("false") else try w.print("@hasDecl({s}_impl, \"{s}\")", .{ namespace.name, function });
+                }
+                try w.writeAll(" }),\n");
+            } else {
+                const function = try std.fmt.allocPrint(allocator, "call_{s}", .{set.name});
+                defer allocator.free(function);
+                if (try namespaceStub(model, namespace.name, function)) {
+                    try w.print("        .{s} = false, // {s}_impl.{s} is a NotImplemented stub\n", .{ function, namespace.name, function });
+                } else {
+                    try w.print("        .{s} = @hasDecl({s}_impl, \"{s}\"),\n", .{ function, namespace.name, function });
+                }
+            }
+        }
+        try w.writeAll("    };\n\n");
+    }
 
     // Generate empty State for V8Interface compatibility
     try w.writeAll("    pub const State = struct {};\n\n");
@@ -3954,7 +4011,14 @@ pub fn generateNamespace(
                 if (k == 0) {
                     try w.print("            .{{ .function = \"call_{s}\", .args = &.{{", .{set.name});
                 } else {
-                    try w.print("            .{{ .function = \"call_{s}__{d}\", .implemented = @hasDecl({s}_impl, \"call_{s}__{d}\"), .args = &.{{", .{ set.name, k, namespace.name, set.name, k });
+                    const function = try std.fmt.allocPrint(allocator, "call_{s}__{d}", .{ set.name, k });
+                    defer allocator.free(function);
+                    // GH #216: a stub overload is absent from resolution.
+                    if (try namespaceStub(model, namespace.name, function)) {
+                        try w.print("            .{{ .function = \"call_{s}__{d}\", .implemented = false, .args = &.{{", .{ set.name, k });
+                    } else {
+                        try w.print("            .{{ .function = \"call_{s}__{d}\", .implemented = @hasDecl({s}_impl, \"call_{s}__{d}\"), .args = &.{{", .{ set.name, k, namespace.name, set.name, k });
+                    }
                 }
                 for (op.arguments, 0..) |arg, i| {
                     if (i > 0) try w.writeAll(",");

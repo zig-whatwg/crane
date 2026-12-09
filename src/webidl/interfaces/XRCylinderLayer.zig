@@ -40,18 +40,20 @@ pub const XRCylinderLayer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRCylinderLayer", implemented, .{
             .{ "space", "get_space", "set_space" },
             .{ "transform", "get_transform", "set_transform" },
             .{ "radius", "get_radius", "set_radius" },
             .{ "centralAngle", "get_centralAngle", "set_centralAngle" },
             .{ "aspectRatio", "get_aspectRatio", "set_aspectRatio" },
             .{ "onredraw", "get_onredraw", "set_onredraw" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -66,17 +68,17 @@ pub const XRCylinderLayer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRCylinderLayer", implemented, .{
             .{ "space", "get_space", "set_space" },
             .{ "transform", "get_transform", "set_transform" },
             .{ "radius", "get_radius", "set_radius" },
             .{ "centralAngle", "get_centralAngle", "set_centralAngle" },
             .{ "aspectRatio", "get_aspectRatio", "set_aspectRatio" },
             .{ "onredraw", "get_onredraw", "set_onredraw" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRCylinderLayer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -90,19 +92,19 @@ pub const XRCylinderLayer = struct {
     );
 
     const delegates = .{
-        .get_aspectRatio = &get_aspectRatio,
-        .get_centralAngle = &get_centralAngle,
-        .get_onredraw = &get_onredraw,
-        .get_radius = &get_radius,
-        .get_space = &get_space,
-        .get_transform = &get_transform,
+        .get_aspectRatio = if (implemented.get_aspectRatio) &get_aspectRatio else null,
+        .get_centralAngle = if (implemented.get_centralAngle) &get_centralAngle else null,
+        .get_onredraw = if (implemented.get_onredraw) &get_onredraw else null,
+        .get_radius = if (implemented.get_radius) &get_radius else null,
+        .get_space = if (implemented.get_space) &get_space else null,
+        .get_transform = if (implemented.get_transform) &get_transform else null,
 
-        .set_aspectRatio = &set_aspectRatio,
-        .set_centralAngle = &set_centralAngle,
-        .set_onredraw = &set_onredraw,
-        .set_radius = &set_radius,
-        .set_space = &set_space,
-        .set_transform = &set_transform,
+        .set_aspectRatio = if (implemented.set_aspectRatio) &set_aspectRatio else null,
+        .set_centralAngle = if (implemented.set_centralAngle) &set_centralAngle else null,
+        .set_onredraw = if (implemented.set_onredraw) &set_onredraw else null,
+        .set_radius = if (implemented.set_radius) &set_radius else null,
+        .set_space = if (implemented.set_space) &set_space else null,
+        .set_transform = if (implemented.set_transform) &set_transform else null,
 
         .deinit = &deinit,
     };
@@ -195,54 +197,64 @@ pub const XRCylinderLayer = struct {
     }
 
     pub fn get_space(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_space) @compileError("XRCylinderLayerImpl declares no get_space: XRCylinderLayer.space is not implemented");
         return try XRCylinderLayerImpl.get_space(instance);
     }
 
     pub fn set_space(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_space) @compileError("XRCylinderLayerImpl declares no set_space: XRCylinderLayer.space is not implemented");
         try XRCylinderLayerImpl.set_space(instance, value);
     }
 
     pub fn get_transform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_transform) @compileError("XRCylinderLayerImpl declares no get_transform: XRCylinderLayer.transform is not implemented");
         return try XRCylinderLayerImpl.get_transform(instance);
     }
 
     pub fn set_transform(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_transform) @compileError("XRCylinderLayerImpl declares no set_transform: XRCylinderLayer.transform is not implemented");
         try XRCylinderLayerImpl.set_transform(instance, value);
     }
 
     pub fn get_radius(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_radius) @compileError("XRCylinderLayerImpl declares no get_radius: XRCylinderLayer.radius is not implemented");
         return try XRCylinderLayerImpl.get_radius(instance);
     }
 
     pub fn set_radius(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_radius) @compileError("XRCylinderLayerImpl declares no set_radius: XRCylinderLayer.radius is not implemented");
         try XRCylinderLayerImpl.set_radius(instance, value);
     }
 
     pub fn get_centralAngle(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_centralAngle) @compileError("XRCylinderLayerImpl declares no get_centralAngle: XRCylinderLayer.centralAngle is not implemented");
         return try XRCylinderLayerImpl.get_centralAngle(instance);
     }
 
     pub fn set_centralAngle(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_centralAngle) @compileError("XRCylinderLayerImpl declares no set_centralAngle: XRCylinderLayer.centralAngle is not implemented");
         try XRCylinderLayerImpl.set_centralAngle(instance, value);
     }
 
     pub fn get_aspectRatio(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_aspectRatio) @compileError("XRCylinderLayerImpl declares no get_aspectRatio: XRCylinderLayer.aspectRatio is not implemented");
         return try XRCylinderLayerImpl.get_aspectRatio(instance);
     }
 
     pub fn set_aspectRatio(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_aspectRatio) @compileError("XRCylinderLayerImpl declares no set_aspectRatio: XRCylinderLayer.aspectRatio is not implemented");
         try XRCylinderLayerImpl.set_aspectRatio(instance, value);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onredraw(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRCylinderLayerImpl, "get_onredraw")) return try XRCylinderLayerImpl.get_onredraw(instance);
+        if (comptime !@hasDecl(XRCylinderLayerImpl, "get_onredraw")) @compileError("XRCylinderLayerImpl.get_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onredraw");
     }
 
     pub fn set_onredraw(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRCylinderLayerImpl, "set_onredraw")) return try XRCylinderLayerImpl.set_onredraw(instance, value);
+        if (comptime !@hasDecl(XRCylinderLayerImpl, "set_onredraw")) @compileError("XRCylinderLayerImpl.set_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onredraw", value);
     }
 
@@ -265,5 +277,24 @@ pub const XRCylinderLayer = struct {
     pub const interface_arguments = .{
         .{ "set_space", 0, "XRSpace" },
         .{ "set_transform", 0, "XRRigidTransform" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_space = false, // XRCylinderLayerImpl.get_space is a NotImplemented stub
+        .set_space = false, // XRCylinderLayerImpl.set_space is a NotImplemented stub
+        .get_transform = false, // XRCylinderLayerImpl.get_transform is a NotImplemented stub
+        .set_transform = false, // XRCylinderLayerImpl.set_transform is a NotImplemented stub
+        .get_radius = false, // XRCylinderLayerImpl.get_radius is a NotImplemented stub
+        .set_radius = false, // XRCylinderLayerImpl.set_radius is a NotImplemented stub
+        .get_centralAngle = false, // XRCylinderLayerImpl.get_centralAngle is a NotImplemented stub
+        .set_centralAngle = false, // XRCylinderLayerImpl.set_centralAngle is a NotImplemented stub
+        .get_aspectRatio = false, // XRCylinderLayerImpl.get_aspectRatio is a NotImplemented stub
+        .set_aspectRatio = false, // XRCylinderLayerImpl.set_aspectRatio is a NotImplemented stub
+        .get_onredraw = true,
+        .set_onredraw = true,
     };
 };

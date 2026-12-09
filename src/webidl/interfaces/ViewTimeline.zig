@@ -36,15 +36,17 @@ pub const ViewTimeline = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ViewTimeline", implemented, .{
             .{ "subject", "get_subject", null },
             .{ "startOffset", "get_startOffset", null },
             .{ "endOffset", "get_endOffset", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -55,16 +57,16 @@ pub const ViewTimeline = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ViewTimeline", implemented, .{
             .{ "subject", "get_subject", null },
             .{ "startOffset", "get_startOffset", null },
             .{ "endOffset", "get_endOffset", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ViewTimeline", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -76,9 +78,9 @@ pub const ViewTimeline = struct {
     );
 
     const delegates = .{
-        .get_endOffset = &get_endOffset,
-        .get_startOffset = &get_startOffset,
-        .get_subject = &get_subject,
+        .get_endOffset = if (implemented.get_endOffset) &get_endOffset else null,
+        .get_startOffset = if (implemented.get_startOffset) &get_startOffset else null,
+        .get_subject = if (implemented.get_subject) &get_subject else null,
 
         .deinit = &deinit,
     };
@@ -176,6 +178,7 @@ pub const ViewTimeline = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, options: ViewTimelineOptions) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ViewTimelineImpl declares no call_constructor: ViewTimeline's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ViewTimelineImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -193,14 +196,28 @@ pub const ViewTimeline = struct {
     }
 
     pub fn get_subject(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_subject) @compileError("ViewTimelineImpl declares no get_subject: ViewTimeline.subject is not implemented");
         return try ViewTimelineImpl.get_subject(instance);
     }
 
     pub fn get_startOffset(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_startOffset) @compileError("ViewTimelineImpl declares no get_startOffset: ViewTimeline.startOffset is not implemented");
         return try ViewTimelineImpl.get_startOffset(instance);
     }
 
     pub fn get_endOffset(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_endOffset) @compileError("ViewTimelineImpl declares no get_endOffset: ViewTimeline.endOffset is not implemented");
         return try ViewTimelineImpl.get_endOffset(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_subject = false, // ViewTimelineImpl.get_subject is a NotImplemented stub
+        .get_startOffset = false, // ViewTimelineImpl.get_startOffset is a NotImplemented stub
+        .get_endOffset = false, // ViewTimelineImpl.get_endOffset is a NotImplemented stub
+        .call_constructor = @hasDecl(ViewTimelineImpl, "call_constructor"),
+    };
 };

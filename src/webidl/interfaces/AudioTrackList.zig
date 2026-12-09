@@ -37,18 +37,20 @@ pub const AudioTrackList = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioTrackList", implemented, .{
             .{ "length", "get_length", null },
             .{ "onchange", "get_onchange", "set_onchange" },
             .{ "onaddtrack", "get_onaddtrack", "set_onaddtrack" },
             .{ "onremovetrack", "get_onremovetrack", "set_onremovetrack" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getTrackById", "call_getTrackById", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -64,15 +66,15 @@ pub const AudioTrackList = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioTrackList", implemented, .{
             .{ "length", "get_length", null },
             .{ "onchange", "get_onchange", "set_onchange" },
             .{ "onaddtrack", "get_onaddtrack", "set_onaddtrack" },
             .{ "onremovetrack", "get_onremovetrack", "set_onremovetrack" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioTrackList", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -93,16 +95,16 @@ pub const AudioTrackList = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
-        .get_onaddtrack = &get_onaddtrack,
-        .get_onchange = &get_onchange,
-        .get_onremovetrack = &get_onremovetrack,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_onaddtrack = if (implemented.get_onaddtrack) &get_onaddtrack else null,
+        .get_onchange = if (implemented.get_onchange) &get_onchange else null,
+        .get_onremovetrack = if (implemented.get_onremovetrack) &get_onremovetrack else null,
 
-        .set_onaddtrack = &set_onaddtrack,
-        .set_onchange = &set_onchange,
-        .set_onremovetrack = &set_onremovetrack,
+        .set_onaddtrack = if (implemented.set_onaddtrack) &set_onaddtrack else null,
+        .set_onchange = if (implemented.set_onchange) &set_onchange else null,
+        .set_onremovetrack = if (implemented.set_onremovetrack) &set_onremovetrack else null,
 
-        .call_getTrackById = &call_getTrackById,
+        .call_getTrackById = if (implemented.call_getTrackById) &call_getTrackById else null,
 
         .deinit = &deinit,
     };
@@ -195,38 +197,39 @@ pub const AudioTrackList = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("AudioTrackListImpl declares no get_length: AudioTrackList.length is not implemented");
         return try AudioTrackListImpl.get_length(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioTrackListImpl, "get_onchange")) return try AudioTrackListImpl.get_onchange(instance);
+        if (comptime !@hasDecl(AudioTrackListImpl, "get_onchange")) @compileError("AudioTrackListImpl.get_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onchange");
     }
 
     pub fn set_onchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioTrackListImpl, "set_onchange")) return try AudioTrackListImpl.set_onchange(instance, value);
+        if (comptime !@hasDecl(AudioTrackListImpl, "set_onchange")) @compileError("AudioTrackListImpl.set_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onchange", value);
     }
 
     pub fn get_onaddtrack(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioTrackListImpl, "get_onaddtrack")) return try AudioTrackListImpl.get_onaddtrack(instance);
+        if (comptime !@hasDecl(AudioTrackListImpl, "get_onaddtrack")) @compileError("AudioTrackListImpl.get_onaddtrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onaddtrack");
     }
 
     pub fn set_onaddtrack(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioTrackListImpl, "set_onaddtrack")) return try AudioTrackListImpl.set_onaddtrack(instance, value);
+        if (comptime !@hasDecl(AudioTrackListImpl, "set_onaddtrack")) @compileError("AudioTrackListImpl.set_onaddtrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onaddtrack", value);
     }
 
     pub fn get_onremovetrack(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioTrackListImpl, "get_onremovetrack")) return try AudioTrackListImpl.get_onremovetrack(instance);
+        if (comptime !@hasDecl(AudioTrackListImpl, "get_onremovetrack")) @compileError("AudioTrackListImpl.get_onremovetrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onremovetrack");
     }
 
     pub fn set_onremovetrack(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioTrackListImpl, "set_onremovetrack")) return try AudioTrackListImpl.set_onremovetrack(instance, value);
+        if (comptime !@hasDecl(AudioTrackListImpl, "set_onremovetrack")) @compileError("AudioTrackListImpl.set_onremovetrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onremovetrack", value);
     }
 
@@ -239,9 +242,26 @@ pub const AudioTrackList = struct {
     }
 
     pub fn call_getTrackById(instance: *runtime.Instance, id: runtime.DOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getTrackById) @compileError("AudioTrackListImpl declares no call_getTrackById: AudioTrackList.getTrackById is not implemented");
+
         return try AudioTrackListImpl.call_getTrackById(instance, id);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onchange", "set_onaddtrack", "set_onremovetrack" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = false, // AudioTrackListImpl.get_length is a NotImplemented stub
+        .get_onchange = true,
+        .set_onchange = true,
+        .get_onaddtrack = true,
+        .set_onaddtrack = true,
+        .get_onremovetrack = true,
+        .set_onremovetrack = true,
+        .call_getTrackById = @hasDecl(AudioTrackListImpl, "call_getTrackById"),
+    };
 };

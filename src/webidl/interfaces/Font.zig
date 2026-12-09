@@ -31,14 +31,16 @@ pub const Font = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Font", implemented, .{
             .{ "name", "get_name", null },
             .{ "glyphsRendered", "get_glyphsRendered", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -47,13 +49,13 @@ pub const Font = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Font", implemented, .{
             .{ "name", "get_name", null },
             .{ "glyphsRendered", "get_glyphsRendered", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Font", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,8 +69,8 @@ pub const Font = struct {
     );
 
     const delegates = .{
-        .get_glyphsRendered = &get_glyphsRendered,
-        .get_name = &get_name,
+        .get_glyphsRendered = if (implemented.get_glyphsRendered) &get_glyphsRendered else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
         .deinit = &deinit,
     };
@@ -159,10 +161,21 @@ pub const Font = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("FontImpl declares no get_name: Font.name is not implemented");
         return try FontImpl.get_name(instance);
     }
 
     pub fn get_glyphsRendered(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_glyphsRendered) @compileError("FontImpl declares no get_glyphsRendered: Font.glyphsRendered is not implemented");
         return try FontImpl.get_glyphsRendered(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = false, // FontImpl.get_name is a NotImplemented stub
+        .get_glyphsRendered = false, // FontImpl.get_glyphsRendered is a NotImplemented stub
+    };
 };

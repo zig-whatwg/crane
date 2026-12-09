@@ -98,8 +98,9 @@ pub const HTMLIFrameElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLIFrameElement", implemented, .{
             .{ "src", "get_src", "set_src" },
             .{ "srcdoc", "get_srcdoc", "set_srcdoc" },
             .{ "name", "get_name", "set_name" },
@@ -123,7 +124,7 @@ pub const HTMLIFrameElement = struct {
             .{ "marginWidth", "get_marginWidth", "set_marginWidth" },
             .{ "permissionsPolicy", "get_permissionsPolicy", null },
             .{ "privateToken", "get_privateToken", "set_privateToken" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -134,14 +135,15 @@ pub const HTMLIFrameElement = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "sandbox", "value" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_sandbox, .{ "sandbox", "value" } },
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getSVGDocument", "call_getSVGDocument", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -269,7 +271,7 @@ pub const HTMLIFrameElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLIFrameElement", implemented, .{
             .{ "src", "get_src", "set_src" },
             .{ "srcdoc", "get_srcdoc", "set_srcdoc" },
             .{ "name", "get_name", "set_name" },
@@ -293,12 +295,12 @@ pub const HTMLIFrameElement = struct {
             .{ "marginWidth", "get_marginWidth", "set_marginWidth" },
             .{ "permissionsPolicy", "get_permissionsPolicy", null },
             .{ "privateToken", "get_privateToken", "set_privateToken" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLIFrameElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// [SecureContext] members - their own, their partial interface's or
         /// their mixin's: hidden in a realm that is not a secure context
@@ -324,52 +326,52 @@ pub const HTMLIFrameElement = struct {
     );
 
     const delegates = .{
-        .get_align = &get_align,
-        .get_allow = &get_allow,
-        .get_allowFullscreen = &get_allowFullscreen,
-        .get_connectionAllowlist = &get_connectionAllowlist,
-        .get_contentDocument = &get_contentDocument,
-        .get_contentWindow = &get_contentWindow,
-        .get_credentialless = &get_credentialless,
-        .get_csp = &get_csp,
-        .get_frameBorder = &get_frameBorder,
-        .get_height = &get_height,
-        .get_loading = &get_loading,
-        .get_longDesc = &get_longDesc,
-        .get_marginHeight = &get_marginHeight,
-        .get_marginWidth = &get_marginWidth,
-        .get_name = &get_name,
-        .get_permissionsPolicy = &get_permissionsPolicy,
-        .get_privateToken = &get_privateToken,
-        .get_referrerPolicy = &get_referrerPolicy,
-        .get_sandbox = &get_sandbox,
-        .get_scrolling = &get_scrolling,
-        .get_src = &get_src,
-        .get_srcdoc = &get_srcdoc,
-        .get_width = &get_width,
+        .get_align = if (implemented.get_align) &get_align else null,
+        .get_allow = if (implemented.get_allow) &get_allow else null,
+        .get_allowFullscreen = if (implemented.get_allowFullscreen) &get_allowFullscreen else null,
+        .get_connectionAllowlist = if (implemented.get_connectionAllowlist) &get_connectionAllowlist else null,
+        .get_contentDocument = if (implemented.get_contentDocument) &get_contentDocument else null,
+        .get_contentWindow = if (implemented.get_contentWindow) &get_contentWindow else null,
+        .get_credentialless = if (implemented.get_credentialless) &get_credentialless else null,
+        .get_csp = if (implemented.get_csp) &get_csp else null,
+        .get_frameBorder = if (implemented.get_frameBorder) &get_frameBorder else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_loading = if (implemented.get_loading) &get_loading else null,
+        .get_longDesc = if (implemented.get_longDesc) &get_longDesc else null,
+        .get_marginHeight = if (implemented.get_marginHeight) &get_marginHeight else null,
+        .get_marginWidth = if (implemented.get_marginWidth) &get_marginWidth else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_permissionsPolicy = if (implemented.get_permissionsPolicy) &get_permissionsPolicy else null,
+        .get_privateToken = if (implemented.get_privateToken) &get_privateToken else null,
+        .get_referrerPolicy = if (implemented.get_referrerPolicy) &get_referrerPolicy else null,
+        .get_sandbox = if (implemented.get_sandbox) &get_sandbox else null,
+        .get_scrolling = if (implemented.get_scrolling) &get_scrolling else null,
+        .get_src = if (implemented.get_src) &get_src else null,
+        .get_srcdoc = if (implemented.get_srcdoc) &get_srcdoc else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_align = &set_align,
-        .set_allow = &set_allow,
-        .set_allowFullscreen = &set_allowFullscreen,
-        .set_connectionAllowlist = &set_connectionAllowlist,
-        .set_credentialless = &set_credentialless,
-        .set_csp = &set_csp,
-        .set_frameBorder = &set_frameBorder,
-        .set_height = &set_height,
-        .set_loading = &set_loading,
-        .set_longDesc = &set_longDesc,
-        .set_marginHeight = &set_marginHeight,
-        .set_marginWidth = &set_marginWidth,
-        .set_name = &set_name,
-        .set_privateToken = &set_privateToken,
-        .set_referrerPolicy = &set_referrerPolicy,
-        .set_sandbox = &set_sandbox,
-        .set_scrolling = &set_scrolling,
-        .set_src = &set_src,
-        .set_srcdoc = &set_srcdoc,
-        .set_width = &set_width,
+        .set_align = if (implemented.set_align) &set_align else null,
+        .set_allow = if (implemented.set_allow) &set_allow else null,
+        .set_allowFullscreen = if (implemented.set_allowFullscreen) &set_allowFullscreen else null,
+        .set_connectionAllowlist = if (implemented.set_connectionAllowlist) &set_connectionAllowlist else null,
+        .set_credentialless = if (implemented.set_credentialless) &set_credentialless else null,
+        .set_csp = if (implemented.set_csp) &set_csp else null,
+        .set_frameBorder = if (implemented.set_frameBorder) &set_frameBorder else null,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_loading = if (implemented.set_loading) &set_loading else null,
+        .set_longDesc = if (implemented.set_longDesc) &set_longDesc else null,
+        .set_marginHeight = if (implemented.set_marginHeight) &set_marginHeight else null,
+        .set_marginWidth = if (implemented.set_marginWidth) &set_marginWidth else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_privateToken = if (implemented.set_privateToken) &set_privateToken else null,
+        .set_referrerPolicy = if (implemented.set_referrerPolicy) &set_referrerPolicy else null,
+        .set_sandbox = if (implemented.set_sandbox) &set_sandbox else null,
+        .set_scrolling = if (implemented.set_scrolling) &set_scrolling else null,
+        .set_src = if (implemented.set_src) &set_src else null,
+        .set_srcdoc = if (implemented.set_srcdoc) &set_srcdoc else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
-        .call_getSVGDocument = &call_getSVGDocument,
+        .call_getSVGDocument = if (implemented.call_getSVGDocument) &call_getSVGDocument else null,
 
         .deinit = &deinit,
     };
@@ -468,6 +470,7 @@ pub const HTMLIFrameElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLIFrameElementImpl declares no call_constructor: HTMLIFrameElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLIFrameElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -504,11 +507,13 @@ pub const HTMLIFrameElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_srcdoc(instance: *runtime.Instance) anyerror!DOMString {
+        if (comptime !implemented.get_srcdoc) @compileError("HTMLIFrameElementImpl declares no get_srcdoc: HTMLIFrameElement.srcdoc is not implemented");
         return try HTMLIFrameElementImpl.get_srcdoc(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_srcdoc(instance: *runtime.Instance, value: typedefs.TrustedHTMLOrDOMString) anyerror!void {
+        if (comptime !implemented.set_srcdoc) @compileError("HTMLIFrameElementImpl declares no set_srcdoc: HTMLIFrameElement.srcdoc is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -622,11 +627,13 @@ pub const HTMLIFrameElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_referrerPolicy) @compileError("HTMLIFrameElementImpl declares no get_referrerPolicy: HTMLIFrameElement.referrerPolicy is not implemented");
         return try HTMLIFrameElementImpl.get_referrerPolicy(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_referrerPolicy) @compileError("HTMLIFrameElementImpl declares no set_referrerPolicy: HTMLIFrameElement.referrerPolicy is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -636,11 +643,13 @@ pub const HTMLIFrameElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_loading(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_loading) @compileError("HTMLIFrameElementImpl declares no get_loading: HTMLIFrameElement.loading is not implemented");
         return try HTMLIFrameElementImpl.get_loading(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_loading(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_loading) @compileError("HTMLIFrameElementImpl declares no set_loading: HTMLIFrameElement.loading is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -649,28 +658,34 @@ pub const HTMLIFrameElement = struct {
     }
 
     pub fn get_contentDocument(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_contentDocument) @compileError("HTMLIFrameElementImpl declares no get_contentDocument: HTMLIFrameElement.contentDocument is not implemented");
         return try HTMLIFrameElementImpl.get_contentDocument(instance);
     }
 
     pub fn get_contentWindow(instance: *runtime.Instance) anyerror!?WindowProxy {
+        if (comptime !implemented.get_contentWindow) @compileError("HTMLIFrameElementImpl declares no get_contentWindow: HTMLIFrameElement.contentWindow is not implemented");
         return try HTMLIFrameElementImpl.get_contentWindow(instance);
     }
 
     pub fn get_credentialless(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_credentialless) @compileError("HTMLIFrameElementImpl declares no get_credentialless: HTMLIFrameElement.credentialless is not implemented");
         return try HTMLIFrameElementImpl.get_credentialless(instance);
     }
 
     pub fn set_credentialless(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_credentialless) @compileError("HTMLIFrameElementImpl declares no set_credentialless: HTMLIFrameElement.credentialless is not implemented");
         try HTMLIFrameElementImpl.set_credentialless(instance, value);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_connectionAllowlist(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_connectionAllowlist) @compileError("HTMLIFrameElementImpl declares no get_connectionAllowlist: HTMLIFrameElement.connectionAllowlist is not implemented");
         return try HTMLIFrameElementImpl.get_connectionAllowlist(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_connectionAllowlist(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_connectionAllowlist) @compileError("HTMLIFrameElementImpl declares no set_connectionAllowlist: HTMLIFrameElement.connectionAllowlist is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -680,11 +695,13 @@ pub const HTMLIFrameElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_csp(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_csp) @compileError("HTMLIFrameElementImpl declares no get_csp: HTMLIFrameElement.csp is not implemented");
         return try HTMLIFrameElementImpl.get_csp(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_csp(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_csp) @compileError("HTMLIFrameElementImpl declares no set_csp: HTMLIFrameElement.csp is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -790,6 +807,7 @@ pub const HTMLIFrameElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_permissionsPolicy(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_permissionsPolicy) @compileError("HTMLIFrameElementImpl declares no get_permissionsPolicy: HTMLIFrameElement.permissionsPolicy is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_permissionsPolicy) |cached| {
@@ -803,15 +821,18 @@ pub const HTMLIFrameElement = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn get_privateToken(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_privateToken) @compileError("HTMLIFrameElementImpl declares no get_privateToken: HTMLIFrameElement.privateToken is not implemented");
         return try HTMLIFrameElementImpl.get_privateToken(instance);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn set_privateToken(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_privateToken) @compileError("HTMLIFrameElementImpl declares no set_privateToken: HTMLIFrameElement.privateToken is not implemented");
         try HTMLIFrameElementImpl.set_privateToken(instance, value);
     }
 
     pub fn call_getSVGDocument(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getSVGDocument) @compileError("HTMLIFrameElementImpl declares no call_getSVGDocument: HTMLIFrameElement.getSVGDocument is not implemented");
         return try HTMLIFrameElementImpl.call_getSVGDocument(instance);
     }
 
@@ -844,5 +865,57 @@ pub const HTMLIFrameElement = struct {
         "set_longDesc",
         "set_marginHeight",
         "set_marginWidth",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_src = true,
+        .set_src = true,
+        .get_srcdoc = @hasDecl(HTMLIFrameElementImpl, "get_srcdoc"),
+        .set_srcdoc = @hasDecl(HTMLIFrameElementImpl, "set_srcdoc"),
+        .get_name = true,
+        .set_name = true,
+        .get_sandbox = true,
+        .set_sandbox = true,
+        .get_allow = true,
+        .set_allow = true,
+        .get_allowFullscreen = true,
+        .set_allowFullscreen = true,
+        .get_width = true,
+        .set_width = true,
+        .get_height = true,
+        .set_height = true,
+        .get_referrerPolicy = @hasDecl(HTMLIFrameElementImpl, "get_referrerPolicy"),
+        .set_referrerPolicy = @hasDecl(HTMLIFrameElementImpl, "set_referrerPolicy"),
+        .get_loading = @hasDecl(HTMLIFrameElementImpl, "get_loading"),
+        .set_loading = @hasDecl(HTMLIFrameElementImpl, "set_loading"),
+        .get_contentDocument = @hasDecl(HTMLIFrameElementImpl, "get_contentDocument"),
+        .get_contentWindow = @hasDecl(HTMLIFrameElementImpl, "get_contentWindow"),
+        .get_credentialless = @hasDecl(HTMLIFrameElementImpl, "get_credentialless"),
+        .set_credentialless = @hasDecl(HTMLIFrameElementImpl, "set_credentialless"),
+        .get_connectionAllowlist = false, // HTMLIFrameElementImpl.get_connectionAllowlist is a NotImplemented stub
+        .set_connectionAllowlist = false, // HTMLIFrameElementImpl.set_connectionAllowlist is a NotImplemented stub
+        .get_csp = @hasDecl(HTMLIFrameElementImpl, "get_csp"),
+        .set_csp = @hasDecl(HTMLIFrameElementImpl, "set_csp"),
+        .get_align = true,
+        .set_align = true,
+        .get_scrolling = true,
+        .set_scrolling = true,
+        .get_frameBorder = true,
+        .set_frameBorder = true,
+        .get_longDesc = true,
+        .set_longDesc = true,
+        .get_marginHeight = true,
+        .set_marginHeight = true,
+        .get_marginWidth = true,
+        .set_marginWidth = true,
+        .get_permissionsPolicy = false, // HTMLIFrameElementImpl.get_permissionsPolicy is a NotImplemented stub
+        .get_privateToken = @hasDecl(HTMLIFrameElementImpl, "get_privateToken"),
+        .set_privateToken = @hasDecl(HTMLIFrameElementImpl, "set_privateToken"),
+        .call_getSVGDocument = @hasDecl(HTMLIFrameElementImpl, "call_getSVGDocument"),
+        .call_constructor = @hasDecl(HTMLIFrameElementImpl, "call_constructor"),
     };
 };

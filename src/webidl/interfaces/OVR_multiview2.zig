@@ -34,13 +34,15 @@ pub const OVR_multiview2 = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("OVR_multiview2", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "framebufferTextureMultiviewOVR", "call_framebufferTextureMultiviewOVR", 6 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -59,10 +61,10 @@ pub const OVR_multiview2 = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("OVR_multiview2", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("OVR_multiview2", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -105,7 +107,7 @@ pub const OVR_multiview2 = struct {
         .get_FRAMEBUFFER_INCOMPLETE_VIEW_TARGETS_OVR = &get_FRAMEBUFFER_INCOMPLETE_VIEW_TARGETS_OVR,
         .get_MAX_VIEWS_OVR = &get_MAX_VIEWS_OVR,
 
-        .call_framebufferTextureMultiviewOVR = &call_framebufferTextureMultiviewOVR,
+        .call_framebufferTextureMultiviewOVR = if (implemented.call_framebufferTextureMultiviewOVR) &call_framebufferTextureMultiviewOVR else null,
 
         .deinit = &deinit,
     };
@@ -196,6 +198,8 @@ pub const OVR_multiview2 = struct {
     }
 
     pub fn call_framebufferTextureMultiviewOVR(instance: *runtime.Instance, target: GLenum, attachment: GLenum, texture: ?*runtime.Instance, level: GLint, baseViewIndex: GLint, numViews: GLsizei) anyerror!void {
+        if (comptime !implemented.call_framebufferTextureMultiviewOVR) @compileError("OVR_multiview2Impl declares no call_framebufferTextureMultiviewOVR: OVR_multiview2.framebufferTextureMultiviewOVR is not implemented");
+
         return try OVR_multiview2Impl.call_framebufferTextureMultiviewOVR(instance, target, attachment, texture, level, baseViewIndex, numViews);
     }
 
@@ -205,5 +209,13 @@ pub const OVR_multiview2 = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_framebufferTextureMultiviewOVR", 2, "WebGLTexture" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_framebufferTextureMultiviewOVR = false, // OVR_multiview2Impl.call_framebufferTextureMultiviewOVR is a NotImplemented stub
     };
 };

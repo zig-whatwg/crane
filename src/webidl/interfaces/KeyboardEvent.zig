@@ -36,8 +36,9 @@ pub const KeyboardEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("KeyboardEvent", implemented, .{
             .{ "key", "get_key", null },
             .{ "code", "get_code", null },
             .{ "location", "get_location", null },
@@ -49,13 +50,14 @@ pub const KeyboardEvent = struct {
             .{ "isComposing", "get_isComposing", null },
             .{ "charCode", "get_charCode", null },
             .{ "keyCode", "get_keyCode", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getModifierState", "call_getModifierState", 1 },
             .{ "initKeyboardEvent", "call_initKeyboardEvent", 1 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -82,7 +84,7 @@ pub const KeyboardEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("KeyboardEvent", implemented, .{
             .{ "key", "get_key", null },
             .{ "code", "get_code", null },
             .{ "location", "get_location", null },
@@ -94,12 +96,12 @@ pub const KeyboardEvent = struct {
             .{ "isComposing", "get_isComposing", null },
             .{ "charCode", "get_charCode", null },
             .{ "keyCode", "get_keyCode", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("KeyboardEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -139,20 +141,20 @@ pub const KeyboardEvent = struct {
         .get_DOM_KEY_LOCATION_NUMPAD = &get_DOM_KEY_LOCATION_NUMPAD,
         .get_DOM_KEY_LOCATION_RIGHT = &get_DOM_KEY_LOCATION_RIGHT,
         .get_DOM_KEY_LOCATION_STANDARD = &get_DOM_KEY_LOCATION_STANDARD,
-        .get_altKey = &get_altKey,
-        .get_charCode = &get_charCode,
-        .get_code = &get_code,
-        .get_ctrlKey = &get_ctrlKey,
-        .get_isComposing = &get_isComposing,
-        .get_key = &get_key,
-        .get_keyCode = &get_keyCode,
-        .get_location = &get_location,
-        .get_metaKey = &get_metaKey,
-        .get_repeat = &get_repeat,
-        .get_shiftKey = &get_shiftKey,
+        .get_altKey = if (implemented.get_altKey) &get_altKey else null,
+        .get_charCode = if (implemented.get_charCode) &get_charCode else null,
+        .get_code = if (implemented.get_code) &get_code else null,
+        .get_ctrlKey = if (implemented.get_ctrlKey) &get_ctrlKey else null,
+        .get_isComposing = if (implemented.get_isComposing) &get_isComposing else null,
+        .get_key = if (implemented.get_key) &get_key else null,
+        .get_keyCode = if (implemented.get_keyCode) &get_keyCode else null,
+        .get_location = if (implemented.get_location) &get_location else null,
+        .get_metaKey = if (implemented.get_metaKey) &get_metaKey else null,
+        .get_repeat = if (implemented.get_repeat) &get_repeat else null,
+        .get_shiftKey = if (implemented.get_shiftKey) &get_shiftKey else null,
 
-        .call_getModifierState = &call_getModifierState,
-        .call_initKeyboardEvent = &call_initKeyboardEvent,
+        .call_getModifierState = if (implemented.call_getModifierState) &call_getModifierState else null,
+        .call_initKeyboardEvent = if (implemented.call_initKeyboardEvent) &call_initKeyboardEvent else null,
 
         .deinit = &deinit,
     };
@@ -250,6 +252,7 @@ pub const KeyboardEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(KeyboardEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("KeyboardEventImpl declares no call_constructor: KeyboardEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(KeyboardEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -267,54 +270,69 @@ pub const KeyboardEvent = struct {
     }
 
     pub fn get_key(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_key) @compileError("KeyboardEventImpl declares no get_key: KeyboardEvent.key is not implemented");
         return try KeyboardEventImpl.get_key(instance);
     }
 
     pub fn get_code(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_code) @compileError("KeyboardEventImpl declares no get_code: KeyboardEvent.code is not implemented");
         return try KeyboardEventImpl.get_code(instance);
     }
 
     pub fn get_location(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_location) @compileError("KeyboardEventImpl declares no get_location: KeyboardEvent.location is not implemented");
         return try KeyboardEventImpl.get_location(instance);
     }
 
     pub fn get_ctrlKey(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_ctrlKey) @compileError("KeyboardEventImpl declares no get_ctrlKey: KeyboardEvent.ctrlKey is not implemented");
         return try KeyboardEventImpl.get_ctrlKey(instance);
     }
 
     pub fn get_shiftKey(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_shiftKey) @compileError("KeyboardEventImpl declares no get_shiftKey: KeyboardEvent.shiftKey is not implemented");
         return try KeyboardEventImpl.get_shiftKey(instance);
     }
 
     pub fn get_altKey(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_altKey) @compileError("KeyboardEventImpl declares no get_altKey: KeyboardEvent.altKey is not implemented");
         return try KeyboardEventImpl.get_altKey(instance);
     }
 
     pub fn get_metaKey(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_metaKey) @compileError("KeyboardEventImpl declares no get_metaKey: KeyboardEvent.metaKey is not implemented");
         return try KeyboardEventImpl.get_metaKey(instance);
     }
 
     pub fn get_repeat(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_repeat) @compileError("KeyboardEventImpl declares no get_repeat: KeyboardEvent.repeat is not implemented");
         return try KeyboardEventImpl.get_repeat(instance);
     }
 
     pub fn get_isComposing(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isComposing) @compileError("KeyboardEventImpl declares no get_isComposing: KeyboardEvent.isComposing is not implemented");
         return try KeyboardEventImpl.get_isComposing(instance);
     }
 
     pub fn get_charCode(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_charCode) @compileError("KeyboardEventImpl declares no get_charCode: KeyboardEvent.charCode is not implemented");
         return try KeyboardEventImpl.get_charCode(instance);
     }
 
     pub fn get_keyCode(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_keyCode) @compileError("KeyboardEventImpl declares no get_keyCode: KeyboardEvent.keyCode is not implemented");
         return try KeyboardEventImpl.get_keyCode(instance);
     }
 
     pub fn call_getModifierState(instance: *runtime.Instance, keyArg: runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_getModifierState) @compileError("KeyboardEventImpl declares no call_getModifierState: KeyboardEvent.getModifierState is not implemented");
+
         return try KeyboardEventImpl.call_getModifierState(instance, keyArg);
     }
 
     pub fn call_initKeyboardEvent(instance: *runtime.Instance, typeArg: runtime.DOMString, bubblesArg: webidl.Opt(bool), cancelableArg: webidl.Opt(bool), viewArg: webidl.Opt(?*runtime.Instance), keyArg: webidl.Opt(runtime.DOMString), locationArg: webidl.Opt(u32), ctrlKey: webidl.Opt(bool), altKey: webidl.Opt(bool), shiftKey: webidl.Opt(bool), metaKey: webidl.Opt(bool)) anyerror!void {
+        if (comptime !implemented.call_initKeyboardEvent) @compileError("KeyboardEventImpl declares no call_initKeyboardEvent: KeyboardEvent.initKeyboardEvent is not implemented");
+
         return try KeyboardEventImpl.call_initKeyboardEvent(instance, typeArg, bubblesArg, cancelableArg, viewArg, keyArg, locationArg, ctrlKey, altKey, shiftKey, metaKey);
     }
 
@@ -324,5 +342,26 @@ pub const KeyboardEvent = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_initKeyboardEvent", 3, "Window" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_key = @hasDecl(KeyboardEventImpl, "get_key"),
+        .get_code = @hasDecl(KeyboardEventImpl, "get_code"),
+        .get_location = @hasDecl(KeyboardEventImpl, "get_location"),
+        .get_ctrlKey = @hasDecl(KeyboardEventImpl, "get_ctrlKey"),
+        .get_shiftKey = @hasDecl(KeyboardEventImpl, "get_shiftKey"),
+        .get_altKey = @hasDecl(KeyboardEventImpl, "get_altKey"),
+        .get_metaKey = @hasDecl(KeyboardEventImpl, "get_metaKey"),
+        .get_repeat = @hasDecl(KeyboardEventImpl, "get_repeat"),
+        .get_isComposing = @hasDecl(KeyboardEventImpl, "get_isComposing"),
+        .get_charCode = @hasDecl(KeyboardEventImpl, "get_charCode"),
+        .get_keyCode = @hasDecl(KeyboardEventImpl, "get_keyCode"),
+        .call_getModifierState = @hasDecl(KeyboardEventImpl, "call_getModifierState"),
+        .call_initKeyboardEvent = @hasDecl(KeyboardEventImpl, "call_initKeyboardEvent"),
+        .call_constructor = @hasDecl(KeyboardEventImpl, "call_constructor"),
     };
 };

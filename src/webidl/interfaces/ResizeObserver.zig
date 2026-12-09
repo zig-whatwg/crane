@@ -31,15 +31,17 @@ pub const ResizeObserver = struct {
             .Window = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ResizeObserver", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "observe", "call_observe", 1 },
             .{ "unobserve", "call_unobserve", 1 },
             .{ "disconnect", "call_disconnect", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,12 +54,12 @@ pub const ResizeObserver = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("ResizeObserver", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ResizeObserver", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -69,9 +71,9 @@ pub const ResizeObserver = struct {
     );
 
     const delegates = .{
-        .call_disconnect = &call_disconnect,
-        .call_observe = &call_observe,
-        .call_unobserve = &call_unobserve,
+        .call_disconnect = if (implemented.call_disconnect) &call_disconnect else null,
+        .call_observe = if (implemented.call_observe) &call_observe else null,
+        .call_unobserve = if (implemented.call_unobserve) &call_unobserve else null,
 
         .deinit = &deinit,
     };
@@ -167,6 +169,7 @@ pub const ResizeObserver = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, callback: ResizeObserverCallback) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ResizeObserverImpl declares no call_constructor: ResizeObserver's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ResizeObserverImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -184,14 +187,19 @@ pub const ResizeObserver = struct {
     }
 
     pub fn call_unobserve(instance: *runtime.Instance, target: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_unobserve) @compileError("ResizeObserverImpl declares no call_unobserve: ResizeObserver.unobserve is not implemented");
+
         return try ResizeObserverImpl.call_unobserve(instance, target);
     }
 
     pub fn call_observe(instance: *runtime.Instance, target: *runtime.Instance, options: webidl.Opt(ResizeObserverOptions)) anyerror!void {
+        if (comptime !implemented.call_observe) @compileError("ResizeObserverImpl declares no call_observe: ResizeObserver.observe is not implemented");
+
         return try ResizeObserverImpl.call_observe(instance, target, options);
     }
 
     pub fn call_disconnect(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_disconnect) @compileError("ResizeObserverImpl declares no call_disconnect: ResizeObserver.disconnect is not implemented");
         return try ResizeObserverImpl.call_disconnect(instance);
     }
 
@@ -202,5 +210,16 @@ pub const ResizeObserver = struct {
     pub const interface_arguments = .{
         .{ "call_unobserve", 0, "Element" },
         .{ "call_observe", 0, "Element" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_unobserve = @hasDecl(ResizeObserverImpl, "call_unobserve"),
+        .call_observe = @hasDecl(ResizeObserverImpl, "call_observe"),
+        .call_disconnect = @hasDecl(ResizeObserverImpl, "call_disconnect"),
+        .call_constructor = @hasDecl(ResizeObserverImpl, "call_constructor"),
     };
 };

@@ -37,13 +37,15 @@ pub const TaskPriorityChangeEvent = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TaskPriorityChangeEvent", implemented, .{
             .{ "previousPriority", "get_previousPriority", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -58,14 +60,14 @@ pub const TaskPriorityChangeEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TaskPriorityChangeEvent", implemented, .{
             .{ "previousPriority", "get_previousPriority", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TaskPriorityChangeEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -77,7 +79,7 @@ pub const TaskPriorityChangeEvent = struct {
     );
 
     const delegates = .{
-        .get_previousPriority = &get_previousPriority,
+        .get_previousPriority = if (implemented.get_previousPriority) &get_previousPriority else null,
 
         .deinit = &deinit,
     };
@@ -175,6 +177,7 @@ pub const TaskPriorityChangeEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, priorityChangeEventInitDict: TaskPriorityChangeEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TaskPriorityChangeEventImpl declares no call_constructor: TaskPriorityChangeEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TaskPriorityChangeEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -192,6 +195,16 @@ pub const TaskPriorityChangeEvent = struct {
     }
 
     pub fn get_previousPriority(instance: *runtime.Instance) anyerror!TaskPriority {
+        if (comptime !implemented.get_previousPriority) @compileError("TaskPriorityChangeEventImpl declares no get_previousPriority: TaskPriorityChangeEvent.previousPriority is not implemented");
         return try TaskPriorityChangeEventImpl.get_previousPriority(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_previousPriority = false, // TaskPriorityChangeEventImpl.get_previousPriority is a NotImplemented stub
+        .call_constructor = @hasDecl(TaskPriorityChangeEventImpl, "call_constructor"),
+    };
 };

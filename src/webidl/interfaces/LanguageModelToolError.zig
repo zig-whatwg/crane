@@ -33,15 +33,17 @@ pub const LanguageModelToolError = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LanguageModelToolError", implemented, .{
             .{ "callId", "get_callId", null },
             .{ "name", "get_name", null },
             .{ "errorMessage", "get_errorMessage", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -50,16 +52,16 @@ pub const LanguageModelToolError = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LanguageModelToolError", implemented, .{
             .{ "callId", "get_callId", null },
             .{ "name", "get_name", null },
             .{ "errorMessage", "get_errorMessage", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LanguageModelToolError", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -71,9 +73,9 @@ pub const LanguageModelToolError = struct {
     );
 
     const delegates = .{
-        .get_callId = &get_callId,
-        .get_errorMessage = &get_errorMessage,
-        .get_name = &get_name,
+        .get_callId = if (implemented.get_callId) &get_callId else null,
+        .get_errorMessage = if (implemented.get_errorMessage) &get_errorMessage else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
         .deinit = &deinit,
     };
@@ -169,6 +171,7 @@ pub const LanguageModelToolError = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: LanguageModelToolErrorInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("LanguageModelToolErrorImpl declares no call_constructor: LanguageModelToolError's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(LanguageModelToolErrorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -186,14 +189,28 @@ pub const LanguageModelToolError = struct {
     }
 
     pub fn get_callId(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_callId) @compileError("LanguageModelToolErrorImpl declares no get_callId: LanguageModelToolError.callId is not implemented");
         return try LanguageModelToolErrorImpl.get_callId(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("LanguageModelToolErrorImpl declares no get_name: LanguageModelToolError.name is not implemented");
         return try LanguageModelToolErrorImpl.get_name(instance);
     }
 
     pub fn get_errorMessage(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_errorMessage) @compileError("LanguageModelToolErrorImpl declares no get_errorMessage: LanguageModelToolError.errorMessage is not implemented");
         return try LanguageModelToolErrorImpl.get_errorMessage(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_callId = false, // LanguageModelToolErrorImpl.get_callId is a NotImplemented stub
+        .get_name = false, // LanguageModelToolErrorImpl.get_name is a NotImplemented stub
+        .get_errorMessage = false, // LanguageModelToolErrorImpl.get_errorMessage is a NotImplemented stub
+        .call_constructor = false, // LanguageModelToolErrorImpl.call_constructor is a NotImplemented stub
+    };
 };

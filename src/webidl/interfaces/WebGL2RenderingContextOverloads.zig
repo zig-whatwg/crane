@@ -34,11 +34,13 @@ pub const WebGL2RenderingContextOverloads = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WebGL2RenderingContextOverloads", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "bufferData", "call_bufferData", 3 },
             .{ "bufferSubData", "call_bufferSubData", 3 },
             .{ "texImage2D", "call_texImage2D", 6 },
@@ -57,7 +59,7 @@ pub const WebGL2RenderingContextOverloads = struct {
             .{ "uniformMatrix3fv", "call_uniformMatrix3fv", 3 },
             .{ "uniformMatrix4fv", "call_uniformMatrix4fv", 3 },
             .{ "readPixels", "call_readPixels", 7 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -85,10 +87,10 @@ pub const WebGL2RenderingContextOverloads = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("WebGL2RenderingContextOverloads", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WebGL2RenderingContextOverloads", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -111,74 +113,110 @@ pub const WebGL2RenderingContextOverloads = struct {
     }
 
     pub fn call_texSubImage2D(instance: *runtime.Instance, target: GLenum, level: GLint, xoffset: GLint, yoffset: GLint, width: GLsizei, height: GLsizei, format: GLenum, @"type": GLenum, pixels: ?ArrayBufferView) anyerror!void {
+        if (comptime !implemented.call_texSubImage2D) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_texSubImage2D: WebGL2RenderingContextOverloads.texSubImage2D is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_texSubImage2D(instance, target, level, xoffset, yoffset, width, height, format, @"type", pixels);
     }
 
     pub fn call_uniformMatrix4fv(instance: *runtime.Instance, location: ?*runtime.Instance, transpose: GLboolean, data: Float32List, srcOffset: webidl.Opt(u64), srcLength: webidl.Opt(GLuint)) anyerror!void {
+        if (comptime !implemented.call_uniformMatrix4fv) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_uniformMatrix4fv: WebGL2RenderingContextOverloads.uniformMatrix4fv is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_uniformMatrix4fv(instance, location, transpose, data, srcOffset, srcLength);
     }
 
     pub fn call_compressedTexImage2D(instance: *runtime.Instance, target: GLenum, level: GLint, internalformat: GLenum, width: GLsizei, height: GLsizei, border: GLint, imageSize: GLsizei, offset: GLintptr) anyerror!void {
+        if (comptime !implemented.call_compressedTexImage2D) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_compressedTexImage2D: WebGL2RenderingContextOverloads.compressedTexImage2D is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_compressedTexImage2D(instance, target, level, internalformat, width, height, border, imageSize, offset);
     }
 
     pub fn call_uniform4iv(instance: *runtime.Instance, location: ?*runtime.Instance, data: Int32List, srcOffset: webidl.Opt(u64), srcLength: webidl.Opt(GLuint)) anyerror!void {
+        if (comptime !implemented.call_uniform4iv) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_uniform4iv: WebGL2RenderingContextOverloads.uniform4iv is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_uniform4iv(instance, location, data, srcOffset, srcLength);
     }
 
     pub fn call_texImage2D(instance: *runtime.Instance, target: GLenum, level: GLint, internalformat: GLint, width: GLsizei, height: GLsizei, border: GLint, format: GLenum, @"type": GLenum, pixels: ?ArrayBufferView) anyerror!void {
+        if (comptime !implemented.call_texImage2D) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_texImage2D: WebGL2RenderingContextOverloads.texImage2D is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_texImage2D(instance, target, level, internalformat, width, height, border, format, @"type", pixels);
     }
 
     pub fn call_uniformMatrix3fv(instance: *runtime.Instance, location: ?*runtime.Instance, transpose: GLboolean, data: Float32List, srcOffset: webidl.Opt(u64), srcLength: webidl.Opt(GLuint)) anyerror!void {
+        if (comptime !implemented.call_uniformMatrix3fv) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_uniformMatrix3fv: WebGL2RenderingContextOverloads.uniformMatrix3fv is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_uniformMatrix3fv(instance, location, transpose, data, srcOffset, srcLength);
     }
 
     pub fn call_compressedTexSubImage2D(instance: *runtime.Instance, target: GLenum, level: GLint, xoffset: GLint, yoffset: GLint, width: GLsizei, height: GLsizei, format: GLenum, imageSize: GLsizei, offset: GLintptr) anyerror!void {
+        if (comptime !implemented.call_compressedTexSubImage2D) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_compressedTexSubImage2D: WebGL2RenderingContextOverloads.compressedTexSubImage2D is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_compressedTexSubImage2D(instance, target, level, xoffset, yoffset, width, height, format, imageSize, offset);
     }
 
     pub fn call_bufferData(instance: *runtime.Instance, target: GLenum, size: GLsizeiptr, usage: GLenum) anyerror!void {
+        if (comptime !implemented.call_bufferData) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_bufferData: WebGL2RenderingContextOverloads.bufferData is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_bufferData(instance, target, size, usage);
     }
 
     pub fn call_uniform4fv(instance: *runtime.Instance, location: ?*runtime.Instance, data: Float32List, srcOffset: webidl.Opt(u64), srcLength: webidl.Opt(GLuint)) anyerror!void {
+        if (comptime !implemented.call_uniform4fv) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_uniform4fv: WebGL2RenderingContextOverloads.uniform4fv is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_uniform4fv(instance, location, data, srcOffset, srcLength);
     }
 
     pub fn call_bufferSubData(instance: *runtime.Instance, target: GLenum, dstByteOffset: GLintptr, srcData: AllowSharedBufferSource) anyerror!void {
+        if (comptime !implemented.call_bufferSubData) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_bufferSubData: WebGL2RenderingContextOverloads.bufferSubData is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_bufferSubData(instance, target, dstByteOffset, srcData);
     }
 
     pub fn call_readPixels(instance: *runtime.Instance, x: GLint, y: GLint, width: GLsizei, height: GLsizei, format: GLenum, @"type": GLenum, dstData: ?ArrayBufferView) anyerror!void {
+        if (comptime !implemented.call_readPixels) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_readPixels: WebGL2RenderingContextOverloads.readPixels is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_readPixels(instance, x, y, width, height, format, @"type", dstData);
     }
 
     pub fn call_uniform3iv(instance: *runtime.Instance, location: ?*runtime.Instance, data: Int32List, srcOffset: webidl.Opt(u64), srcLength: webidl.Opt(GLuint)) anyerror!void {
+        if (comptime !implemented.call_uniform3iv) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_uniform3iv: WebGL2RenderingContextOverloads.uniform3iv is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_uniform3iv(instance, location, data, srcOffset, srcLength);
     }
 
     pub fn call_uniform3fv(instance: *runtime.Instance, location: ?*runtime.Instance, data: Float32List, srcOffset: webidl.Opt(u64), srcLength: webidl.Opt(GLuint)) anyerror!void {
+        if (comptime !implemented.call_uniform3fv) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_uniform3fv: WebGL2RenderingContextOverloads.uniform3fv is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_uniform3fv(instance, location, data, srcOffset, srcLength);
     }
 
     pub fn call_uniform1iv(instance: *runtime.Instance, location: ?*runtime.Instance, data: Int32List, srcOffset: webidl.Opt(u64), srcLength: webidl.Opt(GLuint)) anyerror!void {
+        if (comptime !implemented.call_uniform1iv) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_uniform1iv: WebGL2RenderingContextOverloads.uniform1iv is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_uniform1iv(instance, location, data, srcOffset, srcLength);
     }
 
     pub fn call_uniformMatrix2fv(instance: *runtime.Instance, location: ?*runtime.Instance, transpose: GLboolean, data: Float32List, srcOffset: webidl.Opt(u64), srcLength: webidl.Opt(GLuint)) anyerror!void {
+        if (comptime !implemented.call_uniformMatrix2fv) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_uniformMatrix2fv: WebGL2RenderingContextOverloads.uniformMatrix2fv is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_uniformMatrix2fv(instance, location, transpose, data, srcOffset, srcLength);
     }
 
     pub fn call_uniform2iv(instance: *runtime.Instance, location: ?*runtime.Instance, data: Int32List, srcOffset: webidl.Opt(u64), srcLength: webidl.Opt(GLuint)) anyerror!void {
+        if (comptime !implemented.call_uniform2iv) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_uniform2iv: WebGL2RenderingContextOverloads.uniform2iv is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_uniform2iv(instance, location, data, srcOffset, srcLength);
     }
 
     pub fn call_uniform2fv(instance: *runtime.Instance, location: ?*runtime.Instance, data: Float32List, srcOffset: webidl.Opt(u64), srcLength: webidl.Opt(GLuint)) anyerror!void {
+        if (comptime !implemented.call_uniform2fv) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_uniform2fv: WebGL2RenderingContextOverloads.uniform2fv is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_uniform2fv(instance, location, data, srcOffset, srcLength);
     }
 
     pub fn call_uniform1fv(instance: *runtime.Instance, location: ?*runtime.Instance, data: Float32List, srcOffset: webidl.Opt(u64), srcLength: webidl.Opt(GLuint)) anyerror!void {
+        if (comptime !implemented.call_uniform1fv) @compileError("WebGL2RenderingContextOverloadsImpl declares no call_uniform1fv: WebGL2RenderingContextOverloads.uniform1fv is not implemented");
+
         return try WebGL2RenderingContextOverloadsImpl.call_uniform1fv(instance, location, data, srcOffset, srcLength);
     }
 
@@ -361,5 +399,30 @@ pub const WebGL2RenderingContextOverloads = struct {
         .{ "call_uniform2iv", 0, "WebGLUniformLocation" },
         .{ "call_uniform2fv", 0, "WebGLUniformLocation" },
         .{ "call_uniform1fv", 0, "WebGLUniformLocation" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_texSubImage2D = webidl.exposure.overloadSet("WebGL2RenderingContextOverloads", "texSubImage2D", .{ false, @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_texSubImage2D__1"), @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_texSubImage2D__2"), @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_texSubImage2D__3"), @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_texSubImage2D__4") }),
+        .call_uniformMatrix4fv = false, // WebGL2RenderingContextOverloadsImpl.call_uniformMatrix4fv is a NotImplemented stub
+        .call_compressedTexImage2D = webidl.exposure.overloadSet("WebGL2RenderingContextOverloads", "compressedTexImage2D", .{ false, @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_compressedTexImage2D__1") }),
+        .call_uniform4iv = false, // WebGL2RenderingContextOverloadsImpl.call_uniform4iv is a NotImplemented stub
+        .call_texImage2D = webidl.exposure.overloadSet("WebGL2RenderingContextOverloads", "texImage2D", .{ false, @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_texImage2D__1"), @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_texImage2D__2"), @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_texImage2D__3"), @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_texImage2D__4") }),
+        .call_uniformMatrix3fv = false, // WebGL2RenderingContextOverloadsImpl.call_uniformMatrix3fv is a NotImplemented stub
+        .call_compressedTexSubImage2D = webidl.exposure.overloadSet("WebGL2RenderingContextOverloads", "compressedTexSubImage2D", .{ false, @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_compressedTexSubImage2D__1") }),
+        .call_bufferData = webidl.exposure.overloadSet("WebGL2RenderingContextOverloads", "bufferData", .{ false, @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_bufferData__1"), @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_bufferData__2") }),
+        .call_uniform4fv = false, // WebGL2RenderingContextOverloadsImpl.call_uniform4fv is a NotImplemented stub
+        .call_bufferSubData = webidl.exposure.overloadSet("WebGL2RenderingContextOverloads", "bufferSubData", .{ false, @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_bufferSubData__1") }),
+        .call_readPixels = webidl.exposure.overloadSet("WebGL2RenderingContextOverloads", "readPixels", .{ false, @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_readPixels__1"), @hasDecl(WebGL2RenderingContextOverloadsImpl, "call_readPixels__2") }),
+        .call_uniform3iv = false, // WebGL2RenderingContextOverloadsImpl.call_uniform3iv is a NotImplemented stub
+        .call_uniform3fv = false, // WebGL2RenderingContextOverloadsImpl.call_uniform3fv is a NotImplemented stub
+        .call_uniform1iv = false, // WebGL2RenderingContextOverloadsImpl.call_uniform1iv is a NotImplemented stub
+        .call_uniformMatrix2fv = false, // WebGL2RenderingContextOverloadsImpl.call_uniformMatrix2fv is a NotImplemented stub
+        .call_uniform2iv = false, // WebGL2RenderingContextOverloadsImpl.call_uniform2iv is a NotImplemented stub
+        .call_uniform2fv = false, // WebGL2RenderingContextOverloadsImpl.call_uniform2fv is a NotImplemented stub
+        .call_uniform1fv = false, // WebGL2RenderingContextOverloadsImpl.call_uniform1fv is a NotImplemented stub
     };
 };

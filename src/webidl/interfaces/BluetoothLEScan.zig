@@ -32,13 +32,14 @@ pub const BluetoothLEScan = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BluetoothLEScan", implemented, .{
             .{ "filters", "get_filters", null },
             .{ "keepRepeatedDevices", "get_keepRepeatedDevices", null },
             .{ "acceptAllAdvertisements", "get_acceptAllAdvertisements", null },
             .{ "active", "get_active", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -46,10 +47,11 @@ pub const BluetoothLEScan = struct {
             "filters",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "stop", "call_stop", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,15 +62,15 @@ pub const BluetoothLEScan = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BluetoothLEScan", implemented, .{
             .{ "filters", "get_filters", null },
             .{ "keepRepeatedDevices", "get_keepRepeatedDevices", null },
             .{ "acceptAllAdvertisements", "get_acceptAllAdvertisements", null },
             .{ "active", "get_active", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BluetoothLEScan", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -82,12 +84,12 @@ pub const BluetoothLEScan = struct {
     );
 
     const delegates = .{
-        .get_acceptAllAdvertisements = &get_acceptAllAdvertisements,
-        .get_active = &get_active,
-        .get_filters = &get_filters,
-        .get_keepRepeatedDevices = &get_keepRepeatedDevices,
+        .get_acceptAllAdvertisements = if (implemented.get_acceptAllAdvertisements) &get_acceptAllAdvertisements else null,
+        .get_active = if (implemented.get_active) &get_active else null,
+        .get_filters = if (implemented.get_filters) &get_filters else null,
+        .get_keepRepeatedDevices = if (implemented.get_keepRepeatedDevices) &get_keepRepeatedDevices else null,
 
-        .call_stop = &call_stop,
+        .call_stop = if (implemented.call_stop) &call_stop else null,
 
         .deinit = &deinit,
     };
@@ -178,22 +180,39 @@ pub const BluetoothLEScan = struct {
     }
 
     pub fn get_filters(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_filters) @compileError("BluetoothLEScanImpl declares no get_filters: BluetoothLEScan.filters is not implemented");
         return try BluetoothLEScanImpl.get_filters(instance);
     }
 
     pub fn get_keepRepeatedDevices(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_keepRepeatedDevices) @compileError("BluetoothLEScanImpl declares no get_keepRepeatedDevices: BluetoothLEScan.keepRepeatedDevices is not implemented");
         return try BluetoothLEScanImpl.get_keepRepeatedDevices(instance);
     }
 
     pub fn get_acceptAllAdvertisements(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_acceptAllAdvertisements) @compileError("BluetoothLEScanImpl declares no get_acceptAllAdvertisements: BluetoothLEScan.acceptAllAdvertisements is not implemented");
         return try BluetoothLEScanImpl.get_acceptAllAdvertisements(instance);
     }
 
     pub fn get_active(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_active) @compileError("BluetoothLEScanImpl declares no get_active: BluetoothLEScan.active is not implemented");
         return try BluetoothLEScanImpl.get_active(instance);
     }
 
     pub fn call_stop(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_stop) @compileError("BluetoothLEScanImpl declares no call_stop: BluetoothLEScan.stop is not implemented");
         return try BluetoothLEScanImpl.call_stop(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_filters = false, // BluetoothLEScanImpl.get_filters is a NotImplemented stub
+        .get_keepRepeatedDevices = false, // BluetoothLEScanImpl.get_keepRepeatedDevices is a NotImplemented stub
+        .get_acceptAllAdvertisements = false, // BluetoothLEScanImpl.get_acceptAllAdvertisements is a NotImplemented stub
+        .get_active = false, // BluetoothLEScanImpl.get_active is a NotImplemented stub
+        .call_stop = false, // BluetoothLEScanImpl.call_stop is a NotImplemented stub
+    };
 };

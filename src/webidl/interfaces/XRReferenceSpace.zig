@@ -38,15 +38,17 @@ pub const XRReferenceSpace = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRReferenceSpace", implemented, .{
             .{ "onreset", "get_onreset", "set_onreset" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getOffsetReferenceSpace", "call_getOffsetReferenceSpace", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -62,12 +64,12 @@ pub const XRReferenceSpace = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRReferenceSpace", implemented, .{
             .{ "onreset", "get_onreset", "set_onreset" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRReferenceSpace", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -81,11 +83,11 @@ pub const XRReferenceSpace = struct {
     );
 
     const delegates = .{
-        .get_onreset = &get_onreset,
+        .get_onreset = if (implemented.get_onreset) &get_onreset else null,
 
-        .set_onreset = &set_onreset,
+        .set_onreset = if (implemented.set_onreset) &set_onreset else null,
 
-        .call_getOffsetReferenceSpace = &call_getOffsetReferenceSpace,
+        .call_getOffsetReferenceSpace = if (implemented.call_getOffsetReferenceSpace) &call_getOffsetReferenceSpace else null,
 
         .deinit = &deinit,
     };
@@ -180,17 +182,18 @@ pub const XRReferenceSpace = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onreset(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRReferenceSpaceImpl, "get_onreset")) return try XRReferenceSpaceImpl.get_onreset(instance);
+        if (comptime !@hasDecl(XRReferenceSpaceImpl, "get_onreset")) @compileError("XRReferenceSpaceImpl.get_onreset was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onreset");
     }
 
     pub fn set_onreset(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRReferenceSpaceImpl, "set_onreset")) return try XRReferenceSpaceImpl.set_onreset(instance, value);
+        if (comptime !@hasDecl(XRReferenceSpaceImpl, "set_onreset")) @compileError("XRReferenceSpaceImpl.set_onreset was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onreset", value);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_getOffsetReferenceSpace(instance: *runtime.Instance, originOffset: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getOffsetReferenceSpace) @compileError("XRReferenceSpaceImpl declares no call_getOffsetReferenceSpace: XRReferenceSpace.getOffsetReferenceSpace is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try XRReferenceSpaceImpl.call_getOffsetReferenceSpace(instance, originOffset);
@@ -211,5 +214,15 @@ pub const XRReferenceSpace = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_getOffsetReferenceSpace",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onreset = true,
+        .set_onreset = true,
+        .call_getOffsetReferenceSpace = false, // XRReferenceSpaceImpl.call_getOffsetReferenceSpace is a NotImplemented stub
     };
 };

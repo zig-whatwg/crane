@@ -136,6 +136,7 @@ pub const usage =
     \\Browser & network options:
     \\  --user-data-dir=<dir>            Profile directory (also --userDataDir)
     \\  --isolated                       In-memory Browser without a profile dir
+    \\  --renderer-process-limit=<n>     Run a context's tabs on up to n threads (default 1)
     \\  --viewport=<WxH>                 Initial viewport in CSS px (e.g. 1280x720)
     \\  --accept-insecure-certs          Skip TLS certificate verification
     \\  --ca-bundle=<pem>                Additional trusted CA bundle PEM
@@ -475,7 +476,11 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, mcp_token: browse
 
     var proxy_rules = try browser_cli.chromeProxyRules(allocator, options);
     defer if (proxy_rules) |*rules| rules.deinit();
-    const config = browser_cli.browserConfig(options, if (proxy_rules) |*rules| rules else null);
+    // The default context's Profile (--renderer-process-limit): let go
+    // after the server and the Browser below have stopped.
+    const default_profile = try browser_cli.defaultProfile(allocator, options);
+    defer if (default_profile) |p| p.release();
+    const config = browser_cli.browserConfigWith(options, if (proxy_rules) |*rules| rules else null, default_profile);
 
     // Async-signal-safe wake pipe for SIGINT, SIGTERM, and Browser.close.
     var wake_pipe: [2]std.posix.fd_t = .{ -1, -1 };
@@ -566,6 +571,8 @@ fn serveDaemon(allocator: std.mem.Allocator, options: Options, mcp_token: browse
                 .user_agent = options.user_agent orelse "",
                 .default_host = host,
                 .context_config = config,
+                .default_profile = default_profile,
+                .renderer_limit = options.renderer_process_limit,
                 .on_close = .{ .context = &close_ctx, .run = CloseCtx.onClose },
             }) catch |err| {
                 try err_out.print("crane: remote debugging could not start: {t}\n", .{err});

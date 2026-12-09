@@ -32,11 +32,13 @@ pub const EXT_disjoint_timer_query = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("EXT_disjoint_timer_query", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createQueryEXT", "call_createQueryEXT", 0 },
             .{ "deleteQueryEXT", "call_deleteQueryEXT", 1 },
             .{ "isQueryEXT", "call_isQueryEXT", 1 },
@@ -45,7 +47,7 @@ pub const EXT_disjoint_timer_query = struct {
             .{ "queryCounterEXT", "call_queryCounterEXT", 2 },
             .{ "getQueryEXT", "call_getQueryEXT", 2 },
             .{ "getQueryObjectEXT", "call_getQueryObjectEXT", 2 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -74,10 +76,10 @@ pub const EXT_disjoint_timer_query = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("EXT_disjoint_timer_query", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("EXT_disjoint_timer_query", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -138,14 +140,14 @@ pub const EXT_disjoint_timer_query = struct {
         .get_TIMESTAMP_EXT = &get_TIMESTAMP_EXT,
         .get_TIME_ELAPSED_EXT = &get_TIME_ELAPSED_EXT,
 
-        .call_beginQueryEXT = &call_beginQueryEXT,
-        .call_createQueryEXT = &call_createQueryEXT,
-        .call_deleteQueryEXT = &call_deleteQueryEXT,
-        .call_endQueryEXT = &call_endQueryEXT,
-        .call_getQueryEXT = &call_getQueryEXT,
-        .call_getQueryObjectEXT = &call_getQueryObjectEXT,
-        .call_isQueryEXT = &call_isQueryEXT,
-        .call_queryCounterEXT = &call_queryCounterEXT,
+        .call_beginQueryEXT = if (implemented.call_beginQueryEXT) &call_beginQueryEXT else null,
+        .call_createQueryEXT = if (implemented.call_createQueryEXT) &call_createQueryEXT else null,
+        .call_deleteQueryEXT = if (implemented.call_deleteQueryEXT) &call_deleteQueryEXT else null,
+        .call_endQueryEXT = if (implemented.call_endQueryEXT) &call_endQueryEXT else null,
+        .call_getQueryEXT = if (implemented.call_getQueryEXT) &call_getQueryEXT else null,
+        .call_getQueryObjectEXT = if (implemented.call_getQueryObjectEXT) &call_getQueryObjectEXT else null,
+        .call_isQueryEXT = if (implemented.call_isQueryEXT) &call_isQueryEXT else null,
+        .call_queryCounterEXT = if (implemented.call_queryCounterEXT) &call_queryCounterEXT else null,
 
         .deinit = &deinit,
     };
@@ -236,35 +238,50 @@ pub const EXT_disjoint_timer_query = struct {
     }
 
     pub fn call_getQueryObjectEXT(instance: *runtime.Instance, query: *runtime.Instance, pname: GLenum) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getQueryObjectEXT) @compileError("EXT_disjoint_timer_queryImpl declares no call_getQueryObjectEXT: EXT_disjoint_timer_query.getQueryObjectEXT is not implemented");
+
         return try EXT_disjoint_timer_queryImpl.call_getQueryObjectEXT(instance, query, pname);
     }
 
     pub fn call_queryCounterEXT(instance: *runtime.Instance, query: *runtime.Instance, target: GLenum) anyerror!void {
+        if (comptime !implemented.call_queryCounterEXT) @compileError("EXT_disjoint_timer_queryImpl declares no call_queryCounterEXT: EXT_disjoint_timer_query.queryCounterEXT is not implemented");
+
         return try EXT_disjoint_timer_queryImpl.call_queryCounterEXT(instance, query, target);
     }
 
     pub fn call_beginQueryEXT(instance: *runtime.Instance, target: GLenum, query: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_beginQueryEXT) @compileError("EXT_disjoint_timer_queryImpl declares no call_beginQueryEXT: EXT_disjoint_timer_query.beginQueryEXT is not implemented");
+
         return try EXT_disjoint_timer_queryImpl.call_beginQueryEXT(instance, target, query);
     }
 
     pub fn call_createQueryEXT(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createQueryEXT) @compileError("EXT_disjoint_timer_queryImpl declares no call_createQueryEXT: EXT_disjoint_timer_query.createQueryEXT is not implemented");
         return try EXT_disjoint_timer_queryImpl.call_createQueryEXT(instance);
     }
 
     pub fn call_endQueryEXT(instance: *runtime.Instance, target: GLenum) anyerror!void {
+        if (comptime !implemented.call_endQueryEXT) @compileError("EXT_disjoint_timer_queryImpl declares no call_endQueryEXT: EXT_disjoint_timer_query.endQueryEXT is not implemented");
+
         return try EXT_disjoint_timer_queryImpl.call_endQueryEXT(instance, target);
     }
 
     pub fn call_getQueryEXT(instance: *runtime.Instance, target: GLenum, pname: GLenum) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getQueryEXT) @compileError("EXT_disjoint_timer_queryImpl declares no call_getQueryEXT: EXT_disjoint_timer_query.getQueryEXT is not implemented");
+
         return try EXT_disjoint_timer_queryImpl.call_getQueryEXT(instance, target, pname);
     }
 
     /// Extended attributes: [WebGLHandlesContextLoss]
     pub fn call_isQueryEXT(instance: *runtime.Instance, query: ?*runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_isQueryEXT) @compileError("EXT_disjoint_timer_queryImpl declares no call_isQueryEXT: EXT_disjoint_timer_query.isQueryEXT is not implemented");
+
         return try EXT_disjoint_timer_queryImpl.call_isQueryEXT(instance, query);
     }
 
     pub fn call_deleteQueryEXT(instance: *runtime.Instance, query: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteQueryEXT) @compileError("EXT_disjoint_timer_queryImpl declares no call_deleteQueryEXT: EXT_disjoint_timer_query.deleteQueryEXT is not implemented");
+
         return try EXT_disjoint_timer_queryImpl.call_deleteQueryEXT(instance, query);
     }
 
@@ -278,5 +295,20 @@ pub const EXT_disjoint_timer_query = struct {
         .{ "call_beginQueryEXT", 1, "WebGLTimerQueryEXT" },
         .{ "call_isQueryEXT", 0, "WebGLTimerQueryEXT" },
         .{ "call_deleteQueryEXT", 0, "WebGLTimerQueryEXT" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_getQueryObjectEXT = false, // EXT_disjoint_timer_queryImpl.call_getQueryObjectEXT is a NotImplemented stub
+        .call_queryCounterEXT = false, // EXT_disjoint_timer_queryImpl.call_queryCounterEXT is a NotImplemented stub
+        .call_beginQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_beginQueryEXT is a NotImplemented stub
+        .call_createQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_createQueryEXT is a NotImplemented stub
+        .call_endQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_endQueryEXT is a NotImplemented stub
+        .call_getQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_getQueryEXT is a NotImplemented stub
+        .call_isQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_isQueryEXT is a NotImplemented stub
+        .call_deleteQueryEXT = false, // EXT_disjoint_timer_queryImpl.call_deleteQueryEXT is a NotImplemented stub
     };
 };

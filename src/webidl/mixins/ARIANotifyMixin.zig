@@ -25,5 +25,15 @@ pub fn installHooks() void {
 }
 
 pub fn call_ariaNotify(instance: *runtime.Instance, announcement: runtime.DOMString, options: webidl.Opt(AriaNotificationOptions)) anyerror!void {
+    if (comptime !implemented.call_ariaNotify) @compileError("ARIANotifyMixinImpl declares no call_ariaNotify: ARIANotifyMixin.ariaNotify is not implemented");
+
     return try ARIANotifyMixinImpl.call_ariaNotify(instance, announcement, options);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .call_ariaNotify = false, // ARIANotifyMixinImpl.call_ariaNotify is a NotImplemented stub
+};

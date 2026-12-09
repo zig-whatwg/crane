@@ -30,16 +30,18 @@ pub const MediaKeyStatusMap = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaKeyStatusMap", implemented, .{
             .{ "size", "get_size", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "has", "call_has", 1 },
             .{ "get", "call_get", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,12 +53,12 @@ pub const MediaKeyStatusMap = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaKeyStatusMap", implemented, .{
             .{ "size", "get_size", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaKeyStatusMap", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -76,10 +78,10 @@ pub const MediaKeyStatusMap = struct {
     );
 
     const delegates = .{
-        .get_size = &get_size,
+        .get_size = if (implemented.get_size) &get_size else null,
 
-        .call_get = &call_get,
-        .call_has = &call_has,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_has = if (implemented.call_has) &call_has else null,
 
         .deinit = &deinit,
     };
@@ -170,16 +172,31 @@ pub const MediaKeyStatusMap = struct {
     }
 
     pub fn get_size(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_size) @compileError("MediaKeyStatusMapImpl declares no get_size: MediaKeyStatusMap.size is not implemented");
         return try MediaKeyStatusMapImpl.get_size(instance);
     }
 
     pub fn call_has(instance: *runtime.Instance, keyId: BufferSource) anyerror!bool {
+        if (comptime !implemented.call_has) @compileError("MediaKeyStatusMapImpl declares no call_has: MediaKeyStatusMap.has is not implemented");
+
         return try MediaKeyStatusMapImpl.call_has(instance, keyId);
     }
 
     pub fn call_get(instance: *runtime.Instance, keyId: BufferSource) anyerror!MediaKeyStatusOrUndefined {
+        if (comptime !implemented.call_get) @compileError("MediaKeyStatusMapImpl declares no call_get: MediaKeyStatusMap.get is not implemented");
+
         return try MediaKeyStatusMapImpl.call_get(instance, keyId);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_size = false, // MediaKeyStatusMapImpl.get_size is a NotImplemented stub
+        .call_has = false, // MediaKeyStatusMapImpl.call_has is a NotImplemented stub
+        .call_get = false, // MediaKeyStatusMapImpl.call_get is a NotImplemented stub
+    };
 
     /// Get entries for pair iterable support (used by V8 for iteration)
     /// Returns slice of entries with .name and .value fields

@@ -31,16 +31,18 @@ pub const ImageTrackList = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ImageTrackList", implemented, .{
             .{ "ready", "get_ready", null },
             .{ "length", "get_length", null },
             .{ "selectedIndex", "get_selectedIndex", null },
             .{ "selectedTrack", "get_selectedTrack", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -49,15 +51,15 @@ pub const ImageTrackList = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ImageTrackList", implemented, .{
             .{ "ready", "get_ready", null },
             .{ "length", "get_length", null },
             .{ "selectedIndex", "get_selectedIndex", null },
             .{ "selectedTrack", "get_selectedTrack", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ImageTrackList", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -78,10 +80,10 @@ pub const ImageTrackList = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
-        .get_ready = &get_ready,
-        .get_selectedIndex = &get_selectedIndex,
-        .get_selectedTrack = &get_selectedTrack,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_ready = if (implemented.get_ready) &get_ready else null,
+        .get_selectedIndex = if (implemented.get_selectedIndex) &get_selectedIndex else null,
+        .get_selectedTrack = if (implemented.get_selectedTrack) &get_selectedTrack else null,
 
         .deinit = &deinit,
     };
@@ -172,18 +174,22 @@ pub const ImageTrackList = struct {
     }
 
     pub fn get_ready(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_ready) @compileError("ImageTrackListImpl declares no get_ready: ImageTrackList.ready is not implemented");
         return try ImageTrackListImpl.get_ready(instance);
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("ImageTrackListImpl declares no get_length: ImageTrackList.length is not implemented");
         return try ImageTrackListImpl.get_length(instance);
     }
 
     pub fn get_selectedIndex(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_selectedIndex) @compileError("ImageTrackListImpl declares no get_selectedIndex: ImageTrackList.selectedIndex is not implemented");
         return try ImageTrackListImpl.get_selectedIndex(instance);
     }
 
     pub fn get_selectedTrack(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_selectedTrack) @compileError("ImageTrackListImpl declares no get_selectedTrack: ImageTrackList.selectedTrack is not implemented");
         return try ImageTrackListImpl.get_selectedTrack(instance);
     }
 
@@ -200,5 +206,16 @@ pub const ImageTrackList = struct {
     /// So does a promise-typed attribute's getter.
     pub const promise_returning = .{
         "get_ready",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_ready = false, // ImageTrackListImpl.get_ready is a NotImplemented stub
+        .get_length = false, // ImageTrackListImpl.get_length is a NotImplemented stub
+        .get_selectedIndex = false, // ImageTrackListImpl.get_selectedIndex is a NotImplemented stub
+        .get_selectedTrack = @hasDecl(ImageTrackListImpl, "get_selectedTrack"),
     };
 };

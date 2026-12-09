@@ -30,16 +30,18 @@ pub const Exception = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Exception", implemented, .{
             .{ "stack", "get_stack", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getArg", "call_getArg", 2 },
             .{ "is", "call_is", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,14 +53,14 @@ pub const Exception = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Exception", implemented, .{
             .{ "stack", "get_stack", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Exception", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -70,10 +72,10 @@ pub const Exception = struct {
     );
 
     const delegates = .{
-        .get_stack = &get_stack,
+        .get_stack = if (implemented.get_stack) &get_stack else null,
 
-        .call_getArg = &call_getArg,
-        .call_is = &call_is,
+        .call_getArg = if (implemented.call_getArg) &call_getArg else null,
+        .call_is = if (implemented.call_is) &call_is else null,
 
         .deinit = &deinit,
     };
@@ -169,6 +171,7 @@ pub const Exception = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, exceptionTag: *runtime.Instance, payload: runtime.JSValue, options: webidl.Opt(ExceptionOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ExceptionImpl declares no call_constructor: Exception's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ExceptionImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -193,14 +196,19 @@ pub const Exception = struct {
     };
 
     pub fn get_stack(instance: *runtime.Instance) anyerror!DOMStringOrUndefined {
+        if (comptime !implemented.get_stack) @compileError("ExceptionImpl declares no get_stack: Exception.stack is not implemented");
         return try ExceptionImpl.get_stack(instance);
     }
 
     pub fn call_getArg(instance: *runtime.Instance, exceptionTag: *runtime.Instance, index: u32) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getArg) @compileError("ExceptionImpl declares no call_getArg: Exception.getArg is not implemented");
+
         return try ExceptionImpl.call_getArg(instance, exceptionTag, index);
     }
 
     pub fn call_is(instance: *runtime.Instance, exceptionTag: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_is) @compileError("ExceptionImpl declares no call_is: Exception.is is not implemented");
+
         return try ExceptionImpl.call_is(instance, exceptionTag);
     }
 
@@ -218,5 +226,16 @@ pub const Exception = struct {
     /// an attribute setter's value is bit 0).
     pub const enforce_range = .{
         .{ "call_getArg", 0b10 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_stack = false, // ExceptionImpl.get_stack is a NotImplemented stub
+        .call_getArg = false, // ExceptionImpl.call_getArg is a NotImplemented stub
+        .call_is = false, // ExceptionImpl.call_is is a NotImplemented stub
+        .call_constructor = @hasDecl(ExceptionImpl, "call_constructor"),
     };
 };

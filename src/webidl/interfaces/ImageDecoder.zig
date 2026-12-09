@@ -35,25 +35,27 @@ pub const ImageDecoder = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ImageDecoder", implemented, .{
             .{ "type", "get_type", null },
             .{ "complete", "get_complete", null },
             .{ "completed", "get_completed", null },
             .{ "tracks", "get_tracks", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "decode", "call_decode", 0 },
             .{ "reset", "call_reset", 0 },
             .{ "close", "call_close", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "isTypeSupported", "call_static_isTypeSupported", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -67,17 +69,17 @@ pub const ImageDecoder = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ImageDecoder", implemented, .{
             .{ "type", "get_type", null },
             .{ "complete", "get_complete", null },
             .{ "completed", "get_completed", null },
             .{ "tracks", "get_tracks", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ImageDecoder", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -89,14 +91,14 @@ pub const ImageDecoder = struct {
     );
 
     const delegates = .{
-        .get_complete = &get_complete,
-        .get_completed = &get_completed,
-        .get_tracks = &get_tracks,
-        .get_type = &get_type,
+        .get_complete = if (implemented.get_complete) &get_complete else null,
+        .get_completed = if (implemented.get_completed) &get_completed else null,
+        .get_tracks = if (implemented.get_tracks) &get_tracks else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .call_close = &call_close,
-        .call_decode = &call_decode,
-        .call_reset = &call_reset,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_decode = if (implemented.call_decode) &call_decode else null,
+        .call_reset = if (implemented.call_reset) &call_reset else null,
 
         .deinit = &deinit,
     };
@@ -192,6 +194,7 @@ pub const ImageDecoder = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: ImageDecoderInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ImageDecoderImpl declares no call_constructor: ImageDecoder's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ImageDecoderImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -209,34 +212,44 @@ pub const ImageDecoder = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("ImageDecoderImpl declares no get_type: ImageDecoder.type is not implemented");
         return try ImageDecoderImpl.get_type(instance);
     }
 
     pub fn get_complete(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_complete) @compileError("ImageDecoderImpl declares no get_complete: ImageDecoder.complete is not implemented");
         return try ImageDecoderImpl.get_complete(instance);
     }
 
     pub fn get_completed(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_completed) @compileError("ImageDecoderImpl declares no get_completed: ImageDecoder.completed is not implemented");
         return try ImageDecoderImpl.get_completed(instance);
     }
 
     pub fn get_tracks(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_tracks) @compileError("ImageDecoderImpl declares no get_tracks: ImageDecoder.tracks is not implemented");
         return try ImageDecoderImpl.get_tracks(instance);
     }
 
     pub fn call_reset(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_reset) @compileError("ImageDecoderImpl declares no call_reset: ImageDecoder.reset is not implemented");
         return try ImageDecoderImpl.call_reset(instance);
     }
 
     pub fn call_decode(instance: *runtime.Instance, options: webidl.Opt(ImageDecodeOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_decode) @compileError("ImageDecoderImpl declares no call_decode: ImageDecoder.decode is not implemented");
+
         return try ImageDecoderImpl.call_decode(instance, options);
     }
 
     pub fn call_static_isTypeSupported(instance: *runtime.Instance, @"type": runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_isTypeSupported) @compileError("ImageDecoderImpl declares no call_static_isTypeSupported: ImageDecoder.isTypeSupported is not implemented");
+
         return try ImageDecoderImpl.call_static_isTypeSupported(instance, @"type");
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("ImageDecoderImpl declares no call_close: ImageDecoder.close is not implemented");
         return try ImageDecoderImpl.call_close(instance);
     }
 
@@ -247,5 +260,21 @@ pub const ImageDecoder = struct {
         "get_completed",
         "call_decode",
         "call_static_isTypeSupported",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = false, // ImageDecoderImpl.get_type is a NotImplemented stub
+        .get_complete = false, // ImageDecoderImpl.get_complete is a NotImplemented stub
+        .get_completed = false, // ImageDecoderImpl.get_completed is a NotImplemented stub
+        .get_tracks = false, // ImageDecoderImpl.get_tracks is a NotImplemented stub
+        .call_reset = false, // ImageDecoderImpl.call_reset is a NotImplemented stub
+        .call_decode = false, // ImageDecoderImpl.call_decode is a NotImplemented stub
+        .call_static_isTypeSupported = false, // ImageDecoderImpl.call_static_isTypeSupported is a NotImplemented stub
+        .call_close = false, // ImageDecoderImpl.call_close is a NotImplemented stub
+        .call_constructor = @hasDecl(ImageDecoderImpl, "call_constructor"),
     };
 };

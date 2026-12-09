@@ -35,12 +35,13 @@ pub const CSSParserAtRule = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSParserAtRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "prelude", "get_prelude", null },
             .{ "body", "get_body", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -49,10 +50,11 @@ pub const CSSParserAtRule = struct {
             "body",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toString", "serialize", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -63,16 +65,16 @@ pub const CSSParserAtRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSParserAtRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "prelude", "get_prelude", null },
             .{ "body", "get_body", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSParserAtRule", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -84,9 +86,9 @@ pub const CSSParserAtRule = struct {
     );
 
     const delegates = .{
-        .get_body = &get_body,
-        .get_name = &get_name,
-        .get_prelude = &get_prelude,
+        .get_body = if (implemented.get_body) &get_body else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_prelude = if (implemented.get_prelude) &get_prelude else null,
 
         .deinit = &deinit,
     };
@@ -184,6 +186,7 @@ pub const CSSParserAtRule = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, name: runtime.DOMString, prelude: runtime.JSValue, body: webidl.Opt(?runtime.JSValue)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSParserAtRuleImpl declares no call_constructor: CSSParserAtRule's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSParserAtRuleImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -208,24 +211,41 @@ pub const CSSParserAtRule = struct {
     };
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("CSSParserAtRuleImpl declares no get_name: CSSParserAtRule.name is not implemented");
         return try CSSParserAtRuleImpl.get_name(instance);
     }
 
     pub fn get_prelude(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_prelude) @compileError("CSSParserAtRuleImpl declares no get_prelude: CSSParserAtRule.prelude is not implemented");
         return try CSSParserAtRuleImpl.get_prelude(instance);
     }
 
     pub fn get_body(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_body) @compileError("CSSParserAtRuleImpl declares no get_body: CSSParserAtRule.body is not implemented");
         return try CSSParserAtRuleImpl.get_body(instance);
     }
 
     pub fn call_stringifier(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_stringifier) @compileError("CSSParserAtRuleImpl declares no call_stringifier: CSSParserAtRule.stringifier is not implemented");
         return try CSSParserAtRuleImpl.call_stringifier(instance);
     }
 
     /// Stringifier delegate - toString() implementation
     /// Per WebIDL spec: https://webidl.spec.whatwg.org/#es-stringifier
     pub fn serialize(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.serialize) @compileError("CSSParserAtRuleImpl declares no serialize: CSSParserAtRule.toString is not implemented");
         return try CSSParserAtRuleImpl.serialize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = false, // CSSParserAtRuleImpl.get_name is a NotImplemented stub
+        .get_prelude = false, // CSSParserAtRuleImpl.get_prelude is a NotImplemented stub
+        .get_body = @hasDecl(CSSParserAtRuleImpl, "get_body"),
+        .serialize = @hasDecl(CSSParserAtRuleImpl, "serialize"),
+        .call_constructor = @hasDecl(CSSParserAtRuleImpl, "call_constructor"),
+    };
 };

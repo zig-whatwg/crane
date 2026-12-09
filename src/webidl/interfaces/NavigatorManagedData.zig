@@ -37,20 +37,22 @@ pub const NavigatorManagedData = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigatorManagedData", implemented, .{
             .{ "onmanagedconfigurationchange", "get_onmanagedconfigurationchange", "set_onmanagedconfigurationchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getManagedConfiguration", "call_getManagedConfiguration", 1 },
             .{ "getAnnotatedAssetId", "call_getAnnotatedAssetId", 0 },
             .{ "getAnnotatedLocation", "call_getAnnotatedLocation", 0 },
             .{ "getDirectoryId", "call_getDirectoryId", 0 },
             .{ "getHostname", "call_getHostname", 0 },
             .{ "getSerialNumber", "call_getSerialNumber", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -71,12 +73,12 @@ pub const NavigatorManagedData = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NavigatorManagedData", implemented, .{
             .{ "onmanagedconfigurationchange", "get_onmanagedconfigurationchange", "set_onmanagedconfigurationchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigatorManagedData", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -90,16 +92,16 @@ pub const NavigatorManagedData = struct {
     );
 
     const delegates = .{
-        .get_onmanagedconfigurationchange = &get_onmanagedconfigurationchange,
+        .get_onmanagedconfigurationchange = if (implemented.get_onmanagedconfigurationchange) &get_onmanagedconfigurationchange else null,
 
-        .set_onmanagedconfigurationchange = &set_onmanagedconfigurationchange,
+        .set_onmanagedconfigurationchange = if (implemented.set_onmanagedconfigurationchange) &set_onmanagedconfigurationchange else null,
 
-        .call_getAnnotatedAssetId = &call_getAnnotatedAssetId,
-        .call_getAnnotatedLocation = &call_getAnnotatedLocation,
-        .call_getDirectoryId = &call_getDirectoryId,
-        .call_getHostname = &call_getHostname,
-        .call_getManagedConfiguration = &call_getManagedConfiguration,
-        .call_getSerialNumber = &call_getSerialNumber,
+        .call_getAnnotatedAssetId = if (implemented.call_getAnnotatedAssetId) &call_getAnnotatedAssetId else null,
+        .call_getAnnotatedLocation = if (implemented.call_getAnnotatedLocation) &call_getAnnotatedLocation else null,
+        .call_getDirectoryId = if (implemented.call_getDirectoryId) &call_getDirectoryId else null,
+        .call_getHostname = if (implemented.call_getHostname) &call_getHostname else null,
+        .call_getManagedConfiguration = if (implemented.call_getManagedConfiguration) &call_getManagedConfiguration else null,
+        .call_getSerialNumber = if (implemented.call_getSerialNumber) &call_getSerialNumber else null,
 
         .deinit = &deinit,
     };
@@ -194,36 +196,43 @@ pub const NavigatorManagedData = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onmanagedconfigurationchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(NavigatorManagedDataImpl, "get_onmanagedconfigurationchange")) return try NavigatorManagedDataImpl.get_onmanagedconfigurationchange(instance);
+        if (comptime !@hasDecl(NavigatorManagedDataImpl, "get_onmanagedconfigurationchange")) @compileError("NavigatorManagedDataImpl.get_onmanagedconfigurationchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onmanagedconfigurationchange");
     }
 
     pub fn set_onmanagedconfigurationchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(NavigatorManagedDataImpl, "set_onmanagedconfigurationchange")) return try NavigatorManagedDataImpl.set_onmanagedconfigurationchange(instance, value);
+        if (comptime !@hasDecl(NavigatorManagedDataImpl, "set_onmanagedconfigurationchange")) @compileError("NavigatorManagedDataImpl.set_onmanagedconfigurationchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onmanagedconfigurationchange", value);
     }
 
     pub fn call_getManagedConfiguration(instance: *runtime.Instance, keys: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getManagedConfiguration) @compileError("NavigatorManagedDataImpl declares no call_getManagedConfiguration: NavigatorManagedData.getManagedConfiguration is not implemented");
+
         return try NavigatorManagedDataImpl.call_getManagedConfiguration(instance, keys);
     }
 
     pub fn call_getAnnotatedLocation(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAnnotatedLocation) @compileError("NavigatorManagedDataImpl declares no call_getAnnotatedLocation: NavigatorManagedData.getAnnotatedLocation is not implemented");
         return try NavigatorManagedDataImpl.call_getAnnotatedLocation(instance);
     }
 
     pub fn call_getAnnotatedAssetId(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAnnotatedAssetId) @compileError("NavigatorManagedDataImpl declares no call_getAnnotatedAssetId: NavigatorManagedData.getAnnotatedAssetId is not implemented");
         return try NavigatorManagedDataImpl.call_getAnnotatedAssetId(instance);
     }
 
     pub fn call_getDirectoryId(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getDirectoryId) @compileError("NavigatorManagedDataImpl declares no call_getDirectoryId: NavigatorManagedData.getDirectoryId is not implemented");
         return try NavigatorManagedDataImpl.call_getDirectoryId(instance);
     }
 
     pub fn call_getHostname(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getHostname) @compileError("NavigatorManagedDataImpl declares no call_getHostname: NavigatorManagedData.getHostname is not implemented");
         return try NavigatorManagedDataImpl.call_getHostname(instance);
     }
 
     pub fn call_getSerialNumber(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getSerialNumber) @compileError("NavigatorManagedDataImpl declares no call_getSerialNumber: NavigatorManagedData.getSerialNumber is not implemented");
         return try NavigatorManagedDataImpl.call_getSerialNumber(instance);
     }
 
@@ -239,5 +248,20 @@ pub const NavigatorManagedData = struct {
         "call_getDirectoryId",
         "call_getHostname",
         "call_getSerialNumber",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onmanagedconfigurationchange = true,
+        .set_onmanagedconfigurationchange = true,
+        .call_getManagedConfiguration = false, // NavigatorManagedDataImpl.call_getManagedConfiguration is a NotImplemented stub
+        .call_getAnnotatedLocation = false, // NavigatorManagedDataImpl.call_getAnnotatedLocation is a NotImplemented stub
+        .call_getAnnotatedAssetId = false, // NavigatorManagedDataImpl.call_getAnnotatedAssetId is a NotImplemented stub
+        .call_getDirectoryId = false, // NavigatorManagedDataImpl.call_getDirectoryId is a NotImplemented stub
+        .call_getHostname = false, // NavigatorManagedDataImpl.call_getHostname is a NotImplemented stub
+        .call_getSerialNumber = false, // NavigatorManagedDataImpl.call_getSerialNumber is a NotImplemented stub
     };
 };

@@ -44,15 +44,17 @@ pub const AudioWorkletNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioWorkletNode", implemented, .{
             .{ "parameters", "get_parameters", null },
             .{ "port", "get_port", null },
             .{ "onprocessorerror", "get_onprocessorerror", "set_onprocessorerror" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -75,16 +77,16 @@ pub const AudioWorkletNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioWorkletNode", implemented, .{
             .{ "parameters", "get_parameters", null },
             .{ "port", "get_port", null },
             .{ "onprocessorerror", "get_onprocessorerror", "set_onprocessorerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioWorkletNode", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -96,11 +98,11 @@ pub const AudioWorkletNode = struct {
     );
 
     const delegates = .{
-        .get_onprocessorerror = &get_onprocessorerror,
-        .get_parameters = &get_parameters,
-        .get_port = &get_port,
+        .get_onprocessorerror = if (implemented.get_onprocessorerror) &get_onprocessorerror else null,
+        .get_parameters = if (implemented.get_parameters) &get_parameters else null,
+        .get_port = if (implemented.get_port) &get_port else null,
 
-        .set_onprocessorerror = &set_onprocessorerror,
+        .set_onprocessorerror = if (implemented.set_onprocessorerror) &set_onprocessorerror else null,
 
         .deinit = &deinit,
     };
@@ -198,6 +200,7 @@ pub const AudioWorkletNode = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, context: *runtime.Instance, name: runtime.DOMString, options: webidl.Opt(AudioWorkletNodeOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AudioWorkletNodeImpl declares no call_constructor: AudioWorkletNode's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AudioWorkletNodeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -222,25 +225,39 @@ pub const AudioWorkletNode = struct {
     };
 
     pub fn get_parameters(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_parameters) @compileError("AudioWorkletNodeImpl declares no get_parameters: AudioWorkletNode.parameters is not implemented");
         return try AudioWorkletNodeImpl.get_parameters(instance);
     }
 
     pub fn get_port(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_port) @compileError("AudioWorkletNodeImpl declares no get_port: AudioWorkletNode.port is not implemented");
         return try AudioWorkletNodeImpl.get_port(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onprocessorerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioWorkletNodeImpl, "get_onprocessorerror")) return try AudioWorkletNodeImpl.get_onprocessorerror(instance);
+        if (comptime !@hasDecl(AudioWorkletNodeImpl, "get_onprocessorerror")) @compileError("AudioWorkletNodeImpl.get_onprocessorerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onprocessorerror");
     }
 
     pub fn set_onprocessorerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioWorkletNodeImpl, "set_onprocessorerror")) return try AudioWorkletNodeImpl.set_onprocessorerror(instance, value);
+        if (comptime !@hasDecl(AudioWorkletNodeImpl, "set_onprocessorerror")) @compileError("AudioWorkletNodeImpl.set_onprocessorerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onprocessorerror", value);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onprocessorerror"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_parameters = false, // AudioWorkletNodeImpl.get_parameters is a NotImplemented stub
+        .get_port = false, // AudioWorkletNodeImpl.get_port is a NotImplemented stub
+        .get_onprocessorerror = true,
+        .set_onprocessorerror = true,
+        .call_constructor = @hasDecl(AudioWorkletNodeImpl, "call_constructor"),
+    };
 };

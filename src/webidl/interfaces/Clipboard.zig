@@ -38,16 +38,18 @@ pub const Clipboard = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Clipboard", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "read", "call_read", 0 },
             .{ "readText", "call_readText", 0 },
             .{ "write", "call_write", 1 },
             .{ "writeText", "call_writeText", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -66,10 +68,10 @@ pub const Clipboard = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Clipboard", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Clipboard", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -83,10 +85,10 @@ pub const Clipboard = struct {
     );
 
     const delegates = .{
-        .call_read = &call_read,
-        .call_readText = &call_readText,
-        .call_write = &call_write,
-        .call_writeText = &call_writeText,
+        .call_read = if (implemented.call_read) &call_read else null,
+        .call_readText = if (implemented.call_readText) &call_readText else null,
+        .call_write = if (implemented.call_write) &call_write else null,
+        .call_writeText = if (implemented.call_writeText) &call_writeText else null,
 
         .deinit = &deinit,
     };
@@ -179,18 +181,25 @@ pub const Clipboard = struct {
     }
 
     pub fn call_readText(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_readText) @compileError("ClipboardImpl declares no call_readText: Clipboard.readText is not implemented");
         return try ClipboardImpl.call_readText(instance);
     }
 
     pub fn call_read(instance: *runtime.Instance, formats: webidl.Opt(ClipboardUnsanitizedFormats)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_read) @compileError("ClipboardImpl declares no call_read: Clipboard.read is not implemented");
+
         return try ClipboardImpl.call_read(instance, formats);
     }
 
     pub fn call_write(instance: *runtime.Instance, data: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_write) @compileError("ClipboardImpl declares no call_write: Clipboard.write is not implemented");
+
         return try ClipboardImpl.call_write(instance, data);
     }
 
     pub fn call_writeText(instance: *runtime.Instance, data: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_writeText) @compileError("ClipboardImpl declares no call_writeText: Clipboard.writeText is not implemented");
+
         return try ClipboardImpl.call_writeText(instance, data);
     }
 
@@ -209,5 +218,16 @@ pub const Clipboard = struct {
         "call_read",
         "call_write",
         "call_writeText",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_readText = @hasDecl(ClipboardImpl, "call_readText"),
+        .call_read = @hasDecl(ClipboardImpl, "call_read"),
+        .call_write = @hasDecl(ClipboardImpl, "call_write"),
+        .call_writeText = @hasDecl(ClipboardImpl, "call_writeText"),
     };
 };

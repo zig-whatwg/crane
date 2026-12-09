@@ -37,15 +37,17 @@ pub const CloseEvent = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CloseEvent", implemented, .{
             .{ "wasClean", "get_wasClean", null },
             .{ "code", "get_code", null },
             .{ "reason", "get_reason", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -60,16 +62,16 @@ pub const CloseEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CloseEvent", implemented, .{
             .{ "wasClean", "get_wasClean", null },
             .{ "code", "get_code", null },
             .{ "reason", "get_reason", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CloseEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -84,9 +86,9 @@ pub const CloseEvent = struct {
     );
 
     const delegates = .{
-        .get_code = &get_code,
-        .get_reason = &get_reason,
-        .get_wasClean = &get_wasClean,
+        .get_code = if (implemented.get_code) &get_code else null,
+        .get_reason = if (implemented.get_reason) &get_reason else null,
+        .get_wasClean = if (implemented.get_wasClean) &get_wasClean else null,
 
         .deinit = &deinit,
     };
@@ -184,6 +186,7 @@ pub const CloseEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(CloseEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CloseEventImpl declares no call_constructor: CloseEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CloseEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -201,14 +204,28 @@ pub const CloseEvent = struct {
     }
 
     pub fn get_wasClean(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_wasClean) @compileError("CloseEventImpl declares no get_wasClean: CloseEvent.wasClean is not implemented");
         return try CloseEventImpl.get_wasClean(instance);
     }
 
     pub fn get_code(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_code) @compileError("CloseEventImpl declares no get_code: CloseEvent.code is not implemented");
         return try CloseEventImpl.get_code(instance);
     }
 
     pub fn get_reason(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_reason) @compileError("CloseEventImpl declares no get_reason: CloseEvent.reason is not implemented");
         return try CloseEventImpl.get_reason(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_wasClean = @hasDecl(CloseEventImpl, "get_wasClean"),
+        .get_code = @hasDecl(CloseEventImpl, "get_code"),
+        .get_reason = @hasDecl(CloseEventImpl, "get_reason"),
+        .call_constructor = @hasDecl(CloseEventImpl, "call_constructor"),
+    };
 };

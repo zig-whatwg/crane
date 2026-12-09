@@ -30,16 +30,18 @@ pub const ImageTrack = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ImageTrack", implemented, .{
             .{ "animated", "get_animated", null },
             .{ "frameCount", "get_frameCount", null },
             .{ "repetitionCount", "get_repetitionCount", null },
             .{ "selected", "get_selected", "set_selected" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -48,15 +50,15 @@ pub const ImageTrack = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ImageTrack", implemented, .{
             .{ "animated", "get_animated", null },
             .{ "frameCount", "get_frameCount", null },
             .{ "repetitionCount", "get_repetitionCount", null },
             .{ "selected", "get_selected", "set_selected" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ImageTrack", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,12 +72,12 @@ pub const ImageTrack = struct {
     );
 
     const delegates = .{
-        .get_animated = &get_animated,
-        .get_frameCount = &get_frameCount,
-        .get_repetitionCount = &get_repetitionCount,
-        .get_selected = &get_selected,
+        .get_animated = if (implemented.get_animated) &get_animated else null,
+        .get_frameCount = if (implemented.get_frameCount) &get_frameCount else null,
+        .get_repetitionCount = if (implemented.get_repetitionCount) &get_repetitionCount else null,
+        .get_selected = if (implemented.get_selected) &get_selected else null,
 
-        .set_selected = &set_selected,
+        .set_selected = if (implemented.set_selected) &set_selected else null,
 
         .deinit = &deinit,
     };
@@ -166,22 +168,39 @@ pub const ImageTrack = struct {
     }
 
     pub fn get_animated(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_animated) @compileError("ImageTrackImpl declares no get_animated: ImageTrack.animated is not implemented");
         return try ImageTrackImpl.get_animated(instance);
     }
 
     pub fn get_frameCount(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_frameCount) @compileError("ImageTrackImpl declares no get_frameCount: ImageTrack.frameCount is not implemented");
         return try ImageTrackImpl.get_frameCount(instance);
     }
 
     pub fn get_repetitionCount(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_repetitionCount) @compileError("ImageTrackImpl declares no get_repetitionCount: ImageTrack.repetitionCount is not implemented");
         return try ImageTrackImpl.get_repetitionCount(instance);
     }
 
     pub fn get_selected(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_selected) @compileError("ImageTrackImpl declares no get_selected: ImageTrack.selected is not implemented");
         return try ImageTrackImpl.get_selected(instance);
     }
 
     pub fn set_selected(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_selected) @compileError("ImageTrackImpl declares no set_selected: ImageTrack.selected is not implemented");
         try ImageTrackImpl.set_selected(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_animated = false, // ImageTrackImpl.get_animated is a NotImplemented stub
+        .get_frameCount = false, // ImageTrackImpl.get_frameCount is a NotImplemented stub
+        .get_repetitionCount = false, // ImageTrackImpl.get_repetitionCount is a NotImplemented stub
+        .get_selected = false, // ImageTrackImpl.get_selected is a NotImplemented stub
+        .set_selected = false, // ImageTrackImpl.set_selected is a NotImplemented stub
+    };
 };

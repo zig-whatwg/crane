@@ -48,8 +48,9 @@ pub const Bluetooth = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Bluetooth", implemented, .{
             .{ "onavailabilitychanged", "get_onavailabilitychanged", "set_onavailabilitychanged" },
             .{ "referringDevice", "get_referringDevice", null },
             .{ "onadvertisementreceived", "get_onadvertisementreceived", "set_onadvertisementreceived" },
@@ -58,7 +59,7 @@ pub const Bluetooth = struct {
             .{ "onserviceadded", "get_onserviceadded", "set_onserviceadded" },
             .{ "onservicechanged", "get_onservicechanged", "set_onservicechanged" },
             .{ "onserviceremoved", "get_onserviceremoved", "set_onserviceremoved" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -66,13 +67,14 @@ pub const Bluetooth = struct {
             "referringDevice",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getAvailability", "call_getAvailability", 0 },
             .{ "getDevices", "call_getDevices", 0 },
             .{ "requestDevice", "call_requestDevice", 0 },
             .{ "requestLEScan", "call_requestLEScan", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -91,7 +93,7 @@ pub const Bluetooth = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Bluetooth", implemented, .{
             .{ "onavailabilitychanged", "get_onavailabilitychanged", "set_onavailabilitychanged" },
             .{ "referringDevice", "get_referringDevice", null },
             .{ "onadvertisementreceived", "get_onadvertisementreceived", "set_onadvertisementreceived" },
@@ -100,10 +102,10 @@ pub const Bluetooth = struct {
             .{ "onserviceadded", "get_onserviceadded", "set_onserviceadded" },
             .{ "onservicechanged", "get_onservicechanged", "set_onservicechanged" },
             .{ "onserviceremoved", "get_onserviceremoved", "set_onserviceremoved" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Bluetooth", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -131,27 +133,27 @@ pub const Bluetooth = struct {
     );
 
     const delegates = .{
-        .get_onadvertisementreceived = &get_onadvertisementreceived,
-        .get_onavailabilitychanged = &get_onavailabilitychanged,
-        .get_oncharacteristicvaluechanged = &get_oncharacteristicvaluechanged,
-        .get_ongattserverdisconnected = &get_ongattserverdisconnected,
-        .get_onserviceadded = &get_onserviceadded,
-        .get_onservicechanged = &get_onservicechanged,
-        .get_onserviceremoved = &get_onserviceremoved,
-        .get_referringDevice = &get_referringDevice,
+        .get_onadvertisementreceived = if (implemented.get_onadvertisementreceived) &get_onadvertisementreceived else null,
+        .get_onavailabilitychanged = if (implemented.get_onavailabilitychanged) &get_onavailabilitychanged else null,
+        .get_oncharacteristicvaluechanged = if (implemented.get_oncharacteristicvaluechanged) &get_oncharacteristicvaluechanged else null,
+        .get_ongattserverdisconnected = if (implemented.get_ongattserverdisconnected) &get_ongattserverdisconnected else null,
+        .get_onserviceadded = if (implemented.get_onserviceadded) &get_onserviceadded else null,
+        .get_onservicechanged = if (implemented.get_onservicechanged) &get_onservicechanged else null,
+        .get_onserviceremoved = if (implemented.get_onserviceremoved) &get_onserviceremoved else null,
+        .get_referringDevice = if (implemented.get_referringDevice) &get_referringDevice else null,
 
-        .set_onadvertisementreceived = &set_onadvertisementreceived,
-        .set_onavailabilitychanged = &set_onavailabilitychanged,
-        .set_oncharacteristicvaluechanged = &set_oncharacteristicvaluechanged,
-        .set_ongattserverdisconnected = &set_ongattserverdisconnected,
-        .set_onserviceadded = &set_onserviceadded,
-        .set_onservicechanged = &set_onservicechanged,
-        .set_onserviceremoved = &set_onserviceremoved,
+        .set_onadvertisementreceived = if (implemented.set_onadvertisementreceived) &set_onadvertisementreceived else null,
+        .set_onavailabilitychanged = if (implemented.set_onavailabilitychanged) &set_onavailabilitychanged else null,
+        .set_oncharacteristicvaluechanged = if (implemented.set_oncharacteristicvaluechanged) &set_oncharacteristicvaluechanged else null,
+        .set_ongattserverdisconnected = if (implemented.set_ongattserverdisconnected) &set_ongattserverdisconnected else null,
+        .set_onserviceadded = if (implemented.set_onserviceadded) &set_onserviceadded else null,
+        .set_onservicechanged = if (implemented.set_onservicechanged) &set_onservicechanged else null,
+        .set_onserviceremoved = if (implemented.set_onserviceremoved) &set_onserviceremoved else null,
 
-        .call_getAvailability = &call_getAvailability,
-        .call_getDevices = &call_getDevices,
-        .call_requestDevice = &call_requestDevice,
-        .call_requestLEScan = &call_requestLEScan,
+        .call_getAvailability = if (implemented.call_getAvailability) &call_getAvailability else null,
+        .call_getDevices = if (implemented.call_getDevices) &call_getDevices else null,
+        .call_requestDevice = if (implemented.call_requestDevice) &call_requestDevice else null,
+        .call_requestLEScan = if (implemented.call_requestLEScan) &call_requestLEScan else null,
 
         .deinit = &deinit,
     };
@@ -247,17 +249,18 @@ pub const Bluetooth = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onavailabilitychanged(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(BluetoothImpl, "get_onavailabilitychanged")) return try BluetoothImpl.get_onavailabilitychanged(instance);
+        if (comptime !@hasDecl(BluetoothImpl, "get_onavailabilitychanged")) @compileError("BluetoothImpl.get_onavailabilitychanged was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onavailabilitychanged");
     }
 
     pub fn set_onavailabilitychanged(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(BluetoothImpl, "set_onavailabilitychanged")) return try BluetoothImpl.set_onavailabilitychanged(instance, value);
+        if (comptime !@hasDecl(BluetoothImpl, "set_onavailabilitychanged")) @compileError("BluetoothImpl.set_onavailabilitychanged was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onavailabilitychanged", value);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_referringDevice(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_referringDevice) @compileError("BluetoothImpl declares no get_referringDevice: Bluetooth.referringDevice is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_referringDevice) |cached| {
@@ -295,18 +298,24 @@ pub const Bluetooth = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn call_requestLEScan(instance: *runtime.Instance, options: webidl.Opt(BluetoothLEScanOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestLEScan) @compileError("BluetoothImpl declares no call_requestLEScan: Bluetooth.requestLEScan is not implemented");
+
         return try BluetoothImpl.call_requestLEScan(instance, options);
     }
 
     pub fn call_getAvailability(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAvailability) @compileError("BluetoothImpl declares no call_getAvailability: Bluetooth.getAvailability is not implemented");
         return try BluetoothImpl.call_getAvailability(instance);
     }
 
     pub fn call_getDevices(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getDevices) @compileError("BluetoothImpl declares no call_getDevices: Bluetooth.getDevices is not implemented");
         return try BluetoothImpl.call_getDevices(instance);
     }
 
     pub fn call_requestDevice(instance: *runtime.Instance, options: webidl.Opt(RequestDeviceOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestDevice) @compileError("BluetoothImpl declares no call_requestDevice: Bluetooth.requestDevice is not implemented");
+
         return try BluetoothImpl.call_requestDevice(instance, options);
     }
 
@@ -320,5 +329,31 @@ pub const Bluetooth = struct {
         "call_getAvailability",
         "call_getDevices",
         "call_requestDevice",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onavailabilitychanged = true,
+        .set_onavailabilitychanged = true,
+        .get_referringDevice = @hasDecl(BluetoothImpl, "get_referringDevice"),
+        .get_onadvertisementreceived = mixins.BluetoothDeviceEventHandlers.implemented.get_onadvertisementreceived,
+        .set_onadvertisementreceived = mixins.BluetoothDeviceEventHandlers.implemented.set_onadvertisementreceived,
+        .get_ongattserverdisconnected = mixins.BluetoothDeviceEventHandlers.implemented.get_ongattserverdisconnected,
+        .set_ongattserverdisconnected = mixins.BluetoothDeviceEventHandlers.implemented.set_ongattserverdisconnected,
+        .get_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.get_oncharacteristicvaluechanged,
+        .set_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.set_oncharacteristicvaluechanged,
+        .get_onserviceadded = mixins.ServiceEventHandlers.implemented.get_onserviceadded,
+        .set_onserviceadded = mixins.ServiceEventHandlers.implemented.set_onserviceadded,
+        .get_onservicechanged = mixins.ServiceEventHandlers.implemented.get_onservicechanged,
+        .set_onservicechanged = mixins.ServiceEventHandlers.implemented.set_onservicechanged,
+        .get_onserviceremoved = mixins.ServiceEventHandlers.implemented.get_onserviceremoved,
+        .set_onserviceremoved = mixins.ServiceEventHandlers.implemented.set_onserviceremoved,
+        .call_requestLEScan = false, // BluetoothImpl.call_requestLEScan is a NotImplemented stub
+        .call_getAvailability = false, // BluetoothImpl.call_getAvailability is a NotImplemented stub
+        .call_getDevices = false, // BluetoothImpl.call_getDevices is a NotImplemented stub
+        .call_requestDevice = false, // BluetoothImpl.call_requestDevice is a NotImplemented stub
     };
 };

@@ -27,17 +27,19 @@ pub const SpeechSynthesisVoice = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SpeechSynthesisVoice", implemented, .{
             .{ "voiceURI", "get_voiceURI", null },
             .{ "name", "get_name", null },
             .{ "lang", "get_lang", null },
             .{ "localService", "get_localService", null },
             .{ "default", "get_default", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -46,16 +48,16 @@ pub const SpeechSynthesisVoice = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SpeechSynthesisVoice", implemented, .{
             .{ "voiceURI", "get_voiceURI", null },
             .{ "name", "get_name", null },
             .{ "lang", "get_lang", null },
             .{ "localService", "get_localService", null },
             .{ "default", "get_default", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SpeechSynthesisVoice", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -69,11 +71,11 @@ pub const SpeechSynthesisVoice = struct {
     );
 
     const delegates = .{
-        .get_default = &get_default,
-        .get_lang = &get_lang,
-        .get_localService = &get_localService,
-        .get_name = &get_name,
-        .get_voiceURI = &get_voiceURI,
+        .get_default = if (implemented.get_default) &get_default else null,
+        .get_lang = if (implemented.get_lang) &get_lang else null,
+        .get_localService = if (implemented.get_localService) &get_localService else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_voiceURI = if (implemented.get_voiceURI) &get_voiceURI else null,
 
         .deinit = &deinit,
     };
@@ -164,22 +166,39 @@ pub const SpeechSynthesisVoice = struct {
     }
 
     pub fn get_voiceURI(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_voiceURI) @compileError("SpeechSynthesisVoiceImpl declares no get_voiceURI: SpeechSynthesisVoice.voiceURI is not implemented");
         return try SpeechSynthesisVoiceImpl.get_voiceURI(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("SpeechSynthesisVoiceImpl declares no get_name: SpeechSynthesisVoice.name is not implemented");
         return try SpeechSynthesisVoiceImpl.get_name(instance);
     }
 
     pub fn get_lang(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_lang) @compileError("SpeechSynthesisVoiceImpl declares no get_lang: SpeechSynthesisVoice.lang is not implemented");
         return try SpeechSynthesisVoiceImpl.get_lang(instance);
     }
 
     pub fn get_localService(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_localService) @compileError("SpeechSynthesisVoiceImpl declares no get_localService: SpeechSynthesisVoice.localService is not implemented");
         return try SpeechSynthesisVoiceImpl.get_localService(instance);
     }
 
     pub fn get_default(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_default) @compileError("SpeechSynthesisVoiceImpl declares no get_default: SpeechSynthesisVoice.default is not implemented");
         return try SpeechSynthesisVoiceImpl.get_default(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_voiceURI = false, // SpeechSynthesisVoiceImpl.get_voiceURI is a NotImplemented stub
+        .get_name = false, // SpeechSynthesisVoiceImpl.get_name is a NotImplemented stub
+        .get_lang = false, // SpeechSynthesisVoiceImpl.get_lang is a NotImplemented stub
+        .get_localService = false, // SpeechSynthesisVoiceImpl.get_localService is a NotImplemented stub
+        .get_default = false, // SpeechSynthesisVoiceImpl.get_default is a NotImplemented stub
+    };
 };

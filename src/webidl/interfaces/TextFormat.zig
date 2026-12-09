@@ -29,16 +29,18 @@ pub const TextFormat = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TextFormat", implemented, .{
             .{ "rangeStart", "get_rangeStart", null },
             .{ "rangeEnd", "get_rangeEnd", null },
             .{ "underlineStyle", "get_underlineStyle", null },
             .{ "underlineThickness", "get_underlineThickness", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -47,17 +49,17 @@ pub const TextFormat = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TextFormat", implemented, .{
             .{ "rangeStart", "get_rangeStart", null },
             .{ "rangeEnd", "get_rangeEnd", null },
             .{ "underlineStyle", "get_underlineStyle", null },
             .{ "underlineThickness", "get_underlineThickness", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TextFormat", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -69,10 +71,10 @@ pub const TextFormat = struct {
     );
 
     const delegates = .{
-        .get_rangeEnd = &get_rangeEnd,
-        .get_rangeStart = &get_rangeStart,
-        .get_underlineStyle = &get_underlineStyle,
-        .get_underlineThickness = &get_underlineThickness,
+        .get_rangeEnd = if (implemented.get_rangeEnd) &get_rangeEnd else null,
+        .get_rangeStart = if (implemented.get_rangeStart) &get_rangeStart else null,
+        .get_underlineStyle = if (implemented.get_underlineStyle) &get_underlineStyle else null,
+        .get_underlineThickness = if (implemented.get_underlineThickness) &get_underlineThickness else null,
 
         .deinit = &deinit,
     };
@@ -168,6 +170,7 @@ pub const TextFormat = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, options: webidl.Opt(TextFormatInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TextFormatImpl declares no call_constructor: TextFormat's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TextFormatImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -185,18 +188,34 @@ pub const TextFormat = struct {
     }
 
     pub fn get_rangeStart(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_rangeStart) @compileError("TextFormatImpl declares no get_rangeStart: TextFormat.rangeStart is not implemented");
         return try TextFormatImpl.get_rangeStart(instance);
     }
 
     pub fn get_rangeEnd(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_rangeEnd) @compileError("TextFormatImpl declares no get_rangeEnd: TextFormat.rangeEnd is not implemented");
         return try TextFormatImpl.get_rangeEnd(instance);
     }
 
     pub fn get_underlineStyle(instance: *runtime.Instance) anyerror!UnderlineStyle {
+        if (comptime !implemented.get_underlineStyle) @compileError("TextFormatImpl declares no get_underlineStyle: TextFormat.underlineStyle is not implemented");
         return try TextFormatImpl.get_underlineStyle(instance);
     }
 
     pub fn get_underlineThickness(instance: *runtime.Instance) anyerror!UnderlineThickness {
+        if (comptime !implemented.get_underlineThickness) @compileError("TextFormatImpl declares no get_underlineThickness: TextFormat.underlineThickness is not implemented");
         return try TextFormatImpl.get_underlineThickness(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_rangeStart = false, // TextFormatImpl.get_rangeStart is a NotImplemented stub
+        .get_rangeEnd = false, // TextFormatImpl.get_rangeEnd is a NotImplemented stub
+        .get_underlineStyle = false, // TextFormatImpl.get_underlineStyle is a NotImplemented stub
+        .get_underlineThickness = false, // TextFormatImpl.get_underlineThickness is a NotImplemented stub
+        .call_constructor = @hasDecl(TextFormatImpl, "call_constructor"),
+    };
 };

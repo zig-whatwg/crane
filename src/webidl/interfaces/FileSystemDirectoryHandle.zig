@@ -41,18 +41,20 @@ pub const FileSystemDirectoryHandle = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FileSystemDirectoryHandle", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getFileHandle", "call_getFileHandle", 1 },
             .{ "getDirectoryHandle", "call_getDirectoryHandle", 1 },
             .{ "removeEntry", "call_removeEntry", 1 },
             .{ "resolve", "call_resolve", 1 },
             .{ "values", "call_values", 0 },
             .{ "getAsyncIterator", "call_getAsyncIterator", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -72,10 +74,10 @@ pub const FileSystemDirectoryHandle = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("FileSystemDirectoryHandle", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FileSystemDirectoryHandle", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -96,12 +98,12 @@ pub const FileSystemDirectoryHandle = struct {
     );
 
     const delegates = .{
-        .call_getAsyncIterator = &call_getAsyncIterator,
-        .call_getDirectoryHandle = &call_getDirectoryHandle,
-        .call_getFileHandle = &call_getFileHandle,
-        .call_removeEntry = &call_removeEntry,
-        .call_resolve = &call_resolve,
-        .call_values = &call_values,
+        .call_getAsyncIterator = if (implemented.call_getAsyncIterator) &call_getAsyncIterator else null,
+        .call_getDirectoryHandle = if (implemented.call_getDirectoryHandle) &call_getDirectoryHandle else null,
+        .call_getFileHandle = if (implemented.call_getFileHandle) &call_getFileHandle else null,
+        .call_removeEntry = if (implemented.call_removeEntry) &call_removeEntry else null,
+        .call_resolve = if (implemented.call_resolve) &call_resolve else null,
+        .call_values = if (implemented.call_values) &call_values else null,
 
         .deinit = &deinit,
     };
@@ -231,26 +233,36 @@ pub const FileSystemDirectoryHandle = struct {
     };
 
     pub fn call_removeEntry(instance: *runtime.Instance, name: runtime.USVString, options: webidl.Opt(FileSystemRemoveOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_removeEntry) @compileError("FileSystemDirectoryHandleImpl declares no call_removeEntry: FileSystemDirectoryHandle.removeEntry is not implemented");
+
         return try FileSystemDirectoryHandleImpl.call_removeEntry(instance, name, options);
     }
 
     pub fn call_values(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_values) @compileError("FileSystemDirectoryHandleImpl declares no call_values: FileSystemDirectoryHandle.values is not implemented");
         return try FileSystemDirectoryHandleImpl.call_values(instance);
     }
 
     pub fn call_resolve(instance: *runtime.Instance, possibleDescendant: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_resolve) @compileError("FileSystemDirectoryHandleImpl declares no call_resolve: FileSystemDirectoryHandle.resolve is not implemented");
+
         return try FileSystemDirectoryHandleImpl.call_resolve(instance, possibleDescendant);
     }
 
     pub fn call_getDirectoryHandle(instance: *runtime.Instance, name: runtime.USVString, options: webidl.Opt(FileSystemGetDirectoryOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getDirectoryHandle) @compileError("FileSystemDirectoryHandleImpl declares no call_getDirectoryHandle: FileSystemDirectoryHandle.getDirectoryHandle is not implemented");
+
         return try FileSystemDirectoryHandleImpl.call_getDirectoryHandle(instance, name, options);
     }
 
     pub fn call_getAsyncIterator(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAsyncIterator) @compileError("FileSystemDirectoryHandleImpl declares no call_getAsyncIterator: FileSystemDirectoryHandle.getAsyncIterator is not implemented");
         return try FileSystemDirectoryHandleImpl.call_getAsyncIterator(instance);
     }
 
     pub fn call_getFileHandle(instance: *runtime.Instance, name: runtime.USVString, options: webidl.Opt(FileSystemGetFileOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getFileHandle) @compileError("FileSystemDirectoryHandleImpl declares no call_getFileHandle: FileSystemDirectoryHandle.getFileHandle is not implemented");
+
         return try FileSystemDirectoryHandleImpl.call_getFileHandle(instance, name, options);
     }
 
@@ -269,5 +281,18 @@ pub const FileSystemDirectoryHandle = struct {
         "call_resolve",
         "call_getDirectoryHandle",
         "call_getFileHandle",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_removeEntry = false, // FileSystemDirectoryHandleImpl.call_removeEntry is a NotImplemented stub
+        .call_values = false, // FileSystemDirectoryHandleImpl.call_values is a NotImplemented stub
+        .call_resolve = false, // FileSystemDirectoryHandleImpl.call_resolve is a NotImplemented stub
+        .call_getDirectoryHandle = false, // FileSystemDirectoryHandleImpl.call_getDirectoryHandle is a NotImplemented stub
+        .call_getAsyncIterator = false, // FileSystemDirectoryHandleImpl.call_getAsyncIterator is a NotImplemented stub
+        .call_getFileHandle = false, // FileSystemDirectoryHandleImpl.call_getFileHandle is a NotImplemented stub
     };
 };

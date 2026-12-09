@@ -34,11 +34,12 @@ pub const BlobEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BlobEvent", implemented, .{
             .{ "data", "get_data", null },
             .{ "timecode", "get_timecode", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -46,8 +47,9 @@ pub const BlobEvent = struct {
             "data",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -62,15 +64,15 @@ pub const BlobEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BlobEvent", implemented, .{
             .{ "data", "get_data", null },
             .{ "timecode", "get_timecode", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BlobEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -83,8 +85,8 @@ pub const BlobEvent = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
-        .get_timecode = &get_timecode,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_timecode = if (implemented.get_timecode) &get_timecode else null,
 
         .deinit = &deinit,
     };
@@ -183,6 +185,7 @@ pub const BlobEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: BlobEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("BlobEventImpl declares no call_constructor: BlobEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(BlobEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -201,6 +204,7 @@ pub const BlobEvent = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_data(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_data) @compileError("BlobEventImpl declares no get_data: BlobEvent.data is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_data) |cached| {
@@ -213,6 +217,17 @@ pub const BlobEvent = struct {
     }
 
     pub fn get_timecode(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_timecode) @compileError("BlobEventImpl declares no get_timecode: BlobEvent.timecode is not implemented");
         return try BlobEventImpl.get_timecode(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_data = false, // BlobEventImpl.get_data is a NotImplemented stub
+        .get_timecode = false, // BlobEventImpl.get_timecode is a NotImplemented stub
+        .call_constructor = @hasDecl(BlobEventImpl, "call_constructor"),
+    };
 };

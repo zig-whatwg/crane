@@ -41,19 +41,21 @@ pub const TaskSignal = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TaskSignal", implemented, .{
             .{ "priority", "get_priority", null },
             .{ "onprioritychange", "get_onprioritychange", "set_onprioritychange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "any", "call_static_any", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -72,13 +74,13 @@ pub const TaskSignal = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TaskSignal", implemented, .{
             .{ "priority", "get_priority", null },
             .{ "onprioritychange", "get_onprioritychange", "set_onprioritychange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TaskSignal", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -92,10 +94,10 @@ pub const TaskSignal = struct {
     );
 
     const delegates = .{
-        .get_onprioritychange = &get_onprioritychange,
-        .get_priority = &get_priority,
+        .get_onprioritychange = if (implemented.get_onprioritychange) &get_onprioritychange else null,
+        .get_priority = if (implemented.get_priority) &get_priority else null,
 
-        .set_onprioritychange = &set_onprioritychange,
+        .set_onprioritychange = if (implemented.set_onprioritychange) &set_onprioritychange else null,
 
         .deinit = &deinit,
     };
@@ -188,23 +190,25 @@ pub const TaskSignal = struct {
     }
 
     pub fn get_priority(instance: *runtime.Instance) anyerror!TaskPriority {
+        if (comptime !implemented.get_priority) @compileError("TaskSignalImpl declares no get_priority: TaskSignal.priority is not implemented");
         return try TaskSignalImpl.get_priority(instance);
     }
 
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onprioritychange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(TaskSignalImpl, "get_onprioritychange")) return try TaskSignalImpl.get_onprioritychange(instance);
+        if (comptime !@hasDecl(TaskSignalImpl, "get_onprioritychange")) @compileError("TaskSignalImpl.get_onprioritychange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onprioritychange");
     }
 
     pub fn set_onprioritychange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(TaskSignalImpl, "set_onprioritychange")) return try TaskSignalImpl.set_onprioritychange(instance, value);
+        if (comptime !@hasDecl(TaskSignalImpl, "set_onprioritychange")) @compileError("TaskSignalImpl.set_onprioritychange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onprioritychange", value);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_static_any(instance: *runtime.Instance, signals: runtime.JSValue, init_data: webidl.Opt(TaskSignalAnyInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_any) @compileError("TaskSignalImpl declares no call_static_any: TaskSignal.any is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try TaskSignalImpl.call_static_any(instance, signals, init_data);
@@ -225,5 +229,16 @@ pub const TaskSignal = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_static_any",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_priority = false, // TaskSignalImpl.get_priority is a NotImplemented stub
+        .get_onprioritychange = true,
+        .set_onprioritychange = true,
+        .call_static_any = false, // TaskSignalImpl.call_static_any is a NotImplemented stub
     };
 };

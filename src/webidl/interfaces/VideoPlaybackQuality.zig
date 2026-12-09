@@ -27,16 +27,18 @@ pub const VideoPlaybackQuality = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("VideoPlaybackQuality", implemented, .{
             .{ "creationTime", "get_creationTime", null },
             .{ "droppedVideoFrames", "get_droppedVideoFrames", null },
             .{ "totalVideoFrames", "get_totalVideoFrames", null },
             .{ "corruptedVideoFrames", "get_corruptedVideoFrames", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -45,15 +47,15 @@ pub const VideoPlaybackQuality = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("VideoPlaybackQuality", implemented, .{
             .{ "creationTime", "get_creationTime", null },
             .{ "droppedVideoFrames", "get_droppedVideoFrames", null },
             .{ "totalVideoFrames", "get_totalVideoFrames", null },
             .{ "corruptedVideoFrames", "get_corruptedVideoFrames", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("VideoPlaybackQuality", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,10 +69,10 @@ pub const VideoPlaybackQuality = struct {
     );
 
     const delegates = .{
-        .get_corruptedVideoFrames = &get_corruptedVideoFrames,
-        .get_creationTime = &get_creationTime,
-        .get_droppedVideoFrames = &get_droppedVideoFrames,
-        .get_totalVideoFrames = &get_totalVideoFrames,
+        .get_corruptedVideoFrames = if (implemented.get_corruptedVideoFrames) &get_corruptedVideoFrames else null,
+        .get_creationTime = if (implemented.get_creationTime) &get_creationTime else null,
+        .get_droppedVideoFrames = if (implemented.get_droppedVideoFrames) &get_droppedVideoFrames else null,
+        .get_totalVideoFrames = if (implemented.get_totalVideoFrames) &get_totalVideoFrames else null,
 
         .deinit = &deinit,
     };
@@ -161,18 +163,33 @@ pub const VideoPlaybackQuality = struct {
     }
 
     pub fn get_creationTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_creationTime) @compileError("VideoPlaybackQualityImpl declares no get_creationTime: VideoPlaybackQuality.creationTime is not implemented");
         return try VideoPlaybackQualityImpl.get_creationTime(instance);
     }
 
     pub fn get_droppedVideoFrames(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_droppedVideoFrames) @compileError("VideoPlaybackQualityImpl declares no get_droppedVideoFrames: VideoPlaybackQuality.droppedVideoFrames is not implemented");
         return try VideoPlaybackQualityImpl.get_droppedVideoFrames(instance);
     }
 
     pub fn get_totalVideoFrames(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_totalVideoFrames) @compileError("VideoPlaybackQualityImpl declares no get_totalVideoFrames: VideoPlaybackQuality.totalVideoFrames is not implemented");
         return try VideoPlaybackQualityImpl.get_totalVideoFrames(instance);
     }
 
     pub fn get_corruptedVideoFrames(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_corruptedVideoFrames) @compileError("VideoPlaybackQualityImpl declares no get_corruptedVideoFrames: VideoPlaybackQuality.corruptedVideoFrames is not implemented");
         return try VideoPlaybackQualityImpl.get_corruptedVideoFrames(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_creationTime = false, // VideoPlaybackQualityImpl.get_creationTime is a NotImplemented stub
+        .get_droppedVideoFrames = false, // VideoPlaybackQualityImpl.get_droppedVideoFrames is a NotImplemented stub
+        .get_totalVideoFrames = false, // VideoPlaybackQualityImpl.get_totalVideoFrames is a NotImplemented stub
+        .get_corruptedVideoFrames = false, // VideoPlaybackQualityImpl.get_corruptedVideoFrames is a NotImplemented stub
+    };
 };

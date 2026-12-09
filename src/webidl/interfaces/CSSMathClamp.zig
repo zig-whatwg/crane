@@ -42,15 +42,17 @@ pub const CSSMathClamp = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSMathClamp", implemented, .{
             .{ "lower", "get_lower", null },
             .{ "value", "get_value", null },
             .{ "upper", "get_upper", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -73,16 +75,16 @@ pub const CSSMathClamp = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSMathClamp", implemented, .{
             .{ "lower", "get_lower", null },
             .{ "value", "get_value", null },
             .{ "upper", "get_upper", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSMathClamp", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -94,9 +96,9 @@ pub const CSSMathClamp = struct {
     );
 
     const delegates = .{
-        .get_lower = &get_lower,
-        .get_upper = &get_upper,
-        .get_value = &get_value,
+        .get_lower = if (implemented.get_lower) &get_lower else null,
+        .get_upper = if (implemented.get_upper) &get_upper else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
         .deinit = &deinit,
     };
@@ -194,6 +196,7 @@ pub const CSSMathClamp = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, lower: CSSNumberish, value: CSSNumberish, upper: CSSNumberish) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSMathClampImpl declares no call_constructor: CSSMathClamp's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSMathClampImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -211,14 +214,28 @@ pub const CSSMathClamp = struct {
     }
 
     pub fn get_lower(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_lower) @compileError("CSSMathClampImpl declares no get_lower: CSSMathClamp.lower is not implemented");
         return try CSSMathClampImpl.get_lower(instance);
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_value) @compileError("CSSMathClampImpl declares no get_value: CSSMathClamp.value is not implemented");
         return try CSSMathClampImpl.get_value(instance);
     }
 
     pub fn get_upper(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_upper) @compileError("CSSMathClampImpl declares no get_upper: CSSMathClamp.upper is not implemented");
         return try CSSMathClampImpl.get_upper(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_lower = @hasDecl(CSSMathClampImpl, "get_lower"),
+        .get_value = @hasDecl(CSSMathClampImpl, "get_value"),
+        .get_upper = @hasDecl(CSSMathClampImpl, "get_upper"),
+        .call_constructor = @hasDecl(CSSMathClampImpl, "call_constructor"),
+    };
 };

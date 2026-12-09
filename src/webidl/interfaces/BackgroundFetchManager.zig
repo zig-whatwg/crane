@@ -33,15 +33,17 @@ pub const BackgroundFetchManager = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BackgroundFetchManager", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "fetch", "call_fetch", 2 },
             .{ "get", "call_get", 1 },
             .{ "getIds", "call_getIds", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,10 +56,10 @@ pub const BackgroundFetchManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("BackgroundFetchManager", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BackgroundFetchManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,9 +73,9 @@ pub const BackgroundFetchManager = struct {
     );
 
     const delegates = .{
-        .call_fetch = &call_fetch,
-        .call_get = &call_get,
-        .call_getIds = &call_getIds,
+        .call_fetch = if (implemented.call_fetch) &call_fetch else null,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_getIds = if (implemented.call_getIds) &call_getIds else null,
 
         .deinit = &deinit,
     };
@@ -164,14 +166,19 @@ pub const BackgroundFetchManager = struct {
     }
 
     pub fn call_get(instance: *runtime.Instance, id: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_get) @compileError("BackgroundFetchManagerImpl declares no call_get: BackgroundFetchManager.get is not implemented");
+
         return try BackgroundFetchManagerImpl.call_get(instance, id);
     }
 
     pub fn call_getIds(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getIds) @compileError("BackgroundFetchManagerImpl declares no call_getIds: BackgroundFetchManager.getIds is not implemented");
         return try BackgroundFetchManagerImpl.call_getIds(instance);
     }
 
     pub fn call_fetch(instance: *runtime.Instance, id: runtime.DOMString, requests: RequestInfoOrSequenceOfRequestInfo, options: webidl.Opt(BackgroundFetchOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_fetch) @compileError("BackgroundFetchManagerImpl declares no call_fetch: BackgroundFetchManager.fetch is not implemented");
+
         return try BackgroundFetchManagerImpl.call_fetch(instance, id, requests, options);
     }
 
@@ -181,5 +188,15 @@ pub const BackgroundFetchManager = struct {
         "call_get",
         "call_getIds",
         "call_fetch",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_get = false, // BackgroundFetchManagerImpl.call_get is a NotImplemented stub
+        .call_getIds = false, // BackgroundFetchManagerImpl.call_getIds is a NotImplemented stub
+        .call_fetch = false, // BackgroundFetchManagerImpl.call_fetch is a NotImplemented stub
     };
 };
