@@ -6748,6 +6748,17 @@ pub fn build(b: *std.Build) void {
     const merge_gate_tests_run = addSuiteRun(b, launch, merge_gate_tests, "tools-merge_gate", null);
     test_step.dependOn(&merge_gate_tests_run.step);
     b.step("test-merge-gate", "Run tools/merge_gate.zig's own tests").dependOn(&merge_gate_tests_run.step);
+    // The rows and passes a lane's cost pair needs (tools/cost_rows.zig, lane
+    // costfast1): merge_gate derives them, perf_bench checks the suite against
+    // the map. A suite of its own, rooted at the file, so test-verify takes it.
+    const cost_rows_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/cost_rows.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) });
+    const cost_rows_tests_run = addSuiteRun(b, launch, cost_rows_tests, "tools-cost_rows", null);
+    test_step.dependOn(&cost_rows_tests_run.step);
+    b.step("test-cost-rows", "Run tools/cost_rows.zig's own tests").dependOn(&cost_rows_tests_run.step);
     // tools/stdout_stream.zig, which many tools import by path, in a suite
     // of its own: tools/ holds many suites' roots, and test-verify takes a
     // file there from the one rooted at it.
