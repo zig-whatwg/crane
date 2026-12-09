@@ -29,19 +29,21 @@ pub const Credential = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Credential", implemented, .{
             .{ "id", "get_id", null },
             .{ "type", "get_type", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "isConditionalMediationAvailable", "call_static_isConditionalMediationAvailable", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,13 +54,13 @@ pub const Credential = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Credential", implemented, .{
             .{ "id", "get_id", null },
             .{ "type", "get_type", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Credential", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -72,8 +74,8 @@ pub const Credential = struct {
     );
 
     const delegates = .{
-        .get_id = &get_id,
-        .get_type = &get_type,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
         .deinit = &deinit,
     };
@@ -164,14 +166,17 @@ pub const Credential = struct {
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_id) @compileError("CredentialImpl declares no get_id: Credential.id is not implemented");
         return try CredentialImpl.get_id(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("CredentialImpl declares no get_type: Credential.type is not implemented");
         return try CredentialImpl.get_type(instance);
     }
 
     pub fn call_static_isConditionalMediationAvailable(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_isConditionalMediationAvailable) @compileError("CredentialImpl declares no call_static_isConditionalMediationAvailable: Credential.isConditionalMediationAvailable is not implemented");
         return try CredentialImpl.call_static_isConditionalMediationAvailable(instance);
     }
 
@@ -179,5 +184,15 @@ pub const Credential = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_static_isConditionalMediationAvailable",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_id = @hasDecl(CredentialImpl, "get_id"),
+        .get_type = @hasDecl(CredentialImpl, "get_type"),
+        .call_static_isConditionalMediationAvailable = @hasDecl(CredentialImpl, "call_static_isConditionalMediationAvailable"),
     };
 };

@@ -36,12 +36,13 @@ pub const CSSStyleSheet = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSStyleSheet", implemented, .{
             .{ "ownerRule", "get_ownerRule", null },
             .{ "cssRules", "get_cssRules", null },
             .{ "rules", "get_rules", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -50,15 +51,16 @@ pub const CSSStyleSheet = struct {
             "rules",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "insertRule", "call_insertRule", 1 },
             .{ "deleteRule", "call_deleteRule", 1 },
             .{ "replace", "call_replace", 1 },
             .{ "replaceSync", "call_replaceSync", 1 },
             .{ "addRule", "call_addRule", 0 },
             .{ "removeRule", "call_removeRule", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -74,16 +76,16 @@ pub const CSSStyleSheet = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSStyleSheet", implemented, .{
             .{ "ownerRule", "get_ownerRule", null },
             .{ "cssRules", "get_cssRules", null },
             .{ "rules", "get_rules", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSStyleSheet", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -97,16 +99,16 @@ pub const CSSStyleSheet = struct {
     );
 
     const delegates = .{
-        .get_cssRules = &get_cssRules,
-        .get_ownerRule = &get_ownerRule,
-        .get_rules = &get_rules,
+        .get_cssRules = if (implemented.get_cssRules) &get_cssRules else null,
+        .get_ownerRule = if (implemented.get_ownerRule) &get_ownerRule else null,
+        .get_rules = if (implemented.get_rules) &get_rules else null,
 
-        .call_addRule = &call_addRule,
-        .call_deleteRule = &call_deleteRule,
-        .call_insertRule = &call_insertRule,
-        .call_removeRule = &call_removeRule,
-        .call_replace = &call_replace,
-        .call_replaceSync = &call_replaceSync,
+        .call_addRule = if (implemented.call_addRule) &call_addRule else null,
+        .call_deleteRule = if (implemented.call_deleteRule) &call_deleteRule else null,
+        .call_insertRule = if (implemented.call_insertRule) &call_insertRule else null,
+        .call_removeRule = if (implemented.call_removeRule) &call_removeRule else null,
+        .call_replace = if (implemented.call_replace) &call_replace else null,
+        .call_replaceSync = if (implemented.call_replaceSync) &call_replaceSync else null,
 
         .deinit = &deinit,
     };
@@ -205,6 +207,7 @@ pub const CSSStyleSheet = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, options: webidl.Opt(CSSStyleSheetInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSStyleSheetImpl declares no call_constructor: CSSStyleSheet's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSStyleSheetImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -222,11 +225,13 @@ pub const CSSStyleSheet = struct {
     }
 
     pub fn get_ownerRule(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_ownerRule) @compileError("CSSStyleSheetImpl declares no get_ownerRule: CSSStyleSheet.ownerRule is not implemented");
         return try CSSStyleSheetImpl.get_ownerRule(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_cssRules(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_cssRules) @compileError("CSSStyleSheetImpl declares no get_cssRules: CSSStyleSheet.cssRules is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_cssRules) |cached| {
@@ -240,6 +245,7 @@ pub const CSSStyleSheet = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_rules(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_rules) @compileError("CSSStyleSheetImpl declares no get_rules: CSSStyleSheet.rules is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_rules) |cached| {
@@ -252,26 +258,38 @@ pub const CSSStyleSheet = struct {
     }
 
     pub fn call_removeRule(instance: *runtime.Instance, index: webidl.Opt(u32)) anyerror!void {
+        if (comptime !implemented.call_removeRule) @compileError("CSSStyleSheetImpl declares no call_removeRule: CSSStyleSheet.removeRule is not implemented");
+
         return try CSSStyleSheetImpl.call_removeRule(instance, index);
     }
 
     pub fn call_replace(instance: *runtime.Instance, text: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_replace) @compileError("CSSStyleSheetImpl declares no call_replace: CSSStyleSheet.replace is not implemented");
+
         return try CSSStyleSheetImpl.call_replace(instance, text);
     }
 
     pub fn call_insertRule(instance: *runtime.Instance, rule: CSSOMString, index: webidl.Opt(u32)) anyerror!u32 {
+        if (comptime !implemented.call_insertRule) @compileError("CSSStyleSheetImpl declares no call_insertRule: CSSStyleSheet.insertRule is not implemented");
+
         return try CSSStyleSheetImpl.call_insertRule(instance, rule, index);
     }
 
     pub fn call_replaceSync(instance: *runtime.Instance, text: runtime.USVString) anyerror!void {
+        if (comptime !implemented.call_replaceSync) @compileError("CSSStyleSheetImpl declares no call_replaceSync: CSSStyleSheet.replaceSync is not implemented");
+
         return try CSSStyleSheetImpl.call_replaceSync(instance, text);
     }
 
     pub fn call_addRule(instance: *runtime.Instance, selector: webidl.Opt(runtime.DOMString), style: webidl.Opt(runtime.DOMString), index: webidl.Opt(u32)) anyerror!i32 {
+        if (comptime !implemented.call_addRule) @compileError("CSSStyleSheetImpl declares no call_addRule: CSSStyleSheet.addRule is not implemented");
+
         return try CSSStyleSheetImpl.call_addRule(instance, selector, style, index);
     }
 
     pub fn call_deleteRule(instance: *runtime.Instance, index: u32) anyerror!void {
+        if (comptime !implemented.call_deleteRule) @compileError("CSSStyleSheetImpl declares no call_deleteRule: CSSStyleSheet.deleteRule is not implemented");
+
         return try CSSStyleSheetImpl.call_deleteRule(instance, index);
     }
 
@@ -279,5 +297,22 @@ pub const CSSStyleSheet = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_replace",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_ownerRule = @hasDecl(CSSStyleSheetImpl, "get_ownerRule"),
+        .get_cssRules = @hasDecl(CSSStyleSheetImpl, "get_cssRules"),
+        .get_rules = @hasDecl(CSSStyleSheetImpl, "get_rules"),
+        .call_removeRule = @hasDecl(CSSStyleSheetImpl, "call_removeRule"),
+        .call_replace = @hasDecl(CSSStyleSheetImpl, "call_replace"),
+        .call_insertRule = @hasDecl(CSSStyleSheetImpl, "call_insertRule"),
+        .call_replaceSync = @hasDecl(CSSStyleSheetImpl, "call_replaceSync"),
+        .call_addRule = @hasDecl(CSSStyleSheetImpl, "call_addRule"),
+        .call_deleteRule = @hasDecl(CSSStyleSheetImpl, "call_deleteRule"),
+        .call_constructor = @hasDecl(CSSStyleSheetImpl, "call_constructor"),
     };
 };

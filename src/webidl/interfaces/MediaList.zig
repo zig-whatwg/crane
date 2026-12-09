@@ -27,19 +27,21 @@ pub const MediaList = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaList", implemented, .{
             .{ "mediaText", "get_mediaText", "set_mediaText" },
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "item", "call_item", 1 },
             .{ "appendMedium", "call_appendMedium", 1 },
             .{ "deleteMedium", "call_deleteMedium", 1 },
             .{ "toString", "get_mediaText", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,13 +55,13 @@ pub const MediaList = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaList", implemented, .{
             .{ "mediaText", "get_mediaText", "set_mediaText" },
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaList", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -80,14 +82,14 @@ pub const MediaList = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
-        .get_mediaText = &get_mediaText,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_mediaText = if (implemented.get_mediaText) &get_mediaText else null,
 
-        .set_mediaText = &set_mediaText,
+        .set_mediaText = if (implemented.set_mediaText) &set_mediaText else null,
 
-        .call_appendMedium = &call_appendMedium,
-        .call_deleteMedium = &call_deleteMedium,
-        .call_item = &call_item,
+        .call_appendMedium = if (implemented.call_appendMedium) &call_appendMedium else null,
+        .call_deleteMedium = if (implemented.call_deleteMedium) &call_deleteMedium else null,
+        .call_item = if (implemented.call_item) &call_item else null,
 
         .deinit = &deinit,
     };
@@ -179,27 +181,36 @@ pub const MediaList = struct {
 
     /// Extended attributes: [Stringifier], [LegacyNullToEmptyString]
     pub fn get_mediaText(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_mediaText) @compileError("MediaListImpl declares no get_mediaText: MediaList.mediaText is not implemented");
         return try MediaListImpl.get_mediaText(instance);
     }
 
     /// Extended attributes: [Stringifier], [LegacyNullToEmptyString]
     pub fn set_mediaText(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_mediaText) @compileError("MediaListImpl declares no set_mediaText: MediaList.mediaText is not implemented");
         try MediaListImpl.set_mediaText(instance, value);
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("MediaListImpl declares no get_length: MediaList.length is not implemented");
         return try MediaListImpl.get_length(instance);
     }
 
     pub fn call_appendMedium(instance: *runtime.Instance, medium: CSSOMString) anyerror!void {
+        if (comptime !implemented.call_appendMedium) @compileError("MediaListImpl declares no call_appendMedium: MediaList.appendMedium is not implemented");
+
         return try MediaListImpl.call_appendMedium(instance, medium);
     }
 
     pub fn call_deleteMedium(instance: *runtime.Instance, medium: CSSOMString) anyerror!void {
+        if (comptime !implemented.call_deleteMedium) @compileError("MediaListImpl declares no call_deleteMedium: MediaList.deleteMedium is not implemented");
+
         return try MediaListImpl.call_deleteMedium(instance, medium);
     }
 
     pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?CSSOMString {
+        if (comptime !implemented.call_item) @compileError("MediaListImpl declares no call_item: MediaList.item is not implemented");
+
         return try MediaListImpl.call_item(instance, index);
     }
 
@@ -207,5 +218,18 @@ pub const MediaList = struct {
     /// (bit i = argument i; an attribute setter's value is bit 0).
     pub const legacy_null_to_empty = .{
         .{ "set_mediaText", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_mediaText = @hasDecl(MediaListImpl, "get_mediaText"),
+        .set_mediaText = @hasDecl(MediaListImpl, "set_mediaText"),
+        .get_length = @hasDecl(MediaListImpl, "get_length"),
+        .call_appendMedium = @hasDecl(MediaListImpl, "call_appendMedium"),
+        .call_deleteMedium = @hasDecl(MediaListImpl, "call_deleteMedium"),
+        .call_item = @hasDecl(MediaListImpl, "call_item"),
     };
 };

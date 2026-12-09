@@ -33,14 +33,16 @@ pub const CSSVariableReferenceValue = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSVariableReferenceValue", implemented, .{
             .{ "variable", "get_variable", "set_variable" },
             .{ "fallback", "get_fallback", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -49,15 +51,15 @@ pub const CSSVariableReferenceValue = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSVariableReferenceValue", implemented, .{
             .{ "variable", "get_variable", "set_variable" },
             .{ "fallback", "get_fallback", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSVariableReferenceValue", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -69,10 +71,10 @@ pub const CSSVariableReferenceValue = struct {
     );
 
     const delegates = .{
-        .get_fallback = &get_fallback,
-        .get_variable = &get_variable,
+        .get_fallback = if (implemented.get_fallback) &get_fallback else null,
+        .get_variable = if (implemented.get_variable) &get_variable else null,
 
-        .set_variable = &set_variable,
+        .set_variable = if (implemented.set_variable) &set_variable else null,
 
         .deinit = &deinit,
     };
@@ -168,6 +170,7 @@ pub const CSSVariableReferenceValue = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, variable: runtime.USVString, fallback: webidl.Opt(?*runtime.Instance)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSVariableReferenceValueImpl declares no call_constructor: CSSVariableReferenceValue's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSVariableReferenceValueImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -192,14 +195,28 @@ pub const CSSVariableReferenceValue = struct {
     };
 
     pub fn get_variable(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_variable) @compileError("CSSVariableReferenceValueImpl declares no get_variable: CSSVariableReferenceValue.variable is not implemented");
         return try CSSVariableReferenceValueImpl.get_variable(instance);
     }
 
     pub fn set_variable(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+        if (comptime !implemented.set_variable) @compileError("CSSVariableReferenceValueImpl declares no set_variable: CSSVariableReferenceValue.variable is not implemented");
         try CSSVariableReferenceValueImpl.set_variable(instance, value);
     }
 
     pub fn get_fallback(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_fallback) @compileError("CSSVariableReferenceValueImpl declares no get_fallback: CSSVariableReferenceValue.fallback is not implemented");
         return try CSSVariableReferenceValueImpl.get_fallback(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_variable = @hasDecl(CSSVariableReferenceValueImpl, "get_variable"),
+        .set_variable = @hasDecl(CSSVariableReferenceValueImpl, "set_variable"),
+        .get_fallback = @hasDecl(CSSVariableReferenceValueImpl, "get_fallback"),
+        .call_constructor = @hasDecl(CSSVariableReferenceValueImpl, "call_constructor"),
+    };
 };

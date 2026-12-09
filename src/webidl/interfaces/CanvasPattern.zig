@@ -30,13 +30,15 @@ pub const CanvasPattern = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CanvasPattern", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setTransform", "call_setTransform", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -47,10 +49,10 @@ pub const CanvasPattern = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("CanvasPattern", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CanvasPattern", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -64,7 +66,7 @@ pub const CanvasPattern = struct {
     );
 
     const delegates = .{
-        .call_setTransform = &call_setTransform,
+        .call_setTransform = if (implemented.call_setTransform) &call_setTransform else null,
 
         .deinit = &deinit,
     };
@@ -155,6 +157,16 @@ pub const CanvasPattern = struct {
     }
 
     pub fn call_setTransform(instance: *runtime.Instance, transform: webidl.Opt(DOMMatrix2DInit)) anyerror!void {
+        if (comptime !implemented.call_setTransform) @compileError("CanvasPatternImpl declares no call_setTransform: CanvasPattern.setTransform is not implemented");
+
         return try CanvasPatternImpl.call_setTransform(instance, transform);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_setTransform = @hasDecl(CanvasPatternImpl, "call_setTransform"),
+    };
 };

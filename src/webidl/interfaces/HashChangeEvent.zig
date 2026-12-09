@@ -34,14 +34,16 @@ pub const HashChangeEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HashChangeEvent", implemented, .{
             .{ "oldURL", "get_oldURL", null },
             .{ "newURL", "get_newURL", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -56,15 +58,15 @@ pub const HashChangeEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HashChangeEvent", implemented, .{
             .{ "oldURL", "get_oldURL", null },
             .{ "newURL", "get_newURL", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HashChangeEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -78,8 +80,8 @@ pub const HashChangeEvent = struct {
     );
 
     const delegates = .{
-        .get_newURL = &get_newURL,
-        .get_oldURL = &get_oldURL,
+        .get_newURL = if (implemented.get_newURL) &get_newURL else null,
+        .get_oldURL = if (implemented.get_oldURL) &get_oldURL else null,
 
         .deinit = &deinit,
     };
@@ -177,6 +179,7 @@ pub const HashChangeEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(HashChangeEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HashChangeEventImpl declares no call_constructor: HashChangeEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HashChangeEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -194,10 +197,22 @@ pub const HashChangeEvent = struct {
     }
 
     pub fn get_oldURL(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_oldURL) @compileError("HashChangeEventImpl declares no get_oldURL: HashChangeEvent.oldURL is not implemented");
         return try HashChangeEventImpl.get_oldURL(instance);
     }
 
     pub fn get_newURL(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_newURL) @compileError("HashChangeEventImpl declares no get_newURL: HashChangeEvent.newURL is not implemented");
         return try HashChangeEventImpl.get_newURL(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_oldURL = @hasDecl(HashChangeEventImpl, "get_oldURL"),
+        .get_newURL = @hasDecl(HashChangeEventImpl, "get_newURL"),
+        .call_constructor = @hasDecl(HashChangeEventImpl, "call_constructor"),
+    };
 };

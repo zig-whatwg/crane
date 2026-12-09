@@ -34,14 +34,16 @@ pub const MediaQueryListEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaQueryListEvent", implemented, .{
             .{ "media", "get_media", null },
             .{ "matches", "get_matches", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -56,15 +58,15 @@ pub const MediaQueryListEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaQueryListEvent", implemented, .{
             .{ "media", "get_media", null },
             .{ "matches", "get_matches", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaQueryListEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -78,8 +80,8 @@ pub const MediaQueryListEvent = struct {
     );
 
     const delegates = .{
-        .get_matches = &get_matches,
-        .get_media = &get_media,
+        .get_matches = if (implemented.get_matches) &get_matches else null,
+        .get_media = if (implemented.get_media) &get_media else null,
 
         .deinit = &deinit,
     };
@@ -177,6 +179,7 @@ pub const MediaQueryListEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": CSSOMString, eventInitDict: webidl.Opt(MediaQueryListEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MediaQueryListEventImpl declares no call_constructor: MediaQueryListEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MediaQueryListEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -194,10 +197,22 @@ pub const MediaQueryListEvent = struct {
     }
 
     pub fn get_media(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_media) @compileError("MediaQueryListEventImpl declares no get_media: MediaQueryListEvent.media is not implemented");
         return try MediaQueryListEventImpl.get_media(instance);
     }
 
     pub fn get_matches(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_matches) @compileError("MediaQueryListEventImpl declares no get_matches: MediaQueryListEvent.matches is not implemented");
         return try MediaQueryListEventImpl.get_matches(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_media = @hasDecl(MediaQueryListEventImpl, "get_media"),
+        .get_matches = @hasDecl(MediaQueryListEventImpl, "get_matches"),
+        .call_constructor = @hasDecl(MediaQueryListEventImpl, "call_constructor"),
+    };
 };

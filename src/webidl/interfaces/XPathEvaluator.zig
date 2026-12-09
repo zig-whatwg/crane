@@ -34,15 +34,17 @@ pub const XPathEvaluator = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XPathEvaluator", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createExpression", "call_createExpression", 1 },
             .{ "createNSResolver", "call_createNSResolver", 1 },
             .{ "evaluate", "call_evaluate", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,12 +57,12 @@ pub const XPathEvaluator = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("XPathEvaluator", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XPathEvaluator", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -72,9 +74,9 @@ pub const XPathEvaluator = struct {
     );
 
     const delegates = .{
-        .call_createExpression = &call_createExpression,
-        .call_createNSResolver = &call_createNSResolver,
-        .call_evaluate = &call_evaluate,
+        .call_createExpression = if (implemented.call_createExpression) &call_createExpression else null,
+        .call_createNSResolver = if (implemented.call_createNSResolver) &call_createNSResolver else null,
+        .call_evaluate = if (implemented.call_evaluate) &call_evaluate else null,
 
         .deinit = &deinit,
     };
@@ -170,6 +172,7 @@ pub const XPathEvaluator = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("XPathEvaluatorImpl declares no call_constructor: XPathEvaluator's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(XPathEvaluatorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -206,5 +209,16 @@ pub const XPathEvaluator = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_createExpression",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_createNSResolver = mixins.XPathEvaluatorBase.implemented.call_createNSResolver,
+        .call_evaluate = mixins.XPathEvaluatorBase.implemented.call_evaluate,
+        .call_createExpression = mixins.XPathEvaluatorBase.implemented.call_createExpression,
+        .call_constructor = @hasDecl(XPathEvaluatorImpl, "call_constructor"),
     };
 };

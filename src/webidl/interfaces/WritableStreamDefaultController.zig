@@ -27,15 +27,17 @@ pub const WritableStreamDefaultController = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WritableStreamDefaultController", implemented, .{
             .{ "signal", "get_signal", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "error", "call_error", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -46,12 +48,12 @@ pub const WritableStreamDefaultController = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WritableStreamDefaultController", implemented, .{
             .{ "signal", "get_signal", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WritableStreamDefaultController", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -65,9 +67,9 @@ pub const WritableStreamDefaultController = struct {
     );
 
     const delegates = .{
-        .get_signal = &get_signal,
+        .get_signal = if (implemented.get_signal) &get_signal else null,
 
-        .call_error = &call_error,
+        .call_error = if (implemented.call_error) &call_error else null,
 
         .deinit = &deinit,
     };
@@ -158,10 +160,22 @@ pub const WritableStreamDefaultController = struct {
     }
 
     pub fn get_signal(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_signal) @compileError("WritableStreamDefaultControllerImpl declares no get_signal: WritableStreamDefaultController.signal is not implemented");
         return try WritableStreamDefaultControllerImpl.get_signal(instance);
     }
 
     pub fn call_error(instance: *runtime.Instance, e: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_error) @compileError("WritableStreamDefaultControllerImpl declares no call_error: WritableStreamDefaultController.error is not implemented");
+
         return try WritableStreamDefaultControllerImpl.call_error(instance, e);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_signal = @hasDecl(WritableStreamDefaultControllerImpl, "get_signal"),
+        .call_error = @hasDecl(WritableStreamDefaultControllerImpl, "call_error"),
+    };
 };

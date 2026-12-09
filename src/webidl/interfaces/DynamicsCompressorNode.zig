@@ -40,18 +40,20 @@ pub const DynamicsCompressorNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DynamicsCompressorNode", implemented, .{
             .{ "threshold", "get_threshold", null },
             .{ "knee", "get_knee", null },
             .{ "ratio", "get_ratio", null },
             .{ "reduction", "get_reduction", null },
             .{ "attack", "get_attack", null },
             .{ "release", "get_release", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -74,19 +76,19 @@ pub const DynamicsCompressorNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DynamicsCompressorNode", implemented, .{
             .{ "threshold", "get_threshold", null },
             .{ "knee", "get_knee", null },
             .{ "ratio", "get_ratio", null },
             .{ "reduction", "get_reduction", null },
             .{ "attack", "get_attack", null },
             .{ "release", "get_release", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DynamicsCompressorNode", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -98,12 +100,12 @@ pub const DynamicsCompressorNode = struct {
     );
 
     const delegates = .{
-        .get_attack = &get_attack,
-        .get_knee = &get_knee,
-        .get_ratio = &get_ratio,
-        .get_reduction = &get_reduction,
-        .get_release = &get_release,
-        .get_threshold = &get_threshold,
+        .get_attack = if (implemented.get_attack) &get_attack else null,
+        .get_knee = if (implemented.get_knee) &get_knee else null,
+        .get_ratio = if (implemented.get_ratio) &get_ratio else null,
+        .get_reduction = if (implemented.get_reduction) &get_reduction else null,
+        .get_release = if (implemented.get_release) &get_release else null,
+        .get_threshold = if (implemented.get_threshold) &get_threshold else null,
 
         .deinit = &deinit,
     };
@@ -201,6 +203,7 @@ pub const DynamicsCompressorNode = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, context: *runtime.Instance, options: webidl.Opt(DynamicsCompressorOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DynamicsCompressorNodeImpl declares no call_constructor: DynamicsCompressorNode's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DynamicsCompressorNodeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -225,26 +228,46 @@ pub const DynamicsCompressorNode = struct {
     };
 
     pub fn get_threshold(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_threshold) @compileError("DynamicsCompressorNodeImpl declares no get_threshold: DynamicsCompressorNode.threshold is not implemented");
         return try DynamicsCompressorNodeImpl.get_threshold(instance);
     }
 
     pub fn get_knee(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_knee) @compileError("DynamicsCompressorNodeImpl declares no get_knee: DynamicsCompressorNode.knee is not implemented");
         return try DynamicsCompressorNodeImpl.get_knee(instance);
     }
 
     pub fn get_ratio(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_ratio) @compileError("DynamicsCompressorNodeImpl declares no get_ratio: DynamicsCompressorNode.ratio is not implemented");
         return try DynamicsCompressorNodeImpl.get_ratio(instance);
     }
 
     pub fn get_reduction(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_reduction) @compileError("DynamicsCompressorNodeImpl declares no get_reduction: DynamicsCompressorNode.reduction is not implemented");
         return try DynamicsCompressorNodeImpl.get_reduction(instance);
     }
 
     pub fn get_attack(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_attack) @compileError("DynamicsCompressorNodeImpl declares no get_attack: DynamicsCompressorNode.attack is not implemented");
         return try DynamicsCompressorNodeImpl.get_attack(instance);
     }
 
     pub fn get_release(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_release) @compileError("DynamicsCompressorNodeImpl declares no get_release: DynamicsCompressorNode.release is not implemented");
         return try DynamicsCompressorNodeImpl.get_release(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_threshold = @hasDecl(DynamicsCompressorNodeImpl, "get_threshold"),
+        .get_knee = @hasDecl(DynamicsCompressorNodeImpl, "get_knee"),
+        .get_ratio = @hasDecl(DynamicsCompressorNodeImpl, "get_ratio"),
+        .get_reduction = @hasDecl(DynamicsCompressorNodeImpl, "get_reduction"),
+        .get_attack = @hasDecl(DynamicsCompressorNodeImpl, "get_attack"),
+        .get_release = @hasDecl(DynamicsCompressorNodeImpl, "get_release"),
+        .call_constructor = @hasDecl(DynamicsCompressorNodeImpl, "call_constructor"),
+    };
 };

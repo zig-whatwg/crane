@@ -41,8 +41,9 @@ pub const TextTrack = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TextTrack", implemented, .{
             .{ "kind", "get_kind", null },
             .{ "label", "get_label", null },
             .{ "language", "get_language", null },
@@ -53,13 +54,14 @@ pub const TextTrack = struct {
             .{ "activeCues", "get_activeCues", null },
             .{ "oncuechange", "get_oncuechange", "set_oncuechange" },
             .{ "sourceBuffer", "get_sourceBuffer", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "addCue", "call_addCue", 1 },
             .{ "removeCue", "call_removeCue", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -76,7 +78,7 @@ pub const TextTrack = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TextTrack", implemented, .{
             .{ "kind", "get_kind", null },
             .{ "label", "get_label", null },
             .{ "language", "get_language", null },
@@ -87,10 +89,10 @@ pub const TextTrack = struct {
             .{ "activeCues", "get_activeCues", null },
             .{ "oncuechange", "get_oncuechange", "set_oncuechange" },
             .{ "sourceBuffer", "get_sourceBuffer", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TextTrack", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -108,22 +110,22 @@ pub const TextTrack = struct {
     );
 
     const delegates = .{
-        .get_activeCues = &get_activeCues,
-        .get_cues = &get_cues,
-        .get_id = &get_id,
-        .get_inBandMetadataTrackDispatchType = &get_inBandMetadataTrackDispatchType,
-        .get_kind = &get_kind,
-        .get_label = &get_label,
-        .get_language = &get_language,
-        .get_mode = &get_mode,
-        .get_oncuechange = &get_oncuechange,
-        .get_sourceBuffer = &get_sourceBuffer,
+        .get_activeCues = if (implemented.get_activeCues) &get_activeCues else null,
+        .get_cues = if (implemented.get_cues) &get_cues else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_inBandMetadataTrackDispatchType = if (implemented.get_inBandMetadataTrackDispatchType) &get_inBandMetadataTrackDispatchType else null,
+        .get_kind = if (implemented.get_kind) &get_kind else null,
+        .get_label = if (implemented.get_label) &get_label else null,
+        .get_language = if (implemented.get_language) &get_language else null,
+        .get_mode = if (implemented.get_mode) &get_mode else null,
+        .get_oncuechange = if (implemented.get_oncuechange) &get_oncuechange else null,
+        .get_sourceBuffer = if (implemented.get_sourceBuffer) &get_sourceBuffer else null,
 
-        .set_mode = &set_mode,
-        .set_oncuechange = &set_oncuechange,
+        .set_mode = if (implemented.set_mode) &set_mode else null,
+        .set_oncuechange = if (implemented.set_oncuechange) &set_oncuechange else null,
 
-        .call_addCue = &call_addCue,
-        .call_removeCue = &call_removeCue,
+        .call_addCue = if (implemented.call_addCue) &call_addCue else null,
+        .call_removeCue = if (implemented.call_removeCue) &call_removeCue else null,
 
         .deinit = &deinit,
     };
@@ -216,38 +218,47 @@ pub const TextTrack = struct {
     }
 
     pub fn get_kind(instance: *runtime.Instance) anyerror!TextTrackKind {
+        if (comptime !implemented.get_kind) @compileError("TextTrackImpl declares no get_kind: TextTrack.kind is not implemented");
         return try TextTrackImpl.get_kind(instance);
     }
 
     pub fn get_label(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_label) @compileError("TextTrackImpl declares no get_label: TextTrack.label is not implemented");
         return try TextTrackImpl.get_label(instance);
     }
 
     pub fn get_language(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_language) @compileError("TextTrackImpl declares no get_language: TextTrack.language is not implemented");
         return try TextTrackImpl.get_language(instance);
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("TextTrackImpl declares no get_id: TextTrack.id is not implemented");
         return try TextTrackImpl.get_id(instance);
     }
 
     pub fn get_inBandMetadataTrackDispatchType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_inBandMetadataTrackDispatchType) @compileError("TextTrackImpl declares no get_inBandMetadataTrackDispatchType: TextTrack.inBandMetadataTrackDispatchType is not implemented");
         return try TextTrackImpl.get_inBandMetadataTrackDispatchType(instance);
     }
 
     pub fn get_mode(instance: *runtime.Instance) anyerror!TextTrackMode {
+        if (comptime !implemented.get_mode) @compileError("TextTrackImpl declares no get_mode: TextTrack.mode is not implemented");
         return try TextTrackImpl.get_mode(instance);
     }
 
     pub fn set_mode(instance: *runtime.Instance, value: TextTrackMode) anyerror!void {
+        if (comptime !implemented.set_mode) @compileError("TextTrackImpl declares no set_mode: TextTrack.mode is not implemented");
         try TextTrackImpl.set_mode(instance, value);
     }
 
     pub fn get_cues(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_cues) @compileError("TextTrackImpl declares no get_cues: TextTrack.cues is not implemented");
         return try TextTrackImpl.get_cues(instance);
     }
 
     pub fn get_activeCues(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_activeCues) @compileError("TextTrackImpl declares no get_activeCues: TextTrack.activeCues is not implemented");
         return try TextTrackImpl.get_activeCues(instance);
     }
 
@@ -265,14 +276,19 @@ pub const TextTrack = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_sourceBuffer(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_sourceBuffer) @compileError("TextTrackImpl declares no get_sourceBuffer: TextTrack.sourceBuffer is not implemented");
         return try TextTrackImpl.get_sourceBuffer(instance);
     }
 
     pub fn call_addCue(instance: *runtime.Instance, cue: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_addCue) @compileError("TextTrackImpl declares no call_addCue: TextTrack.addCue is not implemented");
+
         return try TextTrackImpl.call_addCue(instance, cue);
     }
 
     pub fn call_removeCue(instance: *runtime.Instance, cue: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_removeCue) @compileError("TextTrackImpl declares no call_removeCue: TextTrack.removeCue is not implemented");
+
         return try TextTrackImpl.call_removeCue(instance, cue);
     }
 
@@ -286,5 +302,26 @@ pub const TextTrack = struct {
     pub const interface_arguments = .{
         .{ "call_addCue", 0, "TextTrackCue" },
         .{ "call_removeCue", 0, "TextTrackCue" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_kind = @hasDecl(TextTrackImpl, "get_kind"),
+        .get_label = @hasDecl(TextTrackImpl, "get_label"),
+        .get_language = @hasDecl(TextTrackImpl, "get_language"),
+        .get_id = @hasDecl(TextTrackImpl, "get_id"),
+        .get_inBandMetadataTrackDispatchType = @hasDecl(TextTrackImpl, "get_inBandMetadataTrackDispatchType"),
+        .get_mode = @hasDecl(TextTrackImpl, "get_mode"),
+        .set_mode = @hasDecl(TextTrackImpl, "set_mode"),
+        .get_cues = @hasDecl(TextTrackImpl, "get_cues"),
+        .get_activeCues = @hasDecl(TextTrackImpl, "get_activeCues"),
+        .get_oncuechange = true,
+        .set_oncuechange = true,
+        .get_sourceBuffer = @hasDecl(TextTrackImpl, "get_sourceBuffer"),
+        .call_addCue = @hasDecl(TextTrackImpl, "call_addCue"),
+        .call_removeCue = @hasDecl(TextTrackImpl, "call_removeCue"),
     };
 };

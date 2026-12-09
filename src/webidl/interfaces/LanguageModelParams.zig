@@ -31,16 +31,18 @@ pub const LanguageModelParams = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LanguageModelParams", implemented, .{
             .{ "defaultTopK", "get_defaultTopK", null },
             .{ "maxTopK", "get_maxTopK", null },
             .{ "defaultTemperature", "get_defaultTemperature", null },
             .{ "maxTemperature", "get_maxTemperature", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -49,15 +51,15 @@ pub const LanguageModelParams = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LanguageModelParams", implemented, .{
             .{ "defaultTopK", "get_defaultTopK", null },
             .{ "maxTopK", "get_maxTopK", null },
             .{ "defaultTemperature", "get_defaultTemperature", null },
             .{ "maxTemperature", "get_maxTemperature", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LanguageModelParams", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,10 +73,10 @@ pub const LanguageModelParams = struct {
     );
 
     const delegates = .{
-        .get_defaultTemperature = &get_defaultTemperature,
-        .get_defaultTopK = &get_defaultTopK,
-        .get_maxTemperature = &get_maxTemperature,
-        .get_maxTopK = &get_maxTopK,
+        .get_defaultTemperature = if (implemented.get_defaultTemperature) &get_defaultTemperature else null,
+        .get_defaultTopK = if (implemented.get_defaultTopK) &get_defaultTopK else null,
+        .get_maxTemperature = if (implemented.get_maxTemperature) &get_maxTemperature else null,
+        .get_maxTopK = if (implemented.get_maxTopK) &get_maxTopK else null,
 
         .deinit = &deinit,
     };
@@ -165,18 +167,33 @@ pub const LanguageModelParams = struct {
     }
 
     pub fn get_defaultTopK(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_defaultTopK) @compileError("LanguageModelParamsImpl declares no get_defaultTopK: LanguageModelParams.defaultTopK is not implemented");
         return try LanguageModelParamsImpl.get_defaultTopK(instance);
     }
 
     pub fn get_maxTopK(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxTopK) @compileError("LanguageModelParamsImpl declares no get_maxTopK: LanguageModelParams.maxTopK is not implemented");
         return try LanguageModelParamsImpl.get_maxTopK(instance);
     }
 
     pub fn get_defaultTemperature(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_defaultTemperature) @compileError("LanguageModelParamsImpl declares no get_defaultTemperature: LanguageModelParams.defaultTemperature is not implemented");
         return try LanguageModelParamsImpl.get_defaultTemperature(instance);
     }
 
     pub fn get_maxTemperature(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_maxTemperature) @compileError("LanguageModelParamsImpl declares no get_maxTemperature: LanguageModelParams.maxTemperature is not implemented");
         return try LanguageModelParamsImpl.get_maxTemperature(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_defaultTopK = @hasDecl(LanguageModelParamsImpl, "get_defaultTopK"),
+        .get_maxTopK = @hasDecl(LanguageModelParamsImpl, "get_maxTopK"),
+        .get_defaultTemperature = @hasDecl(LanguageModelParamsImpl, "get_defaultTemperature"),
+        .get_maxTemperature = @hasDecl(LanguageModelParamsImpl, "get_maxTemperature"),
+    };
 };

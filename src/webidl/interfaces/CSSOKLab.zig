@@ -43,16 +43,18 @@ pub const CSSOKLab = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSOKLab", implemented, .{
             .{ "l", "get_l", "set_l" },
             .{ "a", "get_a", "set_a" },
             .{ "b", "get_b", "set_b" },
             .{ "alpha", "get_alpha", "set_alpha" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -65,17 +67,17 @@ pub const CSSOKLab = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSOKLab", implemented, .{
             .{ "l", "get_l", "set_l" },
             .{ "a", "get_a", "set_a" },
             .{ "b", "get_b", "set_b" },
             .{ "alpha", "get_alpha", "set_alpha" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSOKLab", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -87,15 +89,15 @@ pub const CSSOKLab = struct {
     );
 
     const delegates = .{
-        .get_a = &get_a,
-        .get_alpha = &get_alpha,
-        .get_b = &get_b,
-        .get_l = &get_l,
+        .get_a = if (implemented.get_a) &get_a else null,
+        .get_alpha = if (implemented.get_alpha) &get_alpha else null,
+        .get_b = if (implemented.get_b) &get_b else null,
+        .get_l = if (implemented.get_l) &get_l else null,
 
-        .set_a = &set_a,
-        .set_alpha = &set_alpha,
-        .set_b = &set_b,
-        .set_l = &set_l,
+        .set_a = if (implemented.set_a) &set_a else null,
+        .set_alpha = if (implemented.set_alpha) &set_alpha else null,
+        .set_b = if (implemented.set_b) &set_b else null,
+        .set_l = if (implemented.set_l) &set_l else null,
 
         .deinit = &deinit,
     };
@@ -193,6 +195,7 @@ pub const CSSOKLab = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, l: CSSColorPercent, a: CSSColorNumber, b: CSSColorNumber, alpha: webidl.Opt(CSSColorPercent)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSOKLabImpl declares no call_constructor: CSSOKLab's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSOKLabImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -210,34 +213,58 @@ pub const CSSOKLab = struct {
     }
 
     pub fn get_l(instance: *runtime.Instance) anyerror!CSSColorPercent {
+        if (comptime !implemented.get_l) @compileError("CSSOKLabImpl declares no get_l: CSSOKLab.l is not implemented");
         return try CSSOKLabImpl.get_l(instance);
     }
 
     pub fn set_l(instance: *runtime.Instance, value: CSSColorPercent) anyerror!void {
+        if (comptime !implemented.set_l) @compileError("CSSOKLabImpl declares no set_l: CSSOKLab.l is not implemented");
         try CSSOKLabImpl.set_l(instance, value);
     }
 
     pub fn get_a(instance: *runtime.Instance) anyerror!CSSColorNumber {
+        if (comptime !implemented.get_a) @compileError("CSSOKLabImpl declares no get_a: CSSOKLab.a is not implemented");
         return try CSSOKLabImpl.get_a(instance);
     }
 
     pub fn set_a(instance: *runtime.Instance, value: CSSColorNumber) anyerror!void {
+        if (comptime !implemented.set_a) @compileError("CSSOKLabImpl declares no set_a: CSSOKLab.a is not implemented");
         try CSSOKLabImpl.set_a(instance, value);
     }
 
     pub fn get_b(instance: *runtime.Instance) anyerror!CSSColorNumber {
+        if (comptime !implemented.get_b) @compileError("CSSOKLabImpl declares no get_b: CSSOKLab.b is not implemented");
         return try CSSOKLabImpl.get_b(instance);
     }
 
     pub fn set_b(instance: *runtime.Instance, value: CSSColorNumber) anyerror!void {
+        if (comptime !implemented.set_b) @compileError("CSSOKLabImpl declares no set_b: CSSOKLab.b is not implemented");
         try CSSOKLabImpl.set_b(instance, value);
     }
 
     pub fn get_alpha(instance: *runtime.Instance) anyerror!CSSColorPercent {
+        if (comptime !implemented.get_alpha) @compileError("CSSOKLabImpl declares no get_alpha: CSSOKLab.alpha is not implemented");
         return try CSSOKLabImpl.get_alpha(instance);
     }
 
     pub fn set_alpha(instance: *runtime.Instance, value: CSSColorPercent) anyerror!void {
+        if (comptime !implemented.set_alpha) @compileError("CSSOKLabImpl declares no set_alpha: CSSOKLab.alpha is not implemented");
         try CSSOKLabImpl.set_alpha(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_l = @hasDecl(CSSOKLabImpl, "get_l"),
+        .set_l = @hasDecl(CSSOKLabImpl, "set_l"),
+        .get_a = @hasDecl(CSSOKLabImpl, "get_a"),
+        .set_a = @hasDecl(CSSOKLabImpl, "set_a"),
+        .get_b = @hasDecl(CSSOKLabImpl, "get_b"),
+        .set_b = @hasDecl(CSSOKLabImpl, "set_b"),
+        .get_alpha = @hasDecl(CSSOKLabImpl, "get_alpha"),
+        .set_alpha = @hasDecl(CSSOKLabImpl, "set_alpha"),
+        .call_constructor = @hasDecl(CSSOKLabImpl, "call_constructor"),
+    };
 };

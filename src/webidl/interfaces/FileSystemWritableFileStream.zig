@@ -35,15 +35,17 @@ pub const FileSystemWritableFileStream = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FileSystemWritableFileStream", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "write", "call_write", 1 },
             .{ "seek", "call_seek", 1 },
             .{ "truncate", "call_truncate", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,10 +62,10 @@ pub const FileSystemWritableFileStream = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("FileSystemWritableFileStream", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FileSystemWritableFileStream", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -77,9 +79,9 @@ pub const FileSystemWritableFileStream = struct {
     );
 
     const delegates = .{
-        .call_seek = &call_seek,
-        .call_truncate = &call_truncate,
-        .call_write = &call_write,
+        .call_seek = if (implemented.call_seek) &call_seek else null,
+        .call_truncate = if (implemented.call_truncate) &call_truncate else null,
+        .call_write = if (implemented.call_write) &call_write else null,
 
         .deinit = &deinit,
     };
@@ -172,14 +174,20 @@ pub const FileSystemWritableFileStream = struct {
     }
 
     pub fn call_write(instance: *runtime.Instance, data: FileSystemWriteChunkType) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_write) @compileError("FileSystemWritableFileStreamImpl declares no call_write: FileSystemWritableFileStream.write is not implemented");
+
         return try FileSystemWritableFileStreamImpl.call_write(instance, data);
     }
 
     pub fn call_seek(instance: *runtime.Instance, position: u64) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_seek) @compileError("FileSystemWritableFileStreamImpl declares no call_seek: FileSystemWritableFileStream.seek is not implemented");
+
         return try FileSystemWritableFileStreamImpl.call_seek(instance, position);
     }
 
     pub fn call_truncate(instance: *runtime.Instance, size: u64) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_truncate) @compileError("FileSystemWritableFileStreamImpl declares no call_truncate: FileSystemWritableFileStream.truncate is not implemented");
+
         return try FileSystemWritableFileStreamImpl.call_truncate(instance, size);
     }
 
@@ -189,5 +197,15 @@ pub const FileSystemWritableFileStream = struct {
         "call_write",
         "call_seek",
         "call_truncate",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_write = @hasDecl(FileSystemWritableFileStreamImpl, "call_write"),
+        .call_seek = @hasDecl(FileSystemWritableFileStreamImpl, "call_seek"),
+        .call_truncate = @hasDecl(FileSystemWritableFileStreamImpl, "call_truncate"),
     };
 };

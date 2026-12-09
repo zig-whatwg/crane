@@ -33,12 +33,13 @@ pub const NavigatorUAData = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigatorUAData", implemented, .{
             .{ "brands", "get_brands", null },
             .{ "mobile", "get_mobile", null },
             .{ "platform", "get_platform", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -46,11 +47,12 @@ pub const NavigatorUAData = struct {
             "brands",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getHighEntropyValues", "call_getHighEntropyValues", 1 },
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -62,14 +64,14 @@ pub const NavigatorUAData = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NavigatorUAData", implemented, .{
             .{ "brands", "get_brands", null },
             .{ "mobile", "get_mobile", null },
             .{ "platform", "get_platform", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigatorUAData", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -83,12 +85,12 @@ pub const NavigatorUAData = struct {
     );
 
     const delegates = .{
-        .get_brands = &get_brands,
-        .get_mobile = &get_mobile,
-        .get_platform = &get_platform,
+        .get_brands = if (implemented.get_brands) &get_brands else null,
+        .get_mobile = if (implemented.get_mobile) &get_mobile else null,
+        .get_platform = if (implemented.get_platform) &get_platform else null,
 
-        .call_getHighEntropyValues = &call_getHighEntropyValues,
-        .call_toJSON = &call_toJSON,
+        .call_getHighEntropyValues = if (implemented.call_getHighEntropyValues) &call_getHighEntropyValues else null,
+        .call_toJSON = if (implemented.call_toJSON) &call_toJSON else null,
 
         .deinit = &deinit,
     };
@@ -179,22 +181,28 @@ pub const NavigatorUAData = struct {
     }
 
     pub fn get_brands(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_brands) @compileError("NavigatorUADataImpl declares no get_brands: NavigatorUAData.brands is not implemented");
         return try NavigatorUADataImpl.get_brands(instance);
     }
 
     pub fn get_mobile(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_mobile) @compileError("NavigatorUADataImpl declares no get_mobile: NavigatorUAData.mobile is not implemented");
         return try NavigatorUADataImpl.get_mobile(instance);
     }
 
     pub fn get_platform(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_platform) @compileError("NavigatorUADataImpl declares no get_platform: NavigatorUAData.platform is not implemented");
         return try NavigatorUADataImpl.get_platform(instance);
     }
 
     pub fn call_getHighEntropyValues(instance: *runtime.Instance, hints: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getHighEntropyValues) @compileError("NavigatorUADataImpl declares no call_getHighEntropyValues: NavigatorUAData.getHighEntropyValues is not implemented");
+
         return try NavigatorUADataImpl.call_getHighEntropyValues(instance, hints);
     }
 
     pub fn call_toJSON(instance: *runtime.Instance) anyerror!UALowEntropyJSON {
+        if (comptime !implemented.call_toJSON) @compileError("NavigatorUADataImpl declares no call_toJSON: NavigatorUAData.toJSON is not implemented");
         return try NavigatorUADataImpl.call_toJSON(instance);
     }
 
@@ -202,5 +210,17 @@ pub const NavigatorUAData = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_getHighEntropyValues",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_brands = @hasDecl(NavigatorUADataImpl, "get_brands"),
+        .get_mobile = @hasDecl(NavigatorUADataImpl, "get_mobile"),
+        .get_platform = @hasDecl(NavigatorUADataImpl, "get_platform"),
+        .call_getHighEntropyValues = @hasDecl(NavigatorUADataImpl, "call_getHighEntropyValues"),
+        .call_toJSON = @hasDecl(NavigatorUADataImpl, "call_toJSON"),
     };
 };

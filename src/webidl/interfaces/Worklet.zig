@@ -29,13 +29,15 @@ pub const Worklet = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Worklet", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "addModule", "call_addModule", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -46,10 +48,10 @@ pub const Worklet = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Worklet", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Worklet", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -63,7 +65,7 @@ pub const Worklet = struct {
     );
 
     const delegates = .{
-        .call_addModule = &call_addModule,
+        .call_addModule = if (implemented.call_addModule) &call_addModule else null,
 
         .deinit = &deinit,
     };
@@ -155,6 +157,7 @@ pub const Worklet = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_addModule(instance: *runtime.Instance, moduleURL: runtime.USVString, options: webidl.Opt(WorkletOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_addModule) @compileError("WorkletImpl declares no call_addModule: Worklet.addModule is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try WorkletImpl.call_addModule(instance, moduleURL, options);
@@ -164,5 +167,13 @@ pub const Worklet = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_addModule",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_addModule = @hasDecl(WorkletImpl, "call_addModule"),
     };
 };

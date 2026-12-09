@@ -33,11 +33,12 @@ pub const CSSParserBlock = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSParserBlock", implemented, .{
             .{ "name", "get_name", null },
             .{ "body", "get_body", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -45,10 +46,11 @@ pub const CSSParserBlock = struct {
             "body",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toString", "serialize", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -59,15 +61,15 @@ pub const CSSParserBlock = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSParserBlock", implemented, .{
             .{ "name", "get_name", null },
             .{ "body", "get_body", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSParserBlock", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -79,8 +81,8 @@ pub const CSSParserBlock = struct {
     );
 
     const delegates = .{
-        .get_body = &get_body,
-        .get_name = &get_name,
+        .get_body = if (implemented.get_body) &get_body else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
         .deinit = &deinit,
     };
@@ -178,6 +180,7 @@ pub const CSSParserBlock = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, name: runtime.DOMString, body: runtime.JSValue) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSParserBlockImpl declares no call_constructor: CSSParserBlock's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSParserBlockImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -202,20 +205,35 @@ pub const CSSParserBlock = struct {
     };
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("CSSParserBlockImpl declares no get_name: CSSParserBlock.name is not implemented");
         return try CSSParserBlockImpl.get_name(instance);
     }
 
     pub fn get_body(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_body) @compileError("CSSParserBlockImpl declares no get_body: CSSParserBlock.body is not implemented");
         return try CSSParserBlockImpl.get_body(instance);
     }
 
     pub fn call_stringifier(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_stringifier) @compileError("CSSParserBlockImpl declares no call_stringifier: CSSParserBlock.stringifier is not implemented");
         return try CSSParserBlockImpl.call_stringifier(instance);
     }
 
     /// Stringifier delegate - toString() implementation
     /// Per WebIDL spec: https://webidl.spec.whatwg.org/#es-stringifier
     pub fn serialize(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.serialize) @compileError("CSSParserBlockImpl declares no serialize: CSSParserBlock.toString is not implemented");
         return try CSSParserBlockImpl.serialize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(CSSParserBlockImpl, "get_name"),
+        .get_body = @hasDecl(CSSParserBlockImpl, "get_body"),
+        .serialize = @hasDecl(CSSParserBlockImpl, "serialize"),
+        .call_constructor = @hasDecl(CSSParserBlockImpl, "call_constructor"),
+    };
 };

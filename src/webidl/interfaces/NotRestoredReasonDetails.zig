@@ -27,15 +27,17 @@ pub const NotRestoredReasonDetails = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NotRestoredReasonDetails", implemented, .{
             .{ "reason", "get_reason", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -46,12 +48,12 @@ pub const NotRestoredReasonDetails = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NotRestoredReasonDetails", implemented, .{
             .{ "reason", "get_reason", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NotRestoredReasonDetails", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -66,12 +68,12 @@ pub const NotRestoredReasonDetails = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "reason", @import("interfaces").NotRestoredReasonDetails, "get_reason" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").NotRestoredReasonDetails.implemented.get_reason, .{ "reason", @import("interfaces").NotRestoredReasonDetails, "get_reason" } },
+    });
 
     const delegates = .{
-        .get_reason = &get_reason,
+        .get_reason = if (implemented.get_reason) &get_reason else null,
 
         .deinit = &deinit,
     };
@@ -162,6 +164,16 @@ pub const NotRestoredReasonDetails = struct {
     }
 
     pub fn get_reason(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_reason) @compileError("NotRestoredReasonDetailsImpl declares no get_reason: NotRestoredReasonDetails.reason is not implemented");
         return try NotRestoredReasonDetailsImpl.get_reason(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_reason = @hasDecl(NotRestoredReasonDetailsImpl, "get_reason"),
+        .call_toJSON = true,
+    };
 };

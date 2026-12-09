@@ -40,24 +40,26 @@ pub const MediaKeySession = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaKeySession", implemented, .{
             .{ "sessionId", "get_sessionId", null },
             .{ "expiration", "get_expiration", null },
             .{ "closed", "get_closed", null },
             .{ "keyStatuses", "get_keyStatuses", null },
             .{ "onkeystatuseschange", "get_onkeystatuseschange", "set_onkeystatuseschange" },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "generateRequest", "call_generateRequest", 2 },
             .{ "load", "call_load", 1 },
             .{ "update", "call_update", 1 },
             .{ "close", "call_close", 0 },
             .{ "remove", "call_remove", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -77,17 +79,17 @@ pub const MediaKeySession = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaKeySession", implemented, .{
             .{ "sessionId", "get_sessionId", null },
             .{ "expiration", "get_expiration", null },
             .{ "closed", "get_closed", null },
             .{ "keyStatuses", "get_keyStatuses", null },
             .{ "onkeystatuseschange", "get_onkeystatuseschange", "set_onkeystatuseschange" },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaKeySession", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -101,21 +103,21 @@ pub const MediaKeySession = struct {
     );
 
     const delegates = .{
-        .get_closed = &get_closed,
-        .get_expiration = &get_expiration,
-        .get_keyStatuses = &get_keyStatuses,
-        .get_onkeystatuseschange = &get_onkeystatuseschange,
-        .get_onmessage = &get_onmessage,
-        .get_sessionId = &get_sessionId,
+        .get_closed = if (implemented.get_closed) &get_closed else null,
+        .get_expiration = if (implemented.get_expiration) &get_expiration else null,
+        .get_keyStatuses = if (implemented.get_keyStatuses) &get_keyStatuses else null,
+        .get_onkeystatuseschange = if (implemented.get_onkeystatuseschange) &get_onkeystatuseschange else null,
+        .get_onmessage = if (implemented.get_onmessage) &get_onmessage else null,
+        .get_sessionId = if (implemented.get_sessionId) &get_sessionId else null,
 
-        .set_onkeystatuseschange = &set_onkeystatuseschange,
-        .set_onmessage = &set_onmessage,
+        .set_onkeystatuseschange = if (implemented.set_onkeystatuseschange) &set_onkeystatuseschange else null,
+        .set_onmessage = if (implemented.set_onmessage) &set_onmessage else null,
 
-        .call_close = &call_close,
-        .call_generateRequest = &call_generateRequest,
-        .call_load = &call_load,
-        .call_remove = &call_remove,
-        .call_update = &call_update,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_generateRequest = if (implemented.call_generateRequest) &call_generateRequest else null,
+        .call_load = if (implemented.call_load) &call_load else null,
+        .call_remove = if (implemented.call_remove) &call_remove else null,
+        .call_update = if (implemented.call_update) &call_update else null,
 
         .deinit = &deinit,
     };
@@ -208,18 +210,22 @@ pub const MediaKeySession = struct {
     }
 
     pub fn get_sessionId(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_sessionId) @compileError("MediaKeySessionImpl declares no get_sessionId: MediaKeySession.sessionId is not implemented");
         return try MediaKeySessionImpl.get_sessionId(instance);
     }
 
     pub fn get_expiration(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_expiration) @compileError("MediaKeySessionImpl declares no get_expiration: MediaKeySession.expiration is not implemented");
         return try MediaKeySessionImpl.get_expiration(instance);
     }
 
     pub fn get_closed(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_closed) @compileError("MediaKeySessionImpl declares no get_closed: MediaKeySession.closed is not implemented");
         return try MediaKeySessionImpl.get_closed(instance);
     }
 
     pub fn get_keyStatuses(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_keyStatuses) @compileError("MediaKeySessionImpl declares no get_keyStatuses: MediaKeySession.keyStatuses is not implemented");
         return try MediaKeySessionImpl.get_keyStatuses(instance);
     }
 
@@ -246,22 +252,30 @@ pub const MediaKeySession = struct {
     }
 
     pub fn call_update(instance: *runtime.Instance, response: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_update) @compileError("MediaKeySessionImpl declares no call_update: MediaKeySession.update is not implemented");
+
         return try MediaKeySessionImpl.call_update(instance, response);
     }
 
     pub fn call_remove(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_remove) @compileError("MediaKeySessionImpl declares no call_remove: MediaKeySession.remove is not implemented");
         return try MediaKeySessionImpl.call_remove(instance);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_close) @compileError("MediaKeySessionImpl declares no call_close: MediaKeySession.close is not implemented");
         return try MediaKeySessionImpl.call_close(instance);
     }
 
     pub fn call_load(instance: *runtime.Instance, sessionId: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_load) @compileError("MediaKeySessionImpl declares no call_load: MediaKeySession.load is not implemented");
+
         return try MediaKeySessionImpl.call_load(instance, sessionId);
     }
 
     pub fn call_generateRequest(instance: *runtime.Instance, initDataType: runtime.DOMString, initData: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_generateRequest) @compileError("MediaKeySessionImpl declares no call_generateRequest: MediaKeySession.generateRequest is not implemented");
+
         return try MediaKeySessionImpl.call_generateRequest(instance, initDataType, initData);
     }
 
@@ -278,5 +292,25 @@ pub const MediaKeySession = struct {
         "call_close",
         "call_load",
         "call_generateRequest",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_sessionId = @hasDecl(MediaKeySessionImpl, "get_sessionId"),
+        .get_expiration = @hasDecl(MediaKeySessionImpl, "get_expiration"),
+        .get_closed = @hasDecl(MediaKeySessionImpl, "get_closed"),
+        .get_keyStatuses = @hasDecl(MediaKeySessionImpl, "get_keyStatuses"),
+        .get_onkeystatuseschange = true,
+        .set_onkeystatuseschange = true,
+        .get_onmessage = true,
+        .set_onmessage = true,
+        .call_update = @hasDecl(MediaKeySessionImpl, "call_update"),
+        .call_remove = @hasDecl(MediaKeySessionImpl, "call_remove"),
+        .call_close = @hasDecl(MediaKeySessionImpl, "call_close"),
+        .call_load = @hasDecl(MediaKeySessionImpl, "call_load"),
+        .call_generateRequest = @hasDecl(MediaKeySessionImpl, "call_generateRequest"),
     };
 };

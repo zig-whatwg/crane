@@ -521,9 +521,9 @@ pub fn V8Namespace(comptime Namespace: type) type {
         /// view of the arguments (interface.OverloadArgs). Returns true when
         /// the call was handled here - forwarded to a further overload, or a
         /// TypeError thrown - and false when the first overload is the one to
-        /// run. A further overload runs its own delegate even before the impl
-        /// declares it (the delegate answers NotImplemented): a namespace had
-        /// no binding for any overload before, so there is nothing to keep.
+        /// run. An overload the impl does not provide is not implemented
+        /// (GH #216): a call resolved to it throws the TypeError a call no
+        /// overload matches throws, as an interface's does.
         fn forwardToOverload(
             comptime set: []const webidl.overload_resolution.Overload,
             info: *const v8.FunctionCallbackInfo,
@@ -541,15 +541,23 @@ pub fn V8Namespace(comptime Namespace: type) type {
                 return true;
             };
             if (chosen == 0) return false;
+            if (!set[chosen].implemented) {
+                args.release();
+                conv.throwTypeError(isolate, "Failed to execute '" ++ comptime set[0].function["call_".len..] ++ "' on '" ++ namespace_name ++ "': no overload matches these arguments");
+                return true;
+            }
             inline for (set, 0..) |overload, k| {
-                if (k != 0 and k == chosen) {
-                    const callback = comptime generateCallback(.{
-                        .name = set[0].function["call_".len..],
-                        .zig_name = overload.function,
-                        .param_count = @typeInfo(@TypeOf(@field(Namespace, overload.function))).@"fn".param_types.len,
-                    });
-                    callback(info);
-                    return true;
+                // An absent overload's delegate is never bound.
+                if (comptime k != 0 and overload.implemented) {
+                    if (k == chosen) {
+                        const callback = comptime generateCallback(.{
+                            .name = set[0].function["call_".len..],
+                            .zig_name = overload.function,
+                            .param_count = @typeInfo(@TypeOf(@field(Namespace, overload.function))).@"fn".param_types.len,
+                        });
+                        callback(info);
+                        return true;
+                    }
                 }
             }
             return false;

@@ -35,15 +35,17 @@ pub const ANGLE_instanced_arrays = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ANGLE_instanced_arrays", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "drawArraysInstancedANGLE", "call_drawArraysInstancedANGLE", 4 },
             .{ "drawElementsInstancedANGLE", "call_drawElementsInstancedANGLE", 5 },
             .{ "vertexAttribDivisorANGLE", "call_vertexAttribDivisorANGLE", 2 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -61,10 +63,10 @@ pub const ANGLE_instanced_arrays = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("ANGLE_instanced_arrays", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ANGLE_instanced_arrays", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -89,9 +91,9 @@ pub const ANGLE_instanced_arrays = struct {
     const delegates = .{
         .get_VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE = &get_VERTEX_ATTRIB_ARRAY_DIVISOR_ANGLE,
 
-        .call_drawArraysInstancedANGLE = &call_drawArraysInstancedANGLE,
-        .call_drawElementsInstancedANGLE = &call_drawElementsInstancedANGLE,
-        .call_vertexAttribDivisorANGLE = &call_vertexAttribDivisorANGLE,
+        .call_drawArraysInstancedANGLE = if (implemented.call_drawArraysInstancedANGLE) &call_drawArraysInstancedANGLE else null,
+        .call_drawElementsInstancedANGLE = if (implemented.call_drawElementsInstancedANGLE) &call_drawElementsInstancedANGLE else null,
+        .call_vertexAttribDivisorANGLE = if (implemented.call_vertexAttribDivisorANGLE) &call_vertexAttribDivisorANGLE else null,
 
         .deinit = &deinit,
     };
@@ -182,14 +184,30 @@ pub const ANGLE_instanced_arrays = struct {
     }
 
     pub fn call_drawArraysInstancedANGLE(instance: *runtime.Instance, mode: GLenum, first: GLint, count: GLsizei, primcount: GLsizei) anyerror!void {
+        if (comptime !implemented.call_drawArraysInstancedANGLE) @compileError("ANGLE_instanced_arraysImpl declares no call_drawArraysInstancedANGLE: ANGLE_instanced_arrays.drawArraysInstancedANGLE is not implemented");
+
         return try ANGLE_instanced_arraysImpl.call_drawArraysInstancedANGLE(instance, mode, first, count, primcount);
     }
 
     pub fn call_drawElementsInstancedANGLE(instance: *runtime.Instance, mode: GLenum, count: GLsizei, @"type": GLenum, offset: GLintptr, primcount: GLsizei) anyerror!void {
+        if (comptime !implemented.call_drawElementsInstancedANGLE) @compileError("ANGLE_instanced_arraysImpl declares no call_drawElementsInstancedANGLE: ANGLE_instanced_arrays.drawElementsInstancedANGLE is not implemented");
+
         return try ANGLE_instanced_arraysImpl.call_drawElementsInstancedANGLE(instance, mode, count, @"type", offset, primcount);
     }
 
     pub fn call_vertexAttribDivisorANGLE(instance: *runtime.Instance, index: GLuint, divisor: GLuint) anyerror!void {
+        if (comptime !implemented.call_vertexAttribDivisorANGLE) @compileError("ANGLE_instanced_arraysImpl declares no call_vertexAttribDivisorANGLE: ANGLE_instanced_arrays.vertexAttribDivisorANGLE is not implemented");
+
         return try ANGLE_instanced_arraysImpl.call_vertexAttribDivisorANGLE(instance, index, divisor);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_drawArraysInstancedANGLE = @hasDecl(ANGLE_instanced_arraysImpl, "call_drawArraysInstancedANGLE"),
+        .call_drawElementsInstancedANGLE = @hasDecl(ANGLE_instanced_arraysImpl, "call_drawElementsInstancedANGLE"),
+        .call_vertexAttribDivisorANGLE = @hasDecl(ANGLE_instanced_arraysImpl, "call_vertexAttribDivisorANGLE"),
+    };
 };

@@ -25,32 +25,44 @@ pub fn installHooks() void {
 }
 
 pub fn call_rotate(instance: *runtime.Instance, angle: f64) anyerror!void {
+    if (comptime !implemented.call_rotate) @compileError("CanvasTransformImpl declares no call_rotate: CanvasTransform.rotate is not implemented");
+
     return try CanvasTransformImpl.call_rotate(instance, angle);
 }
 
 pub fn call_scale(instance: *runtime.Instance, x: f64, y: f64) anyerror!void {
+    if (comptime !implemented.call_scale) @compileError("CanvasTransformImpl declares no call_scale: CanvasTransform.scale is not implemented");
+
     return try CanvasTransformImpl.call_scale(instance, x, y);
 }
 
 pub fn call_translate(instance: *runtime.Instance, x: f64, y: f64) anyerror!void {
+    if (comptime !implemented.call_translate) @compileError("CanvasTransformImpl declares no call_translate: CanvasTransform.translate is not implemented");
+
     return try CanvasTransformImpl.call_translate(instance, x, y);
 }
 
 pub fn call_resetTransform(instance: *runtime.Instance) anyerror!void {
+    if (comptime !implemented.call_resetTransform) @compileError("CanvasTransformImpl declares no call_resetTransform: CanvasTransform.resetTransform is not implemented");
     return try CanvasTransformImpl.call_resetTransform(instance);
 }
 
 pub fn call_transform(instance: *runtime.Instance, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) anyerror!void {
+    if (comptime !implemented.call_transform) @compileError("CanvasTransformImpl declares no call_transform: CanvasTransform.transform is not implemented");
+
     return try CanvasTransformImpl.call_transform(instance, a, b, c, d, e, f);
 }
 
 /// Extended attributes: [NewObject]
 pub fn call_getTransform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.call_getTransform) @compileError("CanvasTransformImpl declares no call_getTransform: CanvasTransform.getTransform is not implemented");
     // [NewObject] - Caller owns the returned object
     return try CanvasTransformImpl.call_getTransform(instance);
 }
 
 pub fn call_setTransform(instance: *runtime.Instance, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) anyerror!void {
+    if (comptime !implemented.call_setTransform) @compileError("CanvasTransformImpl declares no call_setTransform: CanvasTransform.setTransform is not implemented");
+
     return try CanvasTransformImpl.call_setTransform(instance, a, b, c, d, e, f);
 }
 
@@ -77,4 +89,18 @@ pub const overloads = .{
 /// the binding frees itself when it cannot wrap it.
 pub const new_object_operations = .{
     "call_getTransform",
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .call_rotate = @hasDecl(CanvasTransformImpl, "call_rotate"),
+    .call_scale = @hasDecl(CanvasTransformImpl, "call_scale"),
+    .call_translate = @hasDecl(CanvasTransformImpl, "call_translate"),
+    .call_resetTransform = @hasDecl(CanvasTransformImpl, "call_resetTransform"),
+    .call_transform = @hasDecl(CanvasTransformImpl, "call_transform"),
+    .call_getTransform = @hasDecl(CanvasTransformImpl, "call_getTransform"),
+    .call_setTransform = webidl.exposure.overloadSet("CanvasTransform", "setTransform", .{ @hasDecl(CanvasTransformImpl, "call_setTransform"), @hasDecl(CanvasTransformImpl, "call_setTransform__1") }),
 };

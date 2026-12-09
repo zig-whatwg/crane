@@ -51,13 +51,15 @@ pub const GPUCommandEncoder = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPUCommandEncoder", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "beginRenderPass", "call_beginRenderPass", 1 },
             .{ "beginComputePass", "call_beginComputePass", 0 },
             .{ "copyBufferToBuffer", "call_copyBufferToBuffer", 2 },
@@ -70,7 +72,7 @@ pub const GPUCommandEncoder = struct {
             .{ "pushDebugGroup", "call_pushDebugGroup", 1 },
             .{ "popDebugGroup", "call_popDebugGroup", 0 },
             .{ "insertDebugMarker", "call_insertDebugMarker", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -92,12 +94,12 @@ pub const GPUCommandEncoder = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPUCommandEncoder", implemented, .{
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPUCommandEncoder", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -111,22 +113,22 @@ pub const GPUCommandEncoder = struct {
     );
 
     const delegates = .{
-        .get_label = &get_label,
+        .get_label = if (implemented.get_label) &get_label else null,
 
-        .set_label = &set_label,
+        .set_label = if (implemented.set_label) &set_label else null,
 
-        .call_beginComputePass = &call_beginComputePass,
-        .call_beginRenderPass = &call_beginRenderPass,
-        .call_clearBuffer = &call_clearBuffer,
-        .call_copyBufferToBuffer = &call_copyBufferToBuffer,
-        .call_copyBufferToTexture = &call_copyBufferToTexture,
-        .call_copyTextureToBuffer = &call_copyTextureToBuffer,
-        .call_copyTextureToTexture = &call_copyTextureToTexture,
-        .call_finish = &call_finish,
-        .call_insertDebugMarker = &call_insertDebugMarker,
-        .call_popDebugGroup = &call_popDebugGroup,
-        .call_pushDebugGroup = &call_pushDebugGroup,
-        .call_resolveQuerySet = &call_resolveQuerySet,
+        .call_beginComputePass = if (implemented.call_beginComputePass) &call_beginComputePass else null,
+        .call_beginRenderPass = if (implemented.call_beginRenderPass) &call_beginRenderPass else null,
+        .call_clearBuffer = if (implemented.call_clearBuffer) &call_clearBuffer else null,
+        .call_copyBufferToBuffer = if (implemented.call_copyBufferToBuffer) &call_copyBufferToBuffer else null,
+        .call_copyBufferToTexture = if (implemented.call_copyBufferToTexture) &call_copyBufferToTexture else null,
+        .call_copyTextureToBuffer = if (implemented.call_copyTextureToBuffer) &call_copyTextureToBuffer else null,
+        .call_copyTextureToTexture = if (implemented.call_copyTextureToTexture) &call_copyTextureToTexture else null,
+        .call_finish = if (implemented.call_finish) &call_finish else null,
+        .call_insertDebugMarker = if (implemented.call_insertDebugMarker) &call_insertDebugMarker else null,
+        .call_popDebugGroup = if (implemented.call_popDebugGroup) &call_popDebugGroup else null,
+        .call_pushDebugGroup = if (implemented.call_pushDebugGroup) &call_pushDebugGroup else null,
+        .call_resolveQuerySet = if (implemented.call_resolveQuerySet) &call_resolveQuerySet else null,
 
         .deinit = &deinit,
     };
@@ -220,6 +222,8 @@ pub const GPUCommandEncoder = struct {
     pub const set_label = mixins.GPUObjectBase.set_label;
 
     pub fn call_finish(instance: *runtime.Instance, descriptor: webidl.Opt(GPUCommandBufferDescriptor)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_finish) @compileError("GPUCommandEncoderImpl declares no call_finish: GPUCommandEncoder.finish is not implemented");
+
         return try GPUCommandEncoderImpl.call_finish(instance, descriptor);
     }
 
@@ -228,34 +232,50 @@ pub const GPUCommandEncoder = struct {
     pub const call_insertDebugMarker = mixins.GPUDebugCommandsMixin.call_insertDebugMarker;
 
     pub fn call_clearBuffer(instance: *runtime.Instance, buffer: *runtime.Instance, offset: webidl.Opt(GPUSize64), size: webidl.Opt(GPUSize64)) anyerror!void {
+        if (comptime !implemented.call_clearBuffer) @compileError("GPUCommandEncoderImpl declares no call_clearBuffer: GPUCommandEncoder.clearBuffer is not implemented");
+
         return try GPUCommandEncoderImpl.call_clearBuffer(instance, buffer, offset, size);
     }
 
     pub fn call_resolveQuerySet(instance: *runtime.Instance, querySet: *runtime.Instance, firstQuery: GPUSize32, queryCount: GPUSize32, destination: *runtime.Instance, destinationOffset: GPUSize64) anyerror!void {
+        if (comptime !implemented.call_resolveQuerySet) @compileError("GPUCommandEncoderImpl declares no call_resolveQuerySet: GPUCommandEncoder.resolveQuerySet is not implemented");
+
         return try GPUCommandEncoderImpl.call_resolveQuerySet(instance, querySet, firstQuery, queryCount, destination, destinationOffset);
     }
 
     pub fn call_copyTextureToBuffer(instance: *runtime.Instance, source: GPUTexelCopyTextureInfo, destination: GPUTexelCopyBufferInfo, copySize: GPUExtent3D) anyerror!void {
+        if (comptime !implemented.call_copyTextureToBuffer) @compileError("GPUCommandEncoderImpl declares no call_copyTextureToBuffer: GPUCommandEncoder.copyTextureToBuffer is not implemented");
+
         return try GPUCommandEncoderImpl.call_copyTextureToBuffer(instance, source, destination, copySize);
     }
 
     pub fn call_beginComputePass(instance: *runtime.Instance, descriptor: webidl.Opt(GPUComputePassDescriptor)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_beginComputePass) @compileError("GPUCommandEncoderImpl declares no call_beginComputePass: GPUCommandEncoder.beginComputePass is not implemented");
+
         return try GPUCommandEncoderImpl.call_beginComputePass(instance, descriptor);
     }
 
     pub fn call_copyBufferToBuffer(instance: *runtime.Instance, source: *runtime.Instance, destination: *runtime.Instance, size: webidl.Opt(GPUSize64)) anyerror!void {
+        if (comptime !implemented.call_copyBufferToBuffer) @compileError("GPUCommandEncoderImpl declares no call_copyBufferToBuffer: GPUCommandEncoder.copyBufferToBuffer is not implemented");
+
         return try GPUCommandEncoderImpl.call_copyBufferToBuffer(instance, source, destination, size);
     }
 
     pub fn call_copyBufferToTexture(instance: *runtime.Instance, source: GPUTexelCopyBufferInfo, destination: GPUTexelCopyTextureInfo, copySize: GPUExtent3D) anyerror!void {
+        if (comptime !implemented.call_copyBufferToTexture) @compileError("GPUCommandEncoderImpl declares no call_copyBufferToTexture: GPUCommandEncoder.copyBufferToTexture is not implemented");
+
         return try GPUCommandEncoderImpl.call_copyBufferToTexture(instance, source, destination, copySize);
     }
 
     pub fn call_beginRenderPass(instance: *runtime.Instance, descriptor: GPURenderPassDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_beginRenderPass) @compileError("GPUCommandEncoderImpl declares no call_beginRenderPass: GPUCommandEncoder.beginRenderPass is not implemented");
+
         return try GPUCommandEncoderImpl.call_beginRenderPass(instance, descriptor);
     }
 
     pub fn call_copyTextureToTexture(instance: *runtime.Instance, source: GPUTexelCopyTextureInfo, destination: GPUTexelCopyTextureInfo, copySize: GPUExtent3D) anyerror!void {
+        if (comptime !implemented.call_copyTextureToTexture) @compileError("GPUCommandEncoderImpl declares no call_copyTextureToTexture: GPUCommandEncoder.copyTextureToTexture is not implemented");
+
         return try GPUCommandEncoderImpl.call_copyTextureToTexture(instance, source, destination, copySize);
     }
 
@@ -292,5 +312,26 @@ pub const GPUCommandEncoder = struct {
         .{ "call_copyBufferToBuffer", 1, "GPUBuffer" },
         .{ "call_copyBufferToBuffer__1", 0, "GPUBuffer" },
         .{ "call_copyBufferToBuffer__1", 2, "GPUBuffer" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_label = mixins.GPUObjectBase.implemented.get_label,
+        .set_label = mixins.GPUObjectBase.implemented.set_label,
+        .call_finish = @hasDecl(GPUCommandEncoderImpl, "call_finish"),
+        .call_popDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_popDebugGroup,
+        .call_insertDebugMarker = mixins.GPUDebugCommandsMixin.implemented.call_insertDebugMarker,
+        .call_clearBuffer = @hasDecl(GPUCommandEncoderImpl, "call_clearBuffer"),
+        .call_resolveQuerySet = @hasDecl(GPUCommandEncoderImpl, "call_resolveQuerySet"),
+        .call_copyTextureToBuffer = @hasDecl(GPUCommandEncoderImpl, "call_copyTextureToBuffer"),
+        .call_beginComputePass = @hasDecl(GPUCommandEncoderImpl, "call_beginComputePass"),
+        .call_copyBufferToBuffer = webidl.exposure.overloadSet("GPUCommandEncoder", "copyBufferToBuffer", .{ @hasDecl(GPUCommandEncoderImpl, "call_copyBufferToBuffer"), @hasDecl(GPUCommandEncoderImpl, "call_copyBufferToBuffer__1") }),
+        .call_copyBufferToTexture = @hasDecl(GPUCommandEncoderImpl, "call_copyBufferToTexture"),
+        .call_beginRenderPass = @hasDecl(GPUCommandEncoderImpl, "call_beginRenderPass"),
+        .call_copyTextureToTexture = @hasDecl(GPUCommandEncoderImpl, "call_copyTextureToTexture"),
+        .call_pushDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_pushDebugGroup,
     };
 };

@@ -43,16 +43,18 @@ pub const CSSRGB = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSRGB", implemented, .{
             .{ "r", "get_r", "set_r" },
             .{ "g", "get_g", "set_g" },
             .{ "b", "get_b", "set_b" },
             .{ "alpha", "get_alpha", "set_alpha" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -65,17 +67,17 @@ pub const CSSRGB = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSRGB", implemented, .{
             .{ "r", "get_r", "set_r" },
             .{ "g", "get_g", "set_g" },
             .{ "b", "get_b", "set_b" },
             .{ "alpha", "get_alpha", "set_alpha" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSRGB", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -87,15 +89,15 @@ pub const CSSRGB = struct {
     );
 
     const delegates = .{
-        .get_alpha = &get_alpha,
-        .get_b = &get_b,
-        .get_g = &get_g,
-        .get_r = &get_r,
+        .get_alpha = if (implemented.get_alpha) &get_alpha else null,
+        .get_b = if (implemented.get_b) &get_b else null,
+        .get_g = if (implemented.get_g) &get_g else null,
+        .get_r = if (implemented.get_r) &get_r else null,
 
-        .set_alpha = &set_alpha,
-        .set_b = &set_b,
-        .set_g = &set_g,
-        .set_r = &set_r,
+        .set_alpha = if (implemented.set_alpha) &set_alpha else null,
+        .set_b = if (implemented.set_b) &set_b else null,
+        .set_g = if (implemented.set_g) &set_g else null,
+        .set_r = if (implemented.set_r) &set_r else null,
 
         .deinit = &deinit,
     };
@@ -193,6 +195,7 @@ pub const CSSRGB = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, r: CSSColorRGBComp, g: CSSColorRGBComp, b: CSSColorRGBComp, alpha: webidl.Opt(CSSColorPercent)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSRGBImpl declares no call_constructor: CSSRGB's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSRGBImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -210,34 +213,58 @@ pub const CSSRGB = struct {
     }
 
     pub fn get_r(instance: *runtime.Instance) anyerror!CSSColorRGBComp {
+        if (comptime !implemented.get_r) @compileError("CSSRGBImpl declares no get_r: CSSRGB.r is not implemented");
         return try CSSRGBImpl.get_r(instance);
     }
 
     pub fn set_r(instance: *runtime.Instance, value: CSSColorRGBComp) anyerror!void {
+        if (comptime !implemented.set_r) @compileError("CSSRGBImpl declares no set_r: CSSRGB.r is not implemented");
         try CSSRGBImpl.set_r(instance, value);
     }
 
     pub fn get_g(instance: *runtime.Instance) anyerror!CSSColorRGBComp {
+        if (comptime !implemented.get_g) @compileError("CSSRGBImpl declares no get_g: CSSRGB.g is not implemented");
         return try CSSRGBImpl.get_g(instance);
     }
 
     pub fn set_g(instance: *runtime.Instance, value: CSSColorRGBComp) anyerror!void {
+        if (comptime !implemented.set_g) @compileError("CSSRGBImpl declares no set_g: CSSRGB.g is not implemented");
         try CSSRGBImpl.set_g(instance, value);
     }
 
     pub fn get_b(instance: *runtime.Instance) anyerror!CSSColorRGBComp {
+        if (comptime !implemented.get_b) @compileError("CSSRGBImpl declares no get_b: CSSRGB.b is not implemented");
         return try CSSRGBImpl.get_b(instance);
     }
 
     pub fn set_b(instance: *runtime.Instance, value: CSSColorRGBComp) anyerror!void {
+        if (comptime !implemented.set_b) @compileError("CSSRGBImpl declares no set_b: CSSRGB.b is not implemented");
         try CSSRGBImpl.set_b(instance, value);
     }
 
     pub fn get_alpha(instance: *runtime.Instance) anyerror!CSSColorPercent {
+        if (comptime !implemented.get_alpha) @compileError("CSSRGBImpl declares no get_alpha: CSSRGB.alpha is not implemented");
         return try CSSRGBImpl.get_alpha(instance);
     }
 
     pub fn set_alpha(instance: *runtime.Instance, value: CSSColorPercent) anyerror!void {
+        if (comptime !implemented.set_alpha) @compileError("CSSRGBImpl declares no set_alpha: CSSRGB.alpha is not implemented");
         try CSSRGBImpl.set_alpha(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_r = @hasDecl(CSSRGBImpl, "get_r"),
+        .set_r = @hasDecl(CSSRGBImpl, "set_r"),
+        .get_g = @hasDecl(CSSRGBImpl, "get_g"),
+        .set_g = @hasDecl(CSSRGBImpl, "set_g"),
+        .get_b = @hasDecl(CSSRGBImpl, "get_b"),
+        .set_b = @hasDecl(CSSRGBImpl, "set_b"),
+        .get_alpha = @hasDecl(CSSRGBImpl, "get_alpha"),
+        .set_alpha = @hasDecl(CSSRGBImpl, "set_alpha"),
+        .call_constructor = @hasDecl(CSSRGBImpl, "call_constructor"),
+    };
 };

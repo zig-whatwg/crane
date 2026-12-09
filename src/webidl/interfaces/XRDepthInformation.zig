@@ -31,15 +31,16 @@ pub const XRDepthInformation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRDepthInformation", implemented, .{
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "normDepthBufferFromNormView", "get_normDepthBufferFromNormView", null },
             .{ "rawValueToMeters", "get_rawValueToMeters", null },
             .{ "projectionMatrix", "get_projectionMatrix", null },
             .{ "transform", "get_transform", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -48,8 +49,9 @@ pub const XRDepthInformation = struct {
             "transform",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -58,17 +60,17 @@ pub const XRDepthInformation = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRDepthInformation", implemented, .{
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "normDepthBufferFromNormView", "get_normDepthBufferFromNormView", null },
             .{ "rawValueToMeters", "get_rawValueToMeters", null },
             .{ "projectionMatrix", "get_projectionMatrix", null },
             .{ "transform", "get_transform", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRDepthInformation", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -97,12 +99,12 @@ pub const XRDepthInformation = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_normDepthBufferFromNormView = &get_normDepthBufferFromNormView,
-        .get_projectionMatrix = &get_projectionMatrix,
-        .get_rawValueToMeters = &get_rawValueToMeters,
-        .get_transform = &get_transform,
-        .get_width = &get_width,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_normDepthBufferFromNormView = if (implemented.get_normDepthBufferFromNormView) &get_normDepthBufferFromNormView else null,
+        .get_projectionMatrix = if (implemented.get_projectionMatrix) &get_projectionMatrix else null,
+        .get_rawValueToMeters = if (implemented.get_rawValueToMeters) &get_rawValueToMeters else null,
+        .get_transform = if (implemented.get_transform) &get_transform else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
         .deinit = &deinit,
     };
@@ -194,15 +196,18 @@ pub const XRDepthInformation = struct {
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_width) @compileError("XRDepthInformationImpl declares no get_width: XRDepthInformation.width is not implemented");
         return try XRDepthInformationImpl.get_width(instance);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_height) @compileError("XRDepthInformationImpl declares no get_height: XRDepthInformation.height is not implemented");
         return try XRDepthInformationImpl.get_height(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_normDepthBufferFromNormView(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_normDepthBufferFromNormView) @compileError("XRDepthInformationImpl declares no get_normDepthBufferFromNormView: XRDepthInformation.normDepthBufferFromNormView is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_normDepthBufferFromNormView) |cached| {
@@ -215,6 +220,7 @@ pub const XRDepthInformation = struct {
     }
 
     pub fn get_rawValueToMeters(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_rawValueToMeters) @compileError("XRDepthInformationImpl declares no get_rawValueToMeters: XRDepthInformation.rawValueToMeters is not implemented");
         return try XRDepthInformationImpl.get_rawValueToMeters(instance);
     }
 
@@ -233,4 +239,17 @@ pub const XRDepthInformation = struct {
         state.own.cached_transform = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_width = @hasDecl(XRDepthInformationImpl, "get_width"),
+        .get_height = @hasDecl(XRDepthInformationImpl, "get_height"),
+        .get_normDepthBufferFromNormView = @hasDecl(XRDepthInformationImpl, "get_normDepthBufferFromNormView"),
+        .get_rawValueToMeters = @hasDecl(XRDepthInformationImpl, "get_rawValueToMeters"),
+        .get_projectionMatrix = mixins.XRViewGeometry.implemented.get_projectionMatrix,
+        .get_transform = mixins.XRViewGeometry.implemented.get_transform,
+    };
 };

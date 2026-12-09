@@ -40,16 +40,18 @@ pub const AudioScheduledSourceNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioScheduledSourceNode", implemented, .{
             .{ "onended", "get_onended", "set_onended" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "start", "call_start", 0 },
             .{ "stop", "call_stop", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -75,12 +77,12 @@ pub const AudioScheduledSourceNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioScheduledSourceNode", implemented, .{
             .{ "onended", "get_onended", "set_onended" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioScheduledSourceNode", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -94,12 +96,12 @@ pub const AudioScheduledSourceNode = struct {
     );
 
     const delegates = .{
-        .get_onended = &get_onended,
+        .get_onended = if (implemented.get_onended) &get_onended else null,
 
-        .set_onended = &set_onended,
+        .set_onended = if (implemented.set_onended) &set_onended else null,
 
-        .call_start = &call_start,
-        .call_stop = &call_stop,
+        .call_start = if (implemented.call_start) &call_start else null,
+        .call_stop = if (implemented.call_stop) &call_stop else null,
 
         .deinit = &deinit,
     };
@@ -204,10 +206,14 @@ pub const AudioScheduledSourceNode = struct {
     }
 
     pub fn call_start(instance: *runtime.Instance, when: webidl.Opt(f64)) anyerror!void {
+        if (comptime !implemented.call_start) @compileError("AudioScheduledSourceNodeImpl declares no call_start: AudioScheduledSourceNode.start is not implemented");
+
         return try AudioScheduledSourceNodeImpl.call_start(instance, when);
     }
 
     pub fn call_stop(instance: *runtime.Instance, when: webidl.Opt(f64)) anyerror!void {
+        if (comptime !implemented.call_stop) @compileError("AudioScheduledSourceNodeImpl declares no call_stop: AudioScheduledSourceNode.stop is not implemented");
+
         return try AudioScheduledSourceNodeImpl.call_stop(instance, when);
     }
 
@@ -220,5 +226,16 @@ pub const AudioScheduledSourceNode = struct {
     pub const restricted_floats = .{
         .{ "call_start", 0b1 },
         .{ "call_stop", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onended = true,
+        .set_onended = true,
+        .call_start = @hasDecl(AudioScheduledSourceNodeImpl, "call_start"),
+        .call_stop = @hasDecl(AudioScheduledSourceNodeImpl, "call_stop"),
     };
 };

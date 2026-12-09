@@ -30,16 +30,18 @@ pub const MediaKeySystemAccess = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaKeySystemAccess", implemented, .{
             .{ "keySystem", "get_keySystem", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getConfiguration", "call_getConfiguration", 0 },
             .{ "createMediaKeys", "call_createMediaKeys", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,12 +53,12 @@ pub const MediaKeySystemAccess = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaKeySystemAccess", implemented, .{
             .{ "keySystem", "get_keySystem", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaKeySystemAccess", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,10 +72,10 @@ pub const MediaKeySystemAccess = struct {
     );
 
     const delegates = .{
-        .get_keySystem = &get_keySystem,
+        .get_keySystem = if (implemented.get_keySystem) &get_keySystem else null,
 
-        .call_createMediaKeys = &call_createMediaKeys,
-        .call_getConfiguration = &call_getConfiguration,
+        .call_createMediaKeys = if (implemented.call_createMediaKeys) &call_createMediaKeys else null,
+        .call_getConfiguration = if (implemented.call_getConfiguration) &call_getConfiguration else null,
 
         .deinit = &deinit,
     };
@@ -164,14 +166,17 @@ pub const MediaKeySystemAccess = struct {
     }
 
     pub fn get_keySystem(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_keySystem) @compileError("MediaKeySystemAccessImpl declares no get_keySystem: MediaKeySystemAccess.keySystem is not implemented");
         return try MediaKeySystemAccessImpl.get_keySystem(instance);
     }
 
     pub fn call_createMediaKeys(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_createMediaKeys) @compileError("MediaKeySystemAccessImpl declares no call_createMediaKeys: MediaKeySystemAccess.createMediaKeys is not implemented");
         return try MediaKeySystemAccessImpl.call_createMediaKeys(instance);
     }
 
     pub fn call_getConfiguration(instance: *runtime.Instance) anyerror!MediaKeySystemConfiguration {
+        if (comptime !implemented.call_getConfiguration) @compileError("MediaKeySystemAccessImpl declares no call_getConfiguration: MediaKeySystemAccess.getConfiguration is not implemented");
         return try MediaKeySystemAccessImpl.call_getConfiguration(instance);
     }
 
@@ -179,5 +184,15 @@ pub const MediaKeySystemAccess = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_createMediaKeys",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_keySystem = @hasDecl(MediaKeySystemAccessImpl, "get_keySystem"),
+        .call_createMediaKeys = @hasDecl(MediaKeySystemAccessImpl, "call_createMediaKeys"),
+        .call_getConfiguration = @hasDecl(MediaKeySystemAccessImpl, "call_getConfiguration"),
     };
 };

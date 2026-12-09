@@ -28,13 +28,15 @@ pub const XRInputSourceArray = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRInputSourceArray", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -43,12 +45,12 @@ pub const XRInputSourceArray = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRInputSourceArray", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRInputSourceArray", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -75,7 +77,7 @@ pub const XRInputSourceArray = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
         .deinit = &deinit,
     };
@@ -166,6 +168,7 @@ pub const XRInputSourceArray = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("XRInputSourceArrayImpl declares no get_length: XRInputSourceArray.length is not implemented");
         return try XRInputSourceArrayImpl.get_length(instance);
     }
 
@@ -176,4 +179,12 @@ pub const XRInputSourceArray = struct {
             return error.NotImplemented;
         }
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(XRInputSourceArrayImpl, "get_length"),
+    };
 };

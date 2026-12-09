@@ -105,14 +105,15 @@ pub const SVGTextPathElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGTextPathElement", implemented, .{
             .{ "startOffset", "get_startOffset", null },
             .{ "method", "get_method", null },
             .{ "spacing", "get_spacing", null },
             .{ "side", "get_side", null },
             .{ "href", "get_href", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -124,8 +125,9 @@ pub const SVGTextPathElement = struct {
             "href",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -271,16 +273,16 @@ pub const SVGTextPathElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGTextPathElement", implemented, .{
             .{ "startOffset", "get_startOffset", null },
             .{ "method", "get_method", null },
             .{ "spacing", "get_spacing", null },
             .{ "side", "get_side", null },
             .{ "href", "get_href", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGTextPathElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -357,11 +359,11 @@ pub const SVGTextPathElement = struct {
         .get_TEXTPATH_SPACINGTYPE_AUTO = &get_TEXTPATH_SPACINGTYPE_AUTO,
         .get_TEXTPATH_SPACINGTYPE_EXACT = &get_TEXTPATH_SPACINGTYPE_EXACT,
         .get_TEXTPATH_SPACINGTYPE_UNKNOWN = &get_TEXTPATH_SPACINGTYPE_UNKNOWN,
-        .get_href = &get_href,
-        .get_method = &get_method,
-        .get_side = &get_side,
-        .get_spacing = &get_spacing,
-        .get_startOffset = &get_startOffset,
+        .get_href = if (implemented.get_href) &get_href else null,
+        .get_method = if (implemented.get_method) &get_method else null,
+        .get_side = if (implemented.get_side) &get_side else null,
+        .get_spacing = if (implemented.get_spacing) &get_spacing else null,
+        .get_startOffset = if (implemented.get_startOffset) &get_startOffset else null,
 
         .deinit = &deinit,
     };
@@ -456,6 +458,7 @@ pub const SVGTextPathElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_startOffset(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_startOffset) @compileError("SVGTextPathElementImpl declares no get_startOffset: SVGTextPathElement.startOffset is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_startOffset) |cached| {
@@ -469,6 +472,7 @@ pub const SVGTextPathElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_method(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_method) @compileError("SVGTextPathElementImpl declares no get_method: SVGTextPathElement.method is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_method) |cached| {
@@ -482,6 +486,7 @@ pub const SVGTextPathElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_spacing(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_spacing) @compileError("SVGTextPathElementImpl declares no get_spacing: SVGTextPathElement.spacing is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_spacing) |cached| {
@@ -495,6 +500,7 @@ pub const SVGTextPathElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_side(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_side) @compileError("SVGTextPathElementImpl declares no get_side: SVGTextPathElement.side is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_side) |cached| {
@@ -518,4 +524,16 @@ pub const SVGTextPathElement = struct {
         state.own.cached_href = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_startOffset = @hasDecl(SVGTextPathElementImpl, "get_startOffset"),
+        .get_method = @hasDecl(SVGTextPathElementImpl, "get_method"),
+        .get_spacing = @hasDecl(SVGTextPathElementImpl, "get_spacing"),
+        .get_side = @hasDecl(SVGTextPathElementImpl, "get_side"),
+        .get_href = mixins.SVGURIReference.implemented.get_href,
+    };
 };

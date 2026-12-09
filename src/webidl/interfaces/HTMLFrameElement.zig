@@ -97,8 +97,9 @@ pub const HTMLFrameElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLFrameElement", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "scrolling", "get_scrolling", "set_scrolling" },
             .{ "src", "get_src", "set_src" },
@@ -109,10 +110,11 @@ pub const HTMLFrameElement = struct {
             .{ "contentWindow", "get_contentWindow", null },
             .{ "marginHeight", "get_marginHeight", "set_marginHeight" },
             .{ "marginWidth", "get_marginWidth", "set_marginWidth" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -238,7 +240,7 @@ pub const HTMLFrameElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLFrameElement", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "scrolling", "get_scrolling", "set_scrolling" },
             .{ "src", "get_src", "set_src" },
@@ -249,12 +251,12 @@ pub const HTMLFrameElement = struct {
             .{ "contentWindow", "get_contentWindow", null },
             .{ "marginHeight", "get_marginHeight", "set_marginHeight" },
             .{ "marginWidth", "get_marginWidth", "set_marginWidth" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLFrameElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -271,25 +273,25 @@ pub const HTMLFrameElement = struct {
     );
 
     const delegates = .{
-        .get_contentDocument = &get_contentDocument,
-        .get_contentWindow = &get_contentWindow,
-        .get_frameBorder = &get_frameBorder,
-        .get_longDesc = &get_longDesc,
-        .get_marginHeight = &get_marginHeight,
-        .get_marginWidth = &get_marginWidth,
-        .get_name = &get_name,
-        .get_noResize = &get_noResize,
-        .get_scrolling = &get_scrolling,
-        .get_src = &get_src,
+        .get_contentDocument = if (implemented.get_contentDocument) &get_contentDocument else null,
+        .get_contentWindow = if (implemented.get_contentWindow) &get_contentWindow else null,
+        .get_frameBorder = if (implemented.get_frameBorder) &get_frameBorder else null,
+        .get_longDesc = if (implemented.get_longDesc) &get_longDesc else null,
+        .get_marginHeight = if (implemented.get_marginHeight) &get_marginHeight else null,
+        .get_marginWidth = if (implemented.get_marginWidth) &get_marginWidth else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_noResize = if (implemented.get_noResize) &get_noResize else null,
+        .get_scrolling = if (implemented.get_scrolling) &get_scrolling else null,
+        .get_src = if (implemented.get_src) &get_src else null,
 
-        .set_frameBorder = &set_frameBorder,
-        .set_longDesc = &set_longDesc,
-        .set_marginHeight = &set_marginHeight,
-        .set_marginWidth = &set_marginWidth,
-        .set_name = &set_name,
-        .set_noResize = &set_noResize,
-        .set_scrolling = &set_scrolling,
-        .set_src = &set_src,
+        .set_frameBorder = if (implemented.set_frameBorder) &set_frameBorder else null,
+        .set_longDesc = if (implemented.set_longDesc) &set_longDesc else null,
+        .set_marginHeight = if (implemented.set_marginHeight) &set_marginHeight else null,
+        .set_marginWidth = if (implemented.set_marginWidth) &set_marginWidth else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_noResize = if (implemented.set_noResize) &set_noResize else null,
+        .set_scrolling = if (implemented.set_scrolling) &set_scrolling else null,
+        .set_src = if (implemented.set_src) &set_src else null,
 
         .deinit = &deinit,
     };
@@ -387,6 +389,7 @@ pub const HTMLFrameElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLFrameElementImpl declares no call_constructor: HTMLFrameElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLFrameElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -502,10 +505,12 @@ pub const HTMLFrameElement = struct {
     }
 
     pub fn get_contentDocument(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_contentDocument) @compileError("HTMLFrameElementImpl declares no get_contentDocument: HTMLFrameElement.contentDocument is not implemented");
         return try HTMLFrameElementImpl.get_contentDocument(instance);
     }
 
     pub fn get_contentWindow(instance: *runtime.Instance) anyerror!?WindowProxy {
+        if (comptime !implemented.get_contentWindow) @compileError("HTMLFrameElementImpl declares no get_contentWindow: HTMLFrameElement.contentWindow is not implemented");
         return try HTMLFrameElementImpl.get_contentWindow(instance);
     }
 
@@ -561,5 +566,31 @@ pub const HTMLFrameElement = struct {
         "set_noResize",
         "set_marginHeight",
         "set_marginWidth",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = true,
+        .set_name = true,
+        .get_scrolling = true,
+        .set_scrolling = true,
+        .get_src = true,
+        .set_src = true,
+        .get_frameBorder = true,
+        .set_frameBorder = true,
+        .get_longDesc = true,
+        .set_longDesc = true,
+        .get_noResize = true,
+        .set_noResize = true,
+        .get_contentDocument = @hasDecl(HTMLFrameElementImpl, "get_contentDocument"),
+        .get_contentWindow = @hasDecl(HTMLFrameElementImpl, "get_contentWindow"),
+        .get_marginHeight = true,
+        .set_marginHeight = true,
+        .get_marginWidth = true,
+        .set_marginWidth = true,
+        .call_constructor = @hasDecl(HTMLFrameElementImpl, "call_constructor"),
     };
 };

@@ -27,17 +27,19 @@ pub const AudioParam = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioParam", implemented, .{
             .{ "value", "get_value", "set_value" },
             .{ "automationRate", "get_automationRate", "set_automationRate" },
             .{ "defaultValue", "get_defaultValue", null },
             .{ "minValue", "get_minValue", null },
             .{ "maxValue", "get_maxValue", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setValueAtTime", "call_setValueAtTime", 2 },
             .{ "linearRampToValueAtTime", "call_linearRampToValueAtTime", 2 },
             .{ "exponentialRampToValueAtTime", "call_exponentialRampToValueAtTime", 2 },
@@ -45,7 +47,7 @@ pub const AudioParam = struct {
             .{ "setValueCurveAtTime", "call_setValueCurveAtTime", 3 },
             .{ "cancelScheduledValues", "call_cancelScheduledValues", 1 },
             .{ "cancelAndHoldAtTime", "call_cancelAndHoldAtTime", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -62,16 +64,16 @@ pub const AudioParam = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioParam", implemented, .{
             .{ "value", "get_value", "set_value" },
             .{ "automationRate", "get_automationRate", "set_automationRate" },
             .{ "defaultValue", "get_defaultValue", null },
             .{ "minValue", "get_minValue", null },
             .{ "maxValue", "get_maxValue", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioParam", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -85,22 +87,22 @@ pub const AudioParam = struct {
     );
 
     const delegates = .{
-        .get_automationRate = &get_automationRate,
-        .get_defaultValue = &get_defaultValue,
-        .get_maxValue = &get_maxValue,
-        .get_minValue = &get_minValue,
-        .get_value = &get_value,
+        .get_automationRate = if (implemented.get_automationRate) &get_automationRate else null,
+        .get_defaultValue = if (implemented.get_defaultValue) &get_defaultValue else null,
+        .get_maxValue = if (implemented.get_maxValue) &get_maxValue else null,
+        .get_minValue = if (implemented.get_minValue) &get_minValue else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
-        .set_automationRate = &set_automationRate,
-        .set_value = &set_value,
+        .set_automationRate = if (implemented.set_automationRate) &set_automationRate else null,
+        .set_value = if (implemented.set_value) &set_value else null,
 
-        .call_cancelAndHoldAtTime = &call_cancelAndHoldAtTime,
-        .call_cancelScheduledValues = &call_cancelScheduledValues,
-        .call_exponentialRampToValueAtTime = &call_exponentialRampToValueAtTime,
-        .call_linearRampToValueAtTime = &call_linearRampToValueAtTime,
-        .call_setTargetAtTime = &call_setTargetAtTime,
-        .call_setValueAtTime = &call_setValueAtTime,
-        .call_setValueCurveAtTime = &call_setValueCurveAtTime,
+        .call_cancelAndHoldAtTime = if (implemented.call_cancelAndHoldAtTime) &call_cancelAndHoldAtTime else null,
+        .call_cancelScheduledValues = if (implemented.call_cancelScheduledValues) &call_cancelScheduledValues else null,
+        .call_exponentialRampToValueAtTime = if (implemented.call_exponentialRampToValueAtTime) &call_exponentialRampToValueAtTime else null,
+        .call_linearRampToValueAtTime = if (implemented.call_linearRampToValueAtTime) &call_linearRampToValueAtTime else null,
+        .call_setTargetAtTime = if (implemented.call_setTargetAtTime) &call_setTargetAtTime else null,
+        .call_setValueAtTime = if (implemented.call_setValueAtTime) &call_setValueAtTime else null,
+        .call_setValueCurveAtTime = if (implemented.call_setValueCurveAtTime) &call_setValueCurveAtTime else null,
 
         .deinit = &deinit,
     };
@@ -191,58 +193,79 @@ pub const AudioParam = struct {
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_value) @compileError("AudioParamImpl declares no get_value: AudioParam.value is not implemented");
         return try AudioParamImpl.get_value(instance);
     }
 
     pub fn set_value(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_value) @compileError("AudioParamImpl declares no set_value: AudioParam.value is not implemented");
         try AudioParamImpl.set_value(instance, value);
     }
 
     pub fn get_automationRate(instance: *runtime.Instance) anyerror!AutomationRate {
+        if (comptime !implemented.get_automationRate) @compileError("AudioParamImpl declares no get_automationRate: AudioParam.automationRate is not implemented");
         return try AudioParamImpl.get_automationRate(instance);
     }
 
     pub fn set_automationRate(instance: *runtime.Instance, value: AutomationRate) anyerror!void {
+        if (comptime !implemented.set_automationRate) @compileError("AudioParamImpl declares no set_automationRate: AudioParam.automationRate is not implemented");
         try AudioParamImpl.set_automationRate(instance, value);
     }
 
     pub fn get_defaultValue(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_defaultValue) @compileError("AudioParamImpl declares no get_defaultValue: AudioParam.defaultValue is not implemented");
         return try AudioParamImpl.get_defaultValue(instance);
     }
 
     pub fn get_minValue(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_minValue) @compileError("AudioParamImpl declares no get_minValue: AudioParam.minValue is not implemented");
         return try AudioParamImpl.get_minValue(instance);
     }
 
     pub fn get_maxValue(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_maxValue) @compileError("AudioParamImpl declares no get_maxValue: AudioParam.maxValue is not implemented");
         return try AudioParamImpl.get_maxValue(instance);
     }
 
     pub fn call_setValueAtTime(instance: *runtime.Instance, value: f32, startTime: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_setValueAtTime) @compileError("AudioParamImpl declares no call_setValueAtTime: AudioParam.setValueAtTime is not implemented");
+
         return try AudioParamImpl.call_setValueAtTime(instance, value, startTime);
     }
 
     pub fn call_setTargetAtTime(instance: *runtime.Instance, target: f32, startTime: f64, timeConstant: f32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_setTargetAtTime) @compileError("AudioParamImpl declares no call_setTargetAtTime: AudioParam.setTargetAtTime is not implemented");
+
         return try AudioParamImpl.call_setTargetAtTime(instance, target, startTime, timeConstant);
     }
 
     pub fn call_cancelScheduledValues(instance: *runtime.Instance, cancelTime: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cancelScheduledValues) @compileError("AudioParamImpl declares no call_cancelScheduledValues: AudioParam.cancelScheduledValues is not implemented");
+
         return try AudioParamImpl.call_cancelScheduledValues(instance, cancelTime);
     }
 
     pub fn call_exponentialRampToValueAtTime(instance: *runtime.Instance, value: f32, endTime: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_exponentialRampToValueAtTime) @compileError("AudioParamImpl declares no call_exponentialRampToValueAtTime: AudioParam.exponentialRampToValueAtTime is not implemented");
+
         return try AudioParamImpl.call_exponentialRampToValueAtTime(instance, value, endTime);
     }
 
     pub fn call_cancelAndHoldAtTime(instance: *runtime.Instance, cancelTime: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_cancelAndHoldAtTime) @compileError("AudioParamImpl declares no call_cancelAndHoldAtTime: AudioParam.cancelAndHoldAtTime is not implemented");
+
         return try AudioParamImpl.call_cancelAndHoldAtTime(instance, cancelTime);
     }
 
     pub fn call_linearRampToValueAtTime(instance: *runtime.Instance, value: f32, endTime: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_linearRampToValueAtTime) @compileError("AudioParamImpl declares no call_linearRampToValueAtTime: AudioParam.linearRampToValueAtTime is not implemented");
+
         return try AudioParamImpl.call_linearRampToValueAtTime(instance, value, endTime);
     }
 
     pub fn call_setValueCurveAtTime(instance: *runtime.Instance, values: runtime.JSValue, startTime: f64, duration: f64) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_setValueCurveAtTime) @compileError("AudioParamImpl declares no call_setValueCurveAtTime: AudioParam.setValueCurveAtTime is not implemented");
+
         return try AudioParamImpl.call_setValueCurveAtTime(instance, values, startTime, duration);
     }
 
@@ -258,5 +281,26 @@ pub const AudioParam = struct {
         .{ "call_cancelAndHoldAtTime", 0b1 },
         .{ "call_linearRampToValueAtTime", 0b11 },
         .{ "call_setValueCurveAtTime", 0b111 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_value = @hasDecl(AudioParamImpl, "get_value"),
+        .set_value = @hasDecl(AudioParamImpl, "set_value"),
+        .get_automationRate = @hasDecl(AudioParamImpl, "get_automationRate"),
+        .set_automationRate = @hasDecl(AudioParamImpl, "set_automationRate"),
+        .get_defaultValue = @hasDecl(AudioParamImpl, "get_defaultValue"),
+        .get_minValue = @hasDecl(AudioParamImpl, "get_minValue"),
+        .get_maxValue = @hasDecl(AudioParamImpl, "get_maxValue"),
+        .call_setValueAtTime = @hasDecl(AudioParamImpl, "call_setValueAtTime"),
+        .call_setTargetAtTime = @hasDecl(AudioParamImpl, "call_setTargetAtTime"),
+        .call_cancelScheduledValues = @hasDecl(AudioParamImpl, "call_cancelScheduledValues"),
+        .call_exponentialRampToValueAtTime = @hasDecl(AudioParamImpl, "call_exponentialRampToValueAtTime"),
+        .call_cancelAndHoldAtTime = @hasDecl(AudioParamImpl, "call_cancelAndHoldAtTime"),
+        .call_linearRampToValueAtTime = @hasDecl(AudioParamImpl, "call_linearRampToValueAtTime"),
+        .call_setValueCurveAtTime = @hasDecl(AudioParamImpl, "call_setValueCurveAtTime"),
     };
 };

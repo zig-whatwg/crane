@@ -32,16 +32,18 @@ pub const StylePropertyMap = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("StylePropertyMap", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "set", "call_set", 1 },
             .{ "append", "call_append", 1 },
             .{ "delete", "call_delete", 1 },
             .{ "clear", "call_clear", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -59,10 +61,10 @@ pub const StylePropertyMap = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("StylePropertyMap", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("StylePropertyMap", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -76,10 +78,10 @@ pub const StylePropertyMap = struct {
     );
 
     const delegates = .{
-        .call_append = &call_append,
-        .call_clear = &call_clear,
-        .call_delete = &call_delete,
-        .call_set = &call_set,
+        .call_append = if (implemented.call_append) &call_append else null,
+        .call_clear = if (implemented.call_clear) &call_clear else null,
+        .call_delete = if (implemented.call_delete) &call_delete else null,
+        .call_set = if (implemented.call_set) &call_set else null,
 
         .deinit = &deinit,
     };
@@ -172,18 +174,36 @@ pub const StylePropertyMap = struct {
     }
 
     pub fn call_set(instance: *runtime.Instance, property: runtime.USVString, values: []const CSSStyleValueOrUSVString) anyerror!void {
+        if (comptime !implemented.call_set) @compileError("StylePropertyMapImpl declares no call_set: StylePropertyMap.set is not implemented");
+
         return try StylePropertyMapImpl.call_set(instance, property, values);
     }
 
     pub fn call_delete(instance: *runtime.Instance, property: runtime.USVString) anyerror!void {
+        if (comptime !implemented.call_delete) @compileError("StylePropertyMapImpl declares no call_delete: StylePropertyMap.delete is not implemented");
+
         return try StylePropertyMapImpl.call_delete(instance, property);
     }
 
     pub fn call_clear(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clear) @compileError("StylePropertyMapImpl declares no call_clear: StylePropertyMap.clear is not implemented");
         return try StylePropertyMapImpl.call_clear(instance);
     }
 
     pub fn call_append(instance: *runtime.Instance, property: runtime.USVString, values: []const CSSStyleValueOrUSVString) anyerror!void {
+        if (comptime !implemented.call_append) @compileError("StylePropertyMapImpl declares no call_append: StylePropertyMap.append is not implemented");
+
         return try StylePropertyMapImpl.call_append(instance, property, values);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_set = @hasDecl(StylePropertyMapImpl, "call_set"),
+        .call_delete = @hasDecl(StylePropertyMapImpl, "call_delete"),
+        .call_clear = @hasDecl(StylePropertyMapImpl, "call_clear"),
+        .call_append = @hasDecl(StylePropertyMapImpl, "call_append"),
+    };
 };

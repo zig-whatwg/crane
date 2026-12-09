@@ -36,14 +36,16 @@ pub const IDBVersionChangeEvent = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IDBVersionChangeEvent", implemented, .{
             .{ "oldVersion", "get_oldVersion", null },
             .{ "newVersion", "get_newVersion", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -58,15 +60,15 @@ pub const IDBVersionChangeEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("IDBVersionChangeEvent", implemented, .{
             .{ "oldVersion", "get_oldVersion", null },
             .{ "newVersion", "get_newVersion", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IDBVersionChangeEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -78,8 +80,8 @@ pub const IDBVersionChangeEvent = struct {
     );
 
     const delegates = .{
-        .get_newVersion = &get_newVersion,
-        .get_oldVersion = &get_oldVersion,
+        .get_newVersion = if (implemented.get_newVersion) &get_newVersion else null,
+        .get_oldVersion = if (implemented.get_oldVersion) &get_oldVersion else null,
 
         .deinit = &deinit,
     };
@@ -177,6 +179,7 @@ pub const IDBVersionChangeEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(IDBVersionChangeEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("IDBVersionChangeEventImpl declares no call_constructor: IDBVersionChangeEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(IDBVersionChangeEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -194,10 +197,22 @@ pub const IDBVersionChangeEvent = struct {
     }
 
     pub fn get_oldVersion(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_oldVersion) @compileError("IDBVersionChangeEventImpl declares no get_oldVersion: IDBVersionChangeEvent.oldVersion is not implemented");
         return try IDBVersionChangeEventImpl.get_oldVersion(instance);
     }
 
     pub fn get_newVersion(instance: *runtime.Instance) anyerror!?u64 {
+        if (comptime !implemented.get_newVersion) @compileError("IDBVersionChangeEventImpl declares no get_newVersion: IDBVersionChangeEvent.newVersion is not implemented");
         return try IDBVersionChangeEventImpl.get_newVersion(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_oldVersion = @hasDecl(IDBVersionChangeEventImpl, "get_oldVersion"),
+        .get_newVersion = @hasDecl(IDBVersionChangeEventImpl, "get_newVersion"),
+        .call_constructor = @hasDecl(IDBVersionChangeEventImpl, "call_constructor"),
+    };
 };

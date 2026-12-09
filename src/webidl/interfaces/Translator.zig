@@ -36,26 +36,28 @@ pub const Translator = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Translator", implemented, .{
             .{ "sourceLanguage", "get_sourceLanguage", null },
             .{ "targetLanguage", "get_targetLanguage", null },
             .{ "inputQuota", "get_inputQuota", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "translate", "call_translate", 1 },
             .{ "translateStreaming", "call_translateStreaming", 1 },
             .{ "measureInputUsage", "call_measureInputUsage", 1 },
             .{ "destroy", "call_destroy", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "create", "call_static_create", 1 },
             .{ "availability", "call_static_availability", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -71,14 +73,14 @@ pub const Translator = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Translator", implemented, .{
             .{ "sourceLanguage", "get_sourceLanguage", null },
             .{ "targetLanguage", "get_targetLanguage", null },
             .{ "inputQuota", "get_inputQuota", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Translator", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -92,14 +94,14 @@ pub const Translator = struct {
     );
 
     const delegates = .{
-        .get_inputQuota = &get_inputQuota,
-        .get_sourceLanguage = &get_sourceLanguage,
-        .get_targetLanguage = &get_targetLanguage,
+        .get_inputQuota = if (implemented.get_inputQuota) &get_inputQuota else null,
+        .get_sourceLanguage = if (implemented.get_sourceLanguage) &get_sourceLanguage else null,
+        .get_targetLanguage = if (implemented.get_targetLanguage) &get_targetLanguage else null,
 
-        .call_destroy = &call_destroy,
-        .call_measureInputUsage = &call_measureInputUsage,
-        .call_translate = &call_translate,
-        .call_translateStreaming = &call_translateStreaming,
+        .call_destroy = if (implemented.call_destroy) &call_destroy else null,
+        .call_measureInputUsage = if (implemented.call_measureInputUsage) &call_measureInputUsage else null,
+        .call_translate = if (implemented.call_translate) &call_translate else null,
+        .call_translateStreaming = if (implemented.call_translateStreaming) &call_translateStreaming else null,
 
         .deinit = &deinit,
     };
@@ -190,36 +192,49 @@ pub const Translator = struct {
     }
 
     pub fn get_sourceLanguage(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_sourceLanguage) @compileError("TranslatorImpl declares no get_sourceLanguage: Translator.sourceLanguage is not implemented");
         return try TranslatorImpl.get_sourceLanguage(instance);
     }
 
     pub fn get_targetLanguage(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_targetLanguage) @compileError("TranslatorImpl declares no get_targetLanguage: Translator.targetLanguage is not implemented");
         return try TranslatorImpl.get_targetLanguage(instance);
     }
 
     pub fn get_inputQuota(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inputQuota) @compileError("TranslatorImpl declares no get_inputQuota: Translator.inputQuota is not implemented");
         return try TranslatorImpl.get_inputQuota(instance);
     }
 
     pub fn call_translate(instance: *runtime.Instance, input: runtime.DOMString, options: webidl.Opt(TranslatorTranslateOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_translate) @compileError("TranslatorImpl declares no call_translate: Translator.translate is not implemented");
+
         return try TranslatorImpl.call_translate(instance, input, options);
     }
 
     pub fn call_translateStreaming(instance: *runtime.Instance, input: runtime.DOMString, options: webidl.Opt(TranslatorTranslateOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_translateStreaming) @compileError("TranslatorImpl declares no call_translateStreaming: Translator.translateStreaming is not implemented");
+
         return try TranslatorImpl.call_translateStreaming(instance, input, options);
     }
 
     pub const call_destroy = mixins.DestroyableModel.call_destroy;
 
     pub fn call_static_create(instance: *runtime.Instance, options: TranslatorCreateOptions) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_create) @compileError("TranslatorImpl declares no call_static_create: Translator.create is not implemented");
+
         return try TranslatorImpl.call_static_create(instance, options);
     }
 
     pub fn call_static_availability(instance: *runtime.Instance, options: TranslatorCreateCoreOptions) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_availability) @compileError("TranslatorImpl declares no call_static_availability: Translator.availability is not implemented");
+
         return try TranslatorImpl.call_static_availability(instance, options);
     }
 
     pub fn call_measureInputUsage(instance: *runtime.Instance, input: runtime.DOMString, options: webidl.Opt(TranslatorTranslateOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_measureInputUsage) @compileError("TranslatorImpl declares no call_measureInputUsage: Translator.measureInputUsage is not implemented");
+
         return try TranslatorImpl.call_measureInputUsage(instance, input, options);
     }
 
@@ -230,5 +245,21 @@ pub const Translator = struct {
         "call_static_create",
         "call_static_availability",
         "call_measureInputUsage",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_sourceLanguage = @hasDecl(TranslatorImpl, "get_sourceLanguage"),
+        .get_targetLanguage = @hasDecl(TranslatorImpl, "get_targetLanguage"),
+        .get_inputQuota = @hasDecl(TranslatorImpl, "get_inputQuota"),
+        .call_translate = @hasDecl(TranslatorImpl, "call_translate"),
+        .call_translateStreaming = @hasDecl(TranslatorImpl, "call_translateStreaming"),
+        .call_destroy = mixins.DestroyableModel.implemented.call_destroy,
+        .call_static_create = @hasDecl(TranslatorImpl, "call_static_create"),
+        .call_static_availability = @hasDecl(TranslatorImpl, "call_static_availability"),
+        .call_measureInputUsage = @hasDecl(TranslatorImpl, "call_measureInputUsage"),
     };
 };

@@ -27,10 +27,11 @@ pub const Viewport = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Viewport", implemented, .{
             .{ "segments", "get_segments", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -38,8 +39,9 @@ pub const Viewport = struct {
             "segments",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -48,12 +50,12 @@ pub const Viewport = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Viewport", implemented, .{
             .{ "segments", "get_segments", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Viewport", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,7 +69,7 @@ pub const Viewport = struct {
     );
 
     const delegates = .{
-        .get_segments = &get_segments,
+        .get_segments = if (implemented.get_segments) &get_segments else null,
 
         .deinit = &deinit,
     };
@@ -158,6 +160,15 @@ pub const Viewport = struct {
     }
 
     pub fn get_segments(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_segments) @compileError("ViewportImpl declares no get_segments: Viewport.segments is not implemented");
         return try ViewportImpl.get_segments(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_segments = @hasDecl(ViewportImpl, "get_segments"),
+    };
 };

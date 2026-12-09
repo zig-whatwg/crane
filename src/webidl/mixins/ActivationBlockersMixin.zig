@@ -25,10 +25,12 @@ pub fn installHooks() void {
 }
 
 pub fn get_isValid(instance: *runtime.Instance) anyerror!bool {
+    if (comptime !implemented.get_isValid) @compileError("ActivationBlockersMixinImpl declares no get_isValid: ActivationBlockersMixin.isValid is not implemented");
     return try ActivationBlockersMixinImpl.get_isValid(instance);
 }
 
 pub fn get_invalidReason(instance: *runtime.Instance) anyerror!ActivationBlockersMixinBlockerReason {
+    if (comptime !implemented.get_invalidReason) @compileError("ActivationBlockersMixinImpl declares no get_invalidReason: ActivationBlockersMixin.invalidReason is not implemented");
     return try ActivationBlockersMixinImpl.get_invalidReason(instance);
 }
 
@@ -46,3 +48,14 @@ pub fn set_onvalidationstatuschange(instance: *runtime.Instance, value: EventHan
 
 /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
 pub const legacy_treat_non_object_as_null = .{"set_onvalidationstatuschange"};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_isValid = @hasDecl(ActivationBlockersMixinImpl, "get_isValid"),
+    .get_invalidReason = @hasDecl(ActivationBlockersMixinImpl, "get_invalidReason"),
+    .get_onvalidationstatuschange = true,
+    .set_onvalidationstatuschange = true,
+};

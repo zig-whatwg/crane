@@ -98,8 +98,9 @@ pub const SVGFEBlendElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFEBlendElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "in2", "get_in2", null },
             .{ "mode", "get_mode", null },
@@ -108,7 +109,7 @@ pub const SVGFEBlendElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -123,8 +124,9 @@ pub const SVGFEBlendElement = struct {
             "result",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -266,7 +268,7 @@ pub const SVGFEBlendElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFEBlendElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "in2", "get_in2", null },
             .{ "mode", "get_mode", null },
@@ -275,10 +277,10 @@ pub const SVGFEBlendElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFEBlendElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -406,14 +408,14 @@ pub const SVGFEBlendElement = struct {
         .get_SVG_FEBLEND_MODE_SCREEN = &get_SVG_FEBLEND_MODE_SCREEN,
         .get_SVG_FEBLEND_MODE_SOFT_LIGHT = &get_SVG_FEBLEND_MODE_SOFT_LIGHT,
         .get_SVG_FEBLEND_MODE_UNKNOWN = &get_SVG_FEBLEND_MODE_UNKNOWN,
-        .get_height = &get_height,
-        .get_in1 = &get_in1,
-        .get_in2 = &get_in2,
-        .get_mode = &get_mode,
-        .get_result = &get_result,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_in1 = if (implemented.get_in1) &get_in1 else null,
+        .get_in2 = if (implemented.get_in2) &get_in2 else null,
+        .get_mode = if (implemented.get_mode) &get_mode else null,
+        .get_result = if (implemented.get_result) &get_result else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -508,6 +510,7 @@ pub const SVGFEBlendElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in1) @compileError("SVGFEBlendElementImpl declares no get_in1: SVGFEBlendElement.in1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in1) |cached| {
@@ -521,6 +524,7 @@ pub const SVGFEBlendElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in2(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in2) @compileError("SVGFEBlendElementImpl declares no get_in2: SVGFEBlendElement.in2 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in2) |cached| {
@@ -534,6 +538,7 @@ pub const SVGFEBlendElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_mode(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_mode) @compileError("SVGFEBlendElementImpl declares no get_mode: SVGFEBlendElement.mode is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_mode) |cached| {
@@ -609,4 +614,19 @@ pub const SVGFEBlendElement = struct {
         state.own.cached_result = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_in1 = @hasDecl(SVGFEBlendElementImpl, "get_in1"),
+        .get_in2 = @hasDecl(SVGFEBlendElementImpl, "get_in2"),
+        .get_mode = @hasDecl(SVGFEBlendElementImpl, "get_mode"),
+        .get_x = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_x,
+        .get_y = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_y,
+        .get_width = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_width,
+        .get_height = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_height,
+        .get_result = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_result,
+    };
 };

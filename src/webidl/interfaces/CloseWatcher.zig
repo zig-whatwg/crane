@@ -37,18 +37,20 @@ pub const CloseWatcher = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CloseWatcher", implemented, .{
             .{ "oncancel", "get_oncancel", "set_oncancel" },
             .{ "onclose", "get_onclose", "set_onclose" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "requestClose", "call_requestClose", 0 },
             .{ "close", "call_close", 0 },
             .{ "destroy", "call_destroy", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -66,15 +68,15 @@ pub const CloseWatcher = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CloseWatcher", implemented, .{
             .{ "oncancel", "get_oncancel", "set_oncancel" },
             .{ "onclose", "get_onclose", "set_onclose" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CloseWatcher", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -86,15 +88,15 @@ pub const CloseWatcher = struct {
     );
 
     const delegates = .{
-        .get_oncancel = &get_oncancel,
-        .get_onclose = &get_onclose,
+        .get_oncancel = if (implemented.get_oncancel) &get_oncancel else null,
+        .get_onclose = if (implemented.get_onclose) &get_onclose else null,
 
-        .set_oncancel = &set_oncancel,
-        .set_onclose = &set_onclose,
+        .set_oncancel = if (implemented.set_oncancel) &set_oncancel else null,
+        .set_onclose = if (implemented.set_onclose) &set_onclose else null,
 
-        .call_close = &call_close,
-        .call_destroy = &call_destroy,
-        .call_requestClose = &call_requestClose,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_destroy = if (implemented.call_destroy) &call_destroy else null,
+        .call_requestClose = if (implemented.call_requestClose) &call_requestClose else null,
 
         .deinit = &deinit,
     };
@@ -192,6 +194,7 @@ pub const CloseWatcher = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, options: webidl.Opt(CloseWatcherOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CloseWatcherImpl declares no call_constructor: CloseWatcher's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CloseWatcherImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -231,17 +234,35 @@ pub const CloseWatcher = struct {
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("CloseWatcherImpl declares no call_close: CloseWatcher.close is not implemented");
         return try CloseWatcherImpl.call_close(instance);
     }
 
     pub fn call_requestClose(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_requestClose) @compileError("CloseWatcherImpl declares no call_requestClose: CloseWatcher.requestClose is not implemented");
         return try CloseWatcherImpl.call_requestClose(instance);
     }
 
     pub fn call_destroy(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_destroy) @compileError("CloseWatcherImpl declares no call_destroy: CloseWatcher.destroy is not implemented");
         return try CloseWatcherImpl.call_destroy(instance);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_oncancel", "set_onclose" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_oncancel = true,
+        .set_oncancel = true,
+        .get_onclose = true,
+        .set_onclose = true,
+        .call_close = @hasDecl(CloseWatcherImpl, "call_close"),
+        .call_requestClose = @hasDecl(CloseWatcherImpl, "call_requestClose"),
+        .call_destroy = @hasDecl(CloseWatcherImpl, "call_destroy"),
+        .call_constructor = @hasDecl(CloseWatcherImpl, "call_constructor"),
+    };
 };

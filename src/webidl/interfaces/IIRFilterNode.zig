@@ -40,13 +40,15 @@ pub const IIRFilterNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IIRFilterNode", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getFrequencyResponse", "call_getFrequencyResponse", 3 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -71,12 +73,12 @@ pub const IIRFilterNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("IIRFilterNode", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IIRFilterNode", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -88,7 +90,7 @@ pub const IIRFilterNode = struct {
     );
 
     const delegates = .{
-        .call_getFrequencyResponse = &call_getFrequencyResponse,
+        .call_getFrequencyResponse = if (implemented.call_getFrequencyResponse) &call_getFrequencyResponse else null,
 
         .deinit = &deinit,
     };
@@ -186,6 +188,7 @@ pub const IIRFilterNode = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, context: *runtime.Instance, options: IIRFilterOptions) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("IIRFilterNodeImpl declares no call_constructor: IIRFilterNode's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(IIRFilterNodeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -210,6 +213,17 @@ pub const IIRFilterNode = struct {
     };
 
     pub fn call_getFrequencyResponse(instance: *runtime.Instance, frequencyHz: runtime.JSValue, magResponse: runtime.JSValue, phaseResponse: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_getFrequencyResponse) @compileError("IIRFilterNodeImpl declares no call_getFrequencyResponse: IIRFilterNode.getFrequencyResponse is not implemented");
+
         return try IIRFilterNodeImpl.call_getFrequencyResponse(instance, frequencyHz, magResponse, phaseResponse);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_getFrequencyResponse = @hasDecl(IIRFilterNodeImpl, "call_getFrequencyResponse"),
+        .call_constructor = @hasDecl(IIRFilterNodeImpl, "call_constructor"),
+    };
 };

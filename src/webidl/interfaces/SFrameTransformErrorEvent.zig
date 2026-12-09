@@ -43,15 +43,17 @@ pub const SFrameTransformErrorEvent = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SFrameTransformErrorEvent", implemented, .{
             .{ "errorType", "get_errorType", null },
             .{ "keyID", "get_keyID", null },
             .{ "frame", "get_frame", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -66,16 +68,16 @@ pub const SFrameTransformErrorEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SFrameTransformErrorEvent", implemented, .{
             .{ "errorType", "get_errorType", null },
             .{ "keyID", "get_keyID", null },
             .{ "frame", "get_frame", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SFrameTransformErrorEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -87,9 +89,9 @@ pub const SFrameTransformErrorEvent = struct {
     );
 
     const delegates = .{
-        .get_errorType = &get_errorType,
-        .get_frame = &get_frame,
-        .get_keyID = &get_keyID,
+        .get_errorType = if (implemented.get_errorType) &get_errorType else null,
+        .get_frame = if (implemented.get_frame) &get_frame else null,
+        .get_keyID = if (implemented.get_keyID) &get_keyID else null,
 
         .deinit = &deinit,
     };
@@ -187,6 +189,7 @@ pub const SFrameTransformErrorEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: SFrameTransformErrorEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("SFrameTransformErrorEventImpl declares no call_constructor: SFrameTransformErrorEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(SFrameTransformErrorEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -204,14 +207,28 @@ pub const SFrameTransformErrorEvent = struct {
     }
 
     pub fn get_errorType(instance: *runtime.Instance) anyerror!SFrameTransformErrorEventType {
+        if (comptime !implemented.get_errorType) @compileError("SFrameTransformErrorEventImpl declares no get_errorType: SFrameTransformErrorEvent.errorType is not implemented");
         return try SFrameTransformErrorEventImpl.get_errorType(instance);
     }
 
     pub fn get_keyID(instance: *runtime.Instance) anyerror!?CryptoKeyID {
+        if (comptime !implemented.get_keyID) @compileError("SFrameTransformErrorEventImpl declares no get_keyID: SFrameTransformErrorEvent.keyID is not implemented");
         return try SFrameTransformErrorEventImpl.get_keyID(instance);
     }
 
     pub fn get_frame(instance: *runtime.Instance) anyerror!RTCEncodedVideoFrameOrRTCEncodedAudioFrame {
+        if (comptime !implemented.get_frame) @compileError("SFrameTransformErrorEventImpl declares no get_frame: SFrameTransformErrorEvent.frame is not implemented");
         return try SFrameTransformErrorEventImpl.get_frame(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_errorType = @hasDecl(SFrameTransformErrorEventImpl, "get_errorType"),
+        .get_keyID = @hasDecl(SFrameTransformErrorEventImpl, "get_keyID"),
+        .get_frame = @hasDecl(SFrameTransformErrorEventImpl, "get_frame"),
+        .call_constructor = @hasDecl(SFrameTransformErrorEventImpl, "call_constructor"),
+    };
 };

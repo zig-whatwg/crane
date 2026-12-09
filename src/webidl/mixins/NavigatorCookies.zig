@@ -23,5 +23,14 @@ pub fn installHooks() void {
 }
 
 pub fn get_cookieEnabled(instance: *runtime.Instance) anyerror!bool {
+    if (comptime !implemented.get_cookieEnabled) @compileError("NavigatorCookiesImpl declares no get_cookieEnabled: NavigatorCookies.cookieEnabled is not implemented");
     return try NavigatorCookiesImpl.get_cookieEnabled(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_cookieEnabled = @hasDecl(NavigatorCookiesImpl, "get_cookieEnabled"),
+};

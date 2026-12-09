@@ -37,8 +37,9 @@ pub const BatteryManager = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BatteryManager", implemented, .{
             .{ "charging", "get_charging", null },
             .{ "chargingTime", "get_chargingTime", null },
             .{ "dischargingTime", "get_dischargingTime", null },
@@ -47,10 +48,11 @@ pub const BatteryManager = struct {
             .{ "onchargingtimechange", "get_onchargingtimechange", "set_onchargingtimechange" },
             .{ "ondischargingtimechange", "get_ondischargingtimechange", "set_ondischargingtimechange" },
             .{ "onlevelchange", "get_onlevelchange", "set_onlevelchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -64,7 +66,7 @@ pub const BatteryManager = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BatteryManager", implemented, .{
             .{ "charging", "get_charging", null },
             .{ "chargingTime", "get_chargingTime", null },
             .{ "dischargingTime", "get_dischargingTime", null },
@@ -73,10 +75,10 @@ pub const BatteryManager = struct {
             .{ "onchargingtimechange", "get_onchargingtimechange", "set_onchargingtimechange" },
             .{ "ondischargingtimechange", "get_ondischargingtimechange", "set_ondischargingtimechange" },
             .{ "onlevelchange", "get_onlevelchange", "set_onlevelchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BatteryManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -90,19 +92,19 @@ pub const BatteryManager = struct {
     );
 
     const delegates = .{
-        .get_charging = &get_charging,
-        .get_chargingTime = &get_chargingTime,
-        .get_dischargingTime = &get_dischargingTime,
-        .get_level = &get_level,
-        .get_onchargingchange = &get_onchargingchange,
-        .get_onchargingtimechange = &get_onchargingtimechange,
-        .get_ondischargingtimechange = &get_ondischargingtimechange,
-        .get_onlevelchange = &get_onlevelchange,
+        .get_charging = if (implemented.get_charging) &get_charging else null,
+        .get_chargingTime = if (implemented.get_chargingTime) &get_chargingTime else null,
+        .get_dischargingTime = if (implemented.get_dischargingTime) &get_dischargingTime else null,
+        .get_level = if (implemented.get_level) &get_level else null,
+        .get_onchargingchange = if (implemented.get_onchargingchange) &get_onchargingchange else null,
+        .get_onchargingtimechange = if (implemented.get_onchargingtimechange) &get_onchargingtimechange else null,
+        .get_ondischargingtimechange = if (implemented.get_ondischargingtimechange) &get_ondischargingtimechange else null,
+        .get_onlevelchange = if (implemented.get_onlevelchange) &get_onlevelchange else null,
 
-        .set_onchargingchange = &set_onchargingchange,
-        .set_onchargingtimechange = &set_onchargingtimechange,
-        .set_ondischargingtimechange = &set_ondischargingtimechange,
-        .set_onlevelchange = &set_onlevelchange,
+        .set_onchargingchange = if (implemented.set_onchargingchange) &set_onchargingchange else null,
+        .set_onchargingtimechange = if (implemented.set_onchargingtimechange) &set_onchargingtimechange else null,
+        .set_ondischargingtimechange = if (implemented.set_ondischargingtimechange) &set_ondischargingtimechange else null,
+        .set_onlevelchange = if (implemented.set_onlevelchange) &set_onlevelchange else null,
 
         .deinit = &deinit,
     };
@@ -195,18 +197,22 @@ pub const BatteryManager = struct {
     }
 
     pub fn get_charging(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_charging) @compileError("BatteryManagerImpl declares no get_charging: BatteryManager.charging is not implemented");
         return try BatteryManagerImpl.get_charging(instance);
     }
 
     pub fn get_chargingTime(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_chargingTime) @compileError("BatteryManagerImpl declares no get_chargingTime: BatteryManager.chargingTime is not implemented");
         return try BatteryManagerImpl.get_chargingTime(instance);
     }
 
     pub fn get_dischargingTime(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_dischargingTime) @compileError("BatteryManagerImpl declares no get_dischargingTime: BatteryManager.dischargingTime is not implemented");
         return try BatteryManagerImpl.get_dischargingTime(instance);
     }
 
     pub fn get_level(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_level) @compileError("BatteryManagerImpl declares no get_level: BatteryManager.level is not implemented");
         return try BatteryManagerImpl.get_level(instance);
     }
 
@@ -254,4 +260,23 @@ pub const BatteryManager = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onchargingchange", "set_onchargingtimechange", "set_ondischargingtimechange", "set_onlevelchange" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_charging = @hasDecl(BatteryManagerImpl, "get_charging"),
+        .get_chargingTime = @hasDecl(BatteryManagerImpl, "get_chargingTime"),
+        .get_dischargingTime = @hasDecl(BatteryManagerImpl, "get_dischargingTime"),
+        .get_level = @hasDecl(BatteryManagerImpl, "get_level"),
+        .get_onchargingchange = true,
+        .set_onchargingchange = true,
+        .get_onchargingtimechange = true,
+        .set_onchargingtimechange = true,
+        .get_ondischargingtimechange = true,
+        .set_ondischargingtimechange = true,
+        .get_onlevelchange = true,
+        .set_onlevelchange = true,
+    };
 };

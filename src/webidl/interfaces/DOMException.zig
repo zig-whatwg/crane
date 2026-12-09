@@ -28,15 +28,17 @@ pub const DOMException = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DOMException", implemented, .{
             .{ "name", "get_name", null },
             .{ "message", "get_message", null },
             .{ "code", "get_code", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -74,16 +76,16 @@ pub const DOMException = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DOMException", implemented, .{
             .{ "name", "get_name", null },
             .{ "message", "get_message", null },
             .{ "code", "get_code", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DOMException", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -249,9 +251,9 @@ pub const DOMException = struct {
         .get_URL_MISMATCH_ERR = &get_URL_MISMATCH_ERR,
         .get_VALIDATION_ERR = &get_VALIDATION_ERR,
         .get_WRONG_DOCUMENT_ERR = &get_WRONG_DOCUMENT_ERR,
-        .get_code = &get_code,
-        .get_message = &get_message,
-        .get_name = &get_name,
+        .get_code = if (implemented.get_code) &get_code else null,
+        .get_message = if (implemented.get_message) &get_message else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
         .deinit = &deinit,
     };
@@ -384,6 +386,7 @@ pub const DOMException = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, message: webidl.Opt(runtime.DOMString), name: webidl.Opt(runtime.DOMString)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DOMExceptionImpl declares no call_constructor: DOMException's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DOMExceptionImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -401,14 +404,28 @@ pub const DOMException = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("DOMExceptionImpl declares no get_name: DOMException.name is not implemented");
         return try DOMExceptionImpl.get_name(instance);
     }
 
     pub fn get_message(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_message) @compileError("DOMExceptionImpl declares no get_message: DOMException.message is not implemented");
         return try DOMExceptionImpl.get_message(instance);
     }
 
     pub fn get_code(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_code) @compileError("DOMExceptionImpl declares no get_code: DOMException.code is not implemented");
         return try DOMExceptionImpl.get_code(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(DOMExceptionImpl, "get_name"),
+        .get_message = @hasDecl(DOMExceptionImpl, "get_message"),
+        .get_code = @hasDecl(DOMExceptionImpl, "get_code"),
+        .call_constructor = @hasDecl(DOMExceptionImpl, "call_constructor"),
+    };
 };

@@ -36,16 +36,18 @@ pub const Attribution = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Attribution", implemented, .{
             .{ "aggregationServices", "get_aggregationServices", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "saveImpression", "call_saveImpression", 1 },
             .{ "measureConversion", "call_measureConversion", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -57,12 +59,12 @@ pub const Attribution = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Attribution", implemented, .{
             .{ "aggregationServices", "get_aggregationServices", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Attribution", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -89,10 +91,10 @@ pub const Attribution = struct {
     );
 
     const delegates = .{
-        .get_aggregationServices = &get_aggregationServices,
+        .get_aggregationServices = if (implemented.get_aggregationServices) &get_aggregationServices else null,
 
-        .call_measureConversion = &call_measureConversion,
-        .call_saveImpression = &call_saveImpression,
+        .call_measureConversion = if (implemented.call_measureConversion) &call_measureConversion else null,
+        .call_saveImpression = if (implemented.call_saveImpression) &call_saveImpression else null,
 
         .deinit = &deinit,
     };
@@ -183,16 +185,21 @@ pub const Attribution = struct {
     }
 
     pub fn get_aggregationServices(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_aggregationServices) @compileError("AttributionImpl declares no get_aggregationServices: Attribution.aggregationServices is not implemented");
         return try AttributionImpl.get_aggregationServices(instance);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=Window]
     pub fn call_measureConversion(instance: *runtime.Instance, options: AttributionConversionOptions) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_measureConversion) @compileError("AttributionImpl declares no call_measureConversion: Attribution.measureConversion is not implemented");
+
         return try AttributionImpl.call_measureConversion(instance, options);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=Window]
     pub fn call_saveImpression(instance: *runtime.Instance, options: AttributionImpressionOptions) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_saveImpression) @compileError("AttributionImpl declares no call_saveImpression: Attribution.saveImpression is not implemented");
+
         return try AttributionImpl.call_saveImpression(instance, options);
     }
 
@@ -201,5 +208,15 @@ pub const Attribution = struct {
     pub const promise_returning = .{
         "call_measureConversion",
         "call_saveImpression",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_aggregationServices = @hasDecl(AttributionImpl, "get_aggregationServices"),
+        .call_measureConversion = @hasDecl(AttributionImpl, "call_measureConversion"),
+        .call_saveImpression = @hasDecl(AttributionImpl, "call_saveImpression"),
     };
 };

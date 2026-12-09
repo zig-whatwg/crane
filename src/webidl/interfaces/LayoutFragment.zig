@@ -27,18 +27,20 @@ pub const LayoutFragment = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .LayoutWorklet = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LayoutFragment", implemented, .{
             .{ "inlineSize", "get_inlineSize", null },
             .{ "blockSize", "get_blockSize", null },
             .{ "inlineOffset", "get_inlineOffset", "set_inlineOffset" },
             .{ "blockOffset", "get_blockOffset", "set_blockOffset" },
             .{ "data", "get_data", null },
             .{ "breakToken", "get_breakToken", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -47,17 +49,17 @@ pub const LayoutFragment = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LayoutFragment", implemented, .{
             .{ "inlineSize", "get_inlineSize", null },
             .{ "blockSize", "get_blockSize", null },
             .{ "inlineOffset", "get_inlineOffset", "set_inlineOffset" },
             .{ "blockOffset", "get_blockOffset", "set_blockOffset" },
             .{ "data", "get_data", null },
             .{ "breakToken", "get_breakToken", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LayoutFragment", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,15 +73,15 @@ pub const LayoutFragment = struct {
     );
 
     const delegates = .{
-        .get_blockOffset = &get_blockOffset,
-        .get_blockSize = &get_blockSize,
-        .get_breakToken = &get_breakToken,
-        .get_data = &get_data,
-        .get_inlineOffset = &get_inlineOffset,
-        .get_inlineSize = &get_inlineSize,
+        .get_blockOffset = if (implemented.get_blockOffset) &get_blockOffset else null,
+        .get_blockSize = if (implemented.get_blockSize) &get_blockSize else null,
+        .get_breakToken = if (implemented.get_breakToken) &get_breakToken else null,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_inlineOffset = if (implemented.get_inlineOffset) &get_inlineOffset else null,
+        .get_inlineSize = if (implemented.get_inlineSize) &get_inlineSize else null,
 
-        .set_blockOffset = &set_blockOffset,
-        .set_inlineOffset = &set_inlineOffset,
+        .set_blockOffset = if (implemented.set_blockOffset) &set_blockOffset else null,
+        .set_inlineOffset = if (implemented.set_inlineOffset) &set_inlineOffset else null,
 
         .deinit = &deinit,
     };
@@ -170,34 +172,42 @@ pub const LayoutFragment = struct {
     }
 
     pub fn get_inlineSize(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inlineSize) @compileError("LayoutFragmentImpl declares no get_inlineSize: LayoutFragment.inlineSize is not implemented");
         return try LayoutFragmentImpl.get_inlineSize(instance);
     }
 
     pub fn get_blockSize(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_blockSize) @compileError("LayoutFragmentImpl declares no get_blockSize: LayoutFragment.blockSize is not implemented");
         return try LayoutFragmentImpl.get_blockSize(instance);
     }
 
     pub fn get_inlineOffset(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inlineOffset) @compileError("LayoutFragmentImpl declares no get_inlineOffset: LayoutFragment.inlineOffset is not implemented");
         return try LayoutFragmentImpl.get_inlineOffset(instance);
     }
 
     pub fn set_inlineOffset(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_inlineOffset) @compileError("LayoutFragmentImpl declares no set_inlineOffset: LayoutFragment.inlineOffset is not implemented");
         try LayoutFragmentImpl.set_inlineOffset(instance, value);
     }
 
     pub fn get_blockOffset(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_blockOffset) @compileError("LayoutFragmentImpl declares no get_blockOffset: LayoutFragment.blockOffset is not implemented");
         return try LayoutFragmentImpl.get_blockOffset(instance);
     }
 
     pub fn set_blockOffset(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_blockOffset) @compileError("LayoutFragmentImpl declares no set_blockOffset: LayoutFragment.blockOffset is not implemented");
         try LayoutFragmentImpl.set_blockOffset(instance, value);
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_data) @compileError("LayoutFragmentImpl declares no get_data: LayoutFragment.data is not implemented");
         return try LayoutFragmentImpl.get_data(instance);
     }
 
     pub fn get_breakToken(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_breakToken) @compileError("LayoutFragmentImpl declares no get_breakToken: LayoutFragment.breakToken is not implemented");
         return try LayoutFragmentImpl.get_breakToken(instance);
     }
 
@@ -207,5 +217,20 @@ pub const LayoutFragment = struct {
     pub const restricted_floats = .{
         .{ "set_inlineOffset", 0b1 },
         .{ "set_blockOffset", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_inlineSize = @hasDecl(LayoutFragmentImpl, "get_inlineSize"),
+        .get_blockSize = @hasDecl(LayoutFragmentImpl, "get_blockSize"),
+        .get_inlineOffset = @hasDecl(LayoutFragmentImpl, "get_inlineOffset"),
+        .set_inlineOffset = @hasDecl(LayoutFragmentImpl, "set_inlineOffset"),
+        .get_blockOffset = @hasDecl(LayoutFragmentImpl, "get_blockOffset"),
+        .set_blockOffset = @hasDecl(LayoutFragmentImpl, "set_blockOffset"),
+        .get_data = @hasDecl(LayoutFragmentImpl, "get_data"),
+        .get_breakToken = @hasDecl(LayoutFragmentImpl, "get_breakToken"),
     };
 };

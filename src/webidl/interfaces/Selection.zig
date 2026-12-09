@@ -31,8 +31,9 @@ pub const Selection = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Selection", implemented, .{
             .{ "anchorNode", "get_anchorNode", null },
             .{ "anchorOffset", "get_anchorOffset", null },
             .{ "focusNode", "get_focusNode", null },
@@ -41,10 +42,11 @@ pub const Selection = struct {
             .{ "rangeCount", "get_rangeCount", null },
             .{ "type", "get_type", null },
             .{ "direction", "get_direction", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getRangeAt", "call_getRangeAt", 1 },
             .{ "addRange", "call_addRange", 1 },
             .{ "removeRange", "call_removeRange", 1 },
@@ -62,7 +64,7 @@ pub const Selection = struct {
             .{ "deleteFromDocument", "call_deleteFromDocument", 0 },
             .{ "containsNode", "call_containsNode", 1 },
             .{ "toString", "serialize", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -89,7 +91,7 @@ pub const Selection = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Selection", implemented, .{
             .{ "anchorNode", "get_anchorNode", null },
             .{ "anchorOffset", "get_anchorOffset", null },
             .{ "focusNode", "get_focusNode", null },
@@ -98,10 +100,10 @@ pub const Selection = struct {
             .{ "rangeCount", "get_rangeCount", null },
             .{ "type", "get_type", null },
             .{ "direction", "get_direction", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Selection", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -115,31 +117,31 @@ pub const Selection = struct {
     );
 
     const delegates = .{
-        .get_anchorNode = &get_anchorNode,
-        .get_anchorOffset = &get_anchorOffset,
-        .get_direction = &get_direction,
-        .get_focusNode = &get_focusNode,
-        .get_focusOffset = &get_focusOffset,
-        .get_isCollapsed = &get_isCollapsed,
-        .get_rangeCount = &get_rangeCount,
-        .get_type = &get_type,
+        .get_anchorNode = if (implemented.get_anchorNode) &get_anchorNode else null,
+        .get_anchorOffset = if (implemented.get_anchorOffset) &get_anchorOffset else null,
+        .get_direction = if (implemented.get_direction) &get_direction else null,
+        .get_focusNode = if (implemented.get_focusNode) &get_focusNode else null,
+        .get_focusOffset = if (implemented.get_focusOffset) &get_focusOffset else null,
+        .get_isCollapsed = if (implemented.get_isCollapsed) &get_isCollapsed else null,
+        .get_rangeCount = if (implemented.get_rangeCount) &get_rangeCount else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .call_addRange = &call_addRange,
-        .call_collapse = &call_collapse,
-        .call_collapseToEnd = &call_collapseToEnd,
-        .call_collapseToStart = &call_collapseToStart,
-        .call_containsNode = &call_containsNode,
-        .call_deleteFromDocument = &call_deleteFromDocument,
-        .call_empty = &call_empty,
-        .call_extend = &call_extend,
-        .call_getComposedRanges = &call_getComposedRanges,
-        .call_getRangeAt = &call_getRangeAt,
-        .call_modify = &call_modify,
-        .call_removeAllRanges = &call_removeAllRanges,
-        .call_removeRange = &call_removeRange,
-        .call_selectAllChildren = &call_selectAllChildren,
-        .call_setBaseAndExtent = &call_setBaseAndExtent,
-        .call_setPosition = &call_setPosition,
+        .call_addRange = if (implemented.call_addRange) &call_addRange else null,
+        .call_collapse = if (implemented.call_collapse) &call_collapse else null,
+        .call_collapseToEnd = if (implemented.call_collapseToEnd) &call_collapseToEnd else null,
+        .call_collapseToStart = if (implemented.call_collapseToStart) &call_collapseToStart else null,
+        .call_containsNode = if (implemented.call_containsNode) &call_containsNode else null,
+        .call_deleteFromDocument = if (implemented.call_deleteFromDocument) &call_deleteFromDocument else null,
+        .call_empty = if (implemented.call_empty) &call_empty else null,
+        .call_extend = if (implemented.call_extend) &call_extend else null,
+        .call_getComposedRanges = if (implemented.call_getComposedRanges) &call_getComposedRanges else null,
+        .call_getRangeAt = if (implemented.call_getRangeAt) &call_getRangeAt else null,
+        .call_modify = if (implemented.call_modify) &call_modify else null,
+        .call_removeAllRanges = if (implemented.call_removeAllRanges) &call_removeAllRanges else null,
+        .call_removeRange = if (implemented.call_removeRange) &call_removeRange else null,
+        .call_selectAllChildren = if (implemented.call_selectAllChildren) &call_selectAllChildren else null,
+        .call_setBaseAndExtent = if (implemented.call_setBaseAndExtent) &call_setBaseAndExtent else null,
+        .call_setPosition = if (implemented.call_setPosition) &call_setPosition else null,
 
         .deinit = &deinit,
     };
@@ -230,79 +232,106 @@ pub const Selection = struct {
     }
 
     pub fn get_anchorNode(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_anchorNode) @compileError("SelectionImpl declares no get_anchorNode: Selection.anchorNode is not implemented");
         return try SelectionImpl.get_anchorNode(instance);
     }
 
     pub fn get_anchorOffset(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_anchorOffset) @compileError("SelectionImpl declares no get_anchorOffset: Selection.anchorOffset is not implemented");
         return try SelectionImpl.get_anchorOffset(instance);
     }
 
     pub fn get_focusNode(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_focusNode) @compileError("SelectionImpl declares no get_focusNode: Selection.focusNode is not implemented");
         return try SelectionImpl.get_focusNode(instance);
     }
 
     pub fn get_focusOffset(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_focusOffset) @compileError("SelectionImpl declares no get_focusOffset: Selection.focusOffset is not implemented");
         return try SelectionImpl.get_focusOffset(instance);
     }
 
     pub fn get_isCollapsed(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isCollapsed) @compileError("SelectionImpl declares no get_isCollapsed: Selection.isCollapsed is not implemented");
         return try SelectionImpl.get_isCollapsed(instance);
     }
 
     pub fn get_rangeCount(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_rangeCount) @compileError("SelectionImpl declares no get_rangeCount: Selection.rangeCount is not implemented");
         return try SelectionImpl.get_rangeCount(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("SelectionImpl declares no get_type: Selection.type is not implemented");
         return try SelectionImpl.get_type(instance);
     }
 
     pub fn get_direction(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_direction) @compileError("SelectionImpl declares no get_direction: Selection.direction is not implemented");
         return try SelectionImpl.get_direction(instance);
     }
 
     pub fn call_setBaseAndExtent(instance: *runtime.Instance, anchorNode: *runtime.Instance, anchorOffset: u32, focusNode: *runtime.Instance, focusOffset: u32) anyerror!void {
+        if (comptime !implemented.call_setBaseAndExtent) @compileError("SelectionImpl declares no call_setBaseAndExtent: Selection.setBaseAndExtent is not implemented");
+
         return try SelectionImpl.call_setBaseAndExtent(instance, anchorNode, anchorOffset, focusNode, focusOffset);
     }
 
     pub fn call_modify(instance: *runtime.Instance, alter: webidl.Opt(runtime.DOMString), direction: webidl.Opt(runtime.DOMString), granularity: webidl.Opt(runtime.DOMString)) anyerror!void {
+        if (comptime !implemented.call_modify) @compileError("SelectionImpl declares no call_modify: Selection.modify is not implemented");
+
         return try SelectionImpl.call_modify(instance, alter, direction, granularity);
     }
 
     pub fn call_setPosition(instance: *runtime.Instance, node: ?*runtime.Instance, offset: webidl.Opt(u32)) anyerror!void {
+        if (comptime !implemented.call_setPosition) @compileError("SelectionImpl declares no call_setPosition: Selection.setPosition is not implemented");
+
         return try SelectionImpl.call_setPosition(instance, node, offset);
     }
 
     pub fn call_addRange(instance: *runtime.Instance, range: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_addRange) @compileError("SelectionImpl declares no call_addRange: Selection.addRange is not implemented");
+
         return try SelectionImpl.call_addRange(instance, range);
     }
 
     pub fn call_getComposedRanges(instance: *runtime.Instance, options: webidl.Opt(GetComposedRangesOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getComposedRanges) @compileError("SelectionImpl declares no call_getComposedRanges: Selection.getComposedRanges is not implemented");
+
         return try SelectionImpl.call_getComposedRanges(instance, options);
     }
 
     pub fn call_stringifier(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_stringifier) @compileError("SelectionImpl declares no call_stringifier: Selection.stringifier is not implemented");
         return try SelectionImpl.call_stringifier(instance);
     }
 
     pub fn call_extend(instance: *runtime.Instance, node: *runtime.Instance, offset: webidl.Opt(u32)) anyerror!void {
+        if (comptime !implemented.call_extend) @compileError("SelectionImpl declares no call_extend: Selection.extend is not implemented");
+
         return try SelectionImpl.call_extend(instance, node, offset);
     }
 
     pub fn call_empty(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_empty) @compileError("SelectionImpl declares no call_empty: Selection.empty is not implemented");
         return try SelectionImpl.call_empty(instance);
     }
 
     pub fn call_getRangeAt(instance: *runtime.Instance, index: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getRangeAt) @compileError("SelectionImpl declares no call_getRangeAt: Selection.getRangeAt is not implemented");
+
         return try SelectionImpl.call_getRangeAt(instance, index);
     }
 
     pub fn call_selectAllChildren(instance: *runtime.Instance, node: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_selectAllChildren) @compileError("SelectionImpl declares no call_selectAllChildren: Selection.selectAllChildren is not implemented");
+
         return try SelectionImpl.call_selectAllChildren(instance, node);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_deleteFromDocument(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteFromDocument) @compileError("SelectionImpl declares no call_deleteFromDocument: Selection.deleteFromDocument is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -311,26 +340,35 @@ pub const Selection = struct {
     }
 
     pub fn call_containsNode(instance: *runtime.Instance, node: *runtime.Instance, allowPartialContainment: webidl.Opt(bool)) anyerror!bool {
+        if (comptime !implemented.call_containsNode) @compileError("SelectionImpl declares no call_containsNode: Selection.containsNode is not implemented");
+
         return try SelectionImpl.call_containsNode(instance, node, allowPartialContainment);
     }
 
     pub fn call_collapseToEnd(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_collapseToEnd) @compileError("SelectionImpl declares no call_collapseToEnd: Selection.collapseToEnd is not implemented");
         return try SelectionImpl.call_collapseToEnd(instance);
     }
 
     pub fn call_collapseToStart(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_collapseToStart) @compileError("SelectionImpl declares no call_collapseToStart: Selection.collapseToStart is not implemented");
         return try SelectionImpl.call_collapseToStart(instance);
     }
 
     pub fn call_collapse(instance: *runtime.Instance, node: ?*runtime.Instance, offset: webidl.Opt(u32)) anyerror!void {
+        if (comptime !implemented.call_collapse) @compileError("SelectionImpl declares no call_collapse: Selection.collapse is not implemented");
+
         return try SelectionImpl.call_collapse(instance, node, offset);
     }
 
     pub fn call_removeRange(instance: *runtime.Instance, range: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_removeRange) @compileError("SelectionImpl declares no call_removeRange: Selection.removeRange is not implemented");
+
         return try SelectionImpl.call_removeRange(instance, range);
     }
 
     pub fn call_removeAllRanges(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_removeAllRanges) @compileError("SelectionImpl declares no call_removeAllRanges: Selection.removeAllRanges is not implemented");
         return try SelectionImpl.call_removeAllRanges(instance);
     }
 
@@ -361,6 +399,39 @@ pub const Selection = struct {
     /// Stringifier delegate - toString() implementation
     /// Per WebIDL spec: https://webidl.spec.whatwg.org/#es-stringifier
     pub fn serialize(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.serialize) @compileError("SelectionImpl declares no serialize: Selection.toString is not implemented");
         return try SelectionImpl.serialize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_anchorNode = @hasDecl(SelectionImpl, "get_anchorNode"),
+        .get_anchorOffset = @hasDecl(SelectionImpl, "get_anchorOffset"),
+        .get_focusNode = @hasDecl(SelectionImpl, "get_focusNode"),
+        .get_focusOffset = @hasDecl(SelectionImpl, "get_focusOffset"),
+        .get_isCollapsed = @hasDecl(SelectionImpl, "get_isCollapsed"),
+        .get_rangeCount = @hasDecl(SelectionImpl, "get_rangeCount"),
+        .get_type = @hasDecl(SelectionImpl, "get_type"),
+        .get_direction = @hasDecl(SelectionImpl, "get_direction"),
+        .call_setBaseAndExtent = @hasDecl(SelectionImpl, "call_setBaseAndExtent"),
+        .call_modify = @hasDecl(SelectionImpl, "call_modify"),
+        .call_setPosition = @hasDecl(SelectionImpl, "call_setPosition"),
+        .call_addRange = @hasDecl(SelectionImpl, "call_addRange"),
+        .call_getComposedRanges = @hasDecl(SelectionImpl, "call_getComposedRanges"),
+        .call_extend = @hasDecl(SelectionImpl, "call_extend"),
+        .call_empty = @hasDecl(SelectionImpl, "call_empty"),
+        .call_getRangeAt = @hasDecl(SelectionImpl, "call_getRangeAt"),
+        .call_selectAllChildren = @hasDecl(SelectionImpl, "call_selectAllChildren"),
+        .call_deleteFromDocument = @hasDecl(SelectionImpl, "call_deleteFromDocument"),
+        .call_containsNode = @hasDecl(SelectionImpl, "call_containsNode"),
+        .call_collapseToEnd = @hasDecl(SelectionImpl, "call_collapseToEnd"),
+        .call_collapseToStart = @hasDecl(SelectionImpl, "call_collapseToStart"),
+        .call_collapse = @hasDecl(SelectionImpl, "call_collapse"),
+        .call_removeRange = @hasDecl(SelectionImpl, "call_removeRange"),
+        .call_removeAllRanges = @hasDecl(SelectionImpl, "call_removeAllRanges"),
+        .serialize = @hasDecl(SelectionImpl, "serialize"),
+    };
 };

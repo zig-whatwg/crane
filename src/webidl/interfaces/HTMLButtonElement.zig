@@ -101,8 +101,9 @@ pub const HTMLButtonElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLButtonElement", implemented, .{
             .{ "command", "get_command", "set_command" },
             .{ "commandForElement", "get_commandForElement", "set_commandForElement" },
             .{ "disabled", "get_disabled", "set_disabled" },
@@ -121,14 +122,15 @@ pub const HTMLButtonElement = struct {
             .{ "labels", "get_labels", null },
             .{ "popoverTargetElement", "get_popoverTargetElement", "set_popoverTargetElement" },
             .{ "popoverTargetAction", "get_popoverTargetAction", "set_popoverTargetAction" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "checkValidity", "call_checkValidity", 0 },
             .{ "reportValidity", "call_reportValidity", 0 },
             .{ "setCustomValidity", "call_setCustomValidity", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -258,7 +260,7 @@ pub const HTMLButtonElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLButtonElement", implemented, .{
             .{ "command", "get_command", "set_command" },
             .{ "commandForElement", "get_commandForElement", "set_commandForElement" },
             .{ "disabled", "get_disabled", "set_disabled" },
@@ -277,12 +279,12 @@ pub const HTMLButtonElement = struct {
             .{ "labels", "get_labels", null },
             .{ "popoverTargetElement", "get_popoverTargetElement", "set_popoverTargetElement" },
             .{ "popoverTargetAction", "get_popoverTargetAction", "set_popoverTargetAction" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLButtonElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -299,42 +301,42 @@ pub const HTMLButtonElement = struct {
     );
 
     const delegates = .{
-        .get_command = &get_command,
-        .get_commandForElement = &get_commandForElement,
-        .get_disabled = &get_disabled,
-        .get_form = &get_form,
-        .get_formAction = &get_formAction,
-        .get_formEnctype = &get_formEnctype,
-        .get_formMethod = &get_formMethod,
-        .get_formNoValidate = &get_formNoValidate,
-        .get_formTarget = &get_formTarget,
-        .get_labels = &get_labels,
-        .get_name = &get_name,
-        .get_popoverTargetAction = &get_popoverTargetAction,
-        .get_popoverTargetElement = &get_popoverTargetElement,
-        .get_type = &get_type,
-        .get_validationMessage = &get_validationMessage,
-        .get_validity = &get_validity,
-        .get_value = &get_value,
-        .get_willValidate = &get_willValidate,
+        .get_command = if (implemented.get_command) &get_command else null,
+        .get_commandForElement = if (implemented.get_commandForElement) &get_commandForElement else null,
+        .get_disabled = if (implemented.get_disabled) &get_disabled else null,
+        .get_form = if (implemented.get_form) &get_form else null,
+        .get_formAction = if (implemented.get_formAction) &get_formAction else null,
+        .get_formEnctype = if (implemented.get_formEnctype) &get_formEnctype else null,
+        .get_formMethod = if (implemented.get_formMethod) &get_formMethod else null,
+        .get_formNoValidate = if (implemented.get_formNoValidate) &get_formNoValidate else null,
+        .get_formTarget = if (implemented.get_formTarget) &get_formTarget else null,
+        .get_labels = if (implemented.get_labels) &get_labels else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_popoverTargetAction = if (implemented.get_popoverTargetAction) &get_popoverTargetAction else null,
+        .get_popoverTargetElement = if (implemented.get_popoverTargetElement) &get_popoverTargetElement else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_validationMessage = if (implemented.get_validationMessage) &get_validationMessage else null,
+        .get_validity = if (implemented.get_validity) &get_validity else null,
+        .get_value = if (implemented.get_value) &get_value else null,
+        .get_willValidate = if (implemented.get_willValidate) &get_willValidate else null,
 
-        .set_command = &set_command,
-        .set_commandForElement = &set_commandForElement,
-        .set_disabled = &set_disabled,
-        .set_formAction = &set_formAction,
-        .set_formEnctype = &set_formEnctype,
-        .set_formMethod = &set_formMethod,
-        .set_formNoValidate = &set_formNoValidate,
-        .set_formTarget = &set_formTarget,
-        .set_name = &set_name,
-        .set_popoverTargetAction = &set_popoverTargetAction,
-        .set_popoverTargetElement = &set_popoverTargetElement,
-        .set_type = &set_type,
-        .set_value = &set_value,
+        .set_command = if (implemented.set_command) &set_command else null,
+        .set_commandForElement = if (implemented.set_commandForElement) &set_commandForElement else null,
+        .set_disabled = if (implemented.set_disabled) &set_disabled else null,
+        .set_formAction = if (implemented.set_formAction) &set_formAction else null,
+        .set_formEnctype = if (implemented.set_formEnctype) &set_formEnctype else null,
+        .set_formMethod = if (implemented.set_formMethod) &set_formMethod else null,
+        .set_formNoValidate = if (implemented.set_formNoValidate) &set_formNoValidate else null,
+        .set_formTarget = if (implemented.set_formTarget) &set_formTarget else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_popoverTargetAction = if (implemented.set_popoverTargetAction) &set_popoverTargetAction else null,
+        .set_popoverTargetElement = if (implemented.set_popoverTargetElement) &set_popoverTargetElement else null,
+        .set_type = if (implemented.set_type) &set_type else null,
+        .set_value = if (implemented.set_value) &set_value else null,
 
-        .call_checkValidity = &call_checkValidity,
-        .call_reportValidity = &call_reportValidity,
-        .call_setCustomValidity = &call_setCustomValidity,
+        .call_checkValidity = if (implemented.call_checkValidity) &call_checkValidity else null,
+        .call_reportValidity = if (implemented.call_reportValidity) &call_reportValidity else null,
+        .call_setCustomValidity = if (implemented.call_setCustomValidity) &call_setCustomValidity else null,
 
         .deinit = &deinit,
     };
@@ -432,6 +434,7 @@ pub const HTMLButtonElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLButtonElementImpl declares no call_constructor: HTMLButtonElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLButtonElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -452,6 +455,7 @@ pub const HTMLButtonElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_command(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_command) @compileError("HTMLButtonElementImpl declares no get_command: HTMLButtonElement.command is not implemented");
         return try HTMLButtonElementImpl.get_command(instance);
     }
 
@@ -467,11 +471,13 @@ pub const HTMLButtonElement = struct {
 
     /// Extended attributes: [CEReactions], [Reflect="commandfor"]
     pub fn get_commandForElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_commandForElement) @compileError("HTMLButtonElementImpl declares no get_commandForElement: HTMLButtonElement.commandForElement is not implemented");
         return try HTMLButtonElementImpl.get_commandForElement(instance);
     }
 
     /// Extended attributes: [CEReactions], [Reflect="commandfor"]
     pub fn set_commandForElement(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_commandForElement) @compileError("HTMLButtonElementImpl declares no set_commandForElement: HTMLButtonElement.commandForElement is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -496,11 +502,13 @@ pub const HTMLButtonElement = struct {
     }
 
     pub fn get_form(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_form) @compileError("HTMLButtonElementImpl declares no get_form: HTMLButtonElement.form is not implemented");
         return try HTMLButtonElementImpl.get_form(instance);
     }
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_formAction(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_formAction) @compileError("HTMLButtonElementImpl declares no get_formAction: HTMLButtonElement.formAction is not implemented");
         return try HTMLButtonElementImpl.get_formAction(instance);
     }
 
@@ -516,11 +524,13 @@ pub const HTMLButtonElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_formEnctype(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_formEnctype) @compileError("HTMLButtonElementImpl declares no get_formEnctype: HTMLButtonElement.formEnctype is not implemented");
         return try HTMLButtonElementImpl.get_formEnctype(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_formEnctype(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_formEnctype) @compileError("HTMLButtonElementImpl declares no set_formEnctype: HTMLButtonElement.formEnctype is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -530,11 +540,13 @@ pub const HTMLButtonElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_formMethod(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_formMethod) @compileError("HTMLButtonElementImpl declares no get_formMethod: HTMLButtonElement.formMethod is not implemented");
         return try HTMLButtonElementImpl.get_formMethod(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_formMethod(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_formMethod) @compileError("HTMLButtonElementImpl declares no set_formMethod: HTMLButtonElement.formMethod is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -592,6 +604,7 @@ pub const HTMLButtonElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("HTMLButtonElementImpl declares no get_type: HTMLButtonElement.type is not implemented");
         return try HTMLButtonElementImpl.get_type(instance);
     }
 
@@ -622,18 +635,22 @@ pub const HTMLButtonElement = struct {
     }
 
     pub fn get_willValidate(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_willValidate) @compileError("HTMLButtonElementImpl declares no get_willValidate: HTMLButtonElement.willValidate is not implemented");
         return try HTMLButtonElementImpl.get_willValidate(instance);
     }
 
     pub fn get_validity(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_validity) @compileError("HTMLButtonElementImpl declares no get_validity: HTMLButtonElement.validity is not implemented");
         return try HTMLButtonElementImpl.get_validity(instance);
     }
 
     pub fn get_validationMessage(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_validationMessage) @compileError("HTMLButtonElementImpl declares no get_validationMessage: HTMLButtonElement.validationMessage is not implemented");
         return try HTMLButtonElementImpl.get_validationMessage(instance);
     }
 
     pub fn get_labels(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_labels) @compileError("HTMLButtonElementImpl declares no get_labels: HTMLButtonElement.labels is not implemented");
         return try HTMLButtonElementImpl.get_labels(instance);
     }
 
@@ -646,14 +663,18 @@ pub const HTMLButtonElement = struct {
     pub const set_popoverTargetAction = mixins.PopoverTargetAttributes.set_popoverTargetAction;
 
     pub fn call_setCustomValidity(instance: *runtime.Instance, @"error": runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setCustomValidity) @compileError("HTMLButtonElementImpl declares no call_setCustomValidity: HTMLButtonElement.setCustomValidity is not implemented");
+
         return try HTMLButtonElementImpl.call_setCustomValidity(instance, @"error");
     }
 
     pub fn call_reportValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_reportValidity) @compileError("HTMLButtonElementImpl declares no call_reportValidity: HTMLButtonElement.reportValidity is not implemented");
         return try HTMLButtonElementImpl.call_reportValidity(instance);
     }
 
     pub fn call_checkValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_checkValidity) @compileError("HTMLButtonElementImpl declares no call_checkValidity: HTMLButtonElement.checkValidity is not implemented");
         return try HTMLButtonElementImpl.call_checkValidity(instance);
     }
 
@@ -684,5 +705,47 @@ pub const HTMLButtonElement = struct {
         "set_value",
         "set_popoverTargetElement",
         "set_popoverTargetAction",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_command = @hasDecl(HTMLButtonElementImpl, "get_command"),
+        .set_command = true,
+        .get_commandForElement = @hasDecl(HTMLButtonElementImpl, "get_commandForElement"),
+        .set_commandForElement = @hasDecl(HTMLButtonElementImpl, "set_commandForElement"),
+        .get_disabled = true,
+        .set_disabled = true,
+        .get_form = @hasDecl(HTMLButtonElementImpl, "get_form"),
+        .get_formAction = @hasDecl(HTMLButtonElementImpl, "get_formAction"),
+        .set_formAction = true,
+        .get_formEnctype = @hasDecl(HTMLButtonElementImpl, "get_formEnctype"),
+        .set_formEnctype = @hasDecl(HTMLButtonElementImpl, "set_formEnctype"),
+        .get_formMethod = @hasDecl(HTMLButtonElementImpl, "get_formMethod"),
+        .set_formMethod = @hasDecl(HTMLButtonElementImpl, "set_formMethod"),
+        .get_formNoValidate = true,
+        .set_formNoValidate = true,
+        .get_formTarget = true,
+        .set_formTarget = true,
+        .get_name = true,
+        .set_name = true,
+        .get_type = @hasDecl(HTMLButtonElementImpl, "get_type"),
+        .set_type = true,
+        .get_value = true,
+        .set_value = true,
+        .get_willValidate = @hasDecl(HTMLButtonElementImpl, "get_willValidate"),
+        .get_validity = @hasDecl(HTMLButtonElementImpl, "get_validity"),
+        .get_validationMessage = @hasDecl(HTMLButtonElementImpl, "get_validationMessage"),
+        .get_labels = @hasDecl(HTMLButtonElementImpl, "get_labels"),
+        .get_popoverTargetElement = mixins.PopoverTargetAttributes.implemented.get_popoverTargetElement,
+        .set_popoverTargetElement = mixins.PopoverTargetAttributes.implemented.set_popoverTargetElement,
+        .get_popoverTargetAction = mixins.PopoverTargetAttributes.implemented.get_popoverTargetAction,
+        .set_popoverTargetAction = mixins.PopoverTargetAttributes.implemented.set_popoverTargetAction,
+        .call_setCustomValidity = @hasDecl(HTMLButtonElementImpl, "call_setCustomValidity"),
+        .call_reportValidity = @hasDecl(HTMLButtonElementImpl, "call_reportValidity"),
+        .call_checkValidity = @hasDecl(HTMLButtonElementImpl, "call_checkValidity"),
+        .call_constructor = @hasDecl(HTMLButtonElementImpl, "call_constructor"),
     };
 };

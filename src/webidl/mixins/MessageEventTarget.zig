@@ -47,3 +47,14 @@ pub fn set_onmessageerror(instance: *runtime.Instance, value: EventHandler) anye
 
 /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
 pub const legacy_treat_non_object_as_null = .{ "set_onmessage", "set_onmessageerror" };
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_onmessage = true,
+    .set_onmessage = true,
+    .get_onmessageerror = true,
+    .set_onmessageerror = true,
+};

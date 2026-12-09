@@ -33,20 +33,22 @@ pub const WebTransportDatagramDuplexStream = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WebTransportDatagramDuplexStream", implemented, .{
             .{ "readable", "get_readable", null },
             .{ "maxDatagramSize", "get_maxDatagramSize", null },
             .{ "incomingMaxAge", "get_incomingMaxAge", "set_incomingMaxAge" },
             .{ "outgoingMaxAge", "get_outgoingMaxAge", "set_outgoingMaxAge" },
             .{ "incomingMaxBufferedDatagrams", "get_incomingMaxBufferedDatagrams", "set_incomingMaxBufferedDatagrams" },
             .{ "outgoingMaxBufferedDatagrams", "get_outgoingMaxBufferedDatagrams", "set_outgoingMaxBufferedDatagrams" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createWritable", "call_createWritable", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -57,17 +59,17 @@ pub const WebTransportDatagramDuplexStream = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WebTransportDatagramDuplexStream", implemented, .{
             .{ "readable", "get_readable", null },
             .{ "maxDatagramSize", "get_maxDatagramSize", null },
             .{ "incomingMaxAge", "get_incomingMaxAge", "set_incomingMaxAge" },
             .{ "outgoingMaxAge", "get_outgoingMaxAge", "set_outgoingMaxAge" },
             .{ "incomingMaxBufferedDatagrams", "get_incomingMaxBufferedDatagrams", "set_incomingMaxBufferedDatagrams" },
             .{ "outgoingMaxBufferedDatagrams", "get_outgoingMaxBufferedDatagrams", "set_outgoingMaxBufferedDatagrams" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WebTransportDatagramDuplexStream", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -81,19 +83,19 @@ pub const WebTransportDatagramDuplexStream = struct {
     );
 
     const delegates = .{
-        .get_incomingMaxAge = &get_incomingMaxAge,
-        .get_incomingMaxBufferedDatagrams = &get_incomingMaxBufferedDatagrams,
-        .get_maxDatagramSize = &get_maxDatagramSize,
-        .get_outgoingMaxAge = &get_outgoingMaxAge,
-        .get_outgoingMaxBufferedDatagrams = &get_outgoingMaxBufferedDatagrams,
-        .get_readable = &get_readable,
+        .get_incomingMaxAge = if (implemented.get_incomingMaxAge) &get_incomingMaxAge else null,
+        .get_incomingMaxBufferedDatagrams = if (implemented.get_incomingMaxBufferedDatagrams) &get_incomingMaxBufferedDatagrams else null,
+        .get_maxDatagramSize = if (implemented.get_maxDatagramSize) &get_maxDatagramSize else null,
+        .get_outgoingMaxAge = if (implemented.get_outgoingMaxAge) &get_outgoingMaxAge else null,
+        .get_outgoingMaxBufferedDatagrams = if (implemented.get_outgoingMaxBufferedDatagrams) &get_outgoingMaxBufferedDatagrams else null,
+        .get_readable = if (implemented.get_readable) &get_readable else null,
 
-        .set_incomingMaxAge = &set_incomingMaxAge,
-        .set_incomingMaxBufferedDatagrams = &set_incomingMaxBufferedDatagrams,
-        .set_outgoingMaxAge = &set_outgoingMaxAge,
-        .set_outgoingMaxBufferedDatagrams = &set_outgoingMaxBufferedDatagrams,
+        .set_incomingMaxAge = if (implemented.set_incomingMaxAge) &set_incomingMaxAge else null,
+        .set_incomingMaxBufferedDatagrams = if (implemented.set_incomingMaxBufferedDatagrams) &set_incomingMaxBufferedDatagrams else null,
+        .set_outgoingMaxAge = if (implemented.set_outgoingMaxAge) &set_outgoingMaxAge else null,
+        .set_outgoingMaxBufferedDatagrams = if (implemented.set_outgoingMaxBufferedDatagrams) &set_outgoingMaxBufferedDatagrams else null,
 
-        .call_createWritable = &call_createWritable,
+        .call_createWritable = if (implemented.call_createWritable) &call_createWritable else null,
 
         .deinit = &deinit,
     };
@@ -184,46 +186,76 @@ pub const WebTransportDatagramDuplexStream = struct {
     }
 
     pub fn get_readable(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_readable) @compileError("WebTransportDatagramDuplexStreamImpl declares no get_readable: WebTransportDatagramDuplexStream.readable is not implemented");
         return try WebTransportDatagramDuplexStreamImpl.get_readable(instance);
     }
 
     pub fn get_maxDatagramSize(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxDatagramSize) @compileError("WebTransportDatagramDuplexStreamImpl declares no get_maxDatagramSize: WebTransportDatagramDuplexStream.maxDatagramSize is not implemented");
         return try WebTransportDatagramDuplexStreamImpl.get_maxDatagramSize(instance);
     }
 
     pub fn get_incomingMaxAge(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_incomingMaxAge) @compileError("WebTransportDatagramDuplexStreamImpl declares no get_incomingMaxAge: WebTransportDatagramDuplexStream.incomingMaxAge is not implemented");
         return try WebTransportDatagramDuplexStreamImpl.get_incomingMaxAge(instance);
     }
 
     pub fn set_incomingMaxAge(instance: *runtime.Instance, value: ?f64) anyerror!void {
+        if (comptime !implemented.set_incomingMaxAge) @compileError("WebTransportDatagramDuplexStreamImpl declares no set_incomingMaxAge: WebTransportDatagramDuplexStream.incomingMaxAge is not implemented");
         try WebTransportDatagramDuplexStreamImpl.set_incomingMaxAge(instance, value);
     }
 
     pub fn get_outgoingMaxAge(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_outgoingMaxAge) @compileError("WebTransportDatagramDuplexStreamImpl declares no get_outgoingMaxAge: WebTransportDatagramDuplexStream.outgoingMaxAge is not implemented");
         return try WebTransportDatagramDuplexStreamImpl.get_outgoingMaxAge(instance);
     }
 
     pub fn set_outgoingMaxAge(instance: *runtime.Instance, value: ?f64) anyerror!void {
+        if (comptime !implemented.set_outgoingMaxAge) @compileError("WebTransportDatagramDuplexStreamImpl declares no set_outgoingMaxAge: WebTransportDatagramDuplexStream.outgoingMaxAge is not implemented");
         try WebTransportDatagramDuplexStreamImpl.set_outgoingMaxAge(instance, value);
     }
 
     pub fn get_incomingMaxBufferedDatagrams(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_incomingMaxBufferedDatagrams) @compileError("WebTransportDatagramDuplexStreamImpl declares no get_incomingMaxBufferedDatagrams: WebTransportDatagramDuplexStream.incomingMaxBufferedDatagrams is not implemented");
         return try WebTransportDatagramDuplexStreamImpl.get_incomingMaxBufferedDatagrams(instance);
     }
 
     pub fn set_incomingMaxBufferedDatagrams(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_incomingMaxBufferedDatagrams) @compileError("WebTransportDatagramDuplexStreamImpl declares no set_incomingMaxBufferedDatagrams: WebTransportDatagramDuplexStream.incomingMaxBufferedDatagrams is not implemented");
         try WebTransportDatagramDuplexStreamImpl.set_incomingMaxBufferedDatagrams(instance, value);
     }
 
     pub fn get_outgoingMaxBufferedDatagrams(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_outgoingMaxBufferedDatagrams) @compileError("WebTransportDatagramDuplexStreamImpl declares no get_outgoingMaxBufferedDatagrams: WebTransportDatagramDuplexStream.outgoingMaxBufferedDatagrams is not implemented");
         return try WebTransportDatagramDuplexStreamImpl.get_outgoingMaxBufferedDatagrams(instance);
     }
 
     pub fn set_outgoingMaxBufferedDatagrams(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_outgoingMaxBufferedDatagrams) @compileError("WebTransportDatagramDuplexStreamImpl declares no set_outgoingMaxBufferedDatagrams: WebTransportDatagramDuplexStream.outgoingMaxBufferedDatagrams is not implemented");
         try WebTransportDatagramDuplexStreamImpl.set_outgoingMaxBufferedDatagrams(instance, value);
     }
 
     pub fn call_createWritable(instance: *runtime.Instance, options: webidl.Opt(WebTransportSendOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createWritable) @compileError("WebTransportDatagramDuplexStreamImpl declares no call_createWritable: WebTransportDatagramDuplexStream.createWritable is not implemented");
+
         return try WebTransportDatagramDuplexStreamImpl.call_createWritable(instance, options);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_readable = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_readable"),
+        .get_maxDatagramSize = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_maxDatagramSize"),
+        .get_incomingMaxAge = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_incomingMaxAge"),
+        .set_incomingMaxAge = @hasDecl(WebTransportDatagramDuplexStreamImpl, "set_incomingMaxAge"),
+        .get_outgoingMaxAge = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_outgoingMaxAge"),
+        .set_outgoingMaxAge = @hasDecl(WebTransportDatagramDuplexStreamImpl, "set_outgoingMaxAge"),
+        .get_incomingMaxBufferedDatagrams = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_incomingMaxBufferedDatagrams"),
+        .set_incomingMaxBufferedDatagrams = @hasDecl(WebTransportDatagramDuplexStreamImpl, "set_incomingMaxBufferedDatagrams"),
+        .get_outgoingMaxBufferedDatagrams = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_outgoingMaxBufferedDatagrams"),
+        .set_outgoingMaxBufferedDatagrams = @hasDecl(WebTransportDatagramDuplexStreamImpl, "set_outgoingMaxBufferedDatagrams"),
+        .call_createWritable = @hasDecl(WebTransportDatagramDuplexStreamImpl, "call_createWritable"),
+    };
 };

@@ -32,18 +32,20 @@ pub const Module = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Module", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "exports", "call_static_exports", 1 },
             .{ "imports", "call_static_imports", 1 },
             .{ "customSections", "call_static_customSections", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -56,12 +58,12 @@ pub const Module = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Module", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Module", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -167,6 +169,7 @@ pub const Module = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, bytes: AllowSharedBufferSource, options: webidl.Opt(WebAssemblyCompileOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ModuleImpl declares no call_constructor: Module's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ModuleImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -184,14 +187,20 @@ pub const Module = struct {
     }
 
     pub fn call_static_imports(instance: *runtime.Instance, moduleObject: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_imports) @compileError("ModuleImpl declares no call_static_imports: Module.imports is not implemented");
+
         return try ModuleImpl.call_static_imports(instance, moduleObject);
     }
 
     pub fn call_static_customSections(instance: *runtime.Instance, moduleObject: *runtime.Instance, sectionName: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_customSections) @compileError("ModuleImpl declares no call_static_customSections: Module.customSections is not implemented");
+
         return try ModuleImpl.call_static_customSections(instance, moduleObject, sectionName);
     }
 
     pub fn call_static_exports(instance: *runtime.Instance, moduleObject: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_exports) @compileError("ModuleImpl declares no call_static_exports: Module.exports is not implemented");
+
         return try ModuleImpl.call_static_exports(instance, moduleObject);
     }
 
@@ -203,5 +212,16 @@ pub const Module = struct {
         .{ "call_static_imports", 0, "Module" },
         .{ "call_static_customSections", 0, "Module" },
         .{ "call_static_exports", 0, "Module" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_static_imports = @hasDecl(ModuleImpl, "call_static_imports"),
+        .call_static_customSections = @hasDecl(ModuleImpl, "call_static_customSections"),
+        .call_static_exports = @hasDecl(ModuleImpl, "call_static_exports"),
+        .call_constructor = @hasDecl(ModuleImpl, "call_constructor"),
     };
 };

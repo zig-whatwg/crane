@@ -32,19 +32,21 @@ pub const Client = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .ServiceWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Client", implemented, .{
             .{ "url", "get_url", null },
             .{ "frameType", "get_frameType", null },
             .{ "id", "get_id", null },
             .{ "type", "get_type", null },
             .{ "lifecycleState", "get_lifecycleState", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "postMessage", "call_postMessage", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,16 +57,16 @@ pub const Client = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Client", implemented, .{
             .{ "url", "get_url", null },
             .{ "frameType", "get_frameType", null },
             .{ "id", "get_id", null },
             .{ "type", "get_type", null },
             .{ "lifecycleState", "get_lifecycleState", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Client", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -78,13 +80,13 @@ pub const Client = struct {
     );
 
     const delegates = .{
-        .get_frameType = &get_frameType,
-        .get_id = &get_id,
-        .get_lifecycleState = &get_lifecycleState,
-        .get_type = &get_type,
-        .get_url = &get_url,
+        .get_frameType = if (implemented.get_frameType) &get_frameType else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_lifecycleState = if (implemented.get_lifecycleState) &get_lifecycleState else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_url = if (implemented.get_url) &get_url else null,
 
-        .call_postMessage = &call_postMessage,
+        .call_postMessage = if (implemented.call_postMessage) &call_postMessage else null,
 
         .deinit = &deinit,
     };
@@ -175,26 +177,33 @@ pub const Client = struct {
     }
 
     pub fn get_url(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_url) @compileError("ClientImpl declares no get_url: Client.url is not implemented");
         return try ClientImpl.get_url(instance);
     }
 
     pub fn get_frameType(instance: *runtime.Instance) anyerror!FrameType {
+        if (comptime !implemented.get_frameType) @compileError("ClientImpl declares no get_frameType: Client.frameType is not implemented");
         return try ClientImpl.get_frameType(instance);
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("ClientImpl declares no get_id: Client.id is not implemented");
         return try ClientImpl.get_id(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!ClientType {
+        if (comptime !implemented.get_type) @compileError("ClientImpl declares no get_type: Client.type is not implemented");
         return try ClientImpl.get_type(instance);
     }
 
     pub fn get_lifecycleState(instance: *runtime.Instance) anyerror!ClientLifecycleState {
+        if (comptime !implemented.get_lifecycleState) @compileError("ClientImpl declares no get_lifecycleState: Client.lifecycleState is not implemented");
         return try ClientImpl.get_lifecycleState(instance);
     }
 
     pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_postMessage) @compileError("ClientImpl declares no call_postMessage: Client.postMessage is not implemented");
+
         return try ClientImpl.call_postMessage(instance, message, transfer);
     }
 
@@ -221,5 +230,18 @@ pub const Client = struct {
     /// not an Object throws a TypeError (bit i = argument i).
     pub const object_arguments = .{
         .{ "call_postMessage", 0b10 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_url = @hasDecl(ClientImpl, "get_url"),
+        .get_frameType = @hasDecl(ClientImpl, "get_frameType"),
+        .get_id = @hasDecl(ClientImpl, "get_id"),
+        .get_type = @hasDecl(ClientImpl, "get_type"),
+        .get_lifecycleState = @hasDecl(ClientImpl, "get_lifecycleState"),
+        .call_postMessage = webidl.exposure.overloadSet("Client", "postMessage", .{ @hasDecl(ClientImpl, "call_postMessage"), @hasDecl(ClientImpl, "call_postMessage__1") }),
     };
 };

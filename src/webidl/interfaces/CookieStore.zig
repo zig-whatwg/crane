@@ -46,18 +46,20 @@ pub const CookieStore = struct {
             .Window = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CookieStore", implemented, .{
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "get", "call_get", 0 },
             .{ "getAll", "call_getAll", 0 },
             .{ "set", "call_set", 1 },
             .{ "delete", "call_delete", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -76,12 +78,12 @@ pub const CookieStore = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CookieStore", implemented, .{
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CookieStore", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -99,14 +101,14 @@ pub const CookieStore = struct {
     );
 
     const delegates = .{
-        .get_onchange = &get_onchange,
+        .get_onchange = if (implemented.get_onchange) &get_onchange else null,
 
-        .set_onchange = &set_onchange,
+        .set_onchange = if (implemented.set_onchange) &set_onchange else null,
 
-        .call_delete = &call_delete,
-        .call_get = &call_get,
-        .call_getAll = &call_getAll,
-        .call_set = &call_set,
+        .call_delete = if (implemented.call_delete) &call_delete else null,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_getAll = if (implemented.call_getAll) &call_getAll else null,
+        .call_set = if (implemented.call_set) &call_set else null,
 
         .deinit = &deinit,
     };
@@ -213,18 +215,26 @@ pub const CookieStore = struct {
     }
 
     pub fn call_set(instance: *runtime.Instance, name: runtime.USVString, value: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_set) @compileError("CookieStoreImpl declares no call_set: CookieStore.set is not implemented");
+
         return try CookieStoreImpl.call_set(instance, name, value);
     }
 
     pub fn call_get(instance: *runtime.Instance, name: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_get) @compileError("CookieStoreImpl declares no call_get: CookieStore.get is not implemented");
+
         return try CookieStoreImpl.call_get(instance, name);
     }
 
     pub fn call_getAll(instance: *runtime.Instance, name: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAll) @compileError("CookieStoreImpl declares no call_getAll: CookieStore.getAll is not implemented");
+
         return try CookieStoreImpl.call_getAll(instance, name);
     }
 
     pub fn call_delete(instance: *runtime.Instance, name: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_delete) @compileError("CookieStoreImpl declares no call_delete: CookieStore.delete is not implemented");
+
         return try CookieStoreImpl.call_delete(instance, name);
     }
 
@@ -297,5 +307,18 @@ pub const CookieStore = struct {
         "call_getAll__1",
         "call_delete",
         "call_delete__1",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onchange = true,
+        .set_onchange = true,
+        .call_set = webidl.exposure.overloadSet("CookieStore", "set", .{ @hasDecl(CookieStoreImpl, "call_set"), @hasDecl(CookieStoreImpl, "call_set__1") }),
+        .call_get = webidl.exposure.overloadSet("CookieStore", "get", .{ @hasDecl(CookieStoreImpl, "call_get"), @hasDecl(CookieStoreImpl, "call_get__1") }),
+        .call_getAll = webidl.exposure.overloadSet("CookieStore", "getAll", .{ @hasDecl(CookieStoreImpl, "call_getAll"), @hasDecl(CookieStoreImpl, "call_getAll__1") }),
+        .call_delete = webidl.exposure.overloadSet("CookieStore", "delete", .{ @hasDecl(CookieStoreImpl, "call_delete"), @hasDecl(CookieStoreImpl, "call_delete__1") }),
     };
 };

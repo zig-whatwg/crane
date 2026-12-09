@@ -26,16 +26,18 @@ pub const SVGRect = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGRect", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -44,15 +46,15 @@ pub const SVGRect = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGRect", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGRect", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -66,15 +68,15 @@ pub const SVGRect = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
-        .set_height = &set_height,
-        .set_width = &set_width,
-        .set_x = &set_x,
-        .set_y = &set_y,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_width = if (implemented.set_width) &set_width else null,
+        .set_x = if (implemented.set_x) &set_x else null,
+        .set_y = if (implemented.set_y) &set_y else null,
 
         .deinit = &deinit,
     };
@@ -165,34 +167,42 @@ pub const SVGRect = struct {
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_x) @compileError("SVGRectImpl declares no get_x: SVGRect.x is not implemented");
         return try SVGRectImpl.get_x(instance);
     }
 
     pub fn set_x(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_x) @compileError("SVGRectImpl declares no set_x: SVGRect.x is not implemented");
         try SVGRectImpl.set_x(instance, value);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_y) @compileError("SVGRectImpl declares no get_y: SVGRect.y is not implemented");
         return try SVGRectImpl.get_y(instance);
     }
 
     pub fn set_y(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_y) @compileError("SVGRectImpl declares no set_y: SVGRect.y is not implemented");
         try SVGRectImpl.set_y(instance, value);
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_width) @compileError("SVGRectImpl declares no get_width: SVGRect.width is not implemented");
         return try SVGRectImpl.get_width(instance);
     }
 
     pub fn set_width(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_width) @compileError("SVGRectImpl declares no set_width: SVGRect.width is not implemented");
         try SVGRectImpl.set_width(instance, value);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_height) @compileError("SVGRectImpl declares no get_height: SVGRect.height is not implemented");
         return try SVGRectImpl.get_height(instance);
     }
 
     pub fn set_height(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_height) @compileError("SVGRectImpl declares no set_height: SVGRect.height is not implemented");
         try SVGRectImpl.set_height(instance, value);
     }
 
@@ -204,5 +214,20 @@ pub const SVGRect = struct {
         .{ "set_y", 0b1 },
         .{ "set_width", 0b1 },
         .{ "set_height", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(SVGRectImpl, "get_x"),
+        .set_x = @hasDecl(SVGRectImpl, "set_x"),
+        .get_y = @hasDecl(SVGRectImpl, "get_y"),
+        .set_y = @hasDecl(SVGRectImpl, "set_y"),
+        .get_width = @hasDecl(SVGRectImpl, "get_width"),
+        .set_width = @hasDecl(SVGRectImpl, "set_width"),
+        .get_height = @hasDecl(SVGRectImpl, "get_height"),
+        .set_height = @hasDecl(SVGRectImpl, "set_height"),
     };
 };

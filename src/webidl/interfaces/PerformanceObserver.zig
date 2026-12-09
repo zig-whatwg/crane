@@ -33,20 +33,22 @@ pub const PerformanceObserver = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceObserver", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "observe", "call_observe", 0 },
             .{ "disconnect", "call_disconnect", 0 },
             .{ "takeRecords", "call_takeRecords", 0 },
-        };
+        });
 
         /// Static attribute binding hints for V8Interface (JS name, getter fn name, setter fn name or null)
-        pub const static_properties = .{
+        pub const static_properties = webidl.exposure.attributes("PerformanceObserver", implemented, .{
             .{ "supportedEntryTypes", "get_static_supportedEntryTypes", null },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -59,12 +61,12 @@ pub const PerformanceObserver = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("PerformanceObserver", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceObserver", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -76,9 +78,9 @@ pub const PerformanceObserver = struct {
     );
 
     const delegates = .{
-        .call_disconnect = &call_disconnect,
-        .call_observe = &call_observe,
-        .call_takeRecords = &call_takeRecords,
+        .call_disconnect = if (implemented.call_disconnect) &call_disconnect else null,
+        .call_observe = if (implemented.call_observe) &call_observe else null,
+        .call_takeRecords = if (implemented.call_takeRecords) &call_takeRecords else null,
 
         .deinit = &deinit,
     };
@@ -174,6 +176,7 @@ pub const PerformanceObserver = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, callback: PerformanceObserverCallback) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("PerformanceObserverImpl declares no call_constructor: PerformanceObserver's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(PerformanceObserverImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -192,18 +195,35 @@ pub const PerformanceObserver = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_static_supportedEntryTypes(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_static_supportedEntryTypes) @compileError("PerformanceObserverImpl declares no get_static_supportedEntryTypes: PerformanceObserver.supportedEntryTypes is not implemented");
         return try PerformanceObserverImpl.get_static_supportedEntryTypes(instance);
     }
 
     pub fn call_observe(instance: *runtime.Instance, options: webidl.Opt(PerformanceObserverInit)) anyerror!void {
+        if (comptime !implemented.call_observe) @compileError("PerformanceObserverImpl declares no call_observe: PerformanceObserver.observe is not implemented");
+
         return try PerformanceObserverImpl.call_observe(instance, options);
     }
 
     pub fn call_disconnect(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_disconnect) @compileError("PerformanceObserverImpl declares no call_disconnect: PerformanceObserver.disconnect is not implemented");
         return try PerformanceObserverImpl.call_disconnect(instance);
     }
 
     pub fn call_takeRecords(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_takeRecords) @compileError("PerformanceObserverImpl declares no call_takeRecords: PerformanceObserver.takeRecords is not implemented");
         return try PerformanceObserverImpl.call_takeRecords(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_static_supportedEntryTypes = @hasDecl(PerformanceObserverImpl, "get_static_supportedEntryTypes"),
+        .call_observe = @hasDecl(PerformanceObserverImpl, "call_observe"),
+        .call_disconnect = @hasDecl(PerformanceObserverImpl, "call_disconnect"),
+        .call_takeRecords = @hasDecl(PerformanceObserverImpl, "call_takeRecords"),
+        .call_constructor = @hasDecl(PerformanceObserverImpl, "call_constructor"),
+    };
 };

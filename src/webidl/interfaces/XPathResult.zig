@@ -28,8 +28,9 @@ pub const XPathResult = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XPathResult", implemented, .{
             .{ "resultType", "get_resultType", null },
             .{ "numberValue", "get_numberValue", null },
             .{ "stringValue", "get_stringValue", null },
@@ -37,13 +38,14 @@ pub const XPathResult = struct {
             .{ "singleNodeValue", "get_singleNodeValue", null },
             .{ "invalidIteratorState", "get_invalidIteratorState", null },
             .{ "snapshotLength", "get_snapshotLength", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "iterateNext", "call_iterateNext", 0 },
             .{ "snapshotItem", "call_snapshotItem", 1 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -69,7 +71,7 @@ pub const XPathResult = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XPathResult", implemented, .{
             .{ "resultType", "get_resultType", null },
             .{ "numberValue", "get_numberValue", null },
             .{ "stringValue", "get_stringValue", null },
@@ -77,10 +79,10 @@ pub const XPathResult = struct {
             .{ "singleNodeValue", "get_singleNodeValue", null },
             .{ "invalidIteratorState", "get_invalidIteratorState", null },
             .{ "snapshotLength", "get_snapshotLength", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XPathResult", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -158,16 +160,16 @@ pub const XPathResult = struct {
         .get_STRING_TYPE = &get_STRING_TYPE,
         .get_UNORDERED_NODE_ITERATOR_TYPE = &get_UNORDERED_NODE_ITERATOR_TYPE,
         .get_UNORDERED_NODE_SNAPSHOT_TYPE = &get_UNORDERED_NODE_SNAPSHOT_TYPE,
-        .get_booleanValue = &get_booleanValue,
-        .get_invalidIteratorState = &get_invalidIteratorState,
-        .get_numberValue = &get_numberValue,
-        .get_resultType = &get_resultType,
-        .get_singleNodeValue = &get_singleNodeValue,
-        .get_snapshotLength = &get_snapshotLength,
-        .get_stringValue = &get_stringValue,
+        .get_booleanValue = if (implemented.get_booleanValue) &get_booleanValue else null,
+        .get_invalidIteratorState = if (implemented.get_invalidIteratorState) &get_invalidIteratorState else null,
+        .get_numberValue = if (implemented.get_numberValue) &get_numberValue else null,
+        .get_resultType = if (implemented.get_resultType) &get_resultType else null,
+        .get_singleNodeValue = if (implemented.get_singleNodeValue) &get_singleNodeValue else null,
+        .get_snapshotLength = if (implemented.get_snapshotLength) &get_snapshotLength else null,
+        .get_stringValue = if (implemented.get_stringValue) &get_stringValue else null,
 
-        .call_iterateNext = &call_iterateNext,
-        .call_snapshotItem = &call_snapshotItem,
+        .call_iterateNext = if (implemented.call_iterateNext) &call_iterateNext else null,
+        .call_snapshotItem = if (implemented.call_snapshotItem) &call_snapshotItem else null,
 
         .deinit = &deinit,
     };
@@ -258,38 +260,64 @@ pub const XPathResult = struct {
     }
 
     pub fn get_resultType(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_resultType) @compileError("XPathResultImpl declares no get_resultType: XPathResult.resultType is not implemented");
         return try XPathResultImpl.get_resultType(instance);
     }
 
     pub fn get_numberValue(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_numberValue) @compileError("XPathResultImpl declares no get_numberValue: XPathResult.numberValue is not implemented");
         return try XPathResultImpl.get_numberValue(instance);
     }
 
     pub fn get_stringValue(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_stringValue) @compileError("XPathResultImpl declares no get_stringValue: XPathResult.stringValue is not implemented");
         return try XPathResultImpl.get_stringValue(instance);
     }
 
     pub fn get_booleanValue(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_booleanValue) @compileError("XPathResultImpl declares no get_booleanValue: XPathResult.booleanValue is not implemented");
         return try XPathResultImpl.get_booleanValue(instance);
     }
 
     pub fn get_singleNodeValue(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_singleNodeValue) @compileError("XPathResultImpl declares no get_singleNodeValue: XPathResult.singleNodeValue is not implemented");
         return try XPathResultImpl.get_singleNodeValue(instance);
     }
 
     pub fn get_invalidIteratorState(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_invalidIteratorState) @compileError("XPathResultImpl declares no get_invalidIteratorState: XPathResult.invalidIteratorState is not implemented");
         return try XPathResultImpl.get_invalidIteratorState(instance);
     }
 
     pub fn get_snapshotLength(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_snapshotLength) @compileError("XPathResultImpl declares no get_snapshotLength: XPathResult.snapshotLength is not implemented");
         return try XPathResultImpl.get_snapshotLength(instance);
     }
 
     pub fn call_iterateNext(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_iterateNext) @compileError("XPathResultImpl declares no call_iterateNext: XPathResult.iterateNext is not implemented");
         return try XPathResultImpl.call_iterateNext(instance);
     }
 
     pub fn call_snapshotItem(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_snapshotItem) @compileError("XPathResultImpl declares no call_snapshotItem: XPathResult.snapshotItem is not implemented");
+
         return try XPathResultImpl.call_snapshotItem(instance, index);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_resultType = @hasDecl(XPathResultImpl, "get_resultType"),
+        .get_numberValue = @hasDecl(XPathResultImpl, "get_numberValue"),
+        .get_stringValue = @hasDecl(XPathResultImpl, "get_stringValue"),
+        .get_booleanValue = @hasDecl(XPathResultImpl, "get_booleanValue"),
+        .get_singleNodeValue = @hasDecl(XPathResultImpl, "get_singleNodeValue"),
+        .get_invalidIteratorState = @hasDecl(XPathResultImpl, "get_invalidIteratorState"),
+        .get_snapshotLength = @hasDecl(XPathResultImpl, "get_snapshotLength"),
+        .call_iterateNext = @hasDecl(XPathResultImpl, "call_iterateNext"),
+        .call_snapshotItem = @hasDecl(XPathResultImpl, "call_snapshotItem"),
+    };
 };

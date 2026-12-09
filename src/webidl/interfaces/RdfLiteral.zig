@@ -27,15 +27,17 @@ pub const RdfLiteral = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .JsonLd = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RdfLiteral", implemented, .{
             .{ "value", "get_value", null },
             .{ "datatype", "get_datatype", null },
             .{ "language", "get_language", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -44,16 +46,16 @@ pub const RdfLiteral = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RdfLiteral", implemented, .{
             .{ "value", "get_value", null },
             .{ "datatype", "get_datatype", null },
             .{ "language", "get_language", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RdfLiteral", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -65,9 +67,9 @@ pub const RdfLiteral = struct {
     );
 
     const delegates = .{
-        .get_datatype = &get_datatype,
-        .get_language = &get_language,
-        .get_value = &get_value,
+        .get_datatype = if (implemented.get_datatype) &get_datatype else null,
+        .get_language = if (implemented.get_language) &get_language else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
         .deinit = &deinit,
     };
@@ -163,6 +165,7 @@ pub const RdfLiteral = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RdfLiteralImpl declares no call_constructor: RdfLiteral's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RdfLiteralImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -180,14 +183,28 @@ pub const RdfLiteral = struct {
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_value) @compileError("RdfLiteralImpl declares no get_value: RdfLiteral.value is not implemented");
         return try RdfLiteralImpl.get_value(instance);
     }
 
     pub fn get_datatype(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_datatype) @compileError("RdfLiteralImpl declares no get_datatype: RdfLiteral.datatype is not implemented");
         return try RdfLiteralImpl.get_datatype(instance);
     }
 
     pub fn get_language(instance: *runtime.Instance) anyerror!?runtime.USVString {
+        if (comptime !implemented.get_language) @compileError("RdfLiteralImpl declares no get_language: RdfLiteral.language is not implemented");
         return try RdfLiteralImpl.get_language(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_value = @hasDecl(RdfLiteralImpl, "get_value"),
+        .get_datatype = @hasDecl(RdfLiteralImpl, "get_datatype"),
+        .get_language = @hasDecl(RdfLiteralImpl, "get_language"),
+        .call_constructor = @hasDecl(RdfLiteralImpl, "call_constructor"),
+    };
 };

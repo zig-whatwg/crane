@@ -30,11 +30,12 @@ pub const BluetoothRemoteGATTServer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BluetoothRemoteGATTServer", implemented, .{
             .{ "device", "get_device", null },
             .{ "connected", "get_connected", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -42,13 +43,14 @@ pub const BluetoothRemoteGATTServer = struct {
             "device",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "connect", "call_connect", 0 },
             .{ "disconnect", "call_disconnect", 0 },
             .{ "getPrimaryService", "call_getPrimaryService", 1 },
             .{ "getPrimaryServices", "call_getPrimaryServices", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -62,13 +64,13 @@ pub const BluetoothRemoteGATTServer = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BluetoothRemoteGATTServer", implemented, .{
             .{ "device", "get_device", null },
             .{ "connected", "get_connected", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BluetoothRemoteGATTServer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -83,13 +85,13 @@ pub const BluetoothRemoteGATTServer = struct {
     );
 
     const delegates = .{
-        .get_connected = &get_connected,
-        .get_device = &get_device,
+        .get_connected = if (implemented.get_connected) &get_connected else null,
+        .get_device = if (implemented.get_device) &get_device else null,
 
-        .call_connect = &call_connect,
-        .call_disconnect = &call_disconnect,
-        .call_getPrimaryService = &call_getPrimaryService,
-        .call_getPrimaryServices = &call_getPrimaryServices,
+        .call_connect = if (implemented.call_connect) &call_connect else null,
+        .call_disconnect = if (implemented.call_disconnect) &call_disconnect else null,
+        .call_getPrimaryService = if (implemented.call_getPrimaryService) &call_getPrimaryService else null,
+        .call_getPrimaryServices = if (implemented.call_getPrimaryServices) &call_getPrimaryServices else null,
 
         .deinit = &deinit,
     };
@@ -182,6 +184,7 @@ pub const BluetoothRemoteGATTServer = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_device(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_device) @compileError("BluetoothRemoteGATTServerImpl declares no get_device: BluetoothRemoteGATTServer.device is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_device) |cached| {
@@ -194,22 +197,29 @@ pub const BluetoothRemoteGATTServer = struct {
     }
 
     pub fn get_connected(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_connected) @compileError("BluetoothRemoteGATTServerImpl declares no get_connected: BluetoothRemoteGATTServer.connected is not implemented");
         return try BluetoothRemoteGATTServerImpl.get_connected(instance);
     }
 
     pub fn call_getPrimaryService(instance: *runtime.Instance, service: BluetoothServiceUUID) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getPrimaryService) @compileError("BluetoothRemoteGATTServerImpl declares no call_getPrimaryService: BluetoothRemoteGATTServer.getPrimaryService is not implemented");
+
         return try BluetoothRemoteGATTServerImpl.call_getPrimaryService(instance, service);
     }
 
     pub fn call_connect(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_connect) @compileError("BluetoothRemoteGATTServerImpl declares no call_connect: BluetoothRemoteGATTServer.connect is not implemented");
         return try BluetoothRemoteGATTServerImpl.call_connect(instance);
     }
 
     pub fn call_disconnect(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_disconnect) @compileError("BluetoothRemoteGATTServerImpl declares no call_disconnect: BluetoothRemoteGATTServer.disconnect is not implemented");
         return try BluetoothRemoteGATTServerImpl.call_disconnect(instance);
     }
 
     pub fn call_getPrimaryServices(instance: *runtime.Instance, service: webidl.Opt(BluetoothServiceUUID)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getPrimaryServices) @compileError("BluetoothRemoteGATTServerImpl declares no call_getPrimaryServices: BluetoothRemoteGATTServer.getPrimaryServices is not implemented");
+
         return try BluetoothRemoteGATTServerImpl.call_getPrimaryServices(instance, service);
     }
 
@@ -219,5 +229,18 @@ pub const BluetoothRemoteGATTServer = struct {
         "call_getPrimaryService",
         "call_connect",
         "call_getPrimaryServices",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_device = @hasDecl(BluetoothRemoteGATTServerImpl, "get_device"),
+        .get_connected = @hasDecl(BluetoothRemoteGATTServerImpl, "get_connected"),
+        .call_getPrimaryService = @hasDecl(BluetoothRemoteGATTServerImpl, "call_getPrimaryService"),
+        .call_connect = @hasDecl(BluetoothRemoteGATTServerImpl, "call_connect"),
+        .call_disconnect = @hasDecl(BluetoothRemoteGATTServerImpl, "call_disconnect"),
+        .call_getPrimaryServices = @hasDecl(BluetoothRemoteGATTServerImpl, "call_getPrimaryServices"),
     };
 };

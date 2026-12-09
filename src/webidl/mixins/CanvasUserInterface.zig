@@ -25,6 +25,8 @@ pub fn installHooks() void {
 }
 
 pub fn call_drawFocusIfNeeded(instance: *runtime.Instance, element: *runtime.Instance) anyerror!void {
+    if (comptime !implemented.call_drawFocusIfNeeded) @compileError("CanvasUserInterfaceImpl declares no call_drawFocusIfNeeded: CanvasUserInterface.drawFocusIfNeeded is not implemented");
+
     return try CanvasUserInterfaceImpl.call_drawFocusIfNeeded(instance, element);
 }
 
@@ -55,4 +57,12 @@ pub const interface_arguments = .{
     .{ "call_drawFocusIfNeeded", 0, "Element" },
     .{ "call_drawFocusIfNeeded__1", 0, "Path2D" },
     .{ "call_drawFocusIfNeeded__1", 1, "Element" },
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .call_drawFocusIfNeeded = webidl.exposure.overloadSet("CanvasUserInterface", "drawFocusIfNeeded", .{ @hasDecl(CanvasUserInterfaceImpl, "call_drawFocusIfNeeded"), @hasDecl(CanvasUserInterfaceImpl, "call_drawFocusIfNeeded__1") }),
 };

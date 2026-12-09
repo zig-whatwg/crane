@@ -29,16 +29,18 @@ pub const GeometryUtils = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GeometryUtils", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getBoxQuads", "call_getBoxQuads", 0 },
             .{ "convertQuadFromNode", "call_convertQuadFromNode", 2 },
             .{ "convertRectFromNode", "call_convertRectFromNode", 2 },
             .{ "convertPointFromNode", "call_convertPointFromNode", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,10 +54,10 @@ pub const GeometryUtils = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("GeometryUtils", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GeometryUtils", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -78,18 +80,26 @@ pub const GeometryUtils = struct {
     }
 
     pub fn call_convertQuadFromNode(instance: *runtime.Instance, quad: DOMQuadInit, from: GeometryNode, options: webidl.Opt(ConvertCoordinateOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_convertQuadFromNode) @compileError("GeometryUtilsImpl declares no call_convertQuadFromNode: GeometryUtils.convertQuadFromNode is not implemented");
+
         return try GeometryUtilsImpl.call_convertQuadFromNode(instance, quad, from, options);
     }
 
     pub fn call_convertRectFromNode(instance: *runtime.Instance, rect: *runtime.Instance, from: GeometryNode, options: webidl.Opt(ConvertCoordinateOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_convertRectFromNode) @compileError("GeometryUtilsImpl declares no call_convertRectFromNode: GeometryUtils.convertRectFromNode is not implemented");
+
         return try GeometryUtilsImpl.call_convertRectFromNode(instance, rect, from, options);
     }
 
     pub fn call_getBoxQuads(instance: *runtime.Instance, options: webidl.Opt(BoxQuadOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getBoxQuads) @compileError("GeometryUtilsImpl declares no call_getBoxQuads: GeometryUtils.getBoxQuads is not implemented");
+
         return try GeometryUtilsImpl.call_getBoxQuads(instance, options);
     }
 
     pub fn call_convertPointFromNode(instance: *runtime.Instance, point: DOMPointInit, from: GeometryNode, options: webidl.Opt(ConvertCoordinateOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_convertPointFromNode) @compileError("GeometryUtilsImpl declares no call_convertPointFromNode: GeometryUtils.convertPointFromNode is not implemented");
+
         return try GeometryUtilsImpl.call_convertPointFromNode(instance, point, from, options);
     }
 
@@ -99,5 +109,16 @@ pub const GeometryUtils = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_convertRectFromNode", 0, "DOMRectReadOnly" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_convertQuadFromNode = @hasDecl(GeometryUtilsImpl, "call_convertQuadFromNode"),
+        .call_convertRectFromNode = @hasDecl(GeometryUtilsImpl, "call_convertRectFromNode"),
+        .call_getBoxQuads = @hasDecl(GeometryUtilsImpl, "call_getBoxQuads"),
+        .call_convertPointFromNode = @hasDecl(GeometryUtilsImpl, "call_convertPointFromNode"),
     };
 };

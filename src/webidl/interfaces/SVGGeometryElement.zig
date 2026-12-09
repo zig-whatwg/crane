@@ -101,10 +101,11 @@ pub const SVGGeometryElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGGeometryElement", implemented, .{
             .{ "pathLength", "get_pathLength", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -112,13 +113,14 @@ pub const SVGGeometryElement = struct {
             "pathLength",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "isPointInFill", "call_isPointInFill", 0 },
             .{ "isPointInStroke", "call_isPointInStroke", 0 },
             .{ "getTotalLength", "call_getTotalLength", 0 },
             .{ "getPointAtLength", "call_getPointAtLength", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -247,12 +249,12 @@ pub const SVGGeometryElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGGeometryElement", implemented, .{
             .{ "pathLength", "get_pathLength", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGGeometryElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -267,12 +269,12 @@ pub const SVGGeometryElement = struct {
     );
 
     const delegates = .{
-        .get_pathLength = &get_pathLength,
+        .get_pathLength = if (implemented.get_pathLength) &get_pathLength else null,
 
-        .call_getPointAtLength = &call_getPointAtLength,
-        .call_getTotalLength = &call_getTotalLength,
-        .call_isPointInFill = &call_isPointInFill,
-        .call_isPointInStroke = &call_isPointInStroke,
+        .call_getPointAtLength = if (implemented.call_getPointAtLength) &call_getPointAtLength else null,
+        .call_getTotalLength = if (implemented.call_getTotalLength) &call_getTotalLength else null,
+        .call_isPointInFill = if (implemented.call_isPointInFill) &call_isPointInFill else null,
+        .call_isPointInStroke = if (implemented.call_isPointInStroke) &call_isPointInStroke else null,
 
         .deinit = &deinit,
     };
@@ -367,6 +369,7 @@ pub const SVGGeometryElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_pathLength(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_pathLength) @compileError("SVGGeometryElementImpl declares no get_pathLength: SVGGeometryElement.pathLength is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_pathLength) |cached| {
@@ -379,18 +382,25 @@ pub const SVGGeometryElement = struct {
     }
 
     pub fn call_getPointAtLength(instance: *runtime.Instance, distance: f32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getPointAtLength) @compileError("SVGGeometryElementImpl declares no call_getPointAtLength: SVGGeometryElement.getPointAtLength is not implemented");
+
         return try SVGGeometryElementImpl.call_getPointAtLength(instance, distance);
     }
 
     pub fn call_isPointInStroke(instance: *runtime.Instance, point: webidl.Opt(DOMPointInit)) anyerror!bool {
+        if (comptime !implemented.call_isPointInStroke) @compileError("SVGGeometryElementImpl declares no call_isPointInStroke: SVGGeometryElement.isPointInStroke is not implemented");
+
         return try SVGGeometryElementImpl.call_isPointInStroke(instance, point);
     }
 
     pub fn call_getTotalLength(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.call_getTotalLength) @compileError("SVGGeometryElementImpl declares no call_getTotalLength: SVGGeometryElement.getTotalLength is not implemented");
         return try SVGGeometryElementImpl.call_getTotalLength(instance);
     }
 
     pub fn call_isPointInFill(instance: *runtime.Instance, point: webidl.Opt(DOMPointInit)) anyerror!bool {
+        if (comptime !implemented.call_isPointInFill) @compileError("SVGGeometryElementImpl declares no call_isPointInFill: SVGGeometryElement.isPointInFill is not implemented");
+
         return try SVGGeometryElementImpl.call_isPointInFill(instance, point);
     }
 
@@ -399,5 +409,17 @@ pub const SVGGeometryElement = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "call_getPointAtLength", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_pathLength = @hasDecl(SVGGeometryElementImpl, "get_pathLength"),
+        .call_getPointAtLength = @hasDecl(SVGGeometryElementImpl, "call_getPointAtLength"),
+        .call_isPointInStroke = @hasDecl(SVGGeometryElementImpl, "call_isPointInStroke"),
+        .call_getTotalLength = @hasDecl(SVGGeometryElementImpl, "call_getTotalLength"),
+        .call_isPointInFill = @hasDecl(SVGGeometryElementImpl, "call_isPointInFill"),
     };
 };

@@ -28,8 +28,9 @@ pub const VTTRegion = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("VTTRegion", implemented, .{
             .{ "id", "get_id", "set_id" },
             .{ "width", "get_width", "set_width" },
             .{ "lines", "get_lines", "set_lines" },
@@ -38,10 +39,11 @@ pub const VTTRegion = struct {
             .{ "viewportAnchorX", "get_viewportAnchorX", "set_viewportAnchorX" },
             .{ "viewportAnchorY", "get_viewportAnchorY", "set_viewportAnchorY" },
             .{ "scroll", "get_scroll", "set_scroll" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -50,7 +52,7 @@ pub const VTTRegion = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("VTTRegion", implemented, .{
             .{ "id", "get_id", "set_id" },
             .{ "width", "get_width", "set_width" },
             .{ "lines", "get_lines", "set_lines" },
@@ -59,12 +61,12 @@ pub const VTTRegion = struct {
             .{ "viewportAnchorX", "get_viewportAnchorX", "set_viewportAnchorX" },
             .{ "viewportAnchorY", "get_viewportAnchorY", "set_viewportAnchorY" },
             .{ "scroll", "get_scroll", "set_scroll" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("VTTRegion", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -76,23 +78,23 @@ pub const VTTRegion = struct {
     );
 
     const delegates = .{
-        .get_id = &get_id,
-        .get_lines = &get_lines,
-        .get_regionAnchorX = &get_regionAnchorX,
-        .get_regionAnchorY = &get_regionAnchorY,
-        .get_scroll = &get_scroll,
-        .get_viewportAnchorX = &get_viewportAnchorX,
-        .get_viewportAnchorY = &get_viewportAnchorY,
-        .get_width = &get_width,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_lines = if (implemented.get_lines) &get_lines else null,
+        .get_regionAnchorX = if (implemented.get_regionAnchorX) &get_regionAnchorX else null,
+        .get_regionAnchorY = if (implemented.get_regionAnchorY) &get_regionAnchorY else null,
+        .get_scroll = if (implemented.get_scroll) &get_scroll else null,
+        .get_viewportAnchorX = if (implemented.get_viewportAnchorX) &get_viewportAnchorX else null,
+        .get_viewportAnchorY = if (implemented.get_viewportAnchorY) &get_viewportAnchorY else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_id = &set_id,
-        .set_lines = &set_lines,
-        .set_regionAnchorX = &set_regionAnchorX,
-        .set_regionAnchorY = &set_regionAnchorY,
-        .set_scroll = &set_scroll,
-        .set_viewportAnchorX = &set_viewportAnchorX,
-        .set_viewportAnchorY = &set_viewportAnchorY,
-        .set_width = &set_width,
+        .set_id = if (implemented.set_id) &set_id else null,
+        .set_lines = if (implemented.set_lines) &set_lines else null,
+        .set_regionAnchorX = if (implemented.set_regionAnchorX) &set_regionAnchorX else null,
+        .set_regionAnchorY = if (implemented.set_regionAnchorY) &set_regionAnchorY else null,
+        .set_scroll = if (implemented.set_scroll) &set_scroll else null,
+        .set_viewportAnchorX = if (implemented.set_viewportAnchorX) &set_viewportAnchorX else null,
+        .set_viewportAnchorY = if (implemented.set_viewportAnchorY) &set_viewportAnchorY else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
         .deinit = &deinit,
     };
@@ -188,6 +190,7 @@ pub const VTTRegion = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("VTTRegionImpl declares no call_constructor: VTTRegion's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(VTTRegionImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -205,66 +208,82 @@ pub const VTTRegion = struct {
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("VTTRegionImpl declares no get_id: VTTRegion.id is not implemented");
         return try VTTRegionImpl.get_id(instance);
     }
 
     pub fn set_id(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_id) @compileError("VTTRegionImpl declares no set_id: VTTRegion.id is not implemented");
         try VTTRegionImpl.set_id(instance, value);
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_width) @compileError("VTTRegionImpl declares no get_width: VTTRegion.width is not implemented");
         return try VTTRegionImpl.get_width(instance);
     }
 
     pub fn set_width(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_width) @compileError("VTTRegionImpl declares no set_width: VTTRegion.width is not implemented");
         try VTTRegionImpl.set_width(instance, value);
     }
 
     pub fn get_lines(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_lines) @compileError("VTTRegionImpl declares no get_lines: VTTRegion.lines is not implemented");
         return try VTTRegionImpl.get_lines(instance);
     }
 
     pub fn set_lines(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_lines) @compileError("VTTRegionImpl declares no set_lines: VTTRegion.lines is not implemented");
         try VTTRegionImpl.set_lines(instance, value);
     }
 
     pub fn get_regionAnchorX(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_regionAnchorX) @compileError("VTTRegionImpl declares no get_regionAnchorX: VTTRegion.regionAnchorX is not implemented");
         return try VTTRegionImpl.get_regionAnchorX(instance);
     }
 
     pub fn set_regionAnchorX(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_regionAnchorX) @compileError("VTTRegionImpl declares no set_regionAnchorX: VTTRegion.regionAnchorX is not implemented");
         try VTTRegionImpl.set_regionAnchorX(instance, value);
     }
 
     pub fn get_regionAnchorY(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_regionAnchorY) @compileError("VTTRegionImpl declares no get_regionAnchorY: VTTRegion.regionAnchorY is not implemented");
         return try VTTRegionImpl.get_regionAnchorY(instance);
     }
 
     pub fn set_regionAnchorY(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_regionAnchorY) @compileError("VTTRegionImpl declares no set_regionAnchorY: VTTRegion.regionAnchorY is not implemented");
         try VTTRegionImpl.set_regionAnchorY(instance, value);
     }
 
     pub fn get_viewportAnchorX(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_viewportAnchorX) @compileError("VTTRegionImpl declares no get_viewportAnchorX: VTTRegion.viewportAnchorX is not implemented");
         return try VTTRegionImpl.get_viewportAnchorX(instance);
     }
 
     pub fn set_viewportAnchorX(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_viewportAnchorX) @compileError("VTTRegionImpl declares no set_viewportAnchorX: VTTRegion.viewportAnchorX is not implemented");
         try VTTRegionImpl.set_viewportAnchorX(instance, value);
     }
 
     pub fn get_viewportAnchorY(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_viewportAnchorY) @compileError("VTTRegionImpl declares no get_viewportAnchorY: VTTRegion.viewportAnchorY is not implemented");
         return try VTTRegionImpl.get_viewportAnchorY(instance);
     }
 
     pub fn set_viewportAnchorY(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_viewportAnchorY) @compileError("VTTRegionImpl declares no set_viewportAnchorY: VTTRegion.viewportAnchorY is not implemented");
         try VTTRegionImpl.set_viewportAnchorY(instance, value);
     }
 
     pub fn get_scroll(instance: *runtime.Instance) anyerror!ScrollSetting {
+        if (comptime !implemented.get_scroll) @compileError("VTTRegionImpl declares no get_scroll: VTTRegion.scroll is not implemented");
         return try VTTRegionImpl.get_scroll(instance);
     }
 
     pub fn set_scroll(instance: *runtime.Instance, value: ScrollSetting) anyerror!void {
+        if (comptime !implemented.set_scroll) @compileError("VTTRegionImpl declares no set_scroll: VTTRegion.scroll is not implemented");
         try VTTRegionImpl.set_scroll(instance, value);
     }
 
@@ -277,5 +296,29 @@ pub const VTTRegion = struct {
         .{ "set_regionAnchorY", 0b1 },
         .{ "set_viewportAnchorX", 0b1 },
         .{ "set_viewportAnchorY", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_id = @hasDecl(VTTRegionImpl, "get_id"),
+        .set_id = @hasDecl(VTTRegionImpl, "set_id"),
+        .get_width = @hasDecl(VTTRegionImpl, "get_width"),
+        .set_width = @hasDecl(VTTRegionImpl, "set_width"),
+        .get_lines = @hasDecl(VTTRegionImpl, "get_lines"),
+        .set_lines = @hasDecl(VTTRegionImpl, "set_lines"),
+        .get_regionAnchorX = @hasDecl(VTTRegionImpl, "get_regionAnchorX"),
+        .set_regionAnchorX = @hasDecl(VTTRegionImpl, "set_regionAnchorX"),
+        .get_regionAnchorY = @hasDecl(VTTRegionImpl, "get_regionAnchorY"),
+        .set_regionAnchorY = @hasDecl(VTTRegionImpl, "set_regionAnchorY"),
+        .get_viewportAnchorX = @hasDecl(VTTRegionImpl, "get_viewportAnchorX"),
+        .set_viewportAnchorX = @hasDecl(VTTRegionImpl, "set_viewportAnchorX"),
+        .get_viewportAnchorY = @hasDecl(VTTRegionImpl, "get_viewportAnchorY"),
+        .set_viewportAnchorY = @hasDecl(VTTRegionImpl, "set_viewportAnchorY"),
+        .get_scroll = @hasDecl(VTTRegionImpl, "get_scroll"),
+        .set_scroll = @hasDecl(VTTRegionImpl, "set_scroll"),
+        .call_constructor = @hasDecl(VTTRegionImpl, "call_constructor"),
     };
 };

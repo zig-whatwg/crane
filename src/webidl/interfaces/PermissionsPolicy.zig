@@ -27,16 +27,18 @@ pub const PermissionsPolicy = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PermissionsPolicy", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "allowsFeature", "call_allowsFeature", 1 },
             .{ "features", "call_features", 0 },
             .{ "allowedFeatures", "call_allowedFeatures", 0 },
             .{ "getAllowlistForFeature", "call_getAllowlistForFeature", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -50,10 +52,10 @@ pub const PermissionsPolicy = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("PermissionsPolicy", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PermissionsPolicy", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,10 +69,10 @@ pub const PermissionsPolicy = struct {
     );
 
     const delegates = .{
-        .call_allowedFeatures = &call_allowedFeatures,
-        .call_allowsFeature = &call_allowsFeature,
-        .call_features = &call_features,
-        .call_getAllowlistForFeature = &call_getAllowlistForFeature,
+        .call_allowedFeatures = if (implemented.call_allowedFeatures) &call_allowedFeatures else null,
+        .call_allowsFeature = if (implemented.call_allowsFeature) &call_allowsFeature else null,
+        .call_features = if (implemented.call_features) &call_features else null,
+        .call_getAllowlistForFeature = if (implemented.call_getAllowlistForFeature) &call_getAllowlistForFeature else null,
 
         .deinit = &deinit,
     };
@@ -161,18 +163,35 @@ pub const PermissionsPolicy = struct {
     }
 
     pub fn call_features(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_features) @compileError("PermissionsPolicyImpl declares no call_features: PermissionsPolicy.features is not implemented");
         return try PermissionsPolicyImpl.call_features(instance);
     }
 
     pub fn call_getAllowlistForFeature(instance: *runtime.Instance, feature: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAllowlistForFeature) @compileError("PermissionsPolicyImpl declares no call_getAllowlistForFeature: PermissionsPolicy.getAllowlistForFeature is not implemented");
+
         return try PermissionsPolicyImpl.call_getAllowlistForFeature(instance, feature);
     }
 
     pub fn call_allowedFeatures(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_allowedFeatures) @compileError("PermissionsPolicyImpl declares no call_allowedFeatures: PermissionsPolicy.allowedFeatures is not implemented");
         return try PermissionsPolicyImpl.call_allowedFeatures(instance);
     }
 
     pub fn call_allowsFeature(instance: *runtime.Instance, feature: runtime.DOMString, origin: webidl.Opt(runtime.DOMString)) anyerror!bool {
+        if (comptime !implemented.call_allowsFeature) @compileError("PermissionsPolicyImpl declares no call_allowsFeature: PermissionsPolicy.allowsFeature is not implemented");
+
         return try PermissionsPolicyImpl.call_allowsFeature(instance, feature, origin);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_features = @hasDecl(PermissionsPolicyImpl, "call_features"),
+        .call_getAllowlistForFeature = @hasDecl(PermissionsPolicyImpl, "call_getAllowlistForFeature"),
+        .call_allowedFeatures = @hasDecl(PermissionsPolicyImpl, "call_allowedFeatures"),
+        .call_allowsFeature = @hasDecl(PermissionsPolicyImpl, "call_allowsFeature"),
+    };
 };

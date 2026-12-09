@@ -23,16 +23,18 @@ pub const ChildNode = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ChildNode", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "before", "call_before", 0 },
             .{ "after", "call_after", 0 },
             .{ "replaceWith", "call_replaceWith", 0 },
             .{ "remove", "call_remove", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -46,10 +48,10 @@ pub const ChildNode = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("ChildNode", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ChildNode", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -81,6 +83,7 @@ pub const ChildNode = struct {
 
     /// Extended attributes: [CEReactions], [Unscopable]
     pub fn call_before(instance: *runtime.Instance, nodes: []const mixins.ParentNode.NodeOrString) anyerror!void {
+        if (comptime !implemented.call_before) @compileError("ChildNodeImpl declares no call_before: ChildNode.before is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -90,6 +93,7 @@ pub const ChildNode = struct {
 
     /// Extended attributes: [CEReactions], [Unscopable]
     pub fn call_replaceWith(instance: *runtime.Instance, nodes: []const mixins.ParentNode.NodeOrString) anyerror!void {
+        if (comptime !implemented.call_replaceWith) @compileError("ChildNodeImpl declares no call_replaceWith: ChildNode.replaceWith is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -99,6 +103,7 @@ pub const ChildNode = struct {
 
     /// Extended attributes: [CEReactions], [Unscopable]
     pub fn call_remove(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_remove) @compileError("ChildNodeImpl declares no call_remove: ChildNode.remove is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -108,6 +113,7 @@ pub const ChildNode = struct {
 
     /// Extended attributes: [CEReactions], [Unscopable]
     pub fn call_after(instance: *runtime.Instance, nodes: []const mixins.ParentNode.NodeOrString) anyerror!void {
+        if (comptime !implemented.call_after) @compileError("ChildNodeImpl declares no call_after: ChildNode.after is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -124,5 +130,16 @@ pub const ChildNode = struct {
         "call_replaceWith",
         "call_remove",
         "call_after",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_before = @hasDecl(ChildNodeImpl, "call_before"),
+        .call_replaceWith = @hasDecl(ChildNodeImpl, "call_replaceWith"),
+        .call_remove = @hasDecl(ChildNodeImpl, "call_remove"),
+        .call_after = @hasDecl(ChildNodeImpl, "call_after"),
     };
 };

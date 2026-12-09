@@ -30,8 +30,9 @@ pub const XRWebGLSubImage = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRWebGLSubImage", implemented, .{
             .{ "colorTexture", "get_colorTexture", null },
             .{ "depthStencilTexture", "get_depthStencilTexture", null },
             .{ "motionVectorTexture", "get_motionVectorTexture", null },
@@ -40,7 +41,7 @@ pub const XRWebGLSubImage = struct {
             .{ "colorTextureHeight", "get_colorTextureHeight", null },
             .{ "depthStencilTextureWidth", "get_depthStencilTextureWidth", null },
             .{ "depthStencilTextureHeight", "get_depthStencilTextureHeight", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -50,8 +51,9 @@ pub const XRWebGLSubImage = struct {
             "motionVectorTexture",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -60,7 +62,7 @@ pub const XRWebGLSubImage = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRWebGLSubImage", implemented, .{
             .{ "colorTexture", "get_colorTexture", null },
             .{ "depthStencilTexture", "get_depthStencilTexture", null },
             .{ "motionVectorTexture", "get_motionVectorTexture", null },
@@ -69,10 +71,10 @@ pub const XRWebGLSubImage = struct {
             .{ "colorTextureHeight", "get_colorTextureHeight", null },
             .{ "depthStencilTextureWidth", "get_depthStencilTextureWidth", null },
             .{ "depthStencilTextureHeight", "get_depthStencilTextureHeight", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRWebGLSubImage", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -89,14 +91,14 @@ pub const XRWebGLSubImage = struct {
     );
 
     const delegates = .{
-        .get_colorTexture = &get_colorTexture,
-        .get_colorTextureHeight = &get_colorTextureHeight,
-        .get_colorTextureWidth = &get_colorTextureWidth,
-        .get_depthStencilTexture = &get_depthStencilTexture,
-        .get_depthStencilTextureHeight = &get_depthStencilTextureHeight,
-        .get_depthStencilTextureWidth = &get_depthStencilTextureWidth,
-        .get_imageIndex = &get_imageIndex,
-        .get_motionVectorTexture = &get_motionVectorTexture,
+        .get_colorTexture = if (implemented.get_colorTexture) &get_colorTexture else null,
+        .get_colorTextureHeight = if (implemented.get_colorTextureHeight) &get_colorTextureHeight else null,
+        .get_colorTextureWidth = if (implemented.get_colorTextureWidth) &get_colorTextureWidth else null,
+        .get_depthStencilTexture = if (implemented.get_depthStencilTexture) &get_depthStencilTexture else null,
+        .get_depthStencilTextureHeight = if (implemented.get_depthStencilTextureHeight) &get_depthStencilTextureHeight else null,
+        .get_depthStencilTextureWidth = if (implemented.get_depthStencilTextureWidth) &get_depthStencilTextureWidth else null,
+        .get_imageIndex = if (implemented.get_imageIndex) &get_imageIndex else null,
+        .get_motionVectorTexture = if (implemented.get_motionVectorTexture) &get_motionVectorTexture else null,
 
         .deinit = &deinit,
     };
@@ -191,6 +193,7 @@ pub const XRWebGLSubImage = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_colorTexture(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_colorTexture) @compileError("XRWebGLSubImageImpl declares no get_colorTexture: XRWebGLSubImage.colorTexture is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_colorTexture) |cached| {
@@ -204,6 +207,7 @@ pub const XRWebGLSubImage = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_depthStencilTexture(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_depthStencilTexture) @compileError("XRWebGLSubImageImpl declares no get_depthStencilTexture: XRWebGLSubImage.depthStencilTexture is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_depthStencilTexture) |cached| {
@@ -217,6 +221,7 @@ pub const XRWebGLSubImage = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_motionVectorTexture(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_motionVectorTexture) @compileError("XRWebGLSubImageImpl declares no get_motionVectorTexture: XRWebGLSubImage.motionVectorTexture is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_motionVectorTexture) |cached| {
@@ -229,22 +234,42 @@ pub const XRWebGLSubImage = struct {
     }
 
     pub fn get_imageIndex(instance: *runtime.Instance) anyerror!?u32 {
+        if (comptime !implemented.get_imageIndex) @compileError("XRWebGLSubImageImpl declares no get_imageIndex: XRWebGLSubImage.imageIndex is not implemented");
         return try XRWebGLSubImageImpl.get_imageIndex(instance);
     }
 
     pub fn get_colorTextureWidth(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_colorTextureWidth) @compileError("XRWebGLSubImageImpl declares no get_colorTextureWidth: XRWebGLSubImage.colorTextureWidth is not implemented");
         return try XRWebGLSubImageImpl.get_colorTextureWidth(instance);
     }
 
     pub fn get_colorTextureHeight(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_colorTextureHeight) @compileError("XRWebGLSubImageImpl declares no get_colorTextureHeight: XRWebGLSubImage.colorTextureHeight is not implemented");
         return try XRWebGLSubImageImpl.get_colorTextureHeight(instance);
     }
 
     pub fn get_depthStencilTextureWidth(instance: *runtime.Instance) anyerror!?u32 {
+        if (comptime !implemented.get_depthStencilTextureWidth) @compileError("XRWebGLSubImageImpl declares no get_depthStencilTextureWidth: XRWebGLSubImage.depthStencilTextureWidth is not implemented");
         return try XRWebGLSubImageImpl.get_depthStencilTextureWidth(instance);
     }
 
     pub fn get_depthStencilTextureHeight(instance: *runtime.Instance) anyerror!?u32 {
+        if (comptime !implemented.get_depthStencilTextureHeight) @compileError("XRWebGLSubImageImpl declares no get_depthStencilTextureHeight: XRWebGLSubImage.depthStencilTextureHeight is not implemented");
         return try XRWebGLSubImageImpl.get_depthStencilTextureHeight(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_colorTexture = @hasDecl(XRWebGLSubImageImpl, "get_colorTexture"),
+        .get_depthStencilTexture = @hasDecl(XRWebGLSubImageImpl, "get_depthStencilTexture"),
+        .get_motionVectorTexture = @hasDecl(XRWebGLSubImageImpl, "get_motionVectorTexture"),
+        .get_imageIndex = @hasDecl(XRWebGLSubImageImpl, "get_imageIndex"),
+        .get_colorTextureWidth = @hasDecl(XRWebGLSubImageImpl, "get_colorTextureWidth"),
+        .get_colorTextureHeight = @hasDecl(XRWebGLSubImageImpl, "get_colorTextureHeight"),
+        .get_depthStencilTextureWidth = @hasDecl(XRWebGLSubImageImpl, "get_depthStencilTextureWidth"),
+        .get_depthStencilTextureHeight = @hasDecl(XRWebGLSubImageImpl, "get_depthStencilTextureHeight"),
+    };
 };

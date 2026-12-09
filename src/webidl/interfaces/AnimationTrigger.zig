@@ -29,18 +29,20 @@ pub const AnimationTrigger = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AnimationTrigger", implemented, .{
             .{ "timeline", "get_timeline", "set_timeline" },
             .{ "behavior", "get_behavior", "set_behavior" },
             .{ "activationRangeStart", "get_activationRangeStart", "set_activationRangeStart" },
             .{ "activationRangeEnd", "get_activationRangeEnd", "set_activationRangeEnd" },
             .{ "activeRangeStart", "get_activeRangeStart", "set_activeRangeStart" },
             .{ "activeRangeEnd", "get_activeRangeEnd", "set_activeRangeEnd" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -49,19 +51,19 @@ pub const AnimationTrigger = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AnimationTrigger", implemented, .{
             .{ "timeline", "get_timeline", "set_timeline" },
             .{ "behavior", "get_behavior", "set_behavior" },
             .{ "activationRangeStart", "get_activationRangeStart", "set_activationRangeStart" },
             .{ "activationRangeEnd", "get_activationRangeEnd", "set_activationRangeEnd" },
             .{ "activeRangeStart", "get_activeRangeStart", "set_activeRangeStart" },
             .{ "activeRangeEnd", "get_activeRangeEnd", "set_activeRangeEnd" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AnimationTrigger", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -73,19 +75,19 @@ pub const AnimationTrigger = struct {
     );
 
     const delegates = .{
-        .get_activationRangeEnd = &get_activationRangeEnd,
-        .get_activationRangeStart = &get_activationRangeStart,
-        .get_activeRangeEnd = &get_activeRangeEnd,
-        .get_activeRangeStart = &get_activeRangeStart,
-        .get_behavior = &get_behavior,
-        .get_timeline = &get_timeline,
+        .get_activationRangeEnd = if (implemented.get_activationRangeEnd) &get_activationRangeEnd else null,
+        .get_activationRangeStart = if (implemented.get_activationRangeStart) &get_activationRangeStart else null,
+        .get_activeRangeEnd = if (implemented.get_activeRangeEnd) &get_activeRangeEnd else null,
+        .get_activeRangeStart = if (implemented.get_activeRangeStart) &get_activeRangeStart else null,
+        .get_behavior = if (implemented.get_behavior) &get_behavior else null,
+        .get_timeline = if (implemented.get_timeline) &get_timeline else null,
 
-        .set_activationRangeEnd = &set_activationRangeEnd,
-        .set_activationRangeStart = &set_activationRangeStart,
-        .set_activeRangeEnd = &set_activeRangeEnd,
-        .set_activeRangeStart = &set_activeRangeStart,
-        .set_behavior = &set_behavior,
-        .set_timeline = &set_timeline,
+        .set_activationRangeEnd = if (implemented.set_activationRangeEnd) &set_activationRangeEnd else null,
+        .set_activationRangeStart = if (implemented.set_activationRangeStart) &set_activationRangeStart else null,
+        .set_activeRangeEnd = if (implemented.set_activeRangeEnd) &set_activeRangeEnd else null,
+        .set_activeRangeStart = if (implemented.set_activeRangeStart) &set_activeRangeStart else null,
+        .set_behavior = if (implemented.set_behavior) &set_behavior else null,
+        .set_timeline = if (implemented.set_timeline) &set_timeline else null,
 
         .deinit = &deinit,
     };
@@ -181,6 +183,7 @@ pub const AnimationTrigger = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, options: webidl.Opt(AnimationTriggerOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AnimationTriggerImpl declares no call_constructor: AnimationTrigger's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AnimationTriggerImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -198,50 +201,62 @@ pub const AnimationTrigger = struct {
     }
 
     pub fn get_timeline(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_timeline) @compileError("AnimationTriggerImpl declares no get_timeline: AnimationTrigger.timeline is not implemented");
         return try AnimationTriggerImpl.get_timeline(instance);
     }
 
     pub fn set_timeline(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_timeline) @compileError("AnimationTriggerImpl declares no set_timeline: AnimationTrigger.timeline is not implemented");
         try AnimationTriggerImpl.set_timeline(instance, value);
     }
 
     pub fn get_behavior(instance: *runtime.Instance) anyerror!AnimationTriggerBehavior {
+        if (comptime !implemented.get_behavior) @compileError("AnimationTriggerImpl declares no get_behavior: AnimationTrigger.behavior is not implemented");
         return try AnimationTriggerImpl.get_behavior(instance);
     }
 
     pub fn set_behavior(instance: *runtime.Instance, value: AnimationTriggerBehavior) anyerror!void {
+        if (comptime !implemented.set_behavior) @compileError("AnimationTriggerImpl declares no set_behavior: AnimationTrigger.behavior is not implemented");
         try AnimationTriggerImpl.set_behavior(instance, value);
     }
 
     pub fn get_activationRangeStart(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_activationRangeStart) @compileError("AnimationTriggerImpl declares no get_activationRangeStart: AnimationTrigger.activationRangeStart is not implemented");
         return try AnimationTriggerImpl.get_activationRangeStart(instance);
     }
 
     pub fn set_activationRangeStart(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_activationRangeStart) @compileError("AnimationTriggerImpl declares no set_activationRangeStart: AnimationTrigger.activationRangeStart is not implemented");
         try AnimationTriggerImpl.set_activationRangeStart(instance, value);
     }
 
     pub fn get_activationRangeEnd(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_activationRangeEnd) @compileError("AnimationTriggerImpl declares no get_activationRangeEnd: AnimationTrigger.activationRangeEnd is not implemented");
         return try AnimationTriggerImpl.get_activationRangeEnd(instance);
     }
 
     pub fn set_activationRangeEnd(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_activationRangeEnd) @compileError("AnimationTriggerImpl declares no set_activationRangeEnd: AnimationTrigger.activationRangeEnd is not implemented");
         try AnimationTriggerImpl.set_activationRangeEnd(instance, value);
     }
 
     pub fn get_activeRangeStart(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_activeRangeStart) @compileError("AnimationTriggerImpl declares no get_activeRangeStart: AnimationTrigger.activeRangeStart is not implemented");
         return try AnimationTriggerImpl.get_activeRangeStart(instance);
     }
 
     pub fn set_activeRangeStart(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_activeRangeStart) @compileError("AnimationTriggerImpl declares no set_activeRangeStart: AnimationTrigger.activeRangeStart is not implemented");
         try AnimationTriggerImpl.set_activeRangeStart(instance, value);
     }
 
     pub fn get_activeRangeEnd(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_activeRangeEnd) @compileError("AnimationTriggerImpl declares no get_activeRangeEnd: AnimationTrigger.activeRangeEnd is not implemented");
         return try AnimationTriggerImpl.get_activeRangeEnd(instance);
     }
 
     pub fn set_activeRangeEnd(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_activeRangeEnd) @compileError("AnimationTriggerImpl declares no set_activeRangeEnd: AnimationTrigger.activeRangeEnd is not implemented");
         try AnimationTriggerImpl.set_activeRangeEnd(instance, value);
     }
 
@@ -251,5 +266,25 @@ pub const AnimationTrigger = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_timeline", 0, "AnimationTimeline" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_timeline = @hasDecl(AnimationTriggerImpl, "get_timeline"),
+        .set_timeline = @hasDecl(AnimationTriggerImpl, "set_timeline"),
+        .get_behavior = @hasDecl(AnimationTriggerImpl, "get_behavior"),
+        .set_behavior = @hasDecl(AnimationTriggerImpl, "set_behavior"),
+        .get_activationRangeStart = @hasDecl(AnimationTriggerImpl, "get_activationRangeStart"),
+        .set_activationRangeStart = @hasDecl(AnimationTriggerImpl, "set_activationRangeStart"),
+        .get_activationRangeEnd = @hasDecl(AnimationTriggerImpl, "get_activationRangeEnd"),
+        .set_activationRangeEnd = @hasDecl(AnimationTriggerImpl, "set_activationRangeEnd"),
+        .get_activeRangeStart = @hasDecl(AnimationTriggerImpl, "get_activeRangeStart"),
+        .set_activeRangeStart = @hasDecl(AnimationTriggerImpl, "set_activeRangeStart"),
+        .get_activeRangeEnd = @hasDecl(AnimationTriggerImpl, "get_activeRangeEnd"),
+        .set_activeRangeEnd = @hasDecl(AnimationTriggerImpl, "set_activeRangeEnd"),
+        .call_constructor = @hasDecl(AnimationTriggerImpl, "call_constructor"),
     };
 };

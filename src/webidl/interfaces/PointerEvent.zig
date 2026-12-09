@@ -37,8 +37,9 @@ pub const PointerEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PointerEvent", implemented, .{
             .{ "pointerId", "get_pointerId", null },
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
@@ -52,13 +53,14 @@ pub const PointerEvent = struct {
             .{ "pointerType", "get_pointerType", null },
             .{ "isPrimary", "get_isPrimary", null },
             .{ "persistentDeviceId", "get_persistentDeviceId", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getCoalescedEvents", "call_getCoalescedEvents", 0 },
             .{ "getPredictedEvents", "call_getPredictedEvents", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -79,7 +81,7 @@ pub const PointerEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PointerEvent", implemented, .{
             .{ "pointerId", "get_pointerId", null },
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
@@ -93,12 +95,12 @@ pub const PointerEvent = struct {
             .{ "pointerType", "get_pointerType", null },
             .{ "isPrimary", "get_isPrimary", null },
             .{ "persistentDeviceId", "get_persistentDeviceId", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PointerEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// [SecureContext] members - their own, their partial interface's or
         /// their mixin's: hidden in a realm that is not a secure context
@@ -130,22 +132,22 @@ pub const PointerEvent = struct {
     );
 
     const delegates = .{
-        .get_altitudeAngle = &get_altitudeAngle,
-        .get_azimuthAngle = &get_azimuthAngle,
-        .get_height = &get_height,
-        .get_isPrimary = &get_isPrimary,
-        .get_persistentDeviceId = &get_persistentDeviceId,
-        .get_pointerId = &get_pointerId,
-        .get_pointerType = &get_pointerType,
-        .get_pressure = &get_pressure,
-        .get_tangentialPressure = &get_tangentialPressure,
-        .get_tiltX = &get_tiltX,
-        .get_tiltY = &get_tiltY,
-        .get_twist = &get_twist,
-        .get_width = &get_width,
+        .get_altitudeAngle = if (implemented.get_altitudeAngle) &get_altitudeAngle else null,
+        .get_azimuthAngle = if (implemented.get_azimuthAngle) &get_azimuthAngle else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_isPrimary = if (implemented.get_isPrimary) &get_isPrimary else null,
+        .get_persistentDeviceId = if (implemented.get_persistentDeviceId) &get_persistentDeviceId else null,
+        .get_pointerId = if (implemented.get_pointerId) &get_pointerId else null,
+        .get_pointerType = if (implemented.get_pointerType) &get_pointerType else null,
+        .get_pressure = if (implemented.get_pressure) &get_pressure else null,
+        .get_tangentialPressure = if (implemented.get_tangentialPressure) &get_tangentialPressure else null,
+        .get_tiltX = if (implemented.get_tiltX) &get_tiltX else null,
+        .get_tiltY = if (implemented.get_tiltY) &get_tiltY else null,
+        .get_twist = if (implemented.get_twist) &get_twist else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .call_getCoalescedEvents = &call_getCoalescedEvents,
-        .call_getPredictedEvents = &call_getPredictedEvents,
+        .call_getCoalescedEvents = if (implemented.call_getCoalescedEvents) &call_getCoalescedEvents else null,
+        .call_getPredictedEvents = if (implemented.call_getPredictedEvents) &call_getPredictedEvents else null,
 
         .deinit = &deinit,
     };
@@ -243,6 +245,7 @@ pub const PointerEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(PointerEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("PointerEventImpl declares no call_constructor: PointerEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(PointerEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -260,63 +263,101 @@ pub const PointerEvent = struct {
     }
 
     pub fn get_pointerId(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_pointerId) @compileError("PointerEventImpl declares no get_pointerId: PointerEvent.pointerId is not implemented");
         return try PointerEventImpl.get_pointerId(instance);
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_width) @compileError("PointerEventImpl declares no get_width: PointerEvent.width is not implemented");
         return try PointerEventImpl.get_width(instance);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_height) @compileError("PointerEventImpl declares no get_height: PointerEvent.height is not implemented");
         return try PointerEventImpl.get_height(instance);
     }
 
     pub fn get_pressure(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_pressure) @compileError("PointerEventImpl declares no get_pressure: PointerEvent.pressure is not implemented");
         return try PointerEventImpl.get_pressure(instance);
     }
 
     pub fn get_tangentialPressure(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_tangentialPressure) @compileError("PointerEventImpl declares no get_tangentialPressure: PointerEvent.tangentialPressure is not implemented");
         return try PointerEventImpl.get_tangentialPressure(instance);
     }
 
     pub fn get_tiltX(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_tiltX) @compileError("PointerEventImpl declares no get_tiltX: PointerEvent.tiltX is not implemented");
         return try PointerEventImpl.get_tiltX(instance);
     }
 
     pub fn get_tiltY(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_tiltY) @compileError("PointerEventImpl declares no get_tiltY: PointerEvent.tiltY is not implemented");
         return try PointerEventImpl.get_tiltY(instance);
     }
 
     pub fn get_twist(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_twist) @compileError("PointerEventImpl declares no get_twist: PointerEvent.twist is not implemented");
         return try PointerEventImpl.get_twist(instance);
     }
 
     pub fn get_altitudeAngle(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_altitudeAngle) @compileError("PointerEventImpl declares no get_altitudeAngle: PointerEvent.altitudeAngle is not implemented");
         return try PointerEventImpl.get_altitudeAngle(instance);
     }
 
     pub fn get_azimuthAngle(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_azimuthAngle) @compileError("PointerEventImpl declares no get_azimuthAngle: PointerEvent.azimuthAngle is not implemented");
         return try PointerEventImpl.get_azimuthAngle(instance);
     }
 
     pub fn get_pointerType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_pointerType) @compileError("PointerEventImpl declares no get_pointerType: PointerEvent.pointerType is not implemented");
         return try PointerEventImpl.get_pointerType(instance);
     }
 
     pub fn get_isPrimary(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isPrimary) @compileError("PointerEventImpl declares no get_isPrimary: PointerEvent.isPrimary is not implemented");
         return try PointerEventImpl.get_isPrimary(instance);
     }
 
     pub fn get_persistentDeviceId(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_persistentDeviceId) @compileError("PointerEventImpl declares no get_persistentDeviceId: PointerEvent.persistentDeviceId is not implemented");
         return try PointerEventImpl.get_persistentDeviceId(instance);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_getCoalescedEvents(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getCoalescedEvents) @compileError("PointerEventImpl declares no call_getCoalescedEvents: PointerEvent.getCoalescedEvents is not implemented");
         return try PointerEventImpl.call_getCoalescedEvents(instance);
     }
 
     pub fn call_getPredictedEvents(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getPredictedEvents) @compileError("PointerEventImpl declares no call_getPredictedEvents: PointerEvent.getPredictedEvents is not implemented");
         return try PointerEventImpl.call_getPredictedEvents(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_pointerId = @hasDecl(PointerEventImpl, "get_pointerId"),
+        .get_width = @hasDecl(PointerEventImpl, "get_width"),
+        .get_height = @hasDecl(PointerEventImpl, "get_height"),
+        .get_pressure = @hasDecl(PointerEventImpl, "get_pressure"),
+        .get_tangentialPressure = @hasDecl(PointerEventImpl, "get_tangentialPressure"),
+        .get_tiltX = @hasDecl(PointerEventImpl, "get_tiltX"),
+        .get_tiltY = @hasDecl(PointerEventImpl, "get_tiltY"),
+        .get_twist = @hasDecl(PointerEventImpl, "get_twist"),
+        .get_altitudeAngle = @hasDecl(PointerEventImpl, "get_altitudeAngle"),
+        .get_azimuthAngle = @hasDecl(PointerEventImpl, "get_azimuthAngle"),
+        .get_pointerType = @hasDecl(PointerEventImpl, "get_pointerType"),
+        .get_isPrimary = @hasDecl(PointerEventImpl, "get_isPrimary"),
+        .get_persistentDeviceId = @hasDecl(PointerEventImpl, "get_persistentDeviceId"),
+        .call_getCoalescedEvents = @hasDecl(PointerEventImpl, "call_getCoalescedEvents"),
+        .call_getPredictedEvents = @hasDecl(PointerEventImpl, "call_getPredictedEvents"),
+        .call_constructor = @hasDecl(PointerEventImpl, "call_constructor"),
+    };
 };

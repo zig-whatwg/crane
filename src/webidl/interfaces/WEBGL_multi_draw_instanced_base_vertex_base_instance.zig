@@ -35,14 +35,16 @@ pub const WEBGL_multi_draw_instanced_base_vertex_base_instance = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WEBGL_multi_draw_instanced_base_vertex_base_instance", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "multiDrawArraysInstancedBaseInstanceWEBGL", "call_multiDrawArraysInstancedBaseInstanceWEBGL", 10 },
             .{ "multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL", "call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL", 13 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,10 +56,10 @@ pub const WEBGL_multi_draw_instanced_base_vertex_base_instance = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("WEBGL_multi_draw_instanced_base_vertex_base_instance", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WEBGL_multi_draw_instanced_base_vertex_base_instance", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,8 +73,8 @@ pub const WEBGL_multi_draw_instanced_base_vertex_base_instance = struct {
     );
 
     const delegates = .{
-        .call_multiDrawArraysInstancedBaseInstanceWEBGL = &call_multiDrawArraysInstancedBaseInstanceWEBGL,
-        .call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL = &call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL,
+        .call_multiDrawArraysInstancedBaseInstanceWEBGL = if (implemented.call_multiDrawArraysInstancedBaseInstanceWEBGL) &call_multiDrawArraysInstancedBaseInstanceWEBGL else null,
+        .call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL = if (implemented.call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL) &call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL else null,
 
         .deinit = &deinit,
     };
@@ -163,10 +165,23 @@ pub const WEBGL_multi_draw_instanced_base_vertex_base_instance = struct {
     }
 
     pub fn call_multiDrawArraysInstancedBaseInstanceWEBGL(instance: *runtime.Instance, mode: GLenum, firstsList: Int32ArrayOrSequenceOfGLint, firstsOffset: u64, countsList: Int32ArrayOrSequenceOfGLsizei, countsOffset: u64, instanceCountsList: Int32ArrayOrSequenceOfGLsizei, instanceCountsOffset: u64, baseInstancesList: Uint32ArrayOrSequenceOfGLuint, baseInstancesOffset: u64, drawcount: GLsizei) anyerror!void {
+        if (comptime !implemented.call_multiDrawArraysInstancedBaseInstanceWEBGL) @compileError("WEBGL_multi_draw_instanced_base_vertex_base_instanceImpl declares no call_multiDrawArraysInstancedBaseInstanceWEBGL: WEBGL_multi_draw_instanced_base_vertex_base_instance.multiDrawArraysInstancedBaseInstanceWEBGL is not implemented");
+
         return try WEBGL_multi_draw_instanced_base_vertex_base_instanceImpl.call_multiDrawArraysInstancedBaseInstanceWEBGL(instance, mode, firstsList, firstsOffset, countsList, countsOffset, instanceCountsList, instanceCountsOffset, baseInstancesList, baseInstancesOffset, drawcount);
     }
 
     pub fn call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL(instance: *runtime.Instance, mode: GLenum, countsList: Int32ArrayOrSequenceOfGLsizei, countsOffset: u64, @"type": GLenum, offsetsList: Int32ArrayOrSequenceOfGLsizei, offsetsOffset: u64, instanceCountsList: Int32ArrayOrSequenceOfGLsizei, instanceCountsOffset: u64, baseVerticesList: Int32ArrayOrSequenceOfGLint, baseVerticesOffset: u64, baseInstancesList: Uint32ArrayOrSequenceOfGLuint, baseInstancesOffset: u64, drawcount: GLsizei) anyerror!void {
+        if (comptime !implemented.call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL) @compileError("WEBGL_multi_draw_instanced_base_vertex_base_instanceImpl declares no call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL: WEBGL_multi_draw_instanced_base_vertex_base_instance.multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL is not implemented");
+
         return try WEBGL_multi_draw_instanced_base_vertex_base_instanceImpl.call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL(instance, mode, countsList, countsOffset, @"type", offsetsList, offsetsOffset, instanceCountsList, instanceCountsOffset, baseVerticesList, baseVerticesOffset, baseInstancesList, baseInstancesOffset, drawcount);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_multiDrawArraysInstancedBaseInstanceWEBGL = @hasDecl(WEBGL_multi_draw_instanced_base_vertex_base_instanceImpl, "call_multiDrawArraysInstancedBaseInstanceWEBGL"),
+        .call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL = @hasDecl(WEBGL_multi_draw_instanced_base_vertex_base_instanceImpl, "call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL"),
+    };
 };

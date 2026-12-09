@@ -96,15 +96,17 @@ pub const HTMLFontElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLFontElement", implemented, .{
             .{ "color", "get_color", "set_color" },
             .{ "face", "get_face", "set_face" },
             .{ "size", "get_size", "set_size" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -230,16 +232,16 @@ pub const HTMLFontElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLFontElement", implemented, .{
             .{ "color", "get_color", "set_color" },
             .{ "face", "get_face", "set_face" },
             .{ "size", "get_size", "set_size" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLFontElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -256,13 +258,13 @@ pub const HTMLFontElement = struct {
     );
 
     const delegates = .{
-        .get_color = &get_color,
-        .get_face = &get_face,
-        .get_size = &get_size,
+        .get_color = if (implemented.get_color) &get_color else null,
+        .get_face = if (implemented.get_face) &get_face else null,
+        .get_size = if (implemented.get_size) &get_size else null,
 
-        .set_color = &set_color,
-        .set_face = &set_face,
-        .set_size = &set_size,
+        .set_color = if (implemented.set_color) &set_color else null,
+        .set_face = if (implemented.set_face) &set_face else null,
+        .set_size = if (implemented.set_size) &set_size else null,
 
         .deinit = &deinit,
     };
@@ -360,6 +362,7 @@ pub const HTMLFontElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLFontElementImpl declares no call_constructor: HTMLFontElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLFontElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -440,5 +443,19 @@ pub const HTMLFontElement = struct {
         "set_color",
         "set_face",
         "set_size",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_color = true,
+        .set_color = true,
+        .get_face = true,
+        .set_face = true,
+        .get_size = true,
+        .set_size = true,
+        .call_constructor = @hasDecl(HTMLFontElementImpl, "call_constructor"),
     };
 };

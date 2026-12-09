@@ -36,8 +36,9 @@ pub const PerformanceNavigationTiming = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceNavigationTiming", implemented, .{
             .{ "unloadEventStart", "get_unloadEventStart", null },
             .{ "unloadEventEnd", "get_unloadEventEnd", null },
             .{ "domInteractive", "get_domInteractive", null },
@@ -52,12 +53,13 @@ pub const PerformanceNavigationTiming = struct {
             .{ "notRestoredReasons", "get_notRestoredReasons", null },
             .{ "confidence", "get_confidence", null },
             .{ "activationStart", "get_activationStart", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -68,7 +70,7 @@ pub const PerformanceNavigationTiming = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PerformanceNavigationTiming", implemented, .{
             .{ "unloadEventStart", "get_unloadEventStart", null },
             .{ "unloadEventEnd", "get_unloadEventEnd", null },
             .{ "domInteractive", "get_domInteractive", null },
@@ -83,10 +85,10 @@ pub const PerformanceNavigationTiming = struct {
             .{ "notRestoredReasons", "get_notRestoredReasons", null },
             .{ "confidence", "get_confidence", null },
             .{ "activationStart", "get_activationStart", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceNavigationTiming", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -101,73 +103,73 @@ pub const PerformanceNavigationTiming = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-        .{ "initiatorType", @import("interfaces").PerformanceResourceTiming, "get_initiatorType" },
-        .{ "deliveryType", @import("interfaces").PerformanceResourceTiming, "get_deliveryType" },
-        .{ "nextHopProtocol", @import("interfaces").PerformanceResourceTiming, "get_nextHopProtocol" },
-        .{ "workerStart", @import("interfaces").PerformanceResourceTiming, "get_workerStart" },
-        .{ "redirectStart", @import("interfaces").PerformanceResourceTiming, "get_redirectStart" },
-        .{ "redirectEnd", @import("interfaces").PerformanceResourceTiming, "get_redirectEnd" },
-        .{ "fetchStart", @import("interfaces").PerformanceResourceTiming, "get_fetchStart" },
-        .{ "domainLookupStart", @import("interfaces").PerformanceResourceTiming, "get_domainLookupStart" },
-        .{ "domainLookupEnd", @import("interfaces").PerformanceResourceTiming, "get_domainLookupEnd" },
-        .{ "connectStart", @import("interfaces").PerformanceResourceTiming, "get_connectStart" },
-        .{ "connectEnd", @import("interfaces").PerformanceResourceTiming, "get_connectEnd" },
-        .{ "secureConnectionStart", @import("interfaces").PerformanceResourceTiming, "get_secureConnectionStart" },
-        .{ "requestStart", @import("interfaces").PerformanceResourceTiming, "get_requestStart" },
-        .{ "finalResponseHeadersStart", @import("interfaces").PerformanceResourceTiming, "get_finalResponseHeadersStart" },
-        .{ "firstInterimResponseStart", @import("interfaces").PerformanceResourceTiming, "get_firstInterimResponseStart" },
-        .{ "responseStart", @import("interfaces").PerformanceResourceTiming, "get_responseStart" },
-        .{ "responseEnd", @import("interfaces").PerformanceResourceTiming, "get_responseEnd" },
-        .{ "workerRouterEvaluationStart", @import("interfaces").PerformanceResourceTiming, "get_workerRouterEvaluationStart" },
-        .{ "workerCacheLookupStart", @import("interfaces").PerformanceResourceTiming, "get_workerCacheLookupStart" },
-        .{ "workerMatchedRouterSource", @import("interfaces").PerformanceResourceTiming, "get_workerMatchedRouterSource" },
-        .{ "workerFinalRouterSource", @import("interfaces").PerformanceResourceTiming, "get_workerFinalRouterSource" },
-        .{ "transferSize", @import("interfaces").PerformanceResourceTiming, "get_transferSize" },
-        .{ "encodedBodySize", @import("interfaces").PerformanceResourceTiming, "get_encodedBodySize" },
-        .{ "decodedBodySize", @import("interfaces").PerformanceResourceTiming, "get_decodedBodySize" },
-        .{ "responseStatus", @import("interfaces").PerformanceResourceTiming, "get_responseStatus" },
-        .{ "renderBlockingStatus", @import("interfaces").PerformanceResourceTiming, "get_renderBlockingStatus" },
-        .{ "contentType", @import("interfaces").PerformanceResourceTiming, "get_contentType" },
-        .{ "contentEncoding", @import("interfaces").PerformanceResourceTiming, "get_contentEncoding" },
-        .{ "serverTiming", @import("interfaces").PerformanceResourceTiming, "get_serverTiming" },
-        .{ "unloadEventStart", @import("interfaces").PerformanceNavigationTiming, "get_unloadEventStart" },
-        .{ "unloadEventEnd", @import("interfaces").PerformanceNavigationTiming, "get_unloadEventEnd" },
-        .{ "domInteractive", @import("interfaces").PerformanceNavigationTiming, "get_domInteractive" },
-        .{ "domContentLoadedEventStart", @import("interfaces").PerformanceNavigationTiming, "get_domContentLoadedEventStart" },
-        .{ "domContentLoadedEventEnd", @import("interfaces").PerformanceNavigationTiming, "get_domContentLoadedEventEnd" },
-        .{ "domComplete", @import("interfaces").PerformanceNavigationTiming, "get_domComplete" },
-        .{ "loadEventStart", @import("interfaces").PerformanceNavigationTiming, "get_loadEventStart" },
-        .{ "loadEventEnd", @import("interfaces").PerformanceNavigationTiming, "get_loadEventEnd" },
-        .{ "type", @import("interfaces").PerformanceNavigationTiming, "get_type" },
-        .{ "redirectCount", @import("interfaces").PerformanceNavigationTiming, "get_redirectCount" },
-        .{ "criticalCHRestart", @import("interfaces").PerformanceNavigationTiming, "get_criticalCHRestart" },
-        .{ "notRestoredReasons", @import("interfaces").PerformanceNavigationTiming, "get_notRestoredReasons" },
-        .{ "confidence", @import("interfaces").PerformanceNavigationTiming, "get_confidence" },
-        .{ "activationStart", @import("interfaces").PerformanceNavigationTiming, "get_activationStart" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_initiatorType, .{ "initiatorType", @import("interfaces").PerformanceResourceTiming, "get_initiatorType" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_deliveryType, .{ "deliveryType", @import("interfaces").PerformanceResourceTiming, "get_deliveryType" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_nextHopProtocol, .{ "nextHopProtocol", @import("interfaces").PerformanceResourceTiming, "get_nextHopProtocol" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_workerStart, .{ "workerStart", @import("interfaces").PerformanceResourceTiming, "get_workerStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_redirectStart, .{ "redirectStart", @import("interfaces").PerformanceResourceTiming, "get_redirectStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_redirectEnd, .{ "redirectEnd", @import("interfaces").PerformanceResourceTiming, "get_redirectEnd" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_fetchStart, .{ "fetchStart", @import("interfaces").PerformanceResourceTiming, "get_fetchStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_domainLookupStart, .{ "domainLookupStart", @import("interfaces").PerformanceResourceTiming, "get_domainLookupStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_domainLookupEnd, .{ "domainLookupEnd", @import("interfaces").PerformanceResourceTiming, "get_domainLookupEnd" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_connectStart, .{ "connectStart", @import("interfaces").PerformanceResourceTiming, "get_connectStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_connectEnd, .{ "connectEnd", @import("interfaces").PerformanceResourceTiming, "get_connectEnd" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_secureConnectionStart, .{ "secureConnectionStart", @import("interfaces").PerformanceResourceTiming, "get_secureConnectionStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_requestStart, .{ "requestStart", @import("interfaces").PerformanceResourceTiming, "get_requestStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_finalResponseHeadersStart, .{ "finalResponseHeadersStart", @import("interfaces").PerformanceResourceTiming, "get_finalResponseHeadersStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_firstInterimResponseStart, .{ "firstInterimResponseStart", @import("interfaces").PerformanceResourceTiming, "get_firstInterimResponseStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_responseStart, .{ "responseStart", @import("interfaces").PerformanceResourceTiming, "get_responseStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_responseEnd, .{ "responseEnd", @import("interfaces").PerformanceResourceTiming, "get_responseEnd" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_workerRouterEvaluationStart, .{ "workerRouterEvaluationStart", @import("interfaces").PerformanceResourceTiming, "get_workerRouterEvaluationStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_workerCacheLookupStart, .{ "workerCacheLookupStart", @import("interfaces").PerformanceResourceTiming, "get_workerCacheLookupStart" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_workerMatchedRouterSource, .{ "workerMatchedRouterSource", @import("interfaces").PerformanceResourceTiming, "get_workerMatchedRouterSource" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_workerFinalRouterSource, .{ "workerFinalRouterSource", @import("interfaces").PerformanceResourceTiming, "get_workerFinalRouterSource" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_transferSize, .{ "transferSize", @import("interfaces").PerformanceResourceTiming, "get_transferSize" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_encodedBodySize, .{ "encodedBodySize", @import("interfaces").PerformanceResourceTiming, "get_encodedBodySize" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_decodedBodySize, .{ "decodedBodySize", @import("interfaces").PerformanceResourceTiming, "get_decodedBodySize" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_responseStatus, .{ "responseStatus", @import("interfaces").PerformanceResourceTiming, "get_responseStatus" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_renderBlockingStatus, .{ "renderBlockingStatus", @import("interfaces").PerformanceResourceTiming, "get_renderBlockingStatus" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_contentType, .{ "contentType", @import("interfaces").PerformanceResourceTiming, "get_contentType" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_contentEncoding, .{ "contentEncoding", @import("interfaces").PerformanceResourceTiming, "get_contentEncoding" } },
+        .{ @import("interfaces").PerformanceResourceTiming.implemented.get_serverTiming, .{ "serverTiming", @import("interfaces").PerformanceResourceTiming, "get_serverTiming" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_unloadEventStart, .{ "unloadEventStart", @import("interfaces").PerformanceNavigationTiming, "get_unloadEventStart" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_unloadEventEnd, .{ "unloadEventEnd", @import("interfaces").PerformanceNavigationTiming, "get_unloadEventEnd" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_domInteractive, .{ "domInteractive", @import("interfaces").PerformanceNavigationTiming, "get_domInteractive" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_domContentLoadedEventStart, .{ "domContentLoadedEventStart", @import("interfaces").PerformanceNavigationTiming, "get_domContentLoadedEventStart" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_domContentLoadedEventEnd, .{ "domContentLoadedEventEnd", @import("interfaces").PerformanceNavigationTiming, "get_domContentLoadedEventEnd" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_domComplete, .{ "domComplete", @import("interfaces").PerformanceNavigationTiming, "get_domComplete" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_loadEventStart, .{ "loadEventStart", @import("interfaces").PerformanceNavigationTiming, "get_loadEventStart" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_loadEventEnd, .{ "loadEventEnd", @import("interfaces").PerformanceNavigationTiming, "get_loadEventEnd" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_type, .{ "type", @import("interfaces").PerformanceNavigationTiming, "get_type" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_redirectCount, .{ "redirectCount", @import("interfaces").PerformanceNavigationTiming, "get_redirectCount" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_criticalCHRestart, .{ "criticalCHRestart", @import("interfaces").PerformanceNavigationTiming, "get_criticalCHRestart" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_notRestoredReasons, .{ "notRestoredReasons", @import("interfaces").PerformanceNavigationTiming, "get_notRestoredReasons" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_confidence, .{ "confidence", @import("interfaces").PerformanceNavigationTiming, "get_confidence" } },
+        .{ @import("interfaces").PerformanceNavigationTiming.implemented.get_activationStart, .{ "activationStart", @import("interfaces").PerformanceNavigationTiming, "get_activationStart" } },
+    });
 
     const delegates = .{
-        .get_activationStart = &get_activationStart,
-        .get_confidence = &get_confidence,
-        .get_criticalCHRestart = &get_criticalCHRestart,
-        .get_domComplete = &get_domComplete,
-        .get_domContentLoadedEventEnd = &get_domContentLoadedEventEnd,
-        .get_domContentLoadedEventStart = &get_domContentLoadedEventStart,
-        .get_domInteractive = &get_domInteractive,
-        .get_loadEventEnd = &get_loadEventEnd,
-        .get_loadEventStart = &get_loadEventStart,
-        .get_notRestoredReasons = &get_notRestoredReasons,
-        .get_redirectCount = &get_redirectCount,
-        .get_type = &get_type,
-        .get_unloadEventEnd = &get_unloadEventEnd,
-        .get_unloadEventStart = &get_unloadEventStart,
+        .get_activationStart = if (implemented.get_activationStart) &get_activationStart else null,
+        .get_confidence = if (implemented.get_confidence) &get_confidence else null,
+        .get_criticalCHRestart = if (implemented.get_criticalCHRestart) &get_criticalCHRestart else null,
+        .get_domComplete = if (implemented.get_domComplete) &get_domComplete else null,
+        .get_domContentLoadedEventEnd = if (implemented.get_domContentLoadedEventEnd) &get_domContentLoadedEventEnd else null,
+        .get_domContentLoadedEventStart = if (implemented.get_domContentLoadedEventStart) &get_domContentLoadedEventStart else null,
+        .get_domInteractive = if (implemented.get_domInteractive) &get_domInteractive else null,
+        .get_loadEventEnd = if (implemented.get_loadEventEnd) &get_loadEventEnd else null,
+        .get_loadEventStart = if (implemented.get_loadEventStart) &get_loadEventStart else null,
+        .get_notRestoredReasons = if (implemented.get_notRestoredReasons) &get_notRestoredReasons else null,
+        .get_redirectCount = if (implemented.get_redirectCount) &get_redirectCount else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_unloadEventEnd = if (implemented.get_unloadEventEnd) &get_unloadEventEnd else null,
+        .get_unloadEventStart = if (implemented.get_unloadEventStart) &get_unloadEventStart else null,
 
         .deinit = &deinit,
     };
@@ -260,58 +262,94 @@ pub const PerformanceNavigationTiming = struct {
     }
 
     pub fn get_unloadEventStart(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_unloadEventStart) @compileError("PerformanceNavigationTimingImpl declares no get_unloadEventStart: PerformanceNavigationTiming.unloadEventStart is not implemented");
         return try PerformanceNavigationTimingImpl.get_unloadEventStart(instance);
     }
 
     pub fn get_unloadEventEnd(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_unloadEventEnd) @compileError("PerformanceNavigationTimingImpl declares no get_unloadEventEnd: PerformanceNavigationTiming.unloadEventEnd is not implemented");
         return try PerformanceNavigationTimingImpl.get_unloadEventEnd(instance);
     }
 
     pub fn get_domInteractive(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_domInteractive) @compileError("PerformanceNavigationTimingImpl declares no get_domInteractive: PerformanceNavigationTiming.domInteractive is not implemented");
         return try PerformanceNavigationTimingImpl.get_domInteractive(instance);
     }
 
     pub fn get_domContentLoadedEventStart(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_domContentLoadedEventStart) @compileError("PerformanceNavigationTimingImpl declares no get_domContentLoadedEventStart: PerformanceNavigationTiming.domContentLoadedEventStart is not implemented");
         return try PerformanceNavigationTimingImpl.get_domContentLoadedEventStart(instance);
     }
 
     pub fn get_domContentLoadedEventEnd(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_domContentLoadedEventEnd) @compileError("PerformanceNavigationTimingImpl declares no get_domContentLoadedEventEnd: PerformanceNavigationTiming.domContentLoadedEventEnd is not implemented");
         return try PerformanceNavigationTimingImpl.get_domContentLoadedEventEnd(instance);
     }
 
     pub fn get_domComplete(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_domComplete) @compileError("PerformanceNavigationTimingImpl declares no get_domComplete: PerformanceNavigationTiming.domComplete is not implemented");
         return try PerformanceNavigationTimingImpl.get_domComplete(instance);
     }
 
     pub fn get_loadEventStart(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_loadEventStart) @compileError("PerformanceNavigationTimingImpl declares no get_loadEventStart: PerformanceNavigationTiming.loadEventStart is not implemented");
         return try PerformanceNavigationTimingImpl.get_loadEventStart(instance);
     }
 
     pub fn get_loadEventEnd(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_loadEventEnd) @compileError("PerformanceNavigationTimingImpl declares no get_loadEventEnd: PerformanceNavigationTiming.loadEventEnd is not implemented");
         return try PerformanceNavigationTimingImpl.get_loadEventEnd(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!NavigationTimingType {
+        if (comptime !implemented.get_type) @compileError("PerformanceNavigationTimingImpl declares no get_type: PerformanceNavigationTiming.type is not implemented");
         return try PerformanceNavigationTimingImpl.get_type(instance);
     }
 
     pub fn get_redirectCount(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_redirectCount) @compileError("PerformanceNavigationTimingImpl declares no get_redirectCount: PerformanceNavigationTiming.redirectCount is not implemented");
         return try PerformanceNavigationTimingImpl.get_redirectCount(instance);
     }
 
     pub fn get_criticalCHRestart(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_criticalCHRestart) @compileError("PerformanceNavigationTimingImpl declares no get_criticalCHRestart: PerformanceNavigationTiming.criticalCHRestart is not implemented");
         return try PerformanceNavigationTimingImpl.get_criticalCHRestart(instance);
     }
 
     pub fn get_notRestoredReasons(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_notRestoredReasons) @compileError("PerformanceNavigationTimingImpl declares no get_notRestoredReasons: PerformanceNavigationTiming.notRestoredReasons is not implemented");
         return try PerformanceNavigationTimingImpl.get_notRestoredReasons(instance);
     }
 
     pub fn get_confidence(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_confidence) @compileError("PerformanceNavigationTimingImpl declares no get_confidence: PerformanceNavigationTiming.confidence is not implemented");
         return try PerformanceNavigationTimingImpl.get_confidence(instance);
     }
 
     pub fn get_activationStart(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_activationStart) @compileError("PerformanceNavigationTimingImpl declares no get_activationStart: PerformanceNavigationTiming.activationStart is not implemented");
         return try PerformanceNavigationTimingImpl.get_activationStart(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_unloadEventStart = @hasDecl(PerformanceNavigationTimingImpl, "get_unloadEventStart"),
+        .get_unloadEventEnd = @hasDecl(PerformanceNavigationTimingImpl, "get_unloadEventEnd"),
+        .get_domInteractive = @hasDecl(PerformanceNavigationTimingImpl, "get_domInteractive"),
+        .get_domContentLoadedEventStart = @hasDecl(PerformanceNavigationTimingImpl, "get_domContentLoadedEventStart"),
+        .get_domContentLoadedEventEnd = @hasDecl(PerformanceNavigationTimingImpl, "get_domContentLoadedEventEnd"),
+        .get_domComplete = @hasDecl(PerformanceNavigationTimingImpl, "get_domComplete"),
+        .get_loadEventStart = @hasDecl(PerformanceNavigationTimingImpl, "get_loadEventStart"),
+        .get_loadEventEnd = @hasDecl(PerformanceNavigationTimingImpl, "get_loadEventEnd"),
+        .get_type = @hasDecl(PerformanceNavigationTimingImpl, "get_type"),
+        .get_redirectCount = @hasDecl(PerformanceNavigationTimingImpl, "get_redirectCount"),
+        .get_criticalCHRestart = @hasDecl(PerformanceNavigationTimingImpl, "get_criticalCHRestart"),
+        .get_notRestoredReasons = @hasDecl(PerformanceNavigationTimingImpl, "get_notRestoredReasons"),
+        .get_confidence = @hasDecl(PerformanceNavigationTimingImpl, "get_confidence"),
+        .get_activationStart = @hasDecl(PerformanceNavigationTimingImpl, "get_activationStart"),
+        .call_toJSON = true,
+    };
 };

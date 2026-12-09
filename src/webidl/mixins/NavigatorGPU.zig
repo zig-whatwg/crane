@@ -25,5 +25,14 @@ pub fn installHooks() void {
 
 /// Extended attributes: [SameObject], [SecureContext]
 pub fn get_gpu(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_gpu) @compileError("NavigatorGPUImpl declares no get_gpu: NavigatorGPU.gpu is not implemented");
     return try NavigatorGPUImpl.get_gpu(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_gpu = @hasDecl(NavigatorGPUImpl, "get_gpu"),
+};

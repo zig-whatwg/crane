@@ -34,16 +34,18 @@ pub const WEBGL_multi_draw = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WEBGL_multi_draw", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "multiDrawArraysWEBGL", "call_multiDrawArraysWEBGL", 6 },
             .{ "multiDrawElementsWEBGL", "call_multiDrawElementsWEBGL", 7 },
             .{ "multiDrawArraysInstancedWEBGL", "call_multiDrawArraysInstancedWEBGL", 8 },
             .{ "multiDrawElementsInstancedWEBGL", "call_multiDrawElementsInstancedWEBGL", 9 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -57,10 +59,10 @@ pub const WEBGL_multi_draw = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("WEBGL_multi_draw", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WEBGL_multi_draw", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -74,10 +76,10 @@ pub const WEBGL_multi_draw = struct {
     );
 
     const delegates = .{
-        .call_multiDrawArraysInstancedWEBGL = &call_multiDrawArraysInstancedWEBGL,
-        .call_multiDrawArraysWEBGL = &call_multiDrawArraysWEBGL,
-        .call_multiDrawElementsInstancedWEBGL = &call_multiDrawElementsInstancedWEBGL,
-        .call_multiDrawElementsWEBGL = &call_multiDrawElementsWEBGL,
+        .call_multiDrawArraysInstancedWEBGL = if (implemented.call_multiDrawArraysInstancedWEBGL) &call_multiDrawArraysInstancedWEBGL else null,
+        .call_multiDrawArraysWEBGL = if (implemented.call_multiDrawArraysWEBGL) &call_multiDrawArraysWEBGL else null,
+        .call_multiDrawElementsInstancedWEBGL = if (implemented.call_multiDrawElementsInstancedWEBGL) &call_multiDrawElementsInstancedWEBGL else null,
+        .call_multiDrawElementsWEBGL = if (implemented.call_multiDrawElementsWEBGL) &call_multiDrawElementsWEBGL else null,
 
         .deinit = &deinit,
     };
@@ -168,18 +170,37 @@ pub const WEBGL_multi_draw = struct {
     }
 
     pub fn call_multiDrawElementsWEBGL(instance: *runtime.Instance, mode: GLenum, countsList: Int32ArrayOrSequenceOfGLsizei, countsOffset: u64, @"type": GLenum, offsetsList: Int32ArrayOrSequenceOfGLsizei, offsetsOffset: u64, drawcount: GLsizei) anyerror!void {
+        if (comptime !implemented.call_multiDrawElementsWEBGL) @compileError("WEBGL_multi_drawImpl declares no call_multiDrawElementsWEBGL: WEBGL_multi_draw.multiDrawElementsWEBGL is not implemented");
+
         return try WEBGL_multi_drawImpl.call_multiDrawElementsWEBGL(instance, mode, countsList, countsOffset, @"type", offsetsList, offsetsOffset, drawcount);
     }
 
     pub fn call_multiDrawElementsInstancedWEBGL(instance: *runtime.Instance, mode: GLenum, countsList: Int32ArrayOrSequenceOfGLsizei, countsOffset: u64, @"type": GLenum, offsetsList: Int32ArrayOrSequenceOfGLsizei, offsetsOffset: u64, instanceCountsList: Int32ArrayOrSequenceOfGLsizei, instanceCountsOffset: u64, drawcount: GLsizei) anyerror!void {
+        if (comptime !implemented.call_multiDrawElementsInstancedWEBGL) @compileError("WEBGL_multi_drawImpl declares no call_multiDrawElementsInstancedWEBGL: WEBGL_multi_draw.multiDrawElementsInstancedWEBGL is not implemented");
+
         return try WEBGL_multi_drawImpl.call_multiDrawElementsInstancedWEBGL(instance, mode, countsList, countsOffset, @"type", offsetsList, offsetsOffset, instanceCountsList, instanceCountsOffset, drawcount);
     }
 
     pub fn call_multiDrawArraysInstancedWEBGL(instance: *runtime.Instance, mode: GLenum, firstsList: Int32ArrayOrSequenceOfGLint, firstsOffset: u64, countsList: Int32ArrayOrSequenceOfGLsizei, countsOffset: u64, instanceCountsList: Int32ArrayOrSequenceOfGLsizei, instanceCountsOffset: u64, drawcount: GLsizei) anyerror!void {
+        if (comptime !implemented.call_multiDrawArraysInstancedWEBGL) @compileError("WEBGL_multi_drawImpl declares no call_multiDrawArraysInstancedWEBGL: WEBGL_multi_draw.multiDrawArraysInstancedWEBGL is not implemented");
+
         return try WEBGL_multi_drawImpl.call_multiDrawArraysInstancedWEBGL(instance, mode, firstsList, firstsOffset, countsList, countsOffset, instanceCountsList, instanceCountsOffset, drawcount);
     }
 
     pub fn call_multiDrawArraysWEBGL(instance: *runtime.Instance, mode: GLenum, firstsList: Int32ArrayOrSequenceOfGLint, firstsOffset: u64, countsList: Int32ArrayOrSequenceOfGLsizei, countsOffset: u64, drawcount: GLsizei) anyerror!void {
+        if (comptime !implemented.call_multiDrawArraysWEBGL) @compileError("WEBGL_multi_drawImpl declares no call_multiDrawArraysWEBGL: WEBGL_multi_draw.multiDrawArraysWEBGL is not implemented");
+
         return try WEBGL_multi_drawImpl.call_multiDrawArraysWEBGL(instance, mode, firstsList, firstsOffset, countsList, countsOffset, drawcount);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_multiDrawElementsWEBGL = @hasDecl(WEBGL_multi_drawImpl, "call_multiDrawElementsWEBGL"),
+        .call_multiDrawElementsInstancedWEBGL = @hasDecl(WEBGL_multi_drawImpl, "call_multiDrawElementsInstancedWEBGL"),
+        .call_multiDrawArraysInstancedWEBGL = @hasDecl(WEBGL_multi_drawImpl, "call_multiDrawArraysInstancedWEBGL"),
+        .call_multiDrawArraysWEBGL = @hasDecl(WEBGL_multi_drawImpl, "call_multiDrawArraysWEBGL"),
+    };
 };

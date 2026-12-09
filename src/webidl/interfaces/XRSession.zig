@@ -58,8 +58,9 @@ pub const XRSession = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRSession", implemented, .{
             .{ "visibilityState", "get_visibilityState", null },
             .{ "frameRate", "get_frameRate", null },
             .{ "supportedFrameRates", "get_supportedFrameRates", null },
@@ -88,7 +89,7 @@ pub const XRSession = struct {
             .{ "domOverlayState", "get_domOverlayState", null },
             .{ "preferredReflectionFormat", "get_preferredReflectionFormat", null },
             .{ "maxRenderLayers", "get_maxRenderLayers", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -105,8 +106,9 @@ pub const XRSession = struct {
             "persistentAnchors",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "updateRenderState", "call_updateRenderState", 0 },
             .{ "updateTargetFrameRate", "call_updateTargetFrameRate", 1 },
             .{ "requestReferenceSpace", "call_requestReferenceSpace", 1 },
@@ -121,7 +123,7 @@ pub const XRSession = struct {
             .{ "requestHitTestSourceForTransientInput", "call_requestHitTestSourceForTransientInput", 1 },
             .{ "requestLightProbe", "call_requestLightProbe", 0 },
             .{ "initiateRoomCapture", "call_initiateRoomCapture", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -150,7 +152,7 @@ pub const XRSession = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRSession", implemented, .{
             .{ "visibilityState", "get_visibilityState", null },
             .{ "frameRate", "get_frameRate", null },
             .{ "supportedFrameRates", "get_supportedFrameRates", null },
@@ -179,10 +181,10 @@ pub const XRSession = struct {
             .{ "domOverlayState", "get_domOverlayState", null },
             .{ "preferredReflectionFormat", "get_preferredReflectionFormat", null },
             .{ "maxRenderLayers", "get_maxRenderLayers", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRSession", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -210,60 +212,60 @@ pub const XRSession = struct {
     );
 
     const delegates = .{
-        .get_depthActive = &get_depthActive,
-        .get_depthDataFormat = &get_depthDataFormat,
-        .get_depthType = &get_depthType,
-        .get_depthUsage = &get_depthUsage,
-        .get_domOverlayState = &get_domOverlayState,
-        .get_enabledFeatures = &get_enabledFeatures,
-        .get_environmentBlendMode = &get_environmentBlendMode,
-        .get_frameRate = &get_frameRate,
-        .get_inputSources = &get_inputSources,
-        .get_interactionMode = &get_interactionMode,
-        .get_isSystemKeyboardSupported = &get_isSystemKeyboardSupported,
-        .get_maxRenderLayers = &get_maxRenderLayers,
-        .get_onend = &get_onend,
-        .get_onframeratechange = &get_onframeratechange,
-        .get_oninputsourceschange = &get_oninputsourceschange,
-        .get_onselect = &get_onselect,
-        .get_onselectend = &get_onselectend,
-        .get_onselectstart = &get_onselectstart,
-        .get_onsqueeze = &get_onsqueeze,
-        .get_onsqueezeend = &get_onsqueezeend,
-        .get_onsqueezestart = &get_onsqueezestart,
-        .get_onvisibilitychange = &get_onvisibilitychange,
-        .get_persistentAnchors = &get_persistentAnchors,
-        .get_preferredReflectionFormat = &get_preferredReflectionFormat,
-        .get_renderState = &get_renderState,
-        .get_supportedFrameRates = &get_supportedFrameRates,
-        .get_trackedSources = &get_trackedSources,
-        .get_visibilityState = &get_visibilityState,
+        .get_depthActive = if (implemented.get_depthActive) &get_depthActive else null,
+        .get_depthDataFormat = if (implemented.get_depthDataFormat) &get_depthDataFormat else null,
+        .get_depthType = if (implemented.get_depthType) &get_depthType else null,
+        .get_depthUsage = if (implemented.get_depthUsage) &get_depthUsage else null,
+        .get_domOverlayState = if (implemented.get_domOverlayState) &get_domOverlayState else null,
+        .get_enabledFeatures = if (implemented.get_enabledFeatures) &get_enabledFeatures else null,
+        .get_environmentBlendMode = if (implemented.get_environmentBlendMode) &get_environmentBlendMode else null,
+        .get_frameRate = if (implemented.get_frameRate) &get_frameRate else null,
+        .get_inputSources = if (implemented.get_inputSources) &get_inputSources else null,
+        .get_interactionMode = if (implemented.get_interactionMode) &get_interactionMode else null,
+        .get_isSystemKeyboardSupported = if (implemented.get_isSystemKeyboardSupported) &get_isSystemKeyboardSupported else null,
+        .get_maxRenderLayers = if (implemented.get_maxRenderLayers) &get_maxRenderLayers else null,
+        .get_onend = if (implemented.get_onend) &get_onend else null,
+        .get_onframeratechange = if (implemented.get_onframeratechange) &get_onframeratechange else null,
+        .get_oninputsourceschange = if (implemented.get_oninputsourceschange) &get_oninputsourceschange else null,
+        .get_onselect = if (implemented.get_onselect) &get_onselect else null,
+        .get_onselectend = if (implemented.get_onselectend) &get_onselectend else null,
+        .get_onselectstart = if (implemented.get_onselectstart) &get_onselectstart else null,
+        .get_onsqueeze = if (implemented.get_onsqueeze) &get_onsqueeze else null,
+        .get_onsqueezeend = if (implemented.get_onsqueezeend) &get_onsqueezeend else null,
+        .get_onsqueezestart = if (implemented.get_onsqueezestart) &get_onsqueezestart else null,
+        .get_onvisibilitychange = if (implemented.get_onvisibilitychange) &get_onvisibilitychange else null,
+        .get_persistentAnchors = if (implemented.get_persistentAnchors) &get_persistentAnchors else null,
+        .get_preferredReflectionFormat = if (implemented.get_preferredReflectionFormat) &get_preferredReflectionFormat else null,
+        .get_renderState = if (implemented.get_renderState) &get_renderState else null,
+        .get_supportedFrameRates = if (implemented.get_supportedFrameRates) &get_supportedFrameRates else null,
+        .get_trackedSources = if (implemented.get_trackedSources) &get_trackedSources else null,
+        .get_visibilityState = if (implemented.get_visibilityState) &get_visibilityState else null,
 
-        .set_onend = &set_onend,
-        .set_onframeratechange = &set_onframeratechange,
-        .set_oninputsourceschange = &set_oninputsourceschange,
-        .set_onselect = &set_onselect,
-        .set_onselectend = &set_onselectend,
-        .set_onselectstart = &set_onselectstart,
-        .set_onsqueeze = &set_onsqueeze,
-        .set_onsqueezeend = &set_onsqueezeend,
-        .set_onsqueezestart = &set_onsqueezestart,
-        .set_onvisibilitychange = &set_onvisibilitychange,
+        .set_onend = if (implemented.set_onend) &set_onend else null,
+        .set_onframeratechange = if (implemented.set_onframeratechange) &set_onframeratechange else null,
+        .set_oninputsourceschange = if (implemented.set_oninputsourceschange) &set_oninputsourceschange else null,
+        .set_onselect = if (implemented.set_onselect) &set_onselect else null,
+        .set_onselectend = if (implemented.set_onselectend) &set_onselectend else null,
+        .set_onselectstart = if (implemented.set_onselectstart) &set_onselectstart else null,
+        .set_onsqueeze = if (implemented.set_onsqueeze) &set_onsqueeze else null,
+        .set_onsqueezeend = if (implemented.set_onsqueezeend) &set_onsqueezeend else null,
+        .set_onsqueezestart = if (implemented.set_onsqueezestart) &set_onsqueezestart else null,
+        .set_onvisibilitychange = if (implemented.set_onvisibilitychange) &set_onvisibilitychange else null,
 
-        .call_cancelAnimationFrame = &call_cancelAnimationFrame,
-        .call_deletePersistentAnchor = &call_deletePersistentAnchor,
-        .call_end = &call_end,
-        .call_initiateRoomCapture = &call_initiateRoomCapture,
-        .call_pauseDepthSensing = &call_pauseDepthSensing,
-        .call_requestAnimationFrame = &call_requestAnimationFrame,
-        .call_requestHitTestSource = &call_requestHitTestSource,
-        .call_requestHitTestSourceForTransientInput = &call_requestHitTestSourceForTransientInput,
-        .call_requestLightProbe = &call_requestLightProbe,
-        .call_requestReferenceSpace = &call_requestReferenceSpace,
-        .call_restorePersistentAnchor = &call_restorePersistentAnchor,
-        .call_resumeDepthSensing = &call_resumeDepthSensing,
-        .call_updateRenderState = &call_updateRenderState,
-        .call_updateTargetFrameRate = &call_updateTargetFrameRate,
+        .call_cancelAnimationFrame = if (implemented.call_cancelAnimationFrame) &call_cancelAnimationFrame else null,
+        .call_deletePersistentAnchor = if (implemented.call_deletePersistentAnchor) &call_deletePersistentAnchor else null,
+        .call_end = if (implemented.call_end) &call_end else null,
+        .call_initiateRoomCapture = if (implemented.call_initiateRoomCapture) &call_initiateRoomCapture else null,
+        .call_pauseDepthSensing = if (implemented.call_pauseDepthSensing) &call_pauseDepthSensing else null,
+        .call_requestAnimationFrame = if (implemented.call_requestAnimationFrame) &call_requestAnimationFrame else null,
+        .call_requestHitTestSource = if (implemented.call_requestHitTestSource) &call_requestHitTestSource else null,
+        .call_requestHitTestSourceForTransientInput = if (implemented.call_requestHitTestSourceForTransientInput) &call_requestHitTestSourceForTransientInput else null,
+        .call_requestLightProbe = if (implemented.call_requestLightProbe) &call_requestLightProbe else null,
+        .call_requestReferenceSpace = if (implemented.call_requestReferenceSpace) &call_requestReferenceSpace else null,
+        .call_restorePersistentAnchor = if (implemented.call_restorePersistentAnchor) &call_restorePersistentAnchor else null,
+        .call_resumeDepthSensing = if (implemented.call_resumeDepthSensing) &call_resumeDepthSensing else null,
+        .call_updateRenderState = if (implemented.call_updateRenderState) &call_updateRenderState else null,
+        .call_updateTargetFrameRate = if (implemented.call_updateTargetFrameRate) &call_updateTargetFrameRate else null,
 
         .deinit = &deinit,
     };
@@ -357,19 +359,23 @@ pub const XRSession = struct {
     }
 
     pub fn get_visibilityState(instance: *runtime.Instance) anyerror!XRVisibilityState {
+        if (comptime !implemented.get_visibilityState) @compileError("XRSessionImpl declares no get_visibilityState: XRSession.visibilityState is not implemented");
         return try XRSessionImpl.get_visibilityState(instance);
     }
 
     pub fn get_frameRate(instance: *runtime.Instance) anyerror!?f32 {
+        if (comptime !implemented.get_frameRate) @compileError("XRSessionImpl declares no get_frameRate: XRSession.frameRate is not implemented");
         return try XRSessionImpl.get_frameRate(instance);
     }
 
     pub fn get_supportedFrameRates(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_supportedFrameRates) @compileError("XRSessionImpl declares no get_supportedFrameRates: XRSession.supportedFrameRates is not implemented");
         return try XRSessionImpl.get_supportedFrameRates(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_renderState(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_renderState) @compileError("XRSessionImpl declares no get_renderState: XRSession.renderState is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_renderState) |cached| {
@@ -383,6 +389,7 @@ pub const XRSession = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_inputSources(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_inputSources) @compileError("XRSessionImpl declares no get_inputSources: XRSession.inputSources is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_inputSources) |cached| {
@@ -396,6 +403,7 @@ pub const XRSession = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_trackedSources(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_trackedSources) @compileError("XRSessionImpl declares no get_trackedSources: XRSession.trackedSources is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_trackedSources) |cached| {
@@ -408,10 +416,12 @@ pub const XRSession = struct {
     }
 
     pub fn get_enabledFeatures(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_enabledFeatures) @compileError("XRSessionImpl declares no get_enabledFeatures: XRSession.enabledFeatures is not implemented");
         return try XRSessionImpl.get_enabledFeatures(instance);
     }
 
     pub fn get_isSystemKeyboardSupported(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isSystemKeyboardSupported) @compileError("XRSessionImpl declares no get_isSystemKeyboardSupported: XRSession.isSystemKeyboardSupported is not implemented");
         return try XRSessionImpl.get_isSystemKeyboardSupported(instance);
     }
 
@@ -518,102 +528,135 @@ pub const XRSession = struct {
     }
 
     pub fn get_persistentAnchors(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_persistentAnchors) @compileError("XRSessionImpl declares no get_persistentAnchors: XRSession.persistentAnchors is not implemented");
         return try XRSessionImpl.get_persistentAnchors(instance);
     }
 
     pub fn get_environmentBlendMode(instance: *runtime.Instance) anyerror!XREnvironmentBlendMode {
+        if (comptime !implemented.get_environmentBlendMode) @compileError("XRSessionImpl declares no get_environmentBlendMode: XRSession.environmentBlendMode is not implemented");
         return try XRSessionImpl.get_environmentBlendMode(instance);
     }
 
     pub fn get_interactionMode(instance: *runtime.Instance) anyerror!XRInteractionMode {
+        if (comptime !implemented.get_interactionMode) @compileError("XRSessionImpl declares no get_interactionMode: XRSession.interactionMode is not implemented");
         return try XRSessionImpl.get_interactionMode(instance);
     }
 
     pub fn get_depthUsage(instance: *runtime.Instance) anyerror!XRDepthUsage {
+        if (comptime !implemented.get_depthUsage) @compileError("XRSessionImpl declares no get_depthUsage: XRSession.depthUsage is not implemented");
         return try XRSessionImpl.get_depthUsage(instance);
     }
 
     pub fn get_depthDataFormat(instance: *runtime.Instance) anyerror!XRDepthDataFormat {
+        if (comptime !implemented.get_depthDataFormat) @compileError("XRSessionImpl declares no get_depthDataFormat: XRSession.depthDataFormat is not implemented");
         return try XRSessionImpl.get_depthDataFormat(instance);
     }
 
     pub fn get_depthType(instance: *runtime.Instance) anyerror!?XRDepthType {
+        if (comptime !implemented.get_depthType) @compileError("XRSessionImpl declares no get_depthType: XRSession.depthType is not implemented");
         return try XRSessionImpl.get_depthType(instance);
     }
 
     pub fn get_depthActive(instance: *runtime.Instance) anyerror!?bool {
+        if (comptime !implemented.get_depthActive) @compileError("XRSessionImpl declares no get_depthActive: XRSession.depthActive is not implemented");
         return try XRSessionImpl.get_depthActive(instance);
     }
 
     pub fn get_domOverlayState(instance: *runtime.Instance) anyerror!?XRDOMOverlayState {
+        if (comptime !implemented.get_domOverlayState) @compileError("XRSessionImpl declares no get_domOverlayState: XRSession.domOverlayState is not implemented");
         return try XRSessionImpl.get_domOverlayState(instance);
     }
 
     pub fn get_preferredReflectionFormat(instance: *runtime.Instance) anyerror!XRReflectionFormat {
+        if (comptime !implemented.get_preferredReflectionFormat) @compileError("XRSessionImpl declares no get_preferredReflectionFormat: XRSession.preferredReflectionFormat is not implemented");
         return try XRSessionImpl.get_preferredReflectionFormat(instance);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=Window]
     pub fn get_maxRenderLayers(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxRenderLayers) @compileError("XRSessionImpl declares no get_maxRenderLayers: XRSession.maxRenderLayers is not implemented");
         return try XRSessionImpl.get_maxRenderLayers(instance);
     }
 
     pub fn call_updateTargetFrameRate(instance: *runtime.Instance, rate: f32) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_updateTargetFrameRate) @compileError("XRSessionImpl declares no call_updateTargetFrameRate: XRSession.updateTargetFrameRate is not implemented");
+
         return try XRSessionImpl.call_updateTargetFrameRate(instance, rate);
     }
 
     pub fn call_updateRenderState(instance: *runtime.Instance, state: webidl.Opt(XRRenderStateInit)) anyerror!void {
+        if (comptime !implemented.call_updateRenderState) @compileError("XRSessionImpl declares no call_updateRenderState: XRSession.updateRenderState is not implemented");
+
         return try XRSessionImpl.call_updateRenderState(instance, state);
     }
 
     pub fn call_resumeDepthSensing(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_resumeDepthSensing) @compileError("XRSessionImpl declares no call_resumeDepthSensing: XRSession.resumeDepthSensing is not implemented");
         return try XRSessionImpl.call_resumeDepthSensing(instance);
     }
 
     pub fn call_requestAnimationFrame(instance: *runtime.Instance, callback: XRFrameRequestCallback) anyerror!u32 {
+        if (comptime !implemented.call_requestAnimationFrame) @compileError("XRSessionImpl declares no call_requestAnimationFrame: XRSession.requestAnimationFrame is not implemented");
+
         return try XRSessionImpl.call_requestAnimationFrame(instance, callback);
     }
 
     pub fn call_restorePersistentAnchor(instance: *runtime.Instance, uuid: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_restorePersistentAnchor) @compileError("XRSessionImpl declares no call_restorePersistentAnchor: XRSession.restorePersistentAnchor is not implemented");
+
         return try XRSessionImpl.call_restorePersistentAnchor(instance, uuid);
     }
 
     pub fn call_deletePersistentAnchor(instance: *runtime.Instance, uuid: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_deletePersistentAnchor) @compileError("XRSessionImpl declares no call_deletePersistentAnchor: XRSession.deletePersistentAnchor is not implemented");
+
         return try XRSessionImpl.call_deletePersistentAnchor(instance, uuid);
     }
 
     pub fn call_initiateRoomCapture(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_initiateRoomCapture) @compileError("XRSessionImpl declares no call_initiateRoomCapture: XRSession.initiateRoomCapture is not implemented");
         return try XRSessionImpl.call_initiateRoomCapture(instance);
     }
 
     pub fn call_pauseDepthSensing(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_pauseDepthSensing) @compileError("XRSessionImpl declares no call_pauseDepthSensing: XRSession.pauseDepthSensing is not implemented");
         return try XRSessionImpl.call_pauseDepthSensing(instance);
     }
 
     pub fn call_requestHitTestSourceForTransientInput(instance: *runtime.Instance, options: XRTransientInputHitTestOptionsInit) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestHitTestSourceForTransientInput) @compileError("XRSessionImpl declares no call_requestHitTestSourceForTransientInput: XRSession.requestHitTestSourceForTransientInput is not implemented");
+
         return try XRSessionImpl.call_requestHitTestSourceForTransientInput(instance, options);
     }
 
     pub fn call_requestLightProbe(instance: *runtime.Instance, options: webidl.Opt(XRLightProbeInit)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestLightProbe) @compileError("XRSessionImpl declares no call_requestLightProbe: XRSession.requestLightProbe is not implemented");
+
         return try XRSessionImpl.call_requestLightProbe(instance, options);
     }
 
     pub fn call_cancelAnimationFrame(instance: *runtime.Instance, handle: u32) anyerror!void {
+        if (comptime !implemented.call_cancelAnimationFrame) @compileError("XRSessionImpl declares no call_cancelAnimationFrame: XRSession.cancelAnimationFrame is not implemented");
+
         return try XRSessionImpl.call_cancelAnimationFrame(instance, handle);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_requestReferenceSpace(instance: *runtime.Instance, @"type": XRReferenceSpaceType) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestReferenceSpace) @compileError("XRSessionImpl declares no call_requestReferenceSpace: XRSession.requestReferenceSpace is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try XRSessionImpl.call_requestReferenceSpace(instance, @"type");
     }
 
     pub fn call_requestHitTestSource(instance: *runtime.Instance, options: XRHitTestOptionsInit) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestHitTestSource) @compileError("XRSessionImpl declares no call_requestHitTestSource: XRSession.requestHitTestSource is not implemented");
+
         return try XRSessionImpl.call_requestHitTestSource(instance, options);
     }
 
     pub fn call_end(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_end) @compileError("XRSessionImpl declares no call_end: XRSession.end is not implemented");
         return try XRSessionImpl.call_end(instance);
     }
 
@@ -639,5 +682,64 @@ pub const XRSession = struct {
         "call_requestReferenceSpace",
         "call_requestHitTestSource",
         "call_end",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_visibilityState = @hasDecl(XRSessionImpl, "get_visibilityState"),
+        .get_frameRate = @hasDecl(XRSessionImpl, "get_frameRate"),
+        .get_supportedFrameRates = @hasDecl(XRSessionImpl, "get_supportedFrameRates"),
+        .get_renderState = @hasDecl(XRSessionImpl, "get_renderState"),
+        .get_inputSources = @hasDecl(XRSessionImpl, "get_inputSources"),
+        .get_trackedSources = @hasDecl(XRSessionImpl, "get_trackedSources"),
+        .get_enabledFeatures = @hasDecl(XRSessionImpl, "get_enabledFeatures"),
+        .get_isSystemKeyboardSupported = @hasDecl(XRSessionImpl, "get_isSystemKeyboardSupported"),
+        .get_onend = true,
+        .set_onend = true,
+        .get_oninputsourceschange = true,
+        .set_oninputsourceschange = true,
+        .get_onselect = true,
+        .set_onselect = true,
+        .get_onselectstart = true,
+        .set_onselectstart = true,
+        .get_onselectend = true,
+        .set_onselectend = true,
+        .get_onsqueeze = true,
+        .set_onsqueeze = true,
+        .get_onsqueezestart = true,
+        .set_onsqueezestart = true,
+        .get_onsqueezeend = true,
+        .set_onsqueezeend = true,
+        .get_onvisibilitychange = true,
+        .set_onvisibilitychange = true,
+        .get_onframeratechange = true,
+        .set_onframeratechange = true,
+        .get_persistentAnchors = @hasDecl(XRSessionImpl, "get_persistentAnchors"),
+        .get_environmentBlendMode = @hasDecl(XRSessionImpl, "get_environmentBlendMode"),
+        .get_interactionMode = @hasDecl(XRSessionImpl, "get_interactionMode"),
+        .get_depthUsage = @hasDecl(XRSessionImpl, "get_depthUsage"),
+        .get_depthDataFormat = @hasDecl(XRSessionImpl, "get_depthDataFormat"),
+        .get_depthType = @hasDecl(XRSessionImpl, "get_depthType"),
+        .get_depthActive = @hasDecl(XRSessionImpl, "get_depthActive"),
+        .get_domOverlayState = @hasDecl(XRSessionImpl, "get_domOverlayState"),
+        .get_preferredReflectionFormat = @hasDecl(XRSessionImpl, "get_preferredReflectionFormat"),
+        .get_maxRenderLayers = @hasDecl(XRSessionImpl, "get_maxRenderLayers"),
+        .call_updateTargetFrameRate = @hasDecl(XRSessionImpl, "call_updateTargetFrameRate"),
+        .call_updateRenderState = @hasDecl(XRSessionImpl, "call_updateRenderState"),
+        .call_resumeDepthSensing = @hasDecl(XRSessionImpl, "call_resumeDepthSensing"),
+        .call_requestAnimationFrame = @hasDecl(XRSessionImpl, "call_requestAnimationFrame"),
+        .call_restorePersistentAnchor = @hasDecl(XRSessionImpl, "call_restorePersistentAnchor"),
+        .call_deletePersistentAnchor = @hasDecl(XRSessionImpl, "call_deletePersistentAnchor"),
+        .call_initiateRoomCapture = @hasDecl(XRSessionImpl, "call_initiateRoomCapture"),
+        .call_pauseDepthSensing = @hasDecl(XRSessionImpl, "call_pauseDepthSensing"),
+        .call_requestHitTestSourceForTransientInput = @hasDecl(XRSessionImpl, "call_requestHitTestSourceForTransientInput"),
+        .call_requestLightProbe = @hasDecl(XRSessionImpl, "call_requestLightProbe"),
+        .call_cancelAnimationFrame = @hasDecl(XRSessionImpl, "call_cancelAnimationFrame"),
+        .call_requestReferenceSpace = @hasDecl(XRSessionImpl, "call_requestReferenceSpace"),
+        .call_requestHitTestSource = @hasDecl(XRSessionImpl, "call_requestHitTestSource"),
+        .call_end = @hasDecl(XRSessionImpl, "call_end"),
     };
 };

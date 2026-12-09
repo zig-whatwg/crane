@@ -37,8 +37,9 @@ pub const TextTrackCue = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TextTrackCue", implemented, .{
             .{ "track", "get_track", null },
             .{ "id", "get_id", "set_id" },
             .{ "startTime", "get_startTime", "set_startTime" },
@@ -46,10 +47,11 @@ pub const TextTrackCue = struct {
             .{ "pauseOnExit", "get_pauseOnExit", "set_pauseOnExit" },
             .{ "onenter", "get_onenter", "set_onenter" },
             .{ "onexit", "get_onexit", "set_onexit" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -63,7 +65,7 @@ pub const TextTrackCue = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TextTrackCue", implemented, .{
             .{ "track", "get_track", null },
             .{ "id", "get_id", "set_id" },
             .{ "startTime", "get_startTime", "set_startTime" },
@@ -71,10 +73,10 @@ pub const TextTrackCue = struct {
             .{ "pauseOnExit", "get_pauseOnExit", "set_pauseOnExit" },
             .{ "onenter", "get_onenter", "set_onenter" },
             .{ "onexit", "get_onexit", "set_onexit" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TextTrackCue", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -88,20 +90,20 @@ pub const TextTrackCue = struct {
     );
 
     const delegates = .{
-        .get_endTime = &get_endTime,
-        .get_id = &get_id,
-        .get_onenter = &get_onenter,
-        .get_onexit = &get_onexit,
-        .get_pauseOnExit = &get_pauseOnExit,
-        .get_startTime = &get_startTime,
-        .get_track = &get_track,
+        .get_endTime = if (implemented.get_endTime) &get_endTime else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_onenter = if (implemented.get_onenter) &get_onenter else null,
+        .get_onexit = if (implemented.get_onexit) &get_onexit else null,
+        .get_pauseOnExit = if (implemented.get_pauseOnExit) &get_pauseOnExit else null,
+        .get_startTime = if (implemented.get_startTime) &get_startTime else null,
+        .get_track = if (implemented.get_track) &get_track else null,
 
-        .set_endTime = &set_endTime,
-        .set_id = &set_id,
-        .set_onenter = &set_onenter,
-        .set_onexit = &set_onexit,
-        .set_pauseOnExit = &set_pauseOnExit,
-        .set_startTime = &set_startTime,
+        .set_endTime = if (implemented.set_endTime) &set_endTime else null,
+        .set_id = if (implemented.set_id) &set_id else null,
+        .set_onenter = if (implemented.set_onenter) &set_onenter else null,
+        .set_onexit = if (implemented.set_onexit) &set_onexit else null,
+        .set_pauseOnExit = if (implemented.set_pauseOnExit) &set_pauseOnExit else null,
+        .set_startTime = if (implemented.set_startTime) &set_startTime else null,
 
         .deinit = &deinit,
     };
@@ -194,38 +196,47 @@ pub const TextTrackCue = struct {
     }
 
     pub fn get_track(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_track) @compileError("TextTrackCueImpl declares no get_track: TextTrackCue.track is not implemented");
         return try TextTrackCueImpl.get_track(instance);
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("TextTrackCueImpl declares no get_id: TextTrackCue.id is not implemented");
         return try TextTrackCueImpl.get_id(instance);
     }
 
     pub fn set_id(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_id) @compileError("TextTrackCueImpl declares no set_id: TextTrackCue.id is not implemented");
         try TextTrackCueImpl.set_id(instance, value);
     }
 
     pub fn get_startTime(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_startTime) @compileError("TextTrackCueImpl declares no get_startTime: TextTrackCue.startTime is not implemented");
         return try TextTrackCueImpl.get_startTime(instance);
     }
 
     pub fn set_startTime(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_startTime) @compileError("TextTrackCueImpl declares no set_startTime: TextTrackCue.startTime is not implemented");
         try TextTrackCueImpl.set_startTime(instance, value);
     }
 
     pub fn get_endTime(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_endTime) @compileError("TextTrackCueImpl declares no get_endTime: TextTrackCue.endTime is not implemented");
         return try TextTrackCueImpl.get_endTime(instance);
     }
 
     pub fn set_endTime(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_endTime) @compileError("TextTrackCueImpl declares no set_endTime: TextTrackCue.endTime is not implemented");
         try TextTrackCueImpl.set_endTime(instance, value);
     }
 
     pub fn get_pauseOnExit(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_pauseOnExit) @compileError("TextTrackCueImpl declares no get_pauseOnExit: TextTrackCue.pauseOnExit is not implemented");
         return try TextTrackCueImpl.get_pauseOnExit(instance);
     }
 
     pub fn set_pauseOnExit(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_pauseOnExit) @compileError("TextTrackCueImpl declares no set_pauseOnExit: TextTrackCue.pauseOnExit is not implemented");
         try TextTrackCueImpl.set_pauseOnExit(instance, value);
     }
 
@@ -259,5 +270,25 @@ pub const TextTrackCue = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "set_startTime", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_track = @hasDecl(TextTrackCueImpl, "get_track"),
+        .get_id = @hasDecl(TextTrackCueImpl, "get_id"),
+        .set_id = @hasDecl(TextTrackCueImpl, "set_id"),
+        .get_startTime = @hasDecl(TextTrackCueImpl, "get_startTime"),
+        .set_startTime = @hasDecl(TextTrackCueImpl, "set_startTime"),
+        .get_endTime = @hasDecl(TextTrackCueImpl, "get_endTime"),
+        .set_endTime = @hasDecl(TextTrackCueImpl, "set_endTime"),
+        .get_pauseOnExit = @hasDecl(TextTrackCueImpl, "get_pauseOnExit"),
+        .set_pauseOnExit = @hasDecl(TextTrackCueImpl, "set_pauseOnExit"),
+        .get_onenter = true,
+        .set_onenter = true,
+        .get_onexit = true,
+        .set_onexit = true,
     };
 };

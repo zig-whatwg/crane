@@ -22,13 +22,15 @@ pub const CanvasFilters = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CanvasFilters", implemented, .{
             .{ "filter", "get_filter", "set_filter" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -37,12 +39,12 @@ pub const CanvasFilters = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CanvasFilters", implemented, .{
             .{ "filter", "get_filter", "set_filter" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CanvasFilters", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -65,10 +67,21 @@ pub const CanvasFilters = struct {
     }
 
     pub fn get_filter(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_filter) @compileError("CanvasFiltersImpl declares no get_filter: CanvasFilters.filter is not implemented");
         return try CanvasFiltersImpl.get_filter(instance);
     }
 
     pub fn set_filter(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_filter) @compileError("CanvasFiltersImpl declares no set_filter: CanvasFilters.filter is not implemented");
         try CanvasFiltersImpl.set_filter(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_filter = @hasDecl(CanvasFiltersImpl, "get_filter"),
+        .set_filter = @hasDecl(CanvasFiltersImpl, "set_filter"),
+    };
 };

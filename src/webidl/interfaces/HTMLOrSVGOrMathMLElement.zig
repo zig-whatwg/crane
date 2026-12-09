@@ -24,19 +24,21 @@ pub const HTMLOrSVGOrMathMLElement = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLOrSVGOrMathMLElement", implemented, .{
             .{ "dataset", "get_dataset", null },
             .{ "nonce", "get_nonce", "set_nonce" },
             .{ "autofocus", "get_autofocus", "set_autofocus" },
             .{ "tabIndex", "get_tabIndex", "set_tabIndex" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "focus", "call_focus", 0 },
             .{ "blur", "call_blur", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -48,15 +50,15 @@ pub const HTMLOrSVGOrMathMLElement = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLOrSVGOrMathMLElement", implemented, .{
             .{ "dataset", "get_dataset", null },
             .{ "nonce", "get_nonce", "set_nonce" },
             .{ "autofocus", "get_autofocus", "set_autofocus" },
             .{ "tabIndex", "get_tabIndex", "set_tabIndex" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLOrSVGOrMathMLElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -81,6 +83,7 @@ pub const HTMLOrSVGOrMathMLElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_dataset(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_dataset) @compileError("HTMLOrSVGOrMathMLElementImpl declares no get_dataset: HTMLOrSVGOrMathMLElement.dataset is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_dataset) |cached| {
@@ -93,10 +96,12 @@ pub const HTMLOrSVGOrMathMLElement = struct {
     }
 
     pub fn get_nonce(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_nonce) @compileError("HTMLOrSVGOrMathMLElementImpl declares no get_nonce: HTMLOrSVGOrMathMLElement.nonce is not implemented");
         return try HTMLOrSVGOrMathMLElementImpl.get_nonce(instance);
     }
 
     pub fn set_nonce(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_nonce) @compileError("HTMLOrSVGOrMathMLElementImpl declares no set_nonce: HTMLOrSVGOrMathMLElement.nonce is not implemented");
         try HTMLOrSVGOrMathMLElementImpl.set_nonce(instance, value);
     }
 
@@ -120,6 +125,7 @@ pub const HTMLOrSVGOrMathMLElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_tabIndex(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_tabIndex) @compileError("HTMLOrSVGOrMathMLElementImpl declares no get_tabIndex: HTMLOrSVGOrMathMLElement.tabIndex is not implemented");
         return try HTMLOrSVGOrMathMLElementImpl.get_tabIndex(instance);
     }
 
@@ -134,10 +140,13 @@ pub const HTMLOrSVGOrMathMLElement = struct {
     }
 
     pub fn call_focus(instance: *runtime.Instance, options: webidl.Opt(FocusOptions)) anyerror!void {
+        if (comptime !implemented.call_focus) @compileError("HTMLOrSVGOrMathMLElementImpl declares no call_focus: HTMLOrSVGOrMathMLElement.focus is not implemented");
+
         return try HTMLOrSVGOrMathMLElementImpl.call_focus(instance, options);
     }
 
     pub fn call_blur(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_blur) @compileError("HTMLOrSVGOrMathMLElementImpl declares no call_blur: HTMLOrSVGOrMathMLElement.blur is not implemented");
         return try HTMLOrSVGOrMathMLElementImpl.call_blur(instance);
     }
 
@@ -148,5 +157,21 @@ pub const HTMLOrSVGOrMathMLElement = struct {
     pub const ce_reactions = .{
         "set_autofocus",
         "set_tabIndex",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_dataset = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "get_dataset"),
+        .get_nonce = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "get_nonce"),
+        .set_nonce = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "set_nonce"),
+        .get_autofocus = true,
+        .set_autofocus = true,
+        .get_tabIndex = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "get_tabIndex"),
+        .set_tabIndex = true,
+        .call_focus = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "call_focus"),
+        .call_blur = @hasDecl(HTMLOrSVGOrMathMLElementImpl, "call_blur"),
     };
 };

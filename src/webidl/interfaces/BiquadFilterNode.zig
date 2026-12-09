@@ -41,19 +41,21 @@ pub const BiquadFilterNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BiquadFilterNode", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "frequency", "get_frequency", null },
             .{ "detune", "get_detune", null },
             .{ "Q", "get_Q", null },
             .{ "gain", "get_gain", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getFrequencyResponse", "call_getFrequencyResponse", 3 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -78,18 +80,18 @@ pub const BiquadFilterNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BiquadFilterNode", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "frequency", "get_frequency", null },
             .{ "detune", "get_detune", null },
             .{ "Q", "get_Q", null },
             .{ "gain", "get_gain", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BiquadFilterNode", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -101,15 +103,15 @@ pub const BiquadFilterNode = struct {
     );
 
     const delegates = .{
-        .get_Q = &get_Q,
-        .get_detune = &get_detune,
-        .get_frequency = &get_frequency,
-        .get_gain = &get_gain,
-        .get_type = &get_type,
+        .get_Q = if (implemented.get_Q) &get_Q else null,
+        .get_detune = if (implemented.get_detune) &get_detune else null,
+        .get_frequency = if (implemented.get_frequency) &get_frequency else null,
+        .get_gain = if (implemented.get_gain) &get_gain else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_type = &set_type,
+        .set_type = if (implemented.set_type) &set_type else null,
 
-        .call_getFrequencyResponse = &call_getFrequencyResponse,
+        .call_getFrequencyResponse = if (implemented.call_getFrequencyResponse) &call_getFrequencyResponse else null,
 
         .deinit = &deinit,
     };
@@ -207,6 +209,7 @@ pub const BiquadFilterNode = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, context: *runtime.Instance, options: webidl.Opt(BiquadFilterOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("BiquadFilterNodeImpl declares no call_constructor: BiquadFilterNode's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(BiquadFilterNodeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -231,30 +234,53 @@ pub const BiquadFilterNode = struct {
     };
 
     pub fn get_type(instance: *runtime.Instance) anyerror!BiquadFilterType {
+        if (comptime !implemented.get_type) @compileError("BiquadFilterNodeImpl declares no get_type: BiquadFilterNode.type is not implemented");
         return try BiquadFilterNodeImpl.get_type(instance);
     }
 
     pub fn set_type(instance: *runtime.Instance, value: BiquadFilterType) anyerror!void {
+        if (comptime !implemented.set_type) @compileError("BiquadFilterNodeImpl declares no set_type: BiquadFilterNode.type is not implemented");
         try BiquadFilterNodeImpl.set_type(instance, value);
     }
 
     pub fn get_frequency(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_frequency) @compileError("BiquadFilterNodeImpl declares no get_frequency: BiquadFilterNode.frequency is not implemented");
         return try BiquadFilterNodeImpl.get_frequency(instance);
     }
 
     pub fn get_detune(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_detune) @compileError("BiquadFilterNodeImpl declares no get_detune: BiquadFilterNode.detune is not implemented");
         return try BiquadFilterNodeImpl.get_detune(instance);
     }
 
     pub fn get_Q(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_Q) @compileError("BiquadFilterNodeImpl declares no get_Q: BiquadFilterNode.Q is not implemented");
         return try BiquadFilterNodeImpl.get_Q(instance);
     }
 
     pub fn get_gain(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_gain) @compileError("BiquadFilterNodeImpl declares no get_gain: BiquadFilterNode.gain is not implemented");
         return try BiquadFilterNodeImpl.get_gain(instance);
     }
 
     pub fn call_getFrequencyResponse(instance: *runtime.Instance, frequencyHz: runtime.JSValue, magResponse: runtime.JSValue, phaseResponse: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_getFrequencyResponse) @compileError("BiquadFilterNodeImpl declares no call_getFrequencyResponse: BiquadFilterNode.getFrequencyResponse is not implemented");
+
         return try BiquadFilterNodeImpl.call_getFrequencyResponse(instance, frequencyHz, magResponse, phaseResponse);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = @hasDecl(BiquadFilterNodeImpl, "get_type"),
+        .set_type = @hasDecl(BiquadFilterNodeImpl, "set_type"),
+        .get_frequency = @hasDecl(BiquadFilterNodeImpl, "get_frequency"),
+        .get_detune = @hasDecl(BiquadFilterNodeImpl, "get_detune"),
+        .get_Q = @hasDecl(BiquadFilterNodeImpl, "get_Q"),
+        .get_gain = @hasDecl(BiquadFilterNodeImpl, "get_gain"),
+        .call_getFrequencyResponse = @hasDecl(BiquadFilterNodeImpl, "call_getFrequencyResponse"),
+        .call_constructor = @hasDecl(BiquadFilterNodeImpl, "call_constructor"),
+    };
 };

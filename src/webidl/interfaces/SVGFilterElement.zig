@@ -95,15 +95,16 @@ pub const SVGFilterElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFilterElement", implemented, .{
             .{ "filterUnits", "get_filterUnits", null },
             .{ "primitiveUnits", "get_primitiveUnits", null },
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -116,8 +117,9 @@ pub const SVGFilterElement = struct {
             "height",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -238,17 +240,17 @@ pub const SVGFilterElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFilterElement", implemented, .{
             .{ "filterUnits", "get_filterUnits", null },
             .{ "primitiveUnits", "get_primitiveUnits", null },
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFilterElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -268,12 +270,12 @@ pub const SVGFilterElement = struct {
     );
 
     const delegates = .{
-        .get_filterUnits = &get_filterUnits,
-        .get_height = &get_height,
-        .get_primitiveUnits = &get_primitiveUnits,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_filterUnits = if (implemented.get_filterUnits) &get_filterUnits else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_primitiveUnits = if (implemented.get_primitiveUnits) &get_primitiveUnits else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -368,6 +370,7 @@ pub const SVGFilterElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_filterUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_filterUnits) @compileError("SVGFilterElementImpl declares no get_filterUnits: SVGFilterElement.filterUnits is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_filterUnits) |cached| {
@@ -381,6 +384,7 @@ pub const SVGFilterElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_primitiveUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_primitiveUnits) @compileError("SVGFilterElementImpl declares no get_primitiveUnits: SVGFilterElement.primitiveUnits is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_primitiveUnits) |cached| {
@@ -394,6 +398,7 @@ pub const SVGFilterElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x) @compileError("SVGFilterElementImpl declares no get_x: SVGFilterElement.x is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_x) |cached| {
@@ -407,6 +412,7 @@ pub const SVGFilterElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y) @compileError("SVGFilterElementImpl declares no get_y: SVGFilterElement.y is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_y) |cached| {
@@ -420,6 +426,7 @@ pub const SVGFilterElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_width) @compileError("SVGFilterElementImpl declares no get_width: SVGFilterElement.width is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_width) |cached| {
@@ -433,6 +440,7 @@ pub const SVGFilterElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_height) @compileError("SVGFilterElementImpl declares no get_height: SVGFilterElement.height is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_height) |cached| {
@@ -443,4 +451,17 @@ pub const SVGFilterElement = struct {
         state.own.cached_height = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_filterUnits = @hasDecl(SVGFilterElementImpl, "get_filterUnits"),
+        .get_primitiveUnits = @hasDecl(SVGFilterElementImpl, "get_primitiveUnits"),
+        .get_x = @hasDecl(SVGFilterElementImpl, "get_x"),
+        .get_y = @hasDecl(SVGFilterElementImpl, "get_y"),
+        .get_width = @hasDecl(SVGFilterElementImpl, "get_width"),
+        .get_height = @hasDecl(SVGFilterElementImpl, "get_height"),
+    };
 };

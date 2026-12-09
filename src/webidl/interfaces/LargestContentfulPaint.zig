@@ -34,8 +34,9 @@ pub const LargestContentfulPaint = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LargestContentfulPaint", implemented, .{
             .{ "loadTime", "get_loadTime", null },
             .{ "renderTime", "get_renderTime", null },
             .{ "size", "get_size", null },
@@ -44,12 +45,13 @@ pub const LargestContentfulPaint = struct {
             .{ "element", "get_element", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,7 +62,7 @@ pub const LargestContentfulPaint = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LargestContentfulPaint", implemented, .{
             .{ "loadTime", "get_loadTime", null },
             .{ "renderTime", "get_renderTime", null },
             .{ "size", "get_size", null },
@@ -69,10 +71,10 @@ pub const LargestContentfulPaint = struct {
             .{ "element", "get_element", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LargestContentfulPaint", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -92,31 +94,31 @@ pub const LargestContentfulPaint = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-        .{ "loadTime", @import("interfaces").LargestContentfulPaint, "get_loadTime" },
-        .{ "renderTime", @import("interfaces").LargestContentfulPaint, "get_renderTime" },
-        .{ "size", @import("interfaces").LargestContentfulPaint, "get_size" },
-        .{ "id", @import("interfaces").LargestContentfulPaint, "get_id" },
-        .{ "url", @import("interfaces").LargestContentfulPaint, "get_url" },
-        .{ "paintTime", @import("interfaces").LargestContentfulPaint, "get_paintTime" },
-        .{ "presentationTime", @import("interfaces").LargestContentfulPaint, "get_presentationTime" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+        .{ @import("interfaces").LargestContentfulPaint.implemented.get_loadTime, .{ "loadTime", @import("interfaces").LargestContentfulPaint, "get_loadTime" } },
+        .{ @import("interfaces").LargestContentfulPaint.implemented.get_renderTime, .{ "renderTime", @import("interfaces").LargestContentfulPaint, "get_renderTime" } },
+        .{ @import("interfaces").LargestContentfulPaint.implemented.get_size, .{ "size", @import("interfaces").LargestContentfulPaint, "get_size" } },
+        .{ @import("interfaces").LargestContentfulPaint.implemented.get_id, .{ "id", @import("interfaces").LargestContentfulPaint, "get_id" } },
+        .{ @import("interfaces").LargestContentfulPaint.implemented.get_url, .{ "url", @import("interfaces").LargestContentfulPaint, "get_url" } },
+        .{ @import("interfaces").LargestContentfulPaint.implemented.get_paintTime, .{ "paintTime", @import("interfaces").LargestContentfulPaint, "get_paintTime" } },
+        .{ @import("interfaces").LargestContentfulPaint.implemented.get_presentationTime, .{ "presentationTime", @import("interfaces").LargestContentfulPaint, "get_presentationTime" } },
+    });
 
     const delegates = .{
-        .get_element = &get_element,
-        .get_id = &get_id,
-        .get_loadTime = &get_loadTime,
-        .get_paintTime = &get_paintTime,
-        .get_presentationTime = &get_presentationTime,
-        .get_renderTime = &get_renderTime,
-        .get_size = &get_size,
-        .get_url = &get_url,
+        .get_element = if (implemented.get_element) &get_element else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_loadTime = if (implemented.get_loadTime) &get_loadTime else null,
+        .get_paintTime = if (implemented.get_paintTime) &get_paintTime else null,
+        .get_presentationTime = if (implemented.get_presentationTime) &get_presentationTime else null,
+        .get_renderTime = if (implemented.get_renderTime) &get_renderTime else null,
+        .get_size = if (implemented.get_size) &get_size else null,
+        .get_url = if (implemented.get_url) &get_url else null,
 
         .deinit = &deinit,
     };
@@ -209,26 +211,32 @@ pub const LargestContentfulPaint = struct {
     }
 
     pub fn get_loadTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_loadTime) @compileError("LargestContentfulPaintImpl declares no get_loadTime: LargestContentfulPaint.loadTime is not implemented");
         return try LargestContentfulPaintImpl.get_loadTime(instance);
     }
 
     pub fn get_renderTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_renderTime) @compileError("LargestContentfulPaintImpl declares no get_renderTime: LargestContentfulPaint.renderTime is not implemented");
         return try LargestContentfulPaintImpl.get_renderTime(instance);
     }
 
     pub fn get_size(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_size) @compileError("LargestContentfulPaintImpl declares no get_size: LargestContentfulPaint.size is not implemented");
         return try LargestContentfulPaintImpl.get_size(instance);
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("LargestContentfulPaintImpl declares no get_id: LargestContentfulPaint.id is not implemented");
         return try LargestContentfulPaintImpl.get_id(instance);
     }
 
     pub fn get_url(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_url) @compileError("LargestContentfulPaintImpl declares no get_url: LargestContentfulPaint.url is not implemented");
         return try LargestContentfulPaintImpl.get_url(instance);
     }
 
     pub fn get_element(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_element) @compileError("LargestContentfulPaintImpl declares no get_element: LargestContentfulPaint.element is not implemented");
         return try LargestContentfulPaintImpl.get_element(instance);
     }
 
@@ -237,4 +245,20 @@ pub const LargestContentfulPaint = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub const get_presentationTime = mixins.PaintTimingMixin.get_presentationTime;
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_loadTime = @hasDecl(LargestContentfulPaintImpl, "get_loadTime"),
+        .get_renderTime = @hasDecl(LargestContentfulPaintImpl, "get_renderTime"),
+        .get_size = @hasDecl(LargestContentfulPaintImpl, "get_size"),
+        .get_id = @hasDecl(LargestContentfulPaintImpl, "get_id"),
+        .get_url = @hasDecl(LargestContentfulPaintImpl, "get_url"),
+        .get_element = @hasDecl(LargestContentfulPaintImpl, "get_element"),
+        .get_paintTime = mixins.PaintTimingMixin.implemented.get_paintTime,
+        .get_presentationTime = mixins.PaintTimingMixin.implemented.get_presentationTime,
+        .call_toJSON = true,
+    };
 };

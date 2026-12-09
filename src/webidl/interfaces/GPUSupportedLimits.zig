@@ -30,8 +30,9 @@ pub const GPUSupportedLimits = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPUSupportedLimits", implemented, .{
             .{ "maxTextureDimension1D", "get_maxTextureDimension1D", null },
             .{ "maxTextureDimension2D", "get_maxTextureDimension2D", null },
             .{ "maxTextureDimension3D", "get_maxTextureDimension3D", null },
@@ -68,10 +69,11 @@ pub const GPUSupportedLimits = struct {
             .{ "maxComputeWorkgroupSizeY", "get_maxComputeWorkgroupSizeY", null },
             .{ "maxComputeWorkgroupSizeZ", "get_maxComputeWorkgroupSizeZ", null },
             .{ "maxComputeWorkgroupsPerDimension", "get_maxComputeWorkgroupsPerDimension", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -80,7 +82,7 @@ pub const GPUSupportedLimits = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPUSupportedLimits", implemented, .{
             .{ "maxTextureDimension1D", "get_maxTextureDimension1D", null },
             .{ "maxTextureDimension2D", "get_maxTextureDimension2D", null },
             .{ "maxTextureDimension3D", "get_maxTextureDimension3D", null },
@@ -117,10 +119,10 @@ pub const GPUSupportedLimits = struct {
             .{ "maxComputeWorkgroupSizeY", "get_maxComputeWorkgroupSizeY", null },
             .{ "maxComputeWorkgroupSizeZ", "get_maxComputeWorkgroupSizeZ", null },
             .{ "maxComputeWorkgroupsPerDimension", "get_maxComputeWorkgroupsPerDimension", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPUSupportedLimits", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -134,42 +136,42 @@ pub const GPUSupportedLimits = struct {
     );
 
     const delegates = .{
-        .get_maxBindGroups = &get_maxBindGroups,
-        .get_maxBindGroupsPlusVertexBuffers = &get_maxBindGroupsPlusVertexBuffers,
-        .get_maxBindingsPerBindGroup = &get_maxBindingsPerBindGroup,
-        .get_maxBufferSize = &get_maxBufferSize,
-        .get_maxColorAttachmentBytesPerSample = &get_maxColorAttachmentBytesPerSample,
-        .get_maxColorAttachments = &get_maxColorAttachments,
-        .get_maxComputeInvocationsPerWorkgroup = &get_maxComputeInvocationsPerWorkgroup,
-        .get_maxComputeWorkgroupSizeX = &get_maxComputeWorkgroupSizeX,
-        .get_maxComputeWorkgroupSizeY = &get_maxComputeWorkgroupSizeY,
-        .get_maxComputeWorkgroupSizeZ = &get_maxComputeWorkgroupSizeZ,
-        .get_maxComputeWorkgroupStorageSize = &get_maxComputeWorkgroupStorageSize,
-        .get_maxComputeWorkgroupsPerDimension = &get_maxComputeWorkgroupsPerDimension,
-        .get_maxDynamicStorageBuffersPerPipelineLayout = &get_maxDynamicStorageBuffersPerPipelineLayout,
-        .get_maxDynamicUniformBuffersPerPipelineLayout = &get_maxDynamicUniformBuffersPerPipelineLayout,
-        .get_maxImmediateSize = &get_maxImmediateSize,
-        .get_maxInterStageShaderVariables = &get_maxInterStageShaderVariables,
-        .get_maxSampledTexturesPerShaderStage = &get_maxSampledTexturesPerShaderStage,
-        .get_maxSamplersPerShaderStage = &get_maxSamplersPerShaderStage,
-        .get_maxStorageBufferBindingSize = &get_maxStorageBufferBindingSize,
-        .get_maxStorageBuffersInFragmentStage = &get_maxStorageBuffersInFragmentStage,
-        .get_maxStorageBuffersInVertexStage = &get_maxStorageBuffersInVertexStage,
-        .get_maxStorageBuffersPerShaderStage = &get_maxStorageBuffersPerShaderStage,
-        .get_maxStorageTexturesInFragmentStage = &get_maxStorageTexturesInFragmentStage,
-        .get_maxStorageTexturesInVertexStage = &get_maxStorageTexturesInVertexStage,
-        .get_maxStorageTexturesPerShaderStage = &get_maxStorageTexturesPerShaderStage,
-        .get_maxTextureArrayLayers = &get_maxTextureArrayLayers,
-        .get_maxTextureDimension1D = &get_maxTextureDimension1D,
-        .get_maxTextureDimension2D = &get_maxTextureDimension2D,
-        .get_maxTextureDimension3D = &get_maxTextureDimension3D,
-        .get_maxUniformBufferBindingSize = &get_maxUniformBufferBindingSize,
-        .get_maxUniformBuffersPerShaderStage = &get_maxUniformBuffersPerShaderStage,
-        .get_maxVertexAttributes = &get_maxVertexAttributes,
-        .get_maxVertexBufferArrayStride = &get_maxVertexBufferArrayStride,
-        .get_maxVertexBuffers = &get_maxVertexBuffers,
-        .get_minStorageBufferOffsetAlignment = &get_minStorageBufferOffsetAlignment,
-        .get_minUniformBufferOffsetAlignment = &get_minUniformBufferOffsetAlignment,
+        .get_maxBindGroups = if (implemented.get_maxBindGroups) &get_maxBindGroups else null,
+        .get_maxBindGroupsPlusVertexBuffers = if (implemented.get_maxBindGroupsPlusVertexBuffers) &get_maxBindGroupsPlusVertexBuffers else null,
+        .get_maxBindingsPerBindGroup = if (implemented.get_maxBindingsPerBindGroup) &get_maxBindingsPerBindGroup else null,
+        .get_maxBufferSize = if (implemented.get_maxBufferSize) &get_maxBufferSize else null,
+        .get_maxColorAttachmentBytesPerSample = if (implemented.get_maxColorAttachmentBytesPerSample) &get_maxColorAttachmentBytesPerSample else null,
+        .get_maxColorAttachments = if (implemented.get_maxColorAttachments) &get_maxColorAttachments else null,
+        .get_maxComputeInvocationsPerWorkgroup = if (implemented.get_maxComputeInvocationsPerWorkgroup) &get_maxComputeInvocationsPerWorkgroup else null,
+        .get_maxComputeWorkgroupSizeX = if (implemented.get_maxComputeWorkgroupSizeX) &get_maxComputeWorkgroupSizeX else null,
+        .get_maxComputeWorkgroupSizeY = if (implemented.get_maxComputeWorkgroupSizeY) &get_maxComputeWorkgroupSizeY else null,
+        .get_maxComputeWorkgroupSizeZ = if (implemented.get_maxComputeWorkgroupSizeZ) &get_maxComputeWorkgroupSizeZ else null,
+        .get_maxComputeWorkgroupStorageSize = if (implemented.get_maxComputeWorkgroupStorageSize) &get_maxComputeWorkgroupStorageSize else null,
+        .get_maxComputeWorkgroupsPerDimension = if (implemented.get_maxComputeWorkgroupsPerDimension) &get_maxComputeWorkgroupsPerDimension else null,
+        .get_maxDynamicStorageBuffersPerPipelineLayout = if (implemented.get_maxDynamicStorageBuffersPerPipelineLayout) &get_maxDynamicStorageBuffersPerPipelineLayout else null,
+        .get_maxDynamicUniformBuffersPerPipelineLayout = if (implemented.get_maxDynamicUniformBuffersPerPipelineLayout) &get_maxDynamicUniformBuffersPerPipelineLayout else null,
+        .get_maxImmediateSize = if (implemented.get_maxImmediateSize) &get_maxImmediateSize else null,
+        .get_maxInterStageShaderVariables = if (implemented.get_maxInterStageShaderVariables) &get_maxInterStageShaderVariables else null,
+        .get_maxSampledTexturesPerShaderStage = if (implemented.get_maxSampledTexturesPerShaderStage) &get_maxSampledTexturesPerShaderStage else null,
+        .get_maxSamplersPerShaderStage = if (implemented.get_maxSamplersPerShaderStage) &get_maxSamplersPerShaderStage else null,
+        .get_maxStorageBufferBindingSize = if (implemented.get_maxStorageBufferBindingSize) &get_maxStorageBufferBindingSize else null,
+        .get_maxStorageBuffersInFragmentStage = if (implemented.get_maxStorageBuffersInFragmentStage) &get_maxStorageBuffersInFragmentStage else null,
+        .get_maxStorageBuffersInVertexStage = if (implemented.get_maxStorageBuffersInVertexStage) &get_maxStorageBuffersInVertexStage else null,
+        .get_maxStorageBuffersPerShaderStage = if (implemented.get_maxStorageBuffersPerShaderStage) &get_maxStorageBuffersPerShaderStage else null,
+        .get_maxStorageTexturesInFragmentStage = if (implemented.get_maxStorageTexturesInFragmentStage) &get_maxStorageTexturesInFragmentStage else null,
+        .get_maxStorageTexturesInVertexStage = if (implemented.get_maxStorageTexturesInVertexStage) &get_maxStorageTexturesInVertexStage else null,
+        .get_maxStorageTexturesPerShaderStage = if (implemented.get_maxStorageTexturesPerShaderStage) &get_maxStorageTexturesPerShaderStage else null,
+        .get_maxTextureArrayLayers = if (implemented.get_maxTextureArrayLayers) &get_maxTextureArrayLayers else null,
+        .get_maxTextureDimension1D = if (implemented.get_maxTextureDimension1D) &get_maxTextureDimension1D else null,
+        .get_maxTextureDimension2D = if (implemented.get_maxTextureDimension2D) &get_maxTextureDimension2D else null,
+        .get_maxTextureDimension3D = if (implemented.get_maxTextureDimension3D) &get_maxTextureDimension3D else null,
+        .get_maxUniformBufferBindingSize = if (implemented.get_maxUniformBufferBindingSize) &get_maxUniformBufferBindingSize else null,
+        .get_maxUniformBuffersPerShaderStage = if (implemented.get_maxUniformBuffersPerShaderStage) &get_maxUniformBuffersPerShaderStage else null,
+        .get_maxVertexAttributes = if (implemented.get_maxVertexAttributes) &get_maxVertexAttributes else null,
+        .get_maxVertexBufferArrayStride = if (implemented.get_maxVertexBufferArrayStride) &get_maxVertexBufferArrayStride else null,
+        .get_maxVertexBuffers = if (implemented.get_maxVertexBuffers) &get_maxVertexBuffers else null,
+        .get_minStorageBufferOffsetAlignment = if (implemented.get_minStorageBufferOffsetAlignment) &get_minStorageBufferOffsetAlignment else null,
+        .get_minUniformBufferOffsetAlignment = if (implemented.get_minUniformBufferOffsetAlignment) &get_minUniformBufferOffsetAlignment else null,
 
         .deinit = &deinit,
     };
@@ -260,146 +262,225 @@ pub const GPUSupportedLimits = struct {
     }
 
     pub fn get_maxTextureDimension1D(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxTextureDimension1D) @compileError("GPUSupportedLimitsImpl declares no get_maxTextureDimension1D: GPUSupportedLimits.maxTextureDimension1D is not implemented");
         return try GPUSupportedLimitsImpl.get_maxTextureDimension1D(instance);
     }
 
     pub fn get_maxTextureDimension2D(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxTextureDimension2D) @compileError("GPUSupportedLimitsImpl declares no get_maxTextureDimension2D: GPUSupportedLimits.maxTextureDimension2D is not implemented");
         return try GPUSupportedLimitsImpl.get_maxTextureDimension2D(instance);
     }
 
     pub fn get_maxTextureDimension3D(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxTextureDimension3D) @compileError("GPUSupportedLimitsImpl declares no get_maxTextureDimension3D: GPUSupportedLimits.maxTextureDimension3D is not implemented");
         return try GPUSupportedLimitsImpl.get_maxTextureDimension3D(instance);
     }
 
     pub fn get_maxTextureArrayLayers(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxTextureArrayLayers) @compileError("GPUSupportedLimitsImpl declares no get_maxTextureArrayLayers: GPUSupportedLimits.maxTextureArrayLayers is not implemented");
         return try GPUSupportedLimitsImpl.get_maxTextureArrayLayers(instance);
     }
 
     pub fn get_maxBindGroups(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxBindGroups) @compileError("GPUSupportedLimitsImpl declares no get_maxBindGroups: GPUSupportedLimits.maxBindGroups is not implemented");
         return try GPUSupportedLimitsImpl.get_maxBindGroups(instance);
     }
 
     pub fn get_maxBindGroupsPlusVertexBuffers(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxBindGroupsPlusVertexBuffers) @compileError("GPUSupportedLimitsImpl declares no get_maxBindGroupsPlusVertexBuffers: GPUSupportedLimits.maxBindGroupsPlusVertexBuffers is not implemented");
         return try GPUSupportedLimitsImpl.get_maxBindGroupsPlusVertexBuffers(instance);
     }
 
     pub fn get_maxImmediateSize(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxImmediateSize) @compileError("GPUSupportedLimitsImpl declares no get_maxImmediateSize: GPUSupportedLimits.maxImmediateSize is not implemented");
         return try GPUSupportedLimitsImpl.get_maxImmediateSize(instance);
     }
 
     pub fn get_maxBindingsPerBindGroup(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxBindingsPerBindGroup) @compileError("GPUSupportedLimitsImpl declares no get_maxBindingsPerBindGroup: GPUSupportedLimits.maxBindingsPerBindGroup is not implemented");
         return try GPUSupportedLimitsImpl.get_maxBindingsPerBindGroup(instance);
     }
 
     pub fn get_maxDynamicUniformBuffersPerPipelineLayout(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxDynamicUniformBuffersPerPipelineLayout) @compileError("GPUSupportedLimitsImpl declares no get_maxDynamicUniformBuffersPerPipelineLayout: GPUSupportedLimits.maxDynamicUniformBuffersPerPipelineLayout is not implemented");
         return try GPUSupportedLimitsImpl.get_maxDynamicUniformBuffersPerPipelineLayout(instance);
     }
 
     pub fn get_maxDynamicStorageBuffersPerPipelineLayout(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxDynamicStorageBuffersPerPipelineLayout) @compileError("GPUSupportedLimitsImpl declares no get_maxDynamicStorageBuffersPerPipelineLayout: GPUSupportedLimits.maxDynamicStorageBuffersPerPipelineLayout is not implemented");
         return try GPUSupportedLimitsImpl.get_maxDynamicStorageBuffersPerPipelineLayout(instance);
     }
 
     pub fn get_maxSampledTexturesPerShaderStage(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxSampledTexturesPerShaderStage) @compileError("GPUSupportedLimitsImpl declares no get_maxSampledTexturesPerShaderStage: GPUSupportedLimits.maxSampledTexturesPerShaderStage is not implemented");
         return try GPUSupportedLimitsImpl.get_maxSampledTexturesPerShaderStage(instance);
     }
 
     pub fn get_maxSamplersPerShaderStage(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxSamplersPerShaderStage) @compileError("GPUSupportedLimitsImpl declares no get_maxSamplersPerShaderStage: GPUSupportedLimits.maxSamplersPerShaderStage is not implemented");
         return try GPUSupportedLimitsImpl.get_maxSamplersPerShaderStage(instance);
     }
 
     pub fn get_maxStorageBuffersPerShaderStage(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxStorageBuffersPerShaderStage) @compileError("GPUSupportedLimitsImpl declares no get_maxStorageBuffersPerShaderStage: GPUSupportedLimits.maxStorageBuffersPerShaderStage is not implemented");
         return try GPUSupportedLimitsImpl.get_maxStorageBuffersPerShaderStage(instance);
     }
 
     pub fn get_maxStorageBuffersInVertexStage(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxStorageBuffersInVertexStage) @compileError("GPUSupportedLimitsImpl declares no get_maxStorageBuffersInVertexStage: GPUSupportedLimits.maxStorageBuffersInVertexStage is not implemented");
         return try GPUSupportedLimitsImpl.get_maxStorageBuffersInVertexStage(instance);
     }
 
     pub fn get_maxStorageBuffersInFragmentStage(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxStorageBuffersInFragmentStage) @compileError("GPUSupportedLimitsImpl declares no get_maxStorageBuffersInFragmentStage: GPUSupportedLimits.maxStorageBuffersInFragmentStage is not implemented");
         return try GPUSupportedLimitsImpl.get_maxStorageBuffersInFragmentStage(instance);
     }
 
     pub fn get_maxStorageTexturesPerShaderStage(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxStorageTexturesPerShaderStage) @compileError("GPUSupportedLimitsImpl declares no get_maxStorageTexturesPerShaderStage: GPUSupportedLimits.maxStorageTexturesPerShaderStage is not implemented");
         return try GPUSupportedLimitsImpl.get_maxStorageTexturesPerShaderStage(instance);
     }
 
     pub fn get_maxStorageTexturesInVertexStage(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxStorageTexturesInVertexStage) @compileError("GPUSupportedLimitsImpl declares no get_maxStorageTexturesInVertexStage: GPUSupportedLimits.maxStorageTexturesInVertexStage is not implemented");
         return try GPUSupportedLimitsImpl.get_maxStorageTexturesInVertexStage(instance);
     }
 
     pub fn get_maxStorageTexturesInFragmentStage(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxStorageTexturesInFragmentStage) @compileError("GPUSupportedLimitsImpl declares no get_maxStorageTexturesInFragmentStage: GPUSupportedLimits.maxStorageTexturesInFragmentStage is not implemented");
         return try GPUSupportedLimitsImpl.get_maxStorageTexturesInFragmentStage(instance);
     }
 
     pub fn get_maxUniformBuffersPerShaderStage(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxUniformBuffersPerShaderStage) @compileError("GPUSupportedLimitsImpl declares no get_maxUniformBuffersPerShaderStage: GPUSupportedLimits.maxUniformBuffersPerShaderStage is not implemented");
         return try GPUSupportedLimitsImpl.get_maxUniformBuffersPerShaderStage(instance);
     }
 
     pub fn get_maxUniformBufferBindingSize(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_maxUniformBufferBindingSize) @compileError("GPUSupportedLimitsImpl declares no get_maxUniformBufferBindingSize: GPUSupportedLimits.maxUniformBufferBindingSize is not implemented");
         return try GPUSupportedLimitsImpl.get_maxUniformBufferBindingSize(instance);
     }
 
     pub fn get_maxStorageBufferBindingSize(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_maxStorageBufferBindingSize) @compileError("GPUSupportedLimitsImpl declares no get_maxStorageBufferBindingSize: GPUSupportedLimits.maxStorageBufferBindingSize is not implemented");
         return try GPUSupportedLimitsImpl.get_maxStorageBufferBindingSize(instance);
     }
 
     pub fn get_minUniformBufferOffsetAlignment(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_minUniformBufferOffsetAlignment) @compileError("GPUSupportedLimitsImpl declares no get_minUniformBufferOffsetAlignment: GPUSupportedLimits.minUniformBufferOffsetAlignment is not implemented");
         return try GPUSupportedLimitsImpl.get_minUniformBufferOffsetAlignment(instance);
     }
 
     pub fn get_minStorageBufferOffsetAlignment(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_minStorageBufferOffsetAlignment) @compileError("GPUSupportedLimitsImpl declares no get_minStorageBufferOffsetAlignment: GPUSupportedLimits.minStorageBufferOffsetAlignment is not implemented");
         return try GPUSupportedLimitsImpl.get_minStorageBufferOffsetAlignment(instance);
     }
 
     pub fn get_maxVertexBuffers(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxVertexBuffers) @compileError("GPUSupportedLimitsImpl declares no get_maxVertexBuffers: GPUSupportedLimits.maxVertexBuffers is not implemented");
         return try GPUSupportedLimitsImpl.get_maxVertexBuffers(instance);
     }
 
     pub fn get_maxBufferSize(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_maxBufferSize) @compileError("GPUSupportedLimitsImpl declares no get_maxBufferSize: GPUSupportedLimits.maxBufferSize is not implemented");
         return try GPUSupportedLimitsImpl.get_maxBufferSize(instance);
     }
 
     pub fn get_maxVertexAttributes(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxVertexAttributes) @compileError("GPUSupportedLimitsImpl declares no get_maxVertexAttributes: GPUSupportedLimits.maxVertexAttributes is not implemented");
         return try GPUSupportedLimitsImpl.get_maxVertexAttributes(instance);
     }
 
     pub fn get_maxVertexBufferArrayStride(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxVertexBufferArrayStride) @compileError("GPUSupportedLimitsImpl declares no get_maxVertexBufferArrayStride: GPUSupportedLimits.maxVertexBufferArrayStride is not implemented");
         return try GPUSupportedLimitsImpl.get_maxVertexBufferArrayStride(instance);
     }
 
     pub fn get_maxInterStageShaderVariables(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxInterStageShaderVariables) @compileError("GPUSupportedLimitsImpl declares no get_maxInterStageShaderVariables: GPUSupportedLimits.maxInterStageShaderVariables is not implemented");
         return try GPUSupportedLimitsImpl.get_maxInterStageShaderVariables(instance);
     }
 
     pub fn get_maxColorAttachments(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxColorAttachments) @compileError("GPUSupportedLimitsImpl declares no get_maxColorAttachments: GPUSupportedLimits.maxColorAttachments is not implemented");
         return try GPUSupportedLimitsImpl.get_maxColorAttachments(instance);
     }
 
     pub fn get_maxColorAttachmentBytesPerSample(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxColorAttachmentBytesPerSample) @compileError("GPUSupportedLimitsImpl declares no get_maxColorAttachmentBytesPerSample: GPUSupportedLimits.maxColorAttachmentBytesPerSample is not implemented");
         return try GPUSupportedLimitsImpl.get_maxColorAttachmentBytesPerSample(instance);
     }
 
     pub fn get_maxComputeWorkgroupStorageSize(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxComputeWorkgroupStorageSize) @compileError("GPUSupportedLimitsImpl declares no get_maxComputeWorkgroupStorageSize: GPUSupportedLimits.maxComputeWorkgroupStorageSize is not implemented");
         return try GPUSupportedLimitsImpl.get_maxComputeWorkgroupStorageSize(instance);
     }
 
     pub fn get_maxComputeInvocationsPerWorkgroup(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxComputeInvocationsPerWorkgroup) @compileError("GPUSupportedLimitsImpl declares no get_maxComputeInvocationsPerWorkgroup: GPUSupportedLimits.maxComputeInvocationsPerWorkgroup is not implemented");
         return try GPUSupportedLimitsImpl.get_maxComputeInvocationsPerWorkgroup(instance);
     }
 
     pub fn get_maxComputeWorkgroupSizeX(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxComputeWorkgroupSizeX) @compileError("GPUSupportedLimitsImpl declares no get_maxComputeWorkgroupSizeX: GPUSupportedLimits.maxComputeWorkgroupSizeX is not implemented");
         return try GPUSupportedLimitsImpl.get_maxComputeWorkgroupSizeX(instance);
     }
 
     pub fn get_maxComputeWorkgroupSizeY(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxComputeWorkgroupSizeY) @compileError("GPUSupportedLimitsImpl declares no get_maxComputeWorkgroupSizeY: GPUSupportedLimits.maxComputeWorkgroupSizeY is not implemented");
         return try GPUSupportedLimitsImpl.get_maxComputeWorkgroupSizeY(instance);
     }
 
     pub fn get_maxComputeWorkgroupSizeZ(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxComputeWorkgroupSizeZ) @compileError("GPUSupportedLimitsImpl declares no get_maxComputeWorkgroupSizeZ: GPUSupportedLimits.maxComputeWorkgroupSizeZ is not implemented");
         return try GPUSupportedLimitsImpl.get_maxComputeWorkgroupSizeZ(instance);
     }
 
     pub fn get_maxComputeWorkgroupsPerDimension(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxComputeWorkgroupsPerDimension) @compileError("GPUSupportedLimitsImpl declares no get_maxComputeWorkgroupsPerDimension: GPUSupportedLimits.maxComputeWorkgroupsPerDimension is not implemented");
         return try GPUSupportedLimitsImpl.get_maxComputeWorkgroupsPerDimension(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_maxTextureDimension1D = @hasDecl(GPUSupportedLimitsImpl, "get_maxTextureDimension1D"),
+        .get_maxTextureDimension2D = @hasDecl(GPUSupportedLimitsImpl, "get_maxTextureDimension2D"),
+        .get_maxTextureDimension3D = @hasDecl(GPUSupportedLimitsImpl, "get_maxTextureDimension3D"),
+        .get_maxTextureArrayLayers = @hasDecl(GPUSupportedLimitsImpl, "get_maxTextureArrayLayers"),
+        .get_maxBindGroups = @hasDecl(GPUSupportedLimitsImpl, "get_maxBindGroups"),
+        .get_maxBindGroupsPlusVertexBuffers = @hasDecl(GPUSupportedLimitsImpl, "get_maxBindGroupsPlusVertexBuffers"),
+        .get_maxImmediateSize = @hasDecl(GPUSupportedLimitsImpl, "get_maxImmediateSize"),
+        .get_maxBindingsPerBindGroup = @hasDecl(GPUSupportedLimitsImpl, "get_maxBindingsPerBindGroup"),
+        .get_maxDynamicUniformBuffersPerPipelineLayout = @hasDecl(GPUSupportedLimitsImpl, "get_maxDynamicUniformBuffersPerPipelineLayout"),
+        .get_maxDynamicStorageBuffersPerPipelineLayout = @hasDecl(GPUSupportedLimitsImpl, "get_maxDynamicStorageBuffersPerPipelineLayout"),
+        .get_maxSampledTexturesPerShaderStage = @hasDecl(GPUSupportedLimitsImpl, "get_maxSampledTexturesPerShaderStage"),
+        .get_maxSamplersPerShaderStage = @hasDecl(GPUSupportedLimitsImpl, "get_maxSamplersPerShaderStage"),
+        .get_maxStorageBuffersPerShaderStage = @hasDecl(GPUSupportedLimitsImpl, "get_maxStorageBuffersPerShaderStage"),
+        .get_maxStorageBuffersInVertexStage = @hasDecl(GPUSupportedLimitsImpl, "get_maxStorageBuffersInVertexStage"),
+        .get_maxStorageBuffersInFragmentStage = @hasDecl(GPUSupportedLimitsImpl, "get_maxStorageBuffersInFragmentStage"),
+        .get_maxStorageTexturesPerShaderStage = @hasDecl(GPUSupportedLimitsImpl, "get_maxStorageTexturesPerShaderStage"),
+        .get_maxStorageTexturesInVertexStage = @hasDecl(GPUSupportedLimitsImpl, "get_maxStorageTexturesInVertexStage"),
+        .get_maxStorageTexturesInFragmentStage = @hasDecl(GPUSupportedLimitsImpl, "get_maxStorageTexturesInFragmentStage"),
+        .get_maxUniformBuffersPerShaderStage = @hasDecl(GPUSupportedLimitsImpl, "get_maxUniformBuffersPerShaderStage"),
+        .get_maxUniformBufferBindingSize = @hasDecl(GPUSupportedLimitsImpl, "get_maxUniformBufferBindingSize"),
+        .get_maxStorageBufferBindingSize = @hasDecl(GPUSupportedLimitsImpl, "get_maxStorageBufferBindingSize"),
+        .get_minUniformBufferOffsetAlignment = @hasDecl(GPUSupportedLimitsImpl, "get_minUniformBufferOffsetAlignment"),
+        .get_minStorageBufferOffsetAlignment = @hasDecl(GPUSupportedLimitsImpl, "get_minStorageBufferOffsetAlignment"),
+        .get_maxVertexBuffers = @hasDecl(GPUSupportedLimitsImpl, "get_maxVertexBuffers"),
+        .get_maxBufferSize = @hasDecl(GPUSupportedLimitsImpl, "get_maxBufferSize"),
+        .get_maxVertexAttributes = @hasDecl(GPUSupportedLimitsImpl, "get_maxVertexAttributes"),
+        .get_maxVertexBufferArrayStride = @hasDecl(GPUSupportedLimitsImpl, "get_maxVertexBufferArrayStride"),
+        .get_maxInterStageShaderVariables = @hasDecl(GPUSupportedLimitsImpl, "get_maxInterStageShaderVariables"),
+        .get_maxColorAttachments = @hasDecl(GPUSupportedLimitsImpl, "get_maxColorAttachments"),
+        .get_maxColorAttachmentBytesPerSample = @hasDecl(GPUSupportedLimitsImpl, "get_maxColorAttachmentBytesPerSample"),
+        .get_maxComputeWorkgroupStorageSize = @hasDecl(GPUSupportedLimitsImpl, "get_maxComputeWorkgroupStorageSize"),
+        .get_maxComputeInvocationsPerWorkgroup = @hasDecl(GPUSupportedLimitsImpl, "get_maxComputeInvocationsPerWorkgroup"),
+        .get_maxComputeWorkgroupSizeX = @hasDecl(GPUSupportedLimitsImpl, "get_maxComputeWorkgroupSizeX"),
+        .get_maxComputeWorkgroupSizeY = @hasDecl(GPUSupportedLimitsImpl, "get_maxComputeWorkgroupSizeY"),
+        .get_maxComputeWorkgroupSizeZ = @hasDecl(GPUSupportedLimitsImpl, "get_maxComputeWorkgroupSizeZ"),
+        .get_maxComputeWorkgroupsPerDimension = @hasDecl(GPUSupportedLimitsImpl, "get_maxComputeWorkgroupsPerDimension"),
+    };
 };
