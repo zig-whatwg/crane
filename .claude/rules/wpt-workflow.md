@@ -303,6 +303,40 @@ runners, 8.7 min), so the base is about a third of a window (base 9, tip 8, bug-
 - **`--sample`** adds the fixed 1-in-4 sample of the tip's worklist (`awk 'NR%4==1'` over its
   non-comment lines: about a fifth of a full side's time) to a targeted list.
 
+**Which files an A/B runs is the A/B map's, and merge_gate holds the list to it** (the same
+decision; lane abfast1, [rulings abfast1-3, -4]). `tools/merge_gate_ab_dirs.txt`, read at the merge
+base through `tools/ab_dirs.zig` (the cost-row map's design: `<path pattern> TAB <worklist prefixes |
+* | - | none> TAB why`, first match wins), maps each changed path:
+
+- `*` WIDE, the whole worklist (`--full`): the runner and its list, build.zig and the build files,
+  the engine adapter, the Browser and its event loop, the bindings' core and codegen, the DOM's core
+  (nodes, trees, events, documents, navigables, about 40 named files), src/html's script, parser,
+  navigation, window and workers, the platform's adapters, posix and curl, url, infra, base, process;
+- prefixes: every other area, by its files (impls and generated interfaces by name, the rest of
+  src/dom file by file, src/html's feature files);
+- `-` the sample alone (a file the runner links that no directory is its own), `none` no A/B (a
+  file no runner on the A/B hosts links: another OS's adapter, another engine, the runner's unit tests);
+- a path no line names (docs, specs, `*_test.zig`, tools outside the runner) needs no A/B and no
+  `ab-waived` ruling.
+
+A targeted A/B's list is the matched prefixes' worklist files, `--sample`, and the Crane tests the
+lane's tests/wpt gitlink changes (read through the submodule: a changed Crane test by name, a changed
+Crane helper all of crane/, any other WPT file - an update of the tree - the whole worklist).
+`merge_gate --ab-plan --tip=<sha>` prints the wpt_ab options. merge_gate refuses an A/B whose
+`list.txt` (copy it beside `ab.log` into evidence/) lacks a file the diff needs, or is not the list the
+A/B ran (wpt_ab logs its sha256), and an A/B whose base is not its tip's merge base with main (or a
+commit that differs from it only in docs: an older base counts main's own changes as the lane's, or
+hides a loss of something main fixed since). A lane may always run more. `zig build test` holds every
+worklist directory (html/, css/ and dom/ to their second level) to a targeted line and every prefix to
+a worklist file (`zig build test-ab-dirs`).
+
+Replayed over the 62 lane A/Bs of 2026-12-01 to 12-09: the brief's first WIDE set (all of src/dom,
+src/webidl, src/browser, src/html, the build files) made 57 FULL, the map above 54, where 26 had run
+FULL. Most of the rest touched what the old written rule already sent to FULL (the engine adapter,
+the event loop, codegen output, the curl kit's build): the map enforces it. The time comes from
+sharing main's side: on server2, a store read in place of a base run took stylerecalc1's 6,162-file
+window from 5 to 3 minutes and snap1's full one from 18 to 8, with the original verdicts.
+
 ### The runner's build modes
 
 **The production runner's modes are the release console's** (above):
