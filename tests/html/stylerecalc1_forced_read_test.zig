@@ -1115,6 +1115,47 @@ test "a button inserted before a form's default button takes :default from it, t
     try helpers.onFreshThread(defaultButtonFollowsInsertion);
 }
 
+/// Batch 6 (F): an element that anchors only :has() in subject compounds
+/// (`body:has(.flag)`) is itself what a change of an argument reaches - not
+/// its subtree - even when the sheets' other :has() rules are non-subject
+/// with a featureless subject (`.card:has(.flag2) > *`): Blink's
+/// AffectedBySubjectHas vs AffectedByNonSubjectHas, per element.
+fn subjectHasAnchorsChangeAlone() !void {
+    const page = try openHasCards("body:has(.flag) { outline-color: rgb(1, 2, 3); } .card:has(.flag2) > * { color: rgb(4, 5, 6); }", "");
+    defer page.close();
+    try expectResolutions(page, "an argument class under a subject anchor", "$('card5').querySelector('.meta span').classList.add('flag'); $('card20').clientHeight;", 1, 60);
+    try page.run(
+        \\if (getComputedStyle(document.body).outlineColor !== 'rgb(1, 2, 3)') throw new Error('body: ' + getComputedStyle(document.body).outlineColor);
+        \\$('card5').querySelector('.meta span').classList.remove('flag');
+        \\if (getComputedStyle(document.body).outlineColor === 'rgb(1, 2, 3)') throw new Error('body still matches');
+        \\$('card6').querySelector('.meta span').classList.add('flag2');
+        \\if (getComputedStyle($('title6')).color !== 'rgb(4, 5, 6)') throw new Error('title6: ' + getComputedStyle($('title6')).color);
+        \\if (getComputedStyle($('title7')).color === 'rgb(4, 5, 6)') throw new Error('title7 matched');
+    );
+}
+
+test "an element anchoring only subject :has() is what a change of an argument reaches, not its subtree, to exact values" {
+    try helpers.onFreshThread(subjectHasAnchorsChangeAlone);
+}
+
+/// Batch 6 (F): a subject compound naming nothing itself but an :is() whose
+/// every argument names a class gives the descendant set those classes
+/// (Blink's ExtractInvalidationSetFeaturesFromSelectorList: NarrowToFeatures).
+fn isSubjectsNarrowTheirSets() !void {
+    const page = try openHasCards(".zone9 :is(.title, .meta) { background-color: rgb(7, 8, 9); }", "");
+    defer page.close();
+    try expectResolutions(page, "class zone9 on the section", "$('section').classList.add('zone9'); $('card20').clientHeight;", 250, 1600);
+    try page.run(
+        \\if (getComputedStyle($('title11')).backgroundColor !== 'rgb(7, 8, 9)') throw new Error('title11: ' + getComputedStyle($('title11')).backgroundColor);
+        \\if (getComputedStyle($('card11').querySelector('.meta')).backgroundColor !== 'rgb(7, 8, 9)') throw new Error('meta11');
+        \\if (getComputedStyle($('card11').querySelector('.list')).backgroundColor === 'rgb(7, 8, 9)') throw new Error('list11 matched');
+    );
+}
+
+test "an :is() subject whose every argument names a class narrows the descendant set to those classes, to exact values" {
+    try helpers.onFreshThread(isSubjectsNarrowTheirSets);
+}
+
 fn unchangedValuesReachNoStyle() !void {
     const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
     defer page.close();
