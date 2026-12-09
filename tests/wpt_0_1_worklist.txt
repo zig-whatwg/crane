@@ -2,7 +2,7 @@
 # Do not hand-edit. Change the INCLUDE/EXCLUDE tables in that
 # script, which carry the reason for every decision, and re-run it.
 # 17686 sources (17073 testharness, 613 crashtests: tests/wpt_0_1_crashtests.txt), 22552 test URLs
-# of which 2528 are Crane's own tests (crane/, the WPT fork at 752e749bae): 2710 test URLs
+# of which 2528 are Crane's own tests (crane/, the WPT fork at 410d214824): 2710 test URLs
 FileAPI/Blob-methods-from-detached-frame.html
 FileAPI/BlobURL/cross-partition-navigation.https.html
 FileAPI/BlobURL/cross-partition-self-fetch.https.html
