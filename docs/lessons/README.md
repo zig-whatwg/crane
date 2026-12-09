@@ -1550,6 +1550,7 @@ A lane brief now carries the lessons chosen for its batch.
 - [A wait for an event matches its own marker, and a stopped keeper is waited for](testing-a-wait-for-an-event-matches-its-own-marker-and-a-stopped-keeper-is-waited-for.md) - A wait on an append-only log matches a marker only the awaited event carries; a stopped process counts as stopped once its pid is gone.
 
 - [Give each owner its own leak-checking allocator to expose wrong-allocator frees](testing-give-each-owner-its-own-leak-checking-allocator-to-expose-wrong-allocator-frees.md) - One heap on both sides of an ownership boundary hides every wrong free across it: a test needs two allocators, and the shorter-lived one ended first.
+- [Page.navigate answers at ready-to-commit - wait for the load before scripting the new document](testing-page-navigate-answers-at-ready-to-commit-wait-for-the-load-before-scripting.md) - A CDP command's answer is not the state change it asked for: Page.navigate's answer means "about to commit", so wait for the new document's own event before touching it.
 
 ### Debugging
 - [A crash record goes to disk before stderr, because stderr may belong to someone who keeps nothing](debugging-a-crash-record-goes-to-disk-before-stderr.md) - Write the crash record that must survive first, to a file chosen at startup, and test it with stderr closed and with a dead pipe. stderr is a courtesy to whoever is watching, not the record.
@@ -1769,6 +1770,7 @@ A lane brief now carries the lessons chosen for its batch.
 - [A restart must wait for the processes it signalled, not only for their sockets](debugging-a-restart-must-wait-for-the-processes-it-signalled-not-only-for-their-sockets.md) - a stop is done when every process it signalled is gone; waiting only for the sockets leaves deadlocked roots piling up one restart at a time.
 - [A memo that lasts until the next style update cannot help a row that reads after every change](performance-a-memo-that-lasts-until-the-next-style-update-cannot-help-a-row-that-reads-after-every-change.md) - Ask what clears a cache in the bar's own loop before you build it; sample the row first (one short window) and cut the work every iteration pays.
 - [A flag only the rendering update clears stays set in a document without animations](debugging-a-flag-only-the-rendering-update-clears-stays-set-in-a-document-without-animations.md) - Key a cache on a counter every resolution moves, and give its red a document without transitions: a fixture that declares one hides the bug.
+- [lldb's follow-fork-mode child follows the first fork, not the test process](debugging-lldb-follow-fork-child-follows-the-first-fork-not-the-test-process.md) - A follow-fork debugger watches the first child, not the one you mean: verify in every run's log that the followed process is the test binary before counting the run as coverage.
 
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**
