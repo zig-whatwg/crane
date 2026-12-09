@@ -1103,9 +1103,10 @@ in lane conc1's B2 window on chat3:
 | the taken rule, in steps 3, 5, 7 (9) | 0 | 81% | 47% |
 
 The window the 5% guard saves holds rows the full method reads OVER level against level with one
-launch a side on the low level, a level the first 3 launches never reach. A whole-suite pair took
-about 80 minutes; adaptive, about 50; one that needs no memory pass, about 25; a targeted one (lane
-dns1's curl change: the network rows and the baseline), a few minutes. Of the 83 real pairs replayed,
+launch a side on the low level, a level the first 3 launches never reach. Measured on one pair of
+consoles on chat.local (lane snap1's, below): the whole suite at full counts took 77 minutes, adaptive
+63 (25 of 35 pages went on in the default pass, 21 in the memory pass); a targeted window without the
+memory pass (the parser line's 14 pages) 7. Of the 83 real pairs replayed,
 the row map makes 15 targeted (each `src/webidl/impls/<Name>.zig` maps to the rows that call that
 interface; the interfaces every page reaches, the generated interfaces and the codegen stay whole-suite)
 and 68 whole-suite: the adaptive launches carry most of the saving.
