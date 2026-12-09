@@ -63,8 +63,9 @@ pub const WorkerGlobalScope = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Worker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WorkerGlobalScope", implemented, .{
             .{ "self", "get_self", null },
             .{ "location", "get_location", null },
             .{ "navigator", "get_navigator", null },
@@ -84,7 +85,7 @@ pub const WorkerGlobalScope = struct {
             .{ "caches", "get_caches", null },
             .{ "trustedTypes", "get_trustedTypes", null },
             .{ "crypto", "get_crypto", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -94,8 +95,9 @@ pub const WorkerGlobalScope = struct {
             "crypto",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "importScripts", "call_importScripts", 0 },
             .{ "reportError", "call_reportError", 1 },
             .{ "btoa", "call_btoa", 1 },
@@ -108,7 +110,7 @@ pub const WorkerGlobalScope = struct {
             .{ "createImageBitmap", "call_createImageBitmap", 1 },
             .{ "structuredClone", "call_structuredClone", 1 },
             .{ "fetch", "call_fetch", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -135,7 +137,7 @@ pub const WorkerGlobalScope = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WorkerGlobalScope", implemented, .{
             .{ "self", "get_self", null },
             .{ "location", "get_location", null },
             .{ "navigator", "get_navigator", null },
@@ -155,10 +157,10 @@ pub const WorkerGlobalScope = struct {
             .{ "caches", "get_caches", null },
             .{ "trustedTypes", "get_trustedTypes", null },
             .{ "crypto", "get_crypto", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WorkerGlobalScope", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -182,48 +184,48 @@ pub const WorkerGlobalScope = struct {
     );
 
     const delegates = .{
-        .get_caches = &get_caches,
-        .get_crossOriginIsolated = &get_crossOriginIsolated,
-        .get_crypto = &get_crypto,
-        .get_fonts = &get_fonts,
-        .get_indexedDB = &get_indexedDB,
-        .get_isSecureContext = &get_isSecureContext,
-        .get_location = &get_location,
-        .get_navigator = &get_navigator,
-        .get_onerror = &get_onerror,
-        .get_onlanguagechange = &get_onlanguagechange,
-        .get_onoffline = &get_onoffline,
-        .get_ononline = &get_ononline,
-        .get_onrejectionhandled = &get_onrejectionhandled,
-        .get_onunhandledrejection = &get_onunhandledrejection,
-        .get_origin = &get_origin,
-        .get_performance = &get_performance,
-        .get_scheduler = &get_scheduler,
-        .get_self = &get_self,
-        .get_trustedTypes = &get_trustedTypes,
+        .get_caches = if (implemented.get_caches) &get_caches else null,
+        .get_crossOriginIsolated = if (implemented.get_crossOriginIsolated) &get_crossOriginIsolated else null,
+        .get_crypto = if (implemented.get_crypto) &get_crypto else null,
+        .get_fonts = if (implemented.get_fonts) &get_fonts else null,
+        .get_indexedDB = if (implemented.get_indexedDB) &get_indexedDB else null,
+        .get_isSecureContext = if (implemented.get_isSecureContext) &get_isSecureContext else null,
+        .get_location = if (implemented.get_location) &get_location else null,
+        .get_navigator = if (implemented.get_navigator) &get_navigator else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onlanguagechange = if (implemented.get_onlanguagechange) &get_onlanguagechange else null,
+        .get_onoffline = if (implemented.get_onoffline) &get_onoffline else null,
+        .get_ononline = if (implemented.get_ononline) &get_ononline else null,
+        .get_onrejectionhandled = if (implemented.get_onrejectionhandled) &get_onrejectionhandled else null,
+        .get_onunhandledrejection = if (implemented.get_onunhandledrejection) &get_onunhandledrejection else null,
+        .get_origin = if (implemented.get_origin) &get_origin else null,
+        .get_performance = if (implemented.get_performance) &get_performance else null,
+        .get_scheduler = if (implemented.get_scheduler) &get_scheduler else null,
+        .get_self = if (implemented.get_self) &get_self else null,
+        .get_trustedTypes = if (implemented.get_trustedTypes) &get_trustedTypes else null,
 
-        .set_onerror = &set_onerror,
-        .set_onlanguagechange = &set_onlanguagechange,
-        .set_onoffline = &set_onoffline,
-        .set_ononline = &set_ononline,
-        .set_onrejectionhandled = &set_onrejectionhandled,
-        .set_onunhandledrejection = &set_onunhandledrejection,
-        .set_origin = &set_origin,
-        .set_performance = &set_performance,
-        .set_scheduler = &set_scheduler,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onlanguagechange = if (implemented.set_onlanguagechange) &set_onlanguagechange else null,
+        .set_onoffline = if (implemented.set_onoffline) &set_onoffline else null,
+        .set_ononline = if (implemented.set_ononline) &set_ononline else null,
+        .set_onrejectionhandled = if (implemented.set_onrejectionhandled) &set_onrejectionhandled else null,
+        .set_onunhandledrejection = if (implemented.set_onunhandledrejection) &set_onunhandledrejection else null,
+        .set_origin = if (implemented.set_origin) &set_origin else null,
+        .set_performance = if (implemented.set_performance) &set_performance else null,
+        .set_scheduler = if (implemented.set_scheduler) &set_scheduler else null,
 
-        .call_atob = &call_atob,
-        .call_btoa = &call_btoa,
-        .call_clearInterval = &call_clearInterval,
-        .call_clearTimeout = &call_clearTimeout,
-        .call_createImageBitmap = &call_createImageBitmap,
-        .call_fetch = &call_fetch,
-        .call_importScripts = &call_importScripts,
-        .call_queueMicrotask = &call_queueMicrotask,
-        .call_reportError = &call_reportError,
-        .call_setInterval = &call_setInterval,
-        .call_setTimeout = &call_setTimeout,
-        .call_structuredClone = &call_structuredClone,
+        .call_atob = if (implemented.call_atob) &call_atob else null,
+        .call_btoa = if (implemented.call_btoa) &call_btoa else null,
+        .call_clearInterval = if (implemented.call_clearInterval) &call_clearInterval else null,
+        .call_clearTimeout = if (implemented.call_clearTimeout) &call_clearTimeout else null,
+        .call_createImageBitmap = if (implemented.call_createImageBitmap) &call_createImageBitmap else null,
+        .call_fetch = if (implemented.call_fetch) &call_fetch else null,
+        .call_importScripts = if (implemented.call_importScripts) &call_importScripts else null,
+        .call_queueMicrotask = if (implemented.call_queueMicrotask) &call_queueMicrotask else null,
+        .call_reportError = if (implemented.call_reportError) &call_reportError else null,
+        .call_setInterval = if (implemented.call_setInterval) &call_setInterval else null,
+        .call_setTimeout = if (implemented.call_setTimeout) &call_setTimeout else null,
+        .call_structuredClone = if (implemented.call_structuredClone) &call_structuredClone else null,
 
         .deinit = &deinit,
     };
@@ -317,14 +319,17 @@ pub const WorkerGlobalScope = struct {
     }
 
     pub fn get_self(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_self) @compileError("WorkerGlobalScopeImpl declares no get_self: WorkerGlobalScope.self is not implemented");
         return try WorkerGlobalScopeImpl.get_self(instance);
     }
 
     pub fn get_location(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_location) @compileError("WorkerGlobalScopeImpl declares no get_location: WorkerGlobalScope.location is not implemented");
         return try WorkerGlobalScopeImpl.get_location(instance);
     }
 
     pub fn get_navigator(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_navigator) @compileError("WorkerGlobalScopeImpl declares no get_navigator: WorkerGlobalScope.navigator is not implemented");
         return try WorkerGlobalScopeImpl.get_navigator(instance);
     }
 
@@ -466,6 +471,8 @@ pub const WorkerGlobalScope = struct {
     pub const call_createImageBitmap = mixins.WindowOrWorkerGlobalScope.call_createImageBitmap;
 
     pub fn call_importScripts(instance: *runtime.Instance, urls: []const TrustedScriptURLOrUSVString) anyerror!void {
+        if (comptime !implemented.call_importScripts) @compileError("WorkerGlobalScopeImpl declares no call_importScripts: WorkerGlobalScope.importScripts is not implemented");
+
         return try WorkerGlobalScopeImpl.call_importScripts(instance, urls);
     }
 
@@ -502,5 +509,52 @@ pub const WorkerGlobalScope = struct {
         "call_createImageBitmap",
         "call_createImageBitmap__1",
         "call_fetch",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_self = @hasDecl(WorkerGlobalScopeImpl, "get_self"),
+        .get_location = @hasDecl(WorkerGlobalScopeImpl, "get_location"),
+        .get_navigator = @hasDecl(WorkerGlobalScopeImpl, "get_navigator"),
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_onlanguagechange = true,
+        .set_onlanguagechange = true,
+        .get_onoffline = true,
+        .set_onoffline = true,
+        .get_ononline = true,
+        .set_ononline = true,
+        .get_onrejectionhandled = true,
+        .set_onrejectionhandled = true,
+        .get_onunhandledrejection = true,
+        .set_onunhandledrejection = true,
+        .get_fonts = mixins.FontFaceSource.implemented.get_fonts,
+        .get_origin = mixins.WindowOrWorkerGlobalScope.implemented.get_origin,
+        .set_origin = mixins.WindowOrWorkerGlobalScope.implemented.set_origin,
+        .get_isSecureContext = mixins.WindowOrWorkerGlobalScope.implemented.get_isSecureContext,
+        .get_crossOriginIsolated = mixins.WindowOrWorkerGlobalScope.implemented.get_crossOriginIsolated,
+        .get_indexedDB = mixins.WindowOrWorkerGlobalScope.implemented.get_indexedDB,
+        .get_performance = mixins.WindowOrWorkerGlobalScope.implemented.get_performance,
+        .set_performance = mixins.WindowOrWorkerGlobalScope.implemented.set_performance,
+        .get_scheduler = mixins.WindowOrWorkerGlobalScope.implemented.get_scheduler,
+        .set_scheduler = mixins.WindowOrWorkerGlobalScope.implemented.set_scheduler,
+        .get_caches = mixins.WindowOrWorkerGlobalScope.implemented.get_caches,
+        .get_trustedTypes = mixins.WindowOrWorkerGlobalScope.implemented.get_trustedTypes,
+        .get_crypto = mixins.WindowOrWorkerGlobalScope.implemented.get_crypto,
+        .call_setTimeout = mixins.WindowOrWorkerGlobalScope.implemented.call_setTimeout,
+        .call_structuredClone = mixins.WindowOrWorkerGlobalScope.implemented.call_structuredClone,
+        .call_atob = mixins.WindowOrWorkerGlobalScope.implemented.call_atob,
+        .call_btoa = mixins.WindowOrWorkerGlobalScope.implemented.call_btoa,
+        .call_reportError = mixins.WindowOrWorkerGlobalScope.implemented.call_reportError,
+        .call_setInterval = mixins.WindowOrWorkerGlobalScope.implemented.call_setInterval,
+        .call_queueMicrotask = mixins.WindowOrWorkerGlobalScope.implemented.call_queueMicrotask,
+        .call_createImageBitmap = mixins.WindowOrWorkerGlobalScope.implemented.call_createImageBitmap,
+        .call_importScripts = @hasDecl(WorkerGlobalScopeImpl, "call_importScripts"),
+        .call_fetch = mixins.WindowOrWorkerGlobalScope.implemented.call_fetch,
+        .call_clearInterval = mixins.WindowOrWorkerGlobalScope.implemented.call_clearInterval,
+        .call_clearTimeout = mixins.WindowOrWorkerGlobalScope.implemented.call_clearTimeout,
     };
 };

@@ -43,8 +43,9 @@ pub const USBDevice = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{ "SharedWorker", "ServiceWorker" };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("USBDevice", implemented, .{
             .{ "usbVersionMajor", "get_usbVersionMajor", null },
             .{ "usbVersionMinor", "get_usbVersionMinor", null },
             .{ "usbVersionSubminor", "get_usbVersionSubminor", null },
@@ -62,7 +63,7 @@ pub const USBDevice = struct {
             .{ "configuration", "get_configuration", null },
             .{ "configurations", "get_configurations", null },
             .{ "opened", "get_opened", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -70,8 +71,9 @@ pub const USBDevice = struct {
             "configurations",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "open", "call_open", 0 },
             .{ "close", "call_close", 0 },
             .{ "forget", "call_forget", 0 },
@@ -87,7 +89,7 @@ pub const USBDevice = struct {
             .{ "isochronousTransferIn", "call_isochronousTransferIn", 2 },
             .{ "isochronousTransferOut", "call_isochronousTransferOut", 3 },
             .{ "reset", "call_reset", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -112,7 +114,7 @@ pub const USBDevice = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("USBDevice", implemented, .{
             .{ "usbVersionMajor", "get_usbVersionMajor", null },
             .{ "usbVersionMinor", "get_usbVersionMinor", null },
             .{ "usbVersionSubminor", "get_usbVersionSubminor", null },
@@ -130,10 +132,10 @@ pub const USBDevice = struct {
             .{ "configuration", "get_configuration", null },
             .{ "configurations", "get_configurations", null },
             .{ "opened", "get_opened", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("USBDevice", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -147,39 +149,39 @@ pub const USBDevice = struct {
     );
 
     const delegates = .{
-        .get_configuration = &get_configuration,
-        .get_configurations = &get_configurations,
-        .get_deviceClass = &get_deviceClass,
-        .get_deviceProtocol = &get_deviceProtocol,
-        .get_deviceSubclass = &get_deviceSubclass,
-        .get_deviceVersionMajor = &get_deviceVersionMajor,
-        .get_deviceVersionMinor = &get_deviceVersionMinor,
-        .get_deviceVersionSubminor = &get_deviceVersionSubminor,
-        .get_manufacturerName = &get_manufacturerName,
-        .get_opened = &get_opened,
-        .get_productId = &get_productId,
-        .get_productName = &get_productName,
-        .get_serialNumber = &get_serialNumber,
-        .get_usbVersionMajor = &get_usbVersionMajor,
-        .get_usbVersionMinor = &get_usbVersionMinor,
-        .get_usbVersionSubminor = &get_usbVersionSubminor,
-        .get_vendorId = &get_vendorId,
+        .get_configuration = if (implemented.get_configuration) &get_configuration else null,
+        .get_configurations = if (implemented.get_configurations) &get_configurations else null,
+        .get_deviceClass = if (implemented.get_deviceClass) &get_deviceClass else null,
+        .get_deviceProtocol = if (implemented.get_deviceProtocol) &get_deviceProtocol else null,
+        .get_deviceSubclass = if (implemented.get_deviceSubclass) &get_deviceSubclass else null,
+        .get_deviceVersionMajor = if (implemented.get_deviceVersionMajor) &get_deviceVersionMajor else null,
+        .get_deviceVersionMinor = if (implemented.get_deviceVersionMinor) &get_deviceVersionMinor else null,
+        .get_deviceVersionSubminor = if (implemented.get_deviceVersionSubminor) &get_deviceVersionSubminor else null,
+        .get_manufacturerName = if (implemented.get_manufacturerName) &get_manufacturerName else null,
+        .get_opened = if (implemented.get_opened) &get_opened else null,
+        .get_productId = if (implemented.get_productId) &get_productId else null,
+        .get_productName = if (implemented.get_productName) &get_productName else null,
+        .get_serialNumber = if (implemented.get_serialNumber) &get_serialNumber else null,
+        .get_usbVersionMajor = if (implemented.get_usbVersionMajor) &get_usbVersionMajor else null,
+        .get_usbVersionMinor = if (implemented.get_usbVersionMinor) &get_usbVersionMinor else null,
+        .get_usbVersionSubminor = if (implemented.get_usbVersionSubminor) &get_usbVersionSubminor else null,
+        .get_vendorId = if (implemented.get_vendorId) &get_vendorId else null,
 
-        .call_claimInterface = &call_claimInterface,
-        .call_clearHalt = &call_clearHalt,
-        .call_close = &call_close,
-        .call_controlTransferIn = &call_controlTransferIn,
-        .call_controlTransferOut = &call_controlTransferOut,
-        .call_forget = &call_forget,
-        .call_isochronousTransferIn = &call_isochronousTransferIn,
-        .call_isochronousTransferOut = &call_isochronousTransferOut,
-        .call_open = &call_open,
-        .call_releaseInterface = &call_releaseInterface,
-        .call_reset = &call_reset,
-        .call_selectAlternateInterface = &call_selectAlternateInterface,
-        .call_selectConfiguration = &call_selectConfiguration,
-        .call_transferIn = &call_transferIn,
-        .call_transferOut = &call_transferOut,
+        .call_claimInterface = if (implemented.call_claimInterface) &call_claimInterface else null,
+        .call_clearHalt = if (implemented.call_clearHalt) &call_clearHalt else null,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_controlTransferIn = if (implemented.call_controlTransferIn) &call_controlTransferIn else null,
+        .call_controlTransferOut = if (implemented.call_controlTransferOut) &call_controlTransferOut else null,
+        .call_forget = if (implemented.call_forget) &call_forget else null,
+        .call_isochronousTransferIn = if (implemented.call_isochronousTransferIn) &call_isochronousTransferIn else null,
+        .call_isochronousTransferOut = if (implemented.call_isochronousTransferOut) &call_isochronousTransferOut else null,
+        .call_open = if (implemented.call_open) &call_open else null,
+        .call_releaseInterface = if (implemented.call_releaseInterface) &call_releaseInterface else null,
+        .call_reset = if (implemented.call_reset) &call_reset else null,
+        .call_selectAlternateInterface = if (implemented.call_selectAlternateInterface) &call_selectAlternateInterface else null,
+        .call_selectConfiguration = if (implemented.call_selectConfiguration) &call_selectConfiguration else null,
+        .call_transferIn = if (implemented.call_transferIn) &call_transferIn else null,
+        .call_transferOut = if (implemented.call_transferOut) &call_transferOut else null,
 
         .deinit = &deinit,
     };
@@ -270,130 +272,173 @@ pub const USBDevice = struct {
     }
 
     pub fn get_usbVersionMajor(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_usbVersionMajor) @compileError("USBDeviceImpl declares no get_usbVersionMajor: USBDevice.usbVersionMajor is not implemented");
         return try USBDeviceImpl.get_usbVersionMajor(instance);
     }
 
     pub fn get_usbVersionMinor(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_usbVersionMinor) @compileError("USBDeviceImpl declares no get_usbVersionMinor: USBDevice.usbVersionMinor is not implemented");
         return try USBDeviceImpl.get_usbVersionMinor(instance);
     }
 
     pub fn get_usbVersionSubminor(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_usbVersionSubminor) @compileError("USBDeviceImpl declares no get_usbVersionSubminor: USBDevice.usbVersionSubminor is not implemented");
         return try USBDeviceImpl.get_usbVersionSubminor(instance);
     }
 
     pub fn get_deviceClass(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_deviceClass) @compileError("USBDeviceImpl declares no get_deviceClass: USBDevice.deviceClass is not implemented");
         return try USBDeviceImpl.get_deviceClass(instance);
     }
 
     pub fn get_deviceSubclass(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_deviceSubclass) @compileError("USBDeviceImpl declares no get_deviceSubclass: USBDevice.deviceSubclass is not implemented");
         return try USBDeviceImpl.get_deviceSubclass(instance);
     }
 
     pub fn get_deviceProtocol(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_deviceProtocol) @compileError("USBDeviceImpl declares no get_deviceProtocol: USBDevice.deviceProtocol is not implemented");
         return try USBDeviceImpl.get_deviceProtocol(instance);
     }
 
     pub fn get_vendorId(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_vendorId) @compileError("USBDeviceImpl declares no get_vendorId: USBDevice.vendorId is not implemented");
         return try USBDeviceImpl.get_vendorId(instance);
     }
 
     pub fn get_productId(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_productId) @compileError("USBDeviceImpl declares no get_productId: USBDevice.productId is not implemented");
         return try USBDeviceImpl.get_productId(instance);
     }
 
     pub fn get_deviceVersionMajor(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_deviceVersionMajor) @compileError("USBDeviceImpl declares no get_deviceVersionMajor: USBDevice.deviceVersionMajor is not implemented");
         return try USBDeviceImpl.get_deviceVersionMajor(instance);
     }
 
     pub fn get_deviceVersionMinor(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_deviceVersionMinor) @compileError("USBDeviceImpl declares no get_deviceVersionMinor: USBDevice.deviceVersionMinor is not implemented");
         return try USBDeviceImpl.get_deviceVersionMinor(instance);
     }
 
     pub fn get_deviceVersionSubminor(instance: *runtime.Instance) anyerror!u8 {
+        if (comptime !implemented.get_deviceVersionSubminor) @compileError("USBDeviceImpl declares no get_deviceVersionSubminor: USBDevice.deviceVersionSubminor is not implemented");
         return try USBDeviceImpl.get_deviceVersionSubminor(instance);
     }
 
     pub fn get_manufacturerName(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_manufacturerName) @compileError("USBDeviceImpl declares no get_manufacturerName: USBDevice.manufacturerName is not implemented");
         return try USBDeviceImpl.get_manufacturerName(instance);
     }
 
     pub fn get_productName(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_productName) @compileError("USBDeviceImpl declares no get_productName: USBDevice.productName is not implemented");
         return try USBDeviceImpl.get_productName(instance);
     }
 
     pub fn get_serialNumber(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_serialNumber) @compileError("USBDeviceImpl declares no get_serialNumber: USBDevice.serialNumber is not implemented");
         return try USBDeviceImpl.get_serialNumber(instance);
     }
 
     pub fn get_configuration(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_configuration) @compileError("USBDeviceImpl declares no get_configuration: USBDevice.configuration is not implemented");
         return try USBDeviceImpl.get_configuration(instance);
     }
 
     pub fn get_configurations(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_configurations) @compileError("USBDeviceImpl declares no get_configurations: USBDevice.configurations is not implemented");
         return try USBDeviceImpl.get_configurations(instance);
     }
 
     pub fn get_opened(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_opened) @compileError("USBDeviceImpl declares no get_opened: USBDevice.opened is not implemented");
         return try USBDeviceImpl.get_opened(instance);
     }
 
     pub fn call_selectAlternateInterface(instance: *runtime.Instance, interfaceNumber: u8, alternateSetting: u8) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_selectAlternateInterface) @compileError("USBDeviceImpl declares no call_selectAlternateInterface: USBDevice.selectAlternateInterface is not implemented");
+
         return try USBDeviceImpl.call_selectAlternateInterface(instance, interfaceNumber, alternateSetting);
     }
 
     pub fn call_open(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_open) @compileError("USBDeviceImpl declares no call_open: USBDevice.open is not implemented");
         return try USBDeviceImpl.call_open(instance);
     }
 
     pub fn call_reset(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_reset) @compileError("USBDeviceImpl declares no call_reset: USBDevice.reset is not implemented");
         return try USBDeviceImpl.call_reset(instance);
     }
 
     pub fn call_transferIn(instance: *runtime.Instance, endpointNumber: u8, length: u32) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_transferIn) @compileError("USBDeviceImpl declares no call_transferIn: USBDevice.transferIn is not implemented");
+
         return try USBDeviceImpl.call_transferIn(instance, endpointNumber, length);
     }
 
     pub fn call_isochronousTransferOut(instance: *runtime.Instance, endpointNumber: u8, data: BufferSource, packetLengths: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_isochronousTransferOut) @compileError("USBDeviceImpl declares no call_isochronousTransferOut: USBDevice.isochronousTransferOut is not implemented");
+
         return try USBDeviceImpl.call_isochronousTransferOut(instance, endpointNumber, data, packetLengths);
     }
 
     pub fn call_controlTransferOut(instance: *runtime.Instance, setup: USBControlTransferParameters, data: webidl.Opt(BufferSource)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_controlTransferOut) @compileError("USBDeviceImpl declares no call_controlTransferOut: USBDevice.controlTransferOut is not implemented");
+
         return try USBDeviceImpl.call_controlTransferOut(instance, setup, data);
     }
 
     pub fn call_transferOut(instance: *runtime.Instance, endpointNumber: u8, data: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_transferOut) @compileError("USBDeviceImpl declares no call_transferOut: USBDevice.transferOut is not implemented");
+
         return try USBDeviceImpl.call_transferOut(instance, endpointNumber, data);
     }
 
     pub fn call_isochronousTransferIn(instance: *runtime.Instance, endpointNumber: u8, packetLengths: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_isochronousTransferIn) @compileError("USBDeviceImpl declares no call_isochronousTransferIn: USBDevice.isochronousTransferIn is not implemented");
+
         return try USBDeviceImpl.call_isochronousTransferIn(instance, endpointNumber, packetLengths);
     }
 
     pub fn call_clearHalt(instance: *runtime.Instance, direction: USBDirection, endpointNumber: u8) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_clearHalt) @compileError("USBDeviceImpl declares no call_clearHalt: USBDevice.clearHalt is not implemented");
+
         return try USBDeviceImpl.call_clearHalt(instance, direction, endpointNumber);
     }
 
     pub fn call_claimInterface(instance: *runtime.Instance, interfaceNumber: u8) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_claimInterface) @compileError("USBDeviceImpl declares no call_claimInterface: USBDevice.claimInterface is not implemented");
+
         return try USBDeviceImpl.call_claimInterface(instance, interfaceNumber);
     }
 
     pub fn call_selectConfiguration(instance: *runtime.Instance, configurationValue: u8) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_selectConfiguration) @compileError("USBDeviceImpl declares no call_selectConfiguration: USBDevice.selectConfiguration is not implemented");
+
         return try USBDeviceImpl.call_selectConfiguration(instance, configurationValue);
     }
 
     pub fn call_releaseInterface(instance: *runtime.Instance, interfaceNumber: u8) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_releaseInterface) @compileError("USBDeviceImpl declares no call_releaseInterface: USBDevice.releaseInterface is not implemented");
+
         return try USBDeviceImpl.call_releaseInterface(instance, interfaceNumber);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_close) @compileError("USBDeviceImpl declares no call_close: USBDevice.close is not implemented");
         return try USBDeviceImpl.call_close(instance);
     }
 
     pub fn call_forget(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_forget) @compileError("USBDeviceImpl declares no call_forget: USBDevice.forget is not implemented");
         return try USBDeviceImpl.call_forget(instance);
     }
 
     pub fn call_controlTransferIn(instance: *runtime.Instance, setup: USBControlTransferParameters, length: u16) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_controlTransferIn) @compileError("USBDeviceImpl declares no call_controlTransferIn: USBDevice.controlTransferIn is not implemented");
+
         return try USBDeviceImpl.call_controlTransferIn(instance, setup, length);
     }
 
@@ -415,5 +460,44 @@ pub const USBDevice = struct {
         "call_close",
         "call_forget",
         "call_controlTransferIn",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_usbVersionMajor = @hasDecl(USBDeviceImpl, "get_usbVersionMajor"),
+        .get_usbVersionMinor = @hasDecl(USBDeviceImpl, "get_usbVersionMinor"),
+        .get_usbVersionSubminor = @hasDecl(USBDeviceImpl, "get_usbVersionSubminor"),
+        .get_deviceClass = @hasDecl(USBDeviceImpl, "get_deviceClass"),
+        .get_deviceSubclass = @hasDecl(USBDeviceImpl, "get_deviceSubclass"),
+        .get_deviceProtocol = @hasDecl(USBDeviceImpl, "get_deviceProtocol"),
+        .get_vendorId = @hasDecl(USBDeviceImpl, "get_vendorId"),
+        .get_productId = @hasDecl(USBDeviceImpl, "get_productId"),
+        .get_deviceVersionMajor = @hasDecl(USBDeviceImpl, "get_deviceVersionMajor"),
+        .get_deviceVersionMinor = @hasDecl(USBDeviceImpl, "get_deviceVersionMinor"),
+        .get_deviceVersionSubminor = @hasDecl(USBDeviceImpl, "get_deviceVersionSubminor"),
+        .get_manufacturerName = @hasDecl(USBDeviceImpl, "get_manufacturerName"),
+        .get_productName = @hasDecl(USBDeviceImpl, "get_productName"),
+        .get_serialNumber = @hasDecl(USBDeviceImpl, "get_serialNumber"),
+        .get_configuration = @hasDecl(USBDeviceImpl, "get_configuration"),
+        .get_configurations = @hasDecl(USBDeviceImpl, "get_configurations"),
+        .get_opened = @hasDecl(USBDeviceImpl, "get_opened"),
+        .call_selectAlternateInterface = @hasDecl(USBDeviceImpl, "call_selectAlternateInterface"),
+        .call_open = @hasDecl(USBDeviceImpl, "call_open"),
+        .call_reset = @hasDecl(USBDeviceImpl, "call_reset"),
+        .call_transferIn = @hasDecl(USBDeviceImpl, "call_transferIn"),
+        .call_isochronousTransferOut = @hasDecl(USBDeviceImpl, "call_isochronousTransferOut"),
+        .call_controlTransferOut = @hasDecl(USBDeviceImpl, "call_controlTransferOut"),
+        .call_transferOut = @hasDecl(USBDeviceImpl, "call_transferOut"),
+        .call_isochronousTransferIn = @hasDecl(USBDeviceImpl, "call_isochronousTransferIn"),
+        .call_clearHalt = @hasDecl(USBDeviceImpl, "call_clearHalt"),
+        .call_claimInterface = @hasDecl(USBDeviceImpl, "call_claimInterface"),
+        .call_selectConfiguration = @hasDecl(USBDeviceImpl, "call_selectConfiguration"),
+        .call_releaseInterface = @hasDecl(USBDeviceImpl, "call_releaseInterface"),
+        .call_close = @hasDecl(USBDeviceImpl, "call_close"),
+        .call_forget = @hasDecl(USBDeviceImpl, "call_forget"),
+        .call_controlTransferIn = @hasDecl(USBDeviceImpl, "call_controlTransferIn"),
     };
 };

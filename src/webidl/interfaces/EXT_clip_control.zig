@@ -31,13 +31,15 @@ pub const EXT_clip_control = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("EXT_clip_control", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "clipControlEXT", "call_clipControlEXT", 2 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -58,10 +60,10 @@ pub const EXT_clip_control = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("EXT_clip_control", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("EXT_clip_control", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -116,7 +118,7 @@ pub const EXT_clip_control = struct {
         .get_UPPER_LEFT_EXT = &get_UPPER_LEFT_EXT,
         .get_ZERO_TO_ONE_EXT = &get_ZERO_TO_ONE_EXT,
 
-        .call_clipControlEXT = &call_clipControlEXT,
+        .call_clipControlEXT = if (implemented.call_clipControlEXT) &call_clipControlEXT else null,
 
         .deinit = &deinit,
     };
@@ -207,6 +209,16 @@ pub const EXT_clip_control = struct {
     }
 
     pub fn call_clipControlEXT(instance: *runtime.Instance, origin: GLenum, depth: GLenum) anyerror!void {
+        if (comptime !implemented.call_clipControlEXT) @compileError("EXT_clip_controlImpl declares no call_clipControlEXT: EXT_clip_control.clipControlEXT is not implemented");
+
         return try EXT_clip_controlImpl.call_clipControlEXT(instance, origin, depth);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_clipControlEXT = @hasDecl(EXT_clip_controlImpl, "call_clipControlEXT"),
+    };
 };

@@ -26,15 +26,17 @@ pub const GamepadButton = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GamepadButton", implemented, .{
             .{ "pressed", "get_pressed", null },
             .{ "touched", "get_touched", null },
             .{ "value", "get_value", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -43,14 +45,14 @@ pub const GamepadButton = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GamepadButton", implemented, .{
             .{ "pressed", "get_pressed", null },
             .{ "touched", "get_touched", null },
             .{ "value", "get_value", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GamepadButton", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -64,9 +66,9 @@ pub const GamepadButton = struct {
     );
 
     const delegates = .{
-        .get_pressed = &get_pressed,
-        .get_touched = &get_touched,
-        .get_value = &get_value,
+        .get_pressed = if (implemented.get_pressed) &get_pressed else null,
+        .get_touched = if (implemented.get_touched) &get_touched else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
         .deinit = &deinit,
     };
@@ -157,14 +159,27 @@ pub const GamepadButton = struct {
     }
 
     pub fn get_pressed(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_pressed) @compileError("GamepadButtonImpl declares no get_pressed: GamepadButton.pressed is not implemented");
         return try GamepadButtonImpl.get_pressed(instance);
     }
 
     pub fn get_touched(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_touched) @compileError("GamepadButtonImpl declares no get_touched: GamepadButton.touched is not implemented");
         return try GamepadButtonImpl.get_touched(instance);
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_value) @compileError("GamepadButtonImpl declares no get_value: GamepadButton.value is not implemented");
         return try GamepadButtonImpl.get_value(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_pressed = @hasDecl(GamepadButtonImpl, "get_pressed"),
+        .get_touched = @hasDecl(GamepadButtonImpl, "get_touched"),
+        .get_value = @hasDecl(GamepadButtonImpl, "get_value"),
+    };
 };

@@ -29,26 +29,28 @@ pub const IDBKeyRange = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IDBKeyRange", implemented, .{
             .{ "lower", "get_lower", null },
             .{ "upper", "get_upper", null },
             .{ "lowerOpen", "get_lowerOpen", null },
             .{ "upperOpen", "get_upperOpen", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "includes", "call_includes", 1 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "only", "call_static_only", 1 },
             .{ "lowerBound", "call_static_lowerBound", 1 },
             .{ "upperBound", "call_static_upperBound", 1 },
             .{ "bound", "call_static_bound", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -63,15 +65,15 @@ pub const IDBKeyRange = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("IDBKeyRange", implemented, .{
             .{ "lower", "get_lower", null },
             .{ "upper", "get_upper", null },
             .{ "lowerOpen", "get_lowerOpen", null },
             .{ "upperOpen", "get_upperOpen", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IDBKeyRange", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -85,12 +87,12 @@ pub const IDBKeyRange = struct {
     );
 
     const delegates = .{
-        .get_lower = &get_lower,
-        .get_lowerOpen = &get_lowerOpen,
-        .get_upper = &get_upper,
-        .get_upperOpen = &get_upperOpen,
+        .get_lower = if (implemented.get_lower) &get_lower else null,
+        .get_lowerOpen = if (implemented.get_lowerOpen) &get_lowerOpen else null,
+        .get_upper = if (implemented.get_upper) &get_upper else null,
+        .get_upperOpen = if (implemented.get_upperOpen) &get_upperOpen else null,
 
-        .call_includes = &call_includes,
+        .call_includes = if (implemented.call_includes) &call_includes else null,
 
         .deinit = &deinit,
     };
@@ -181,23 +183,28 @@ pub const IDBKeyRange = struct {
     }
 
     pub fn get_lower(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_lower) @compileError("IDBKeyRangeImpl declares no get_lower: IDBKeyRange.lower is not implemented");
         return try IDBKeyRangeImpl.get_lower(instance);
     }
 
     pub fn get_upper(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_upper) @compileError("IDBKeyRangeImpl declares no get_upper: IDBKeyRange.upper is not implemented");
         return try IDBKeyRangeImpl.get_upper(instance);
     }
 
     pub fn get_lowerOpen(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_lowerOpen) @compileError("IDBKeyRangeImpl declares no get_lowerOpen: IDBKeyRange.lowerOpen is not implemented");
         return try IDBKeyRangeImpl.get_lowerOpen(instance);
     }
 
     pub fn get_upperOpen(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_upperOpen) @compileError("IDBKeyRangeImpl declares no get_upperOpen: IDBKeyRange.upperOpen is not implemented");
         return try IDBKeyRangeImpl.get_upperOpen(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_static_only(instance: *runtime.Instance, value: runtime.JSValue) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_only) @compileError("IDBKeyRangeImpl declares no call_static_only: IDBKeyRange.only is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try IDBKeyRangeImpl.call_static_only(instance, value);
@@ -205,6 +212,7 @@ pub const IDBKeyRange = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_static_lowerBound(instance: *runtime.Instance, lower: runtime.JSValue, open: webidl.Opt(bool)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_lowerBound) @compileError("IDBKeyRangeImpl declares no call_static_lowerBound: IDBKeyRange.lowerBound is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try IDBKeyRangeImpl.call_static_lowerBound(instance, lower, open);
@@ -212,6 +220,7 @@ pub const IDBKeyRange = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_static_upperBound(instance: *runtime.Instance, upper: runtime.JSValue, open: webidl.Opt(bool)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_upperBound) @compileError("IDBKeyRangeImpl declares no call_static_upperBound: IDBKeyRange.upperBound is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try IDBKeyRangeImpl.call_static_upperBound(instance, upper, open);
@@ -219,12 +228,15 @@ pub const IDBKeyRange = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_static_bound(instance: *runtime.Instance, lower: runtime.JSValue, upper: runtime.JSValue, lowerOpen: webidl.Opt(bool), upperOpen: webidl.Opt(bool)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_bound) @compileError("IDBKeyRangeImpl declares no call_static_bound: IDBKeyRange.bound is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try IDBKeyRangeImpl.call_static_bound(instance, lower, upper, lowerOpen, upperOpen);
     }
 
     pub fn call_includes(instance: *runtime.Instance, key: runtime.JSValue) anyerror!bool {
+        if (comptime !implemented.call_includes) @compileError("IDBKeyRangeImpl declares no call_includes: IDBKeyRange.includes is not implemented");
+
         return try IDBKeyRangeImpl.call_includes(instance, key);
     }
 
@@ -235,5 +247,21 @@ pub const IDBKeyRange = struct {
         "call_static_lowerBound",
         "call_static_upperBound",
         "call_static_bound",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_lower = @hasDecl(IDBKeyRangeImpl, "get_lower"),
+        .get_upper = @hasDecl(IDBKeyRangeImpl, "get_upper"),
+        .get_lowerOpen = @hasDecl(IDBKeyRangeImpl, "get_lowerOpen"),
+        .get_upperOpen = @hasDecl(IDBKeyRangeImpl, "get_upperOpen"),
+        .call_static_only = @hasDecl(IDBKeyRangeImpl, "call_static_only"),
+        .call_static_lowerBound = @hasDecl(IDBKeyRangeImpl, "call_static_lowerBound"),
+        .call_static_upperBound = @hasDecl(IDBKeyRangeImpl, "call_static_upperBound"),
+        .call_static_bound = @hasDecl(IDBKeyRangeImpl, "call_static_bound"),
+        .call_includes = @hasDecl(IDBKeyRangeImpl, "call_includes"),
     };
 };

@@ -38,15 +38,17 @@ pub const XRMediaBinding = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRMediaBinding", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createQuadLayer", "call_createQuadLayer", 1 },
             .{ "createCylinderLayer", "call_createCylinderLayer", 1 },
             .{ "createEquirectLayer", "call_createEquirectLayer", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -59,12 +61,12 @@ pub const XRMediaBinding = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("XRMediaBinding", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRMediaBinding", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -76,9 +78,9 @@ pub const XRMediaBinding = struct {
     );
 
     const delegates = .{
-        .call_createCylinderLayer = &call_createCylinderLayer,
-        .call_createEquirectLayer = &call_createEquirectLayer,
-        .call_createQuadLayer = &call_createQuadLayer,
+        .call_createCylinderLayer = if (implemented.call_createCylinderLayer) &call_createCylinderLayer else null,
+        .call_createEquirectLayer = if (implemented.call_createEquirectLayer) &call_createEquirectLayer else null,
+        .call_createQuadLayer = if (implemented.call_createQuadLayer) &call_createQuadLayer else null,
 
         .deinit = &deinit,
     };
@@ -174,6 +176,7 @@ pub const XRMediaBinding = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, session: *runtime.Instance) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("XRMediaBindingImpl declares no call_constructor: XRMediaBinding's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(XRMediaBindingImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -198,14 +201,20 @@ pub const XRMediaBinding = struct {
     };
 
     pub fn call_createQuadLayer(instance: *runtime.Instance, video: *runtime.Instance, init_data: webidl.Opt(XRMediaQuadLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createQuadLayer) @compileError("XRMediaBindingImpl declares no call_createQuadLayer: XRMediaBinding.createQuadLayer is not implemented");
+
         return try XRMediaBindingImpl.call_createQuadLayer(instance, video, init_data);
     }
 
     pub fn call_createCylinderLayer(instance: *runtime.Instance, video: *runtime.Instance, init_data: webidl.Opt(XRMediaCylinderLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createCylinderLayer) @compileError("XRMediaBindingImpl declares no call_createCylinderLayer: XRMediaBinding.createCylinderLayer is not implemented");
+
         return try XRMediaBindingImpl.call_createCylinderLayer(instance, video, init_data);
     }
 
     pub fn call_createEquirectLayer(instance: *runtime.Instance, video: *runtime.Instance, init_data: webidl.Opt(XRMediaEquirectLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createEquirectLayer) @compileError("XRMediaBindingImpl declares no call_createEquirectLayer: XRMediaBinding.createEquirectLayer is not implemented");
+
         return try XRMediaBindingImpl.call_createEquirectLayer(instance, video, init_data);
     }
 
@@ -217,5 +226,16 @@ pub const XRMediaBinding = struct {
         .{ "call_createQuadLayer", 0, "HTMLVideoElement" },
         .{ "call_createCylinderLayer", 0, "HTMLVideoElement" },
         .{ "call_createEquirectLayer", 0, "HTMLVideoElement" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_createQuadLayer = @hasDecl(XRMediaBindingImpl, "call_createQuadLayer"),
+        .call_createCylinderLayer = @hasDecl(XRMediaBindingImpl, "call_createCylinderLayer"),
+        .call_createEquirectLayer = @hasDecl(XRMediaBindingImpl, "call_createEquirectLayer"),
+        .call_constructor = @hasDecl(XRMediaBindingImpl, "call_constructor"),
     };
 };

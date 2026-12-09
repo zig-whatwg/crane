@@ -35,16 +35,18 @@ pub const AnimationEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AnimationEvent", implemented, .{
             .{ "animationName", "get_animationName", null },
             .{ "elapsedTime", "get_elapsedTime", null },
             .{ "pseudoElement", "get_pseudoElement", null },
             .{ "animation", "get_animation", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -59,17 +61,17 @@ pub const AnimationEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AnimationEvent", implemented, .{
             .{ "animationName", "get_animationName", null },
             .{ "elapsedTime", "get_elapsedTime", null },
             .{ "pseudoElement", "get_pseudoElement", null },
             .{ "animation", "get_animation", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AnimationEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
         pub const exposed_members = .{
             .{ "animation", .{"Window"} },
@@ -89,10 +91,10 @@ pub const AnimationEvent = struct {
     );
 
     const delegates = .{
-        .get_animation = &get_animation,
-        .get_animationName = &get_animationName,
-        .get_elapsedTime = &get_elapsedTime,
-        .get_pseudoElement = &get_pseudoElement,
+        .get_animation = if (implemented.get_animation) &get_animation else null,
+        .get_animationName = if (implemented.get_animationName) &get_animationName else null,
+        .get_elapsedTime = if (implemented.get_elapsedTime) &get_elapsedTime else null,
+        .get_pseudoElement = if (implemented.get_pseudoElement) &get_pseudoElement else null,
 
         .deinit = &deinit,
     };
@@ -190,6 +192,7 @@ pub const AnimationEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": CSSOMString, animationEventInitDict: webidl.Opt(AnimationEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AnimationEventImpl declares no call_constructor: AnimationEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AnimationEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -207,19 +210,35 @@ pub const AnimationEvent = struct {
     }
 
     pub fn get_animationName(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_animationName) @compileError("AnimationEventImpl declares no get_animationName: AnimationEvent.animationName is not implemented");
         return try AnimationEventImpl.get_animationName(instance);
     }
 
     pub fn get_elapsedTime(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_elapsedTime) @compileError("AnimationEventImpl declares no get_elapsedTime: AnimationEvent.elapsedTime is not implemented");
         return try AnimationEventImpl.get_elapsedTime(instance);
     }
 
     pub fn get_pseudoElement(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_pseudoElement) @compileError("AnimationEventImpl declares no get_pseudoElement: AnimationEvent.pseudoElement is not implemented");
         return try AnimationEventImpl.get_pseudoElement(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_animation(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_animation) @compileError("AnimationEventImpl declares no get_animation: AnimationEvent.animation is not implemented");
         return try AnimationEventImpl.get_animation(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_animationName = @hasDecl(AnimationEventImpl, "get_animationName"),
+        .get_elapsedTime = @hasDecl(AnimationEventImpl, "get_elapsedTime"),
+        .get_pseudoElement = @hasDecl(AnimationEventImpl, "get_pseudoElement"),
+        .get_animation = @hasDecl(AnimationEventImpl, "get_animation"),
+        .call_constructor = @hasDecl(AnimationEventImpl, "call_constructor"),
+    };
 };

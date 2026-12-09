@@ -37,16 +37,18 @@ pub const WindowControlsOverlay = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WindowControlsOverlay", implemented, .{
             .{ "visible", "get_visible", null },
             .{ "ongeometrychange", "get_ongeometrychange", "set_ongeometrychange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getTitlebarAreaRect", "call_getTitlebarAreaRect", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -62,13 +64,13 @@ pub const WindowControlsOverlay = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WindowControlsOverlay", implemented, .{
             .{ "visible", "get_visible", null },
             .{ "ongeometrychange", "get_ongeometrychange", "set_ongeometrychange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WindowControlsOverlay", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -82,12 +84,12 @@ pub const WindowControlsOverlay = struct {
     );
 
     const delegates = .{
-        .get_ongeometrychange = &get_ongeometrychange,
-        .get_visible = &get_visible,
+        .get_ongeometrychange = if (implemented.get_ongeometrychange) &get_ongeometrychange else null,
+        .get_visible = if (implemented.get_visible) &get_visible else null,
 
-        .set_ongeometrychange = &set_ongeometrychange,
+        .set_ongeometrychange = if (implemented.set_ongeometrychange) &set_ongeometrychange else null,
 
-        .call_getTitlebarAreaRect = &call_getTitlebarAreaRect,
+        .call_getTitlebarAreaRect = if (implemented.call_getTitlebarAreaRect) &call_getTitlebarAreaRect else null,
 
         .deinit = &deinit,
     };
@@ -180,6 +182,7 @@ pub const WindowControlsOverlay = struct {
     }
 
     pub fn get_visible(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_visible) @compileError("WindowControlsOverlayImpl declares no get_visible: WindowControlsOverlay.visible is not implemented");
         return try WindowControlsOverlayImpl.get_visible(instance);
     }
 
@@ -196,9 +199,21 @@ pub const WindowControlsOverlay = struct {
     }
 
     pub fn call_getTitlebarAreaRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getTitlebarAreaRect) @compileError("WindowControlsOverlayImpl declares no call_getTitlebarAreaRect: WindowControlsOverlay.getTitlebarAreaRect is not implemented");
         return try WindowControlsOverlayImpl.call_getTitlebarAreaRect(instance);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_ongeometrychange"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_visible = @hasDecl(WindowControlsOverlayImpl, "get_visible"),
+        .get_ongeometrychange = true,
+        .set_ongeometrychange = true,
+        .call_getTitlebarAreaRect = @hasDecl(WindowControlsOverlayImpl, "call_getTitlebarAreaRect"),
+    };
 };

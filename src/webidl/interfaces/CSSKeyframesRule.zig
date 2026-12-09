@@ -32,19 +32,21 @@ pub const CSSKeyframesRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSKeyframesRule", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "cssRules", "get_cssRules", null },
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "appendRule", "call_appendRule", 1 },
             .{ "deleteRule", "call_deleteRule", 1 },
             .{ "findRule", "call_findRule", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -57,14 +59,14 @@ pub const CSSKeyframesRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSKeyframesRule", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "cssRules", "get_cssRules", null },
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSKeyframesRule", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -85,15 +87,15 @@ pub const CSSKeyframesRule = struct {
     );
 
     const delegates = .{
-        .get_cssRules = &get_cssRules,
-        .get_length = &get_length,
-        .get_name = &get_name,
+        .get_cssRules = if (implemented.get_cssRules) &get_cssRules else null,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
-        .set_name = &set_name,
+        .set_name = if (implemented.set_name) &set_name else null,
 
-        .call_appendRule = &call_appendRule,
-        .call_deleteRule = &call_deleteRule,
-        .call_findRule = &call_findRule,
+        .call_appendRule = if (implemented.call_appendRule) &call_appendRule else null,
+        .call_deleteRule = if (implemented.call_deleteRule) &call_deleteRule else null,
+        .call_findRule = if (implemented.call_findRule) &call_findRule else null,
 
         .deinit = &deinit,
     };
@@ -186,18 +188,22 @@ pub const CSSKeyframesRule = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_name) @compileError("CSSKeyframesRuleImpl declares no get_name: CSSKeyframesRule.name is not implemented");
         return try CSSKeyframesRuleImpl.get_name(instance);
     }
 
     pub fn set_name(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_name) @compileError("CSSKeyframesRuleImpl declares no set_name: CSSKeyframesRule.name is not implemented");
         try CSSKeyframesRuleImpl.set_name(instance, value);
     }
 
     pub fn get_cssRules(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_cssRules) @compileError("CSSKeyframesRuleImpl declares no get_cssRules: CSSKeyframesRule.cssRules is not implemented");
         return try CSSKeyframesRuleImpl.get_cssRules(instance);
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("CSSKeyframesRuleImpl declares no get_length: CSSKeyframesRule.length is not implemented");
         return try CSSKeyframesRuleImpl.get_length(instance);
     }
 
@@ -210,14 +216,34 @@ pub const CSSKeyframesRule = struct {
     }
 
     pub fn call_appendRule(instance: *runtime.Instance, rule: CSSOMString) anyerror!void {
+        if (comptime !implemented.call_appendRule) @compileError("CSSKeyframesRuleImpl declares no call_appendRule: CSSKeyframesRule.appendRule is not implemented");
+
         return try CSSKeyframesRuleImpl.call_appendRule(instance, rule);
     }
 
     pub fn call_findRule(instance: *runtime.Instance, select: CSSOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_findRule) @compileError("CSSKeyframesRuleImpl declares no call_findRule: CSSKeyframesRule.findRule is not implemented");
+
         return try CSSKeyframesRuleImpl.call_findRule(instance, select);
     }
 
     pub fn call_deleteRule(instance: *runtime.Instance, select: CSSOMString) anyerror!void {
+        if (comptime !implemented.call_deleteRule) @compileError("CSSKeyframesRuleImpl declares no call_deleteRule: CSSKeyframesRule.deleteRule is not implemented");
+
         return try CSSKeyframesRuleImpl.call_deleteRule(instance, select);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(CSSKeyframesRuleImpl, "get_name"),
+        .set_name = @hasDecl(CSSKeyframesRuleImpl, "set_name"),
+        .get_cssRules = @hasDecl(CSSKeyframesRuleImpl, "get_cssRules"),
+        .get_length = @hasDecl(CSSKeyframesRuleImpl, "get_length"),
+        .call_appendRule = @hasDecl(CSSKeyframesRuleImpl, "call_appendRule"),
+        .call_findRule = @hasDecl(CSSKeyframesRuleImpl, "call_findRule"),
+        .call_deleteRule = @hasDecl(CSSKeyframesRuleImpl, "call_deleteRule"),
+    };
 };

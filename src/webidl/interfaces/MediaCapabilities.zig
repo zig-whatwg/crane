@@ -33,14 +33,16 @@ pub const MediaCapabilities = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaCapabilities", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "decodingInfo", "call_decodingInfo", 1 },
             .{ "encodingInfo", "call_encodingInfo", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,10 +54,10 @@ pub const MediaCapabilities = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("MediaCapabilities", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaCapabilities", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -69,8 +71,8 @@ pub const MediaCapabilities = struct {
     );
 
     const delegates = .{
-        .call_decodingInfo = &call_decodingInfo,
-        .call_encodingInfo = &call_encodingInfo,
+        .call_decodingInfo = if (implemented.call_decodingInfo) &call_decodingInfo else null,
+        .call_encodingInfo = if (implemented.call_encodingInfo) &call_encodingInfo else null,
 
         .deinit = &deinit,
     };
@@ -162,6 +164,7 @@ pub const MediaCapabilities = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_encodingInfo(instance: *runtime.Instance, configuration: MediaEncodingConfiguration) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_encodingInfo) @compileError("MediaCapabilitiesImpl declares no call_encodingInfo: MediaCapabilities.encodingInfo is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try MediaCapabilitiesImpl.call_encodingInfo(instance, configuration);
@@ -169,6 +172,7 @@ pub const MediaCapabilities = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_decodingInfo(instance: *runtime.Instance, configuration: MediaDecodingConfiguration) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_decodingInfo) @compileError("MediaCapabilitiesImpl declares no call_decodingInfo: MediaCapabilities.decodingInfo is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try MediaCapabilitiesImpl.call_decodingInfo(instance, configuration);
@@ -179,5 +183,14 @@ pub const MediaCapabilities = struct {
     pub const promise_returning = .{
         "call_encodingInfo",
         "call_decodingInfo",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_encodingInfo = @hasDecl(MediaCapabilitiesImpl, "call_encodingInfo"),
+        .call_decodingInfo = @hasDecl(MediaCapabilitiesImpl, "call_decodingInfo"),
     };
 };

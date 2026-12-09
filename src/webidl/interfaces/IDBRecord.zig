@@ -29,15 +29,17 @@ pub const IDBRecord = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IDBRecord", implemented, .{
             .{ "key", "get_key", null },
             .{ "primaryKey", "get_primaryKey", null },
             .{ "value", "get_value", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -46,14 +48,14 @@ pub const IDBRecord = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("IDBRecord", implemented, .{
             .{ "key", "get_key", null },
             .{ "primaryKey", "get_primaryKey", null },
             .{ "value", "get_value", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IDBRecord", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,9 +69,9 @@ pub const IDBRecord = struct {
     );
 
     const delegates = .{
-        .get_key = &get_key,
-        .get_primaryKey = &get_primaryKey,
-        .get_value = &get_value,
+        .get_key = if (implemented.get_key) &get_key else null,
+        .get_primaryKey = if (implemented.get_primaryKey) &get_primaryKey else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
         .deinit = &deinit,
     };
@@ -160,14 +162,27 @@ pub const IDBRecord = struct {
     }
 
     pub fn get_key(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_key) @compileError("IDBRecordImpl declares no get_key: IDBRecord.key is not implemented");
         return try IDBRecordImpl.get_key(instance);
     }
 
     pub fn get_primaryKey(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_primaryKey) @compileError("IDBRecordImpl declares no get_primaryKey: IDBRecord.primaryKey is not implemented");
         return try IDBRecordImpl.get_primaryKey(instance);
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_value) @compileError("IDBRecordImpl declares no get_value: IDBRecord.value is not implemented");
         return try IDBRecordImpl.get_value(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_key = @hasDecl(IDBRecordImpl, "get_key"),
+        .get_primaryKey = @hasDecl(IDBRecordImpl, "get_primaryKey"),
+        .get_value = @hasDecl(IDBRecordImpl, "get_value"),
+    };
 };

@@ -26,16 +26,18 @@ pub const PerformanceNavigation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceNavigation", implemented, .{
             .{ "type", "get_type", null },
             .{ "redirectCount", "get_redirectCount", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -54,13 +56,13 @@ pub const PerformanceNavigation = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PerformanceNavigation", implemented, .{
             .{ "type", "get_type", null },
             .{ "redirectCount", "get_redirectCount", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceNavigation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -99,18 +101,18 @@ pub const PerformanceNavigation = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "type", @import("interfaces").PerformanceNavigation, "get_type" },
-        .{ "redirectCount", @import("interfaces").PerformanceNavigation, "get_redirectCount" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceNavigation.implemented.get_type, .{ "type", @import("interfaces").PerformanceNavigation, "get_type" } },
+        .{ @import("interfaces").PerformanceNavigation.implemented.get_redirectCount, .{ "redirectCount", @import("interfaces").PerformanceNavigation, "get_redirectCount" } },
+    });
 
     const delegates = .{
         .get_TYPE_BACK_FORWARD = &get_TYPE_BACK_FORWARD,
         .get_TYPE_NAVIGATE = &get_TYPE_NAVIGATE,
         .get_TYPE_RELOAD = &get_TYPE_RELOAD,
         .get_TYPE_RESERVED = &get_TYPE_RESERVED,
-        .get_redirectCount = &get_redirectCount,
-        .get_type = &get_type,
+        .get_redirectCount = if (implemented.get_redirectCount) &get_redirectCount else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
         .deinit = &deinit,
     };
@@ -201,10 +203,22 @@ pub const PerformanceNavigation = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_type) @compileError("PerformanceNavigationImpl declares no get_type: PerformanceNavigation.type is not implemented");
         return try PerformanceNavigationImpl.get_type(instance);
     }
 
     pub fn get_redirectCount(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_redirectCount) @compileError("PerformanceNavigationImpl declares no get_redirectCount: PerformanceNavigation.redirectCount is not implemented");
         return try PerformanceNavigationImpl.get_redirectCount(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = @hasDecl(PerformanceNavigationImpl, "get_type"),
+        .get_redirectCount = @hasDecl(PerformanceNavigationImpl, "get_redirectCount"),
+        .call_toJSON = true,
+    };
 };

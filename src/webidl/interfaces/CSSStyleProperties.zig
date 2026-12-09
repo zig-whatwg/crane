@@ -30,13 +30,15 @@ pub const CSSStyleProperties = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSStyleProperties", implemented, .{
             .{ "cssFloat", "get_cssFloat", "set_cssFloat" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -51,12 +53,12 @@ pub const CSSStyleProperties = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSStyleProperties", implemented, .{
             .{ "cssFloat", "get_cssFloat", "set_cssFloat" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSStyleProperties", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -77,9 +79,9 @@ pub const CSSStyleProperties = struct {
     );
 
     const delegates = .{
-        .get_cssFloat = &get_cssFloat,
+        .get_cssFloat = if (implemented.get_cssFloat) &get_cssFloat else null,
 
-        .set_cssFloat = &set_cssFloat,
+        .set_cssFloat = if (implemented.set_cssFloat) &set_cssFloat else null,
 
         .deinit = &deinit,
     };
@@ -173,11 +175,13 @@ pub const CSSStyleProperties = struct {
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn get_cssFloat(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_cssFloat) @compileError("CSSStylePropertiesImpl declares no get_cssFloat: CSSStyleProperties.cssFloat is not implemented");
         return try CSSStylePropertiesImpl.get_cssFloat(instance);
     }
 
     /// Extended attributes: [CEReactions], [LegacyNullToEmptyString]
     pub fn set_cssFloat(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_cssFloat) @compileError("CSSStylePropertiesImpl declares no set_cssFloat: CSSStyleProperties.cssFloat is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -197,6 +201,15 @@ pub const CSSStyleProperties = struct {
     /// pending.
     pub const ce_reactions = .{
         "set_cssFloat",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_cssFloat = @hasDecl(CSSStylePropertiesImpl, "get_cssFloat"),
+        .set_cssFloat = @hasDecl(CSSStylePropertiesImpl, "set_cssFloat"),
     };
 
     pub const call_item = CSSStyleDeclaration.call_item;

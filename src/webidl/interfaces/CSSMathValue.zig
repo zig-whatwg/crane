@@ -41,13 +41,15 @@ pub const CSSMathValue = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSMathValue", implemented, .{
             .{ "operator", "get_operator", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -70,12 +72,12 @@ pub const CSSMathValue = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSMathValue", implemented, .{
             .{ "operator", "get_operator", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSMathValue", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -89,7 +91,7 @@ pub const CSSMathValue = struct {
     );
 
     const delegates = .{
-        .get_operator = &get_operator,
+        .get_operator = if (implemented.get_operator) &get_operator else null,
 
         .deinit = &deinit,
     };
@@ -182,6 +184,15 @@ pub const CSSMathValue = struct {
     }
 
     pub fn get_operator(instance: *runtime.Instance) anyerror!CSSMathOperator {
+        if (comptime !implemented.get_operator) @compileError("CSSMathValueImpl declares no get_operator: CSSMathValue.operator is not implemented");
         return try CSSMathValueImpl.get_operator(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_operator = @hasDecl(CSSMathValueImpl, "get_operator"),
+    };
 };

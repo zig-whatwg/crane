@@ -26,14 +26,16 @@ pub const SVGAnimatedEnumeration = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGAnimatedEnumeration", implemented, .{
             .{ "baseVal", "get_baseVal", "set_baseVal" },
             .{ "animVal", "get_animVal", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -42,13 +44,13 @@ pub const SVGAnimatedEnumeration = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGAnimatedEnumeration", implemented, .{
             .{ "baseVal", "get_baseVal", "set_baseVal" },
             .{ "animVal", "get_animVal", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGAnimatedEnumeration", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -62,10 +64,10 @@ pub const SVGAnimatedEnumeration = struct {
     );
 
     const delegates = .{
-        .get_animVal = &get_animVal,
-        .get_baseVal = &get_baseVal,
+        .get_animVal = if (implemented.get_animVal) &get_animVal else null,
+        .get_baseVal = if (implemented.get_baseVal) &get_baseVal else null,
 
-        .set_baseVal = &set_baseVal,
+        .set_baseVal = if (implemented.set_baseVal) &set_baseVal else null,
 
         .deinit = &deinit,
     };
@@ -156,14 +158,27 @@ pub const SVGAnimatedEnumeration = struct {
     }
 
     pub fn get_baseVal(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_baseVal) @compileError("SVGAnimatedEnumerationImpl declares no get_baseVal: SVGAnimatedEnumeration.baseVal is not implemented");
         return try SVGAnimatedEnumerationImpl.get_baseVal(instance);
     }
 
     pub fn set_baseVal(instance: *runtime.Instance, value: u16) anyerror!void {
+        if (comptime !implemented.set_baseVal) @compileError("SVGAnimatedEnumerationImpl declares no set_baseVal: SVGAnimatedEnumeration.baseVal is not implemented");
         try SVGAnimatedEnumerationImpl.set_baseVal(instance, value);
     }
 
     pub fn get_animVal(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_animVal) @compileError("SVGAnimatedEnumerationImpl declares no get_animVal: SVGAnimatedEnumeration.animVal is not implemented");
         return try SVGAnimatedEnumerationImpl.get_animVal(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_baseVal = @hasDecl(SVGAnimatedEnumerationImpl, "get_baseVal"),
+        .set_baseVal = @hasDecl(SVGAnimatedEnumerationImpl, "set_baseVal"),
+        .get_animVal = @hasDecl(SVGAnimatedEnumerationImpl, "get_animVal"),
+    };
 };

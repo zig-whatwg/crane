@@ -59,20 +59,22 @@ pub const Text = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Text", implemented, .{
             .{ "wholeText", "get_wholeText", null },
             .{ "assignedSlot", "get_assignedSlot", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "splitText", "call_splitText", 1 },
             .{ "getBoxQuads", "call_getBoxQuads", 0 },
             .{ "convertQuadFromNode", "call_convertQuadFromNode", 2 },
             .{ "convertRectFromNode", "call_convertRectFromNode", 2 },
             .{ "convertPointFromNode", "call_convertPointFromNode", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -128,15 +130,15 @@ pub const Text = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Text", implemented, .{
             .{ "wholeText", "get_wholeText", null },
             .{ "assignedSlot", "get_assignedSlot", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Text", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -148,14 +150,14 @@ pub const Text = struct {
     );
 
     const delegates = .{
-        .get_assignedSlot = &get_assignedSlot,
-        .get_wholeText = &get_wholeText,
+        .get_assignedSlot = if (implemented.get_assignedSlot) &get_assignedSlot else null,
+        .get_wholeText = if (implemented.get_wholeText) &get_wholeText else null,
 
-        .call_convertPointFromNode = &call_convertPointFromNode,
-        .call_convertQuadFromNode = &call_convertQuadFromNode,
-        .call_convertRectFromNode = &call_convertRectFromNode,
-        .call_getBoxQuads = &call_getBoxQuads,
-        .call_splitText = &call_splitText,
+        .call_convertPointFromNode = if (implemented.call_convertPointFromNode) &call_convertPointFromNode else null,
+        .call_convertQuadFromNode = if (implemented.call_convertQuadFromNode) &call_convertQuadFromNode else null,
+        .call_convertRectFromNode = if (implemented.call_convertRectFromNode) &call_convertRectFromNode else null,
+        .call_getBoxQuads = if (implemented.call_getBoxQuads) &call_getBoxQuads else null,
+        .call_splitText = if (implemented.call_splitText) &call_splitText else null,
 
         .deinit = &deinit,
     };
@@ -253,6 +255,7 @@ pub const Text = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, data: webidl.Opt(runtime.DOMString)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TextImpl declares no call_constructor: Text's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TextImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -270,6 +273,7 @@ pub const Text = struct {
     }
 
     pub fn get_wholeText(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_wholeText) @compileError("TextImpl declares no get_wholeText: Text.wholeText is not implemented");
         return try TextImpl.get_wholeText(instance);
     }
 
@@ -281,6 +285,7 @@ pub const Text = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_splitText(instance: *runtime.Instance, offset: u32) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_splitText) @compileError("TextImpl declares no call_splitText: Text.splitText is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try TextImpl.call_splitText(instance, offset);
@@ -302,5 +307,20 @@ pub const Text = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_splitText",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_wholeText = @hasDecl(TextImpl, "get_wholeText"),
+        .get_assignedSlot = mixins.Slottable.implemented.get_assignedSlot,
+        .call_convertQuadFromNode = mixins.GeometryUtils.implemented.call_convertQuadFromNode,
+        .call_convertRectFromNode = mixins.GeometryUtils.implemented.call_convertRectFromNode,
+        .call_splitText = @hasDecl(TextImpl, "call_splitText"),
+        .call_getBoxQuads = mixins.GeometryUtils.implemented.call_getBoxQuads,
+        .call_convertPointFromNode = mixins.GeometryUtils.implemented.call_convertPointFromNode,
+        .call_constructor = @hasDecl(TextImpl, "call_constructor"),
     };
 };

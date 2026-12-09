@@ -29,15 +29,17 @@ pub const RTCCertificate = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCCertificate", implemented, .{
             .{ "expires", "get_expires", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getFingerprints", "call_getFingerprints", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -48,12 +50,12 @@ pub const RTCCertificate = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCCertificate", implemented, .{
             .{ "expires", "get_expires", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCCertificate", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,9 +69,9 @@ pub const RTCCertificate = struct {
     );
 
     const delegates = .{
-        .get_expires = &get_expires,
+        .get_expires = if (implemented.get_expires) &get_expires else null,
 
-        .call_getFingerprints = &call_getFingerprints,
+        .call_getFingerprints = if (implemented.call_getFingerprints) &call_getFingerprints else null,
 
         .deinit = &deinit,
     };
@@ -197,10 +199,21 @@ pub const RTCCertificate = struct {
     };
 
     pub fn get_expires(instance: *runtime.Instance) anyerror!EpochTimeStamp {
+        if (comptime !implemented.get_expires) @compileError("RTCCertificateImpl declares no get_expires: RTCCertificate.expires is not implemented");
         return try RTCCertificateImpl.get_expires(instance);
     }
 
     pub fn call_getFingerprints(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getFingerprints) @compileError("RTCCertificateImpl declares no call_getFingerprints: RTCCertificate.getFingerprints is not implemented");
         return try RTCCertificateImpl.call_getFingerprints(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_expires = @hasDecl(RTCCertificateImpl, "get_expires"),
+        .call_getFingerprints = @hasDecl(RTCCertificateImpl, "call_getFingerprints"),
+    };
 };

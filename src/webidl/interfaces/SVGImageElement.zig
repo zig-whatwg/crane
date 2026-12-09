@@ -104,8 +104,9 @@ pub const SVGImageElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGImageElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
@@ -114,7 +115,7 @@ pub const SVGImageElement = struct {
             .{ "crossOrigin", "get_crossOrigin", "set_crossOrigin" },
             .{ "referrerPolicy", "get_referrerPolicy", "set_referrerPolicy" },
             .{ "href", "get_href", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -127,8 +128,9 @@ pub const SVGImageElement = struct {
             "href",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -252,7 +254,7 @@ pub const SVGImageElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGImageElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
@@ -261,10 +263,10 @@ pub const SVGImageElement = struct {
             .{ "crossOrigin", "get_crossOrigin", "set_crossOrigin" },
             .{ "referrerPolicy", "get_referrerPolicy", "set_referrerPolicy" },
             .{ "href", "get_href", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGImageElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -284,17 +286,17 @@ pub const SVGImageElement = struct {
     );
 
     const delegates = .{
-        .get_crossOrigin = &get_crossOrigin,
-        .get_height = &get_height,
-        .get_href = &get_href,
-        .get_preserveAspectRatio = &get_preserveAspectRatio,
-        .get_referrerPolicy = &get_referrerPolicy,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_crossOrigin = if (implemented.get_crossOrigin) &get_crossOrigin else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_href = if (implemented.get_href) &get_href else null,
+        .get_preserveAspectRatio = if (implemented.get_preserveAspectRatio) &get_preserveAspectRatio else null,
+        .get_referrerPolicy = if (implemented.get_referrerPolicy) &get_referrerPolicy else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
-        .set_crossOrigin = &set_crossOrigin,
-        .set_referrerPolicy = &set_referrerPolicy,
+        .set_crossOrigin = if (implemented.set_crossOrigin) &set_crossOrigin else null,
+        .set_referrerPolicy = if (implemented.set_referrerPolicy) &set_referrerPolicy else null,
 
         .deinit = &deinit,
     };
@@ -389,6 +391,7 @@ pub const SVGImageElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x) @compileError("SVGImageElementImpl declares no get_x: SVGImageElement.x is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_x) |cached| {
@@ -402,6 +405,7 @@ pub const SVGImageElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y) @compileError("SVGImageElementImpl declares no get_y: SVGImageElement.y is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_y) |cached| {
@@ -415,6 +419,7 @@ pub const SVGImageElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_width) @compileError("SVGImageElementImpl declares no get_width: SVGImageElement.width is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_width) |cached| {
@@ -428,6 +433,7 @@ pub const SVGImageElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_height) @compileError("SVGImageElementImpl declares no get_height: SVGImageElement.height is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_height) |cached| {
@@ -441,6 +447,7 @@ pub const SVGImageElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_preserveAspectRatio(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_preserveAspectRatio) @compileError("SVGImageElementImpl declares no get_preserveAspectRatio: SVGImageElement.preserveAspectRatio is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_preserveAspectRatio) |cached| {
@@ -453,18 +460,22 @@ pub const SVGImageElement = struct {
     }
 
     pub fn get_crossOrigin(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_crossOrigin) @compileError("SVGImageElementImpl declares no get_crossOrigin: SVGImageElement.crossOrigin is not implemented");
         return try SVGImageElementImpl.get_crossOrigin(instance);
     }
 
     pub fn set_crossOrigin(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_crossOrigin) @compileError("SVGImageElementImpl declares no set_crossOrigin: SVGImageElement.crossOrigin is not implemented");
         try SVGImageElementImpl.set_crossOrigin(instance, value);
     }
 
     pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_referrerPolicy) @compileError("SVGImageElementImpl declares no get_referrerPolicy: SVGImageElement.referrerPolicy is not implemented");
         return try SVGImageElementImpl.get_referrerPolicy(instance);
     }
 
     pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_referrerPolicy) @compileError("SVGImageElementImpl declares no set_referrerPolicy: SVGImageElement.referrerPolicy is not implemented");
         try SVGImageElementImpl.set_referrerPolicy(instance, value);
     }
 
@@ -480,4 +491,21 @@ pub const SVGImageElement = struct {
         state.own.cached_href = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(SVGImageElementImpl, "get_x"),
+        .get_y = @hasDecl(SVGImageElementImpl, "get_y"),
+        .get_width = @hasDecl(SVGImageElementImpl, "get_width"),
+        .get_height = @hasDecl(SVGImageElementImpl, "get_height"),
+        .get_preserveAspectRatio = @hasDecl(SVGImageElementImpl, "get_preserveAspectRatio"),
+        .get_crossOrigin = @hasDecl(SVGImageElementImpl, "get_crossOrigin"),
+        .set_crossOrigin = @hasDecl(SVGImageElementImpl, "set_crossOrigin"),
+        .get_referrerPolicy = @hasDecl(SVGImageElementImpl, "get_referrerPolicy"),
+        .set_referrerPolicy = @hasDecl(SVGImageElementImpl, "set_referrerPolicy"),
+        .get_href = mixins.SVGURIReference.implemented.get_href,
+    };
 };

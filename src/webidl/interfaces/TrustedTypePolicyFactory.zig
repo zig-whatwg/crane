@@ -34,22 +34,24 @@ pub const TrustedTypePolicyFactory = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TrustedTypePolicyFactory", implemented, .{
             .{ "emptyHTML", "get_emptyHTML", null },
             .{ "emptyScript", "get_emptyScript", null },
             .{ "defaultPolicy", "get_defaultPolicy", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createPolicy", "call_createPolicy", 1 },
             .{ "isHTML", "call_isHTML", 1 },
             .{ "isScript", "call_isScript", 1 },
             .{ "isScriptURL", "call_isScriptURL", 1 },
             .{ "getAttributeType", "call_getAttributeType", 2 },
             .{ "getPropertyType", "call_getPropertyType", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -65,14 +67,14 @@ pub const TrustedTypePolicyFactory = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TrustedTypePolicyFactory", implemented, .{
             .{ "emptyHTML", "get_emptyHTML", null },
             .{ "emptyScript", "get_emptyScript", null },
             .{ "defaultPolicy", "get_defaultPolicy", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TrustedTypePolicyFactory", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -86,16 +88,16 @@ pub const TrustedTypePolicyFactory = struct {
     );
 
     const delegates = .{
-        .get_defaultPolicy = &get_defaultPolicy,
-        .get_emptyHTML = &get_emptyHTML,
-        .get_emptyScript = &get_emptyScript,
+        .get_defaultPolicy = if (implemented.get_defaultPolicy) &get_defaultPolicy else null,
+        .get_emptyHTML = if (implemented.get_emptyHTML) &get_emptyHTML else null,
+        .get_emptyScript = if (implemented.get_emptyScript) &get_emptyScript else null,
 
-        .call_createPolicy = &call_createPolicy,
-        .call_getAttributeType = &call_getAttributeType,
-        .call_getPropertyType = &call_getPropertyType,
-        .call_isHTML = &call_isHTML,
-        .call_isScript = &call_isScript,
-        .call_isScriptURL = &call_isScriptURL,
+        .call_createPolicy = if (implemented.call_createPolicy) &call_createPolicy else null,
+        .call_getAttributeType = if (implemented.call_getAttributeType) &call_getAttributeType else null,
+        .call_getPropertyType = if (implemented.call_getPropertyType) &call_getPropertyType else null,
+        .call_isHTML = if (implemented.call_isHTML) &call_isHTML else null,
+        .call_isScript = if (implemented.call_isScript) &call_isScript else null,
+        .call_isScriptURL = if (implemented.call_isScriptURL) &call_isScriptURL else null,
 
         .deinit = &deinit,
     };
@@ -186,38 +188,69 @@ pub const TrustedTypePolicyFactory = struct {
     }
 
     pub fn get_emptyHTML(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_emptyHTML) @compileError("TrustedTypePolicyFactoryImpl declares no get_emptyHTML: TrustedTypePolicyFactory.emptyHTML is not implemented");
         return try TrustedTypePolicyFactoryImpl.get_emptyHTML(instance);
     }
 
     pub fn get_emptyScript(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_emptyScript) @compileError("TrustedTypePolicyFactoryImpl declares no get_emptyScript: TrustedTypePolicyFactory.emptyScript is not implemented");
         return try TrustedTypePolicyFactoryImpl.get_emptyScript(instance);
     }
 
     pub fn get_defaultPolicy(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_defaultPolicy) @compileError("TrustedTypePolicyFactoryImpl declares no get_defaultPolicy: TrustedTypePolicyFactory.defaultPolicy is not implemented");
         return try TrustedTypePolicyFactoryImpl.get_defaultPolicy(instance);
     }
 
     pub fn call_getPropertyType(instance: *runtime.Instance, tagName: runtime.DOMString, property: runtime.DOMString, elementNs: webidl.Opt(?runtime.DOMString)) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_getPropertyType) @compileError("TrustedTypePolicyFactoryImpl declares no call_getPropertyType: TrustedTypePolicyFactory.getPropertyType is not implemented");
+
         return try TrustedTypePolicyFactoryImpl.call_getPropertyType(instance, tagName, property, elementNs);
     }
 
     pub fn call_createPolicy(instance: *runtime.Instance, policyName: runtime.DOMString, policyOptions: webidl.Opt(TrustedTypePolicyOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createPolicy) @compileError("TrustedTypePolicyFactoryImpl declares no call_createPolicy: TrustedTypePolicyFactory.createPolicy is not implemented");
+
         return try TrustedTypePolicyFactoryImpl.call_createPolicy(instance, policyName, policyOptions);
     }
 
     pub fn call_isHTML(instance: *runtime.Instance, value: runtime.JSValue) anyerror!bool {
+        if (comptime !implemented.call_isHTML) @compileError("TrustedTypePolicyFactoryImpl declares no call_isHTML: TrustedTypePolicyFactory.isHTML is not implemented");
+
         return try TrustedTypePolicyFactoryImpl.call_isHTML(instance, value);
     }
 
     pub fn call_isScript(instance: *runtime.Instance, value: runtime.JSValue) anyerror!bool {
+        if (comptime !implemented.call_isScript) @compileError("TrustedTypePolicyFactoryImpl declares no call_isScript: TrustedTypePolicyFactory.isScript is not implemented");
+
         return try TrustedTypePolicyFactoryImpl.call_isScript(instance, value);
     }
 
     pub fn call_getAttributeType(instance: *runtime.Instance, tagName: runtime.DOMString, attribute: runtime.DOMString, elementNs: webidl.Opt(?runtime.DOMString), attrNs: webidl.Opt(?runtime.DOMString)) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_getAttributeType) @compileError("TrustedTypePolicyFactoryImpl declares no call_getAttributeType: TrustedTypePolicyFactory.getAttributeType is not implemented");
+
         return try TrustedTypePolicyFactoryImpl.call_getAttributeType(instance, tagName, attribute, elementNs, attrNs);
     }
 
     pub fn call_isScriptURL(instance: *runtime.Instance, value: runtime.JSValue) anyerror!bool {
+        if (comptime !implemented.call_isScriptURL) @compileError("TrustedTypePolicyFactoryImpl declares no call_isScriptURL: TrustedTypePolicyFactory.isScriptURL is not implemented");
+
         return try TrustedTypePolicyFactoryImpl.call_isScriptURL(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_emptyHTML = @hasDecl(TrustedTypePolicyFactoryImpl, "get_emptyHTML"),
+        .get_emptyScript = @hasDecl(TrustedTypePolicyFactoryImpl, "get_emptyScript"),
+        .get_defaultPolicy = @hasDecl(TrustedTypePolicyFactoryImpl, "get_defaultPolicy"),
+        .call_getPropertyType = @hasDecl(TrustedTypePolicyFactoryImpl, "call_getPropertyType"),
+        .call_createPolicy = @hasDecl(TrustedTypePolicyFactoryImpl, "call_createPolicy"),
+        .call_isHTML = @hasDecl(TrustedTypePolicyFactoryImpl, "call_isHTML"),
+        .call_isScript = @hasDecl(TrustedTypePolicyFactoryImpl, "call_isScript"),
+        .call_getAttributeType = @hasDecl(TrustedTypePolicyFactoryImpl, "call_getAttributeType"),
+        .call_isScriptURL = @hasDecl(TrustedTypePolicyFactoryImpl, "call_isScriptURL"),
+    };
 };

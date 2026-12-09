@@ -102,8 +102,9 @@ pub const HTMLSelectElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLSelectElement", implemented, .{
             .{ "autocomplete", "get_autocomplete", "set_autocomplete" },
             .{ "disabled", "get_disabled", "set_disabled" },
             .{ "form", "get_form", null },
@@ -121,7 +122,7 @@ pub const HTMLSelectElement = struct {
             .{ "validity", "get_validity", null },
             .{ "validationMessage", "get_validationMessage", null },
             .{ "labels", "get_labels", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -130,8 +131,9 @@ pub const HTMLSelectElement = struct {
             "selectedOptions",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "item", "call_item", 1 },
             .{ "namedItem", "call_namedItem", 1 },
             .{ "add", "call_add", 1 },
@@ -140,7 +142,7 @@ pub const HTMLSelectElement = struct {
             .{ "reportValidity", "call_reportValidity", 0 },
             .{ "setCustomValidity", "call_setCustomValidity", 1 },
             .{ "showPicker", "call_showPicker", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -274,7 +276,7 @@ pub const HTMLSelectElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLSelectElement", implemented, .{
             .{ "autocomplete", "get_autocomplete", "set_autocomplete" },
             .{ "disabled", "get_disabled", "set_disabled" },
             .{ "form", "get_form", null },
@@ -292,12 +294,12 @@ pub const HTMLSelectElement = struct {
             .{ "validity", "get_validity", null },
             .{ "validationMessage", "get_validationMessage", null },
             .{ "labels", "get_labels", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLSelectElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// WebIDL 2.5.6 special operations, own or inherited (the derived-most):
         /// the function that runs each. The binding installs indexed and named
@@ -322,42 +324,42 @@ pub const HTMLSelectElement = struct {
     );
 
     const delegates = .{
-        .get_autocomplete = &get_autocomplete,
-        .get_disabled = &get_disabled,
-        .get_form = &get_form,
-        .get_labels = &get_labels,
-        .get_length = &get_length,
-        .get_multiple = &get_multiple,
-        .get_name = &get_name,
-        .get_options = &get_options,
-        .get_required = &get_required,
-        .get_selectedIndex = &get_selectedIndex,
-        .get_selectedOptions = &get_selectedOptions,
-        .get_size = &get_size,
-        .get_type = &get_type,
-        .get_validationMessage = &get_validationMessage,
-        .get_validity = &get_validity,
-        .get_value = &get_value,
-        .get_willValidate = &get_willValidate,
+        .get_autocomplete = if (implemented.get_autocomplete) &get_autocomplete else null,
+        .get_disabled = if (implemented.get_disabled) &get_disabled else null,
+        .get_form = if (implemented.get_form) &get_form else null,
+        .get_labels = if (implemented.get_labels) &get_labels else null,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_multiple = if (implemented.get_multiple) &get_multiple else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_options = if (implemented.get_options) &get_options else null,
+        .get_required = if (implemented.get_required) &get_required else null,
+        .get_selectedIndex = if (implemented.get_selectedIndex) &get_selectedIndex else null,
+        .get_selectedOptions = if (implemented.get_selectedOptions) &get_selectedOptions else null,
+        .get_size = if (implemented.get_size) &get_size else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_validationMessage = if (implemented.get_validationMessage) &get_validationMessage else null,
+        .get_validity = if (implemented.get_validity) &get_validity else null,
+        .get_value = if (implemented.get_value) &get_value else null,
+        .get_willValidate = if (implemented.get_willValidate) &get_willValidate else null,
 
-        .set_autocomplete = &set_autocomplete,
-        .set_disabled = &set_disabled,
-        .set_length = &set_length,
-        .set_multiple = &set_multiple,
-        .set_name = &set_name,
-        .set_required = &set_required,
-        .set_selectedIndex = &set_selectedIndex,
-        .set_size = &set_size,
-        .set_value = &set_value,
+        .set_autocomplete = if (implemented.set_autocomplete) &set_autocomplete else null,
+        .set_disabled = if (implemented.set_disabled) &set_disabled else null,
+        .set_length = if (implemented.set_length) &set_length else null,
+        .set_multiple = if (implemented.set_multiple) &set_multiple else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_required = if (implemented.set_required) &set_required else null,
+        .set_selectedIndex = if (implemented.set_selectedIndex) &set_selectedIndex else null,
+        .set_size = if (implemented.set_size) &set_size else null,
+        .set_value = if (implemented.set_value) &set_value else null,
 
-        .call_add = &call_add,
-        .call_checkValidity = &call_checkValidity,
-        .call_item = &call_item,
-        .call_namedItem = &call_namedItem,
-        .call_remove = &call_remove,
-        .call_reportValidity = &call_reportValidity,
-        .call_setCustomValidity = &call_setCustomValidity,
-        .call_showPicker = &call_showPicker,
+        .call_add = if (implemented.call_add) &call_add else null,
+        .call_checkValidity = if (implemented.call_checkValidity) &call_checkValidity else null,
+        .call_item = if (implemented.call_item) &call_item else null,
+        .call_namedItem = if (implemented.call_namedItem) &call_namedItem else null,
+        .call_remove = if (implemented.call_remove) &call_remove else null,
+        .call_reportValidity = if (implemented.call_reportValidity) &call_reportValidity else null,
+        .call_setCustomValidity = if (implemented.call_setCustomValidity) &call_setCustomValidity else null,
+        .call_showPicker = if (implemented.call_showPicker) &call_showPicker else null,
 
         .deinit = &deinit,
     };
@@ -455,6 +457,7 @@ pub const HTMLSelectElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLSelectElementImpl declares no call_constructor: HTMLSelectElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLSelectElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -475,6 +478,7 @@ pub const HTMLSelectElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_autocomplete(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_autocomplete) @compileError("HTMLSelectElementImpl declares no get_autocomplete: HTMLSelectElement.autocomplete is not implemented");
         return try HTMLSelectElementImpl.get_autocomplete(instance);
     }
 
@@ -505,6 +509,7 @@ pub const HTMLSelectElement = struct {
     }
 
     pub fn get_form(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_form) @compileError("HTMLSelectElementImpl declares no get_form: HTMLSelectElement.form is not implemented");
         return try HTMLSelectElementImpl.get_form(instance);
     }
 
@@ -573,21 +578,25 @@ pub const HTMLSelectElement = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("HTMLSelectElementImpl declares no get_type: HTMLSelectElement.type is not implemented");
         return try HTMLSelectElementImpl.get_type(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_options(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_options) @compileError("HTMLSelectElementImpl declares no get_options: HTMLSelectElement.options is not implemented");
         return try HTMLSelectElementImpl.get_options(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("HTMLSelectElementImpl declares no get_length: HTMLSelectElement.length is not implemented");
         return try HTMLSelectElementImpl.get_length(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_length(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_length) @compileError("HTMLSelectElementImpl declares no set_length: HTMLSelectElement.length is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -597,16 +606,19 @@ pub const HTMLSelectElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_selectedOptions(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_selectedOptions) @compileError("HTMLSelectElementImpl declares no get_selectedOptions: HTMLSelectElement.selectedOptions is not implemented");
         return try HTMLSelectElementImpl.get_selectedOptions(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_selectedIndex(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_selectedIndex) @compileError("HTMLSelectElementImpl declares no get_selectedIndex: HTMLSelectElement.selectedIndex is not implemented");
         return try HTMLSelectElementImpl.get_selectedIndex(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_selectedIndex(instance: *runtime.Instance, value: i32) anyerror!void {
+        if (comptime !implemented.set_selectedIndex) @compileError("HTMLSelectElementImpl declares no set_selectedIndex: HTMLSelectElement.selectedIndex is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -616,11 +628,13 @@ pub const HTMLSelectElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_value(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_value) @compileError("HTMLSelectElementImpl declares no get_value: HTMLSelectElement.value is not implemented");
         return try HTMLSelectElementImpl.get_value(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_value(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_value) @compileError("HTMLSelectElementImpl declares no set_value: HTMLSelectElement.value is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -629,18 +643,22 @@ pub const HTMLSelectElement = struct {
     }
 
     pub fn get_willValidate(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_willValidate) @compileError("HTMLSelectElementImpl declares no get_willValidate: HTMLSelectElement.willValidate is not implemented");
         return try HTMLSelectElementImpl.get_willValidate(instance);
     }
 
     pub fn get_validity(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_validity) @compileError("HTMLSelectElementImpl declares no get_validity: HTMLSelectElement.validity is not implemented");
         return try HTMLSelectElementImpl.get_validity(instance);
     }
 
     pub fn get_validationMessage(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_validationMessage) @compileError("HTMLSelectElementImpl declares no get_validationMessage: HTMLSelectElement.validationMessage is not implemented");
         return try HTMLSelectElementImpl.get_validationMessage(instance);
     }
 
     pub fn get_labels(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_labels) @compileError("HTMLSelectElementImpl declares no get_labels: HTMLSelectElement.labels is not implemented");
         return try HTMLSelectElementImpl.get_labels(instance);
     }
 
@@ -658,23 +676,31 @@ pub const HTMLSelectElement = struct {
     }
 
     pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_item) @compileError("HTMLSelectElementImpl declares no call_item: HTMLSelectElement.item is not implemented");
+
         return try HTMLSelectElementImpl.call_item(instance, index);
     }
 
     pub fn call_namedItem(instance: *runtime.Instance, name: runtime.DOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_namedItem) @compileError("HTMLSelectElementImpl declares no call_namedItem: HTMLSelectElement.namedItem is not implemented");
+
         return try HTMLSelectElementImpl.call_namedItem(instance, name);
     }
 
     pub fn call_setCustomValidity(instance: *runtime.Instance, @"error": runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setCustomValidity) @compileError("HTMLSelectElementImpl declares no call_setCustomValidity: HTMLSelectElement.setCustomValidity is not implemented");
+
         return try HTMLSelectElementImpl.call_setCustomValidity(instance, @"error");
     }
 
     pub fn call_reportValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_reportValidity) @compileError("HTMLSelectElementImpl declares no call_reportValidity: HTMLSelectElement.reportValidity is not implemented");
         return try HTMLSelectElementImpl.call_reportValidity(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_remove(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_remove) @compileError("HTMLSelectElementImpl declares no call_remove: HTMLSelectElement.remove is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -683,15 +709,18 @@ pub const HTMLSelectElement = struct {
     }
 
     pub fn call_checkValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_checkValidity) @compileError("HTMLSelectElementImpl declares no call_checkValidity: HTMLSelectElement.checkValidity is not implemented");
         return try HTMLSelectElementImpl.call_checkValidity(instance);
     }
 
     pub fn call_showPicker(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_showPicker) @compileError("HTMLSelectElementImpl declares no call_showPicker: HTMLSelectElement.showPicker is not implemented");
         return try HTMLSelectElementImpl.call_showPicker(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_add(instance: *runtime.Instance, element: HTMLOptionElementOrHTMLOptGroupElement, before: webidl.Opt(?HTMLElementOrLong)) anyerror!void {
+        if (comptime !implemented.call_add) @compileError("HTMLSelectElementImpl declares no call_add: HTMLSelectElement.add is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -749,5 +778,47 @@ pub const HTMLSelectElement = struct {
         "call_remove",
         "call_add",
         "call_remove__1",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_autocomplete = @hasDecl(HTMLSelectElementImpl, "get_autocomplete"),
+        .set_autocomplete = true,
+        .get_disabled = true,
+        .set_disabled = true,
+        .get_form = @hasDecl(HTMLSelectElementImpl, "get_form"),
+        .get_multiple = true,
+        .set_multiple = true,
+        .get_name = true,
+        .set_name = true,
+        .get_required = true,
+        .set_required = true,
+        .get_size = true,
+        .set_size = true,
+        .get_type = @hasDecl(HTMLSelectElementImpl, "get_type"),
+        .get_options = @hasDecl(HTMLSelectElementImpl, "get_options"),
+        .get_length = @hasDecl(HTMLSelectElementImpl, "get_length"),
+        .set_length = @hasDecl(HTMLSelectElementImpl, "set_length"),
+        .get_selectedOptions = @hasDecl(HTMLSelectElementImpl, "get_selectedOptions"),
+        .get_selectedIndex = @hasDecl(HTMLSelectElementImpl, "get_selectedIndex"),
+        .set_selectedIndex = @hasDecl(HTMLSelectElementImpl, "set_selectedIndex"),
+        .get_value = @hasDecl(HTMLSelectElementImpl, "get_value"),
+        .set_value = @hasDecl(HTMLSelectElementImpl, "set_value"),
+        .get_willValidate = @hasDecl(HTMLSelectElementImpl, "get_willValidate"),
+        .get_validity = @hasDecl(HTMLSelectElementImpl, "get_validity"),
+        .get_validationMessage = @hasDecl(HTMLSelectElementImpl, "get_validationMessage"),
+        .get_labels = @hasDecl(HTMLSelectElementImpl, "get_labels"),
+        .call_item = @hasDecl(HTMLSelectElementImpl, "call_item"),
+        .call_namedItem = @hasDecl(HTMLSelectElementImpl, "call_namedItem"),
+        .call_setCustomValidity = @hasDecl(HTMLSelectElementImpl, "call_setCustomValidity"),
+        .call_reportValidity = @hasDecl(HTMLSelectElementImpl, "call_reportValidity"),
+        .call_remove = webidl.exposure.overloadSet("HTMLSelectElement", "remove", .{ @hasDecl(HTMLSelectElementImpl, "call_remove"), @hasDecl(HTMLSelectElementImpl, "call_remove__1") }),
+        .call_checkValidity = @hasDecl(HTMLSelectElementImpl, "call_checkValidity"),
+        .call_showPicker = @hasDecl(HTMLSelectElementImpl, "call_showPicker"),
+        .call_add = @hasDecl(HTMLSelectElementImpl, "call_add"),
+        .call_constructor = @hasDecl(HTMLSelectElementImpl, "call_constructor"),
     };
 };

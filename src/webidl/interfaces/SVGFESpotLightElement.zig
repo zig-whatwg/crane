@@ -94,8 +94,9 @@ pub const SVGFESpotLightElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFESpotLightElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "z", "get_z", null },
@@ -104,7 +105,7 @@ pub const SVGFESpotLightElement = struct {
             .{ "pointsAtZ", "get_pointsAtZ", null },
             .{ "specularExponent", "get_specularExponent", null },
             .{ "limitingConeAngle", "get_limitingConeAngle", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -119,8 +120,9 @@ pub const SVGFESpotLightElement = struct {
             "limitingConeAngle",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -241,7 +243,7 @@ pub const SVGFESpotLightElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFESpotLightElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "z", "get_z", null },
@@ -250,10 +252,10 @@ pub const SVGFESpotLightElement = struct {
             .{ "pointsAtZ", "get_pointsAtZ", null },
             .{ "specularExponent", "get_specularExponent", null },
             .{ "limitingConeAngle", "get_limitingConeAngle", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFESpotLightElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -275,14 +277,14 @@ pub const SVGFESpotLightElement = struct {
     );
 
     const delegates = .{
-        .get_limitingConeAngle = &get_limitingConeAngle,
-        .get_pointsAtX = &get_pointsAtX,
-        .get_pointsAtY = &get_pointsAtY,
-        .get_pointsAtZ = &get_pointsAtZ,
-        .get_specularExponent = &get_specularExponent,
-        .get_x = &get_x,
-        .get_y = &get_y,
-        .get_z = &get_z,
+        .get_limitingConeAngle = if (implemented.get_limitingConeAngle) &get_limitingConeAngle else null,
+        .get_pointsAtX = if (implemented.get_pointsAtX) &get_pointsAtX else null,
+        .get_pointsAtY = if (implemented.get_pointsAtY) &get_pointsAtY else null,
+        .get_pointsAtZ = if (implemented.get_pointsAtZ) &get_pointsAtZ else null,
+        .get_specularExponent = if (implemented.get_specularExponent) &get_specularExponent else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
+        .get_z = if (implemented.get_z) &get_z else null,
 
         .deinit = &deinit,
     };
@@ -377,6 +379,7 @@ pub const SVGFESpotLightElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x) @compileError("SVGFESpotLightElementImpl declares no get_x: SVGFESpotLightElement.x is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_x) |cached| {
@@ -390,6 +393,7 @@ pub const SVGFESpotLightElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y) @compileError("SVGFESpotLightElementImpl declares no get_y: SVGFESpotLightElement.y is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_y) |cached| {
@@ -403,6 +407,7 @@ pub const SVGFESpotLightElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_z(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_z) @compileError("SVGFESpotLightElementImpl declares no get_z: SVGFESpotLightElement.z is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_z) |cached| {
@@ -416,6 +421,7 @@ pub const SVGFESpotLightElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_pointsAtX(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_pointsAtX) @compileError("SVGFESpotLightElementImpl declares no get_pointsAtX: SVGFESpotLightElement.pointsAtX is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_pointsAtX) |cached| {
@@ -429,6 +435,7 @@ pub const SVGFESpotLightElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_pointsAtY(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_pointsAtY) @compileError("SVGFESpotLightElementImpl declares no get_pointsAtY: SVGFESpotLightElement.pointsAtY is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_pointsAtY) |cached| {
@@ -442,6 +449,7 @@ pub const SVGFESpotLightElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_pointsAtZ(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_pointsAtZ) @compileError("SVGFESpotLightElementImpl declares no get_pointsAtZ: SVGFESpotLightElement.pointsAtZ is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_pointsAtZ) |cached| {
@@ -455,6 +463,7 @@ pub const SVGFESpotLightElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_specularExponent(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_specularExponent) @compileError("SVGFESpotLightElementImpl declares no get_specularExponent: SVGFESpotLightElement.specularExponent is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_specularExponent) |cached| {
@@ -468,6 +477,7 @@ pub const SVGFESpotLightElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_limitingConeAngle(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_limitingConeAngle) @compileError("SVGFESpotLightElementImpl declares no get_limitingConeAngle: SVGFESpotLightElement.limitingConeAngle is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_limitingConeAngle) |cached| {
@@ -478,4 +488,19 @@ pub const SVGFESpotLightElement = struct {
         state.own.cached_limitingConeAngle = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(SVGFESpotLightElementImpl, "get_x"),
+        .get_y = @hasDecl(SVGFESpotLightElementImpl, "get_y"),
+        .get_z = @hasDecl(SVGFESpotLightElementImpl, "get_z"),
+        .get_pointsAtX = @hasDecl(SVGFESpotLightElementImpl, "get_pointsAtX"),
+        .get_pointsAtY = @hasDecl(SVGFESpotLightElementImpl, "get_pointsAtY"),
+        .get_pointsAtZ = @hasDecl(SVGFESpotLightElementImpl, "get_pointsAtZ"),
+        .get_specularExponent = @hasDecl(SVGFESpotLightElementImpl, "get_specularExponent"),
+        .get_limitingConeAngle = @hasDecl(SVGFESpotLightElementImpl, "get_limitingConeAngle"),
+    };
 };

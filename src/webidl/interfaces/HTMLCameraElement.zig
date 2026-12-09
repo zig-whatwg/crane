@@ -99,19 +99,21 @@ pub const HTMLCameraElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLCameraElement", implemented, .{
             .{ "track", "get_track", null },
             .{ "error", "get_error", null },
             .{ "ontrack", "get_ontrack", "set_ontrack" },
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "oncancel", "get_oncancel", "set_oncancel" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setConstraints", "call_setConstraints", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -239,18 +241,18 @@ pub const HTMLCameraElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLCameraElement", implemented, .{
             .{ "track", "get_track", null },
             .{ "error", "get_error", null },
             .{ "ontrack", "get_ontrack", "set_ontrack" },
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "oncancel", "get_oncancel", "set_oncancel" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLCameraElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -267,17 +269,17 @@ pub const HTMLCameraElement = struct {
     );
 
     const delegates = .{
-        .get_error = &get_error,
-        .get_oncancel = &get_oncancel,
-        .get_onerror = &get_onerror,
-        .get_ontrack = &get_ontrack,
-        .get_track = &get_track,
+        .get_error = if (implemented.get_error) &get_error else null,
+        .get_oncancel = if (implemented.get_oncancel) &get_oncancel else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_ontrack = if (implemented.get_ontrack) &get_ontrack else null,
+        .get_track = if (implemented.get_track) &get_track else null,
 
-        .set_oncancel = &set_oncancel,
-        .set_onerror = &set_onerror,
-        .set_ontrack = &set_ontrack,
+        .set_oncancel = if (implemented.set_oncancel) &set_oncancel else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_ontrack = if (implemented.set_ontrack) &set_ontrack else null,
 
-        .call_setConstraints = &call_setConstraints,
+        .call_setConstraints = if (implemented.call_setConstraints) &call_setConstraints else null,
 
         .deinit = &deinit,
     };
@@ -375,6 +377,7 @@ pub const HTMLCameraElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLCameraElementImpl declares no call_constructor: HTMLCameraElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLCameraElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -392,10 +395,12 @@ pub const HTMLCameraElement = struct {
     }
 
     pub fn get_track(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_track) @compileError("HTMLCameraElementImpl declares no get_track: HTMLCameraElement.track is not implemented");
         return try HTMLCameraElementImpl.get_track(instance);
     }
 
     pub fn get_error(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_error) @compileError("HTMLCameraElementImpl declares no get_error: HTMLCameraElement.error is not implemented");
         return try HTMLCameraElementImpl.get_error(instance);
     }
 
@@ -432,9 +437,28 @@ pub const HTMLCameraElement = struct {
     }
 
     pub fn call_setConstraints(instance: *runtime.Instance, constraints: webidl.Opt(MediaTrackConstraintSet)) anyerror!void {
+        if (comptime !implemented.call_setConstraints) @compileError("HTMLCameraElementImpl declares no call_setConstraints: HTMLCameraElement.setConstraints is not implemented");
+
         return try HTMLCameraElementImpl.call_setConstraints(instance, constraints);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_ontrack", "set_onerror", "set_oncancel" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_track = @hasDecl(HTMLCameraElementImpl, "get_track"),
+        .get_error = @hasDecl(HTMLCameraElementImpl, "get_error"),
+        .get_ontrack = true,
+        .set_ontrack = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_oncancel = true,
+        .set_oncancel = true,
+        .call_setConstraints = @hasDecl(HTMLCameraElementImpl, "call_setConstraints"),
+        .call_constructor = @hasDecl(HTMLCameraElementImpl, "call_constructor"),
+    };
 };

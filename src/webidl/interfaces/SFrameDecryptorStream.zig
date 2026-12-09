@@ -53,18 +53,20 @@ pub const SFrameDecryptorStream = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SFrameDecryptorStream", implemented, .{
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "addDecryptionKey", "call_addDecryptionKey", 2 },
             .{ "removeDecryptionKey", "call_removeDecryptionKey", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -81,16 +83,16 @@ pub const SFrameDecryptorStream = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SFrameDecryptorStream", implemented, .{
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SFrameDecryptorStream", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -102,14 +104,14 @@ pub const SFrameDecryptorStream = struct {
     );
 
     const delegates = .{
-        .get_onerror = &get_onerror,
-        .get_readable = &get_readable,
-        .get_writable = &get_writable,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_readable = if (implemented.get_readable) &get_readable else null,
+        .get_writable = if (implemented.get_writable) &get_writable else null,
 
-        .set_onerror = &set_onerror,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
 
-        .call_addDecryptionKey = &call_addDecryptionKey,
-        .call_removeDecryptionKey = &call_removeDecryptionKey,
+        .call_addDecryptionKey = if (implemented.call_addDecryptionKey) &call_addDecryptionKey else null,
+        .call_removeDecryptionKey = if (implemented.call_removeDecryptionKey) &call_removeDecryptionKey else null,
 
         .deinit = &deinit,
     };
@@ -207,6 +209,7 @@ pub const SFrameDecryptorStream = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, options: SFrameTransformOptions) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("SFrameDecryptorStreamImpl declares no call_constructor: SFrameDecryptorStream's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(SFrameDecryptorStreamImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -250,5 +253,19 @@ pub const SFrameDecryptorStream = struct {
     pub const promise_returning = .{
         "call_addDecryptionKey",
         "call_removeDecryptionKey",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_readable = mixins.GenericTransformStream.implemented.get_readable,
+        .get_writable = mixins.GenericTransformStream.implemented.get_writable,
+        .get_onerror = mixins.SFrameDecryptorManager.implemented.get_onerror,
+        .set_onerror = mixins.SFrameDecryptorManager.implemented.set_onerror,
+        .call_addDecryptionKey = mixins.SFrameDecryptorManager.implemented.call_addDecryptionKey,
+        .call_removeDecryptionKey = mixins.SFrameDecryptorManager.implemented.call_removeDecryptionKey,
+        .call_constructor = @hasDecl(SFrameDecryptorStreamImpl, "call_constructor"),
     };
 };

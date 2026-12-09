@@ -28,14 +28,16 @@ pub const ByteLengthQueuingStrategy = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ByteLengthQueuingStrategy", implemented, .{
             .{ "highWaterMark", "get_highWaterMark", null },
             .{ "size", "get_size", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -44,15 +46,15 @@ pub const ByteLengthQueuingStrategy = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ByteLengthQueuingStrategy", implemented, .{
             .{ "highWaterMark", "get_highWaterMark", null },
             .{ "size", "get_size", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ByteLengthQueuingStrategy", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -64,8 +66,8 @@ pub const ByteLengthQueuingStrategy = struct {
     );
 
     const delegates = .{
-        .get_highWaterMark = &get_highWaterMark,
-        .get_size = &get_size,
+        .get_highWaterMark = if (implemented.get_highWaterMark) &get_highWaterMark else null,
+        .get_size = if (implemented.get_size) &get_size else null,
 
         .deinit = &deinit,
     };
@@ -161,6 +163,7 @@ pub const ByteLengthQueuingStrategy = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: QueuingStrategyInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ByteLengthQueuingStrategyImpl declares no call_constructor: ByteLengthQueuingStrategy's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ByteLengthQueuingStrategyImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -178,10 +181,22 @@ pub const ByteLengthQueuingStrategy = struct {
     }
 
     pub fn get_highWaterMark(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_highWaterMark) @compileError("ByteLengthQueuingStrategyImpl declares no get_highWaterMark: ByteLengthQueuingStrategy.highWaterMark is not implemented");
         return try ByteLengthQueuingStrategyImpl.get_highWaterMark(instance);
     }
 
     pub fn get_size(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_size) @compileError("ByteLengthQueuingStrategyImpl declares no get_size: ByteLengthQueuingStrategy.size is not implemented");
         return try ByteLengthQueuingStrategyImpl.get_size(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_highWaterMark = @hasDecl(ByteLengthQueuingStrategyImpl, "get_highWaterMark"),
+        .get_size = @hasDecl(ByteLengthQueuingStrategyImpl, "get_size"),
+        .call_constructor = @hasDecl(ByteLengthQueuingStrategyImpl, "call_constructor"),
+    };
 };

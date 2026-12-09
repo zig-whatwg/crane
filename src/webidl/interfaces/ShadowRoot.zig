@@ -58,8 +58,9 @@ pub const ShadowRoot = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ShadowRoot", implemented, .{
             .{ "mode", "get_mode", null },
             .{ "delegatesFocus", "get_delegatesFocus", null },
             .{ "serializable", "get_serializable", null },
@@ -75,7 +76,7 @@ pub const ShadowRoot = struct {
             .{ "activeElement", "get_activeElement", null },
             .{ "pictureInPictureElement", "get_pictureInPictureElement", null },
             .{ "pointerLockElement", "get_pointerLockElement", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -89,8 +90,9 @@ pub const ShadowRoot = struct {
             "fullscreenElement",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "elementFromPoint", "call_elementFromPoint", 2 },
             .{ "elementsFromPoint", "call_elementsFromPoint", 2 },
             .{ "streamHTML", "call_streamHTML", 0 },
@@ -107,7 +109,7 @@ pub const ShadowRoot = struct {
             .{ "prependHTMLUnsafe", "call_prependHTMLUnsafe", 1 },
             .{ "getHTML", "call_getHTML", 0 },
             .{ "getAnimations", "call_getAnimations", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -160,7 +162,7 @@ pub const ShadowRoot = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ShadowRoot", implemented, .{
             .{ "mode", "get_mode", null },
             .{ "delegatesFocus", "get_delegatesFocus", null },
             .{ "serializable", "get_serializable", null },
@@ -176,10 +178,10 @@ pub const ShadowRoot = struct {
             .{ "activeElement", "get_activeElement", null },
             .{ "pictureInPictureElement", "get_pictureInPictureElement", null },
             .{ "pointerLockElement", "get_pointerLockElement", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ShadowRoot", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -194,43 +196,43 @@ pub const ShadowRoot = struct {
     );
 
     const delegates = .{
-        .get_activeElement = &get_activeElement,
-        .get_adoptedStyleSheets = &get_adoptedStyleSheets,
-        .get_clonable = &get_clonable,
-        .get_customElementRegistry = &get_customElementRegistry,
-        .get_delegatesFocus = &get_delegatesFocus,
-        .get_fullscreenElement = &get_fullscreenElement,
-        .get_host = &get_host,
-        .get_innerHTML = &get_innerHTML,
-        .get_mode = &get_mode,
-        .get_onslotchange = &get_onslotchange,
-        .get_pictureInPictureElement = &get_pictureInPictureElement,
-        .get_pointerLockElement = &get_pointerLockElement,
-        .get_serializable = &get_serializable,
-        .get_slotAssignment = &get_slotAssignment,
-        .get_styleSheets = &get_styleSheets,
+        .get_activeElement = if (implemented.get_activeElement) &get_activeElement else null,
+        .get_adoptedStyleSheets = if (implemented.get_adoptedStyleSheets) &get_adoptedStyleSheets else null,
+        .get_clonable = if (implemented.get_clonable) &get_clonable else null,
+        .get_customElementRegistry = if (implemented.get_customElementRegistry) &get_customElementRegistry else null,
+        .get_delegatesFocus = if (implemented.get_delegatesFocus) &get_delegatesFocus else null,
+        .get_fullscreenElement = if (implemented.get_fullscreenElement) &get_fullscreenElement else null,
+        .get_host = if (implemented.get_host) &get_host else null,
+        .get_innerHTML = if (implemented.get_innerHTML) &get_innerHTML else null,
+        .get_mode = if (implemented.get_mode) &get_mode else null,
+        .get_onslotchange = if (implemented.get_onslotchange) &get_onslotchange else null,
+        .get_pictureInPictureElement = if (implemented.get_pictureInPictureElement) &get_pictureInPictureElement else null,
+        .get_pointerLockElement = if (implemented.get_pointerLockElement) &get_pointerLockElement else null,
+        .get_serializable = if (implemented.get_serializable) &get_serializable else null,
+        .get_slotAssignment = if (implemented.get_slotAssignment) &get_slotAssignment else null,
+        .get_styleSheets = if (implemented.get_styleSheets) &get_styleSheets else null,
 
-        .set_adoptedStyleSheets = &set_adoptedStyleSheets,
-        .set_fullscreenElement = &set_fullscreenElement,
-        .set_innerHTML = &set_innerHTML,
-        .set_onslotchange = &set_onslotchange,
+        .set_adoptedStyleSheets = if (implemented.set_adoptedStyleSheets) &set_adoptedStyleSheets else null,
+        .set_fullscreenElement = if (implemented.set_fullscreenElement) &set_fullscreenElement else null,
+        .set_innerHTML = if (implemented.set_innerHTML) &set_innerHTML else null,
+        .set_onslotchange = if (implemented.set_onslotchange) &set_onslotchange else null,
 
-        .call_appendHTML = &call_appendHTML,
-        .call_appendHTMLUnsafe = &call_appendHTMLUnsafe,
-        .call_elementFromPoint = &call_elementFromPoint,
-        .call_elementsFromPoint = &call_elementsFromPoint,
-        .call_getAnimations = &call_getAnimations,
-        .call_getHTML = &call_getHTML,
-        .call_prependHTML = &call_prependHTML,
-        .call_prependHTMLUnsafe = &call_prependHTMLUnsafe,
-        .call_setHTML = &call_setHTML,
-        .call_setHTMLUnsafe = &call_setHTMLUnsafe,
-        .call_streamAppendHTML = &call_streamAppendHTML,
-        .call_streamAppendHTMLUnsafe = &call_streamAppendHTMLUnsafe,
-        .call_streamHTML = &call_streamHTML,
-        .call_streamHTMLUnsafe = &call_streamHTMLUnsafe,
-        .call_streamPrependHTML = &call_streamPrependHTML,
-        .call_streamPrependHTMLUnsafe = &call_streamPrependHTMLUnsafe,
+        .call_appendHTML = if (implemented.call_appendHTML) &call_appendHTML else null,
+        .call_appendHTMLUnsafe = if (implemented.call_appendHTMLUnsafe) &call_appendHTMLUnsafe else null,
+        .call_elementFromPoint = if (implemented.call_elementFromPoint) &call_elementFromPoint else null,
+        .call_elementsFromPoint = if (implemented.call_elementsFromPoint) &call_elementsFromPoint else null,
+        .call_getAnimations = if (implemented.call_getAnimations) &call_getAnimations else null,
+        .call_getHTML = if (implemented.call_getHTML) &call_getHTML else null,
+        .call_prependHTML = if (implemented.call_prependHTML) &call_prependHTML else null,
+        .call_prependHTMLUnsafe = if (implemented.call_prependHTMLUnsafe) &call_prependHTMLUnsafe else null,
+        .call_setHTML = if (implemented.call_setHTML) &call_setHTML else null,
+        .call_setHTMLUnsafe = if (implemented.call_setHTMLUnsafe) &call_setHTMLUnsafe else null,
+        .call_streamAppendHTML = if (implemented.call_streamAppendHTML) &call_streamAppendHTML else null,
+        .call_streamAppendHTMLUnsafe = if (implemented.call_streamAppendHTMLUnsafe) &call_streamAppendHTMLUnsafe else null,
+        .call_streamHTML = if (implemented.call_streamHTML) &call_streamHTML else null,
+        .call_streamHTMLUnsafe = if (implemented.call_streamHTMLUnsafe) &call_streamHTMLUnsafe else null,
+        .call_streamPrependHTML = if (implemented.call_streamPrependHTML) &call_streamPrependHTML else null,
+        .call_streamPrependHTMLUnsafe = if (implemented.call_streamPrependHTMLUnsafe) &call_streamPrependHTMLUnsafe else null,
 
         .deinit = &deinit,
     };
@@ -324,26 +326,32 @@ pub const ShadowRoot = struct {
     }
 
     pub fn get_mode(instance: *runtime.Instance) anyerror!ShadowRootMode {
+        if (comptime !implemented.get_mode) @compileError("ShadowRootImpl declares no get_mode: ShadowRoot.mode is not implemented");
         return try ShadowRootImpl.get_mode(instance);
     }
 
     pub fn get_delegatesFocus(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_delegatesFocus) @compileError("ShadowRootImpl declares no get_delegatesFocus: ShadowRoot.delegatesFocus is not implemented");
         return try ShadowRootImpl.get_delegatesFocus(instance);
     }
 
     pub fn get_serializable(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_serializable) @compileError("ShadowRootImpl declares no get_serializable: ShadowRoot.serializable is not implemented");
         return try ShadowRootImpl.get_serializable(instance);
     }
 
     pub fn get_slotAssignment(instance: *runtime.Instance) anyerror!SlotAssignmentMode {
+        if (comptime !implemented.get_slotAssignment) @compileError("ShadowRootImpl declares no get_slotAssignment: ShadowRoot.slotAssignment is not implemented");
         return try ShadowRootImpl.get_slotAssignment(instance);
     }
 
     pub fn get_clonable(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_clonable) @compileError("ShadowRootImpl declares no get_clonable: ShadowRoot.clonable is not implemented");
         return try ShadowRootImpl.get_clonable(instance);
     }
 
     pub fn get_host(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_host) @compileError("ShadowRootImpl declares no get_host: ShadowRoot.host is not implemented");
         return try ShadowRootImpl.get_host(instance);
     }
 
@@ -361,11 +369,13 @@ pub const ShadowRoot = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_innerHTML(instance: *runtime.Instance) anyerror!DOMString {
+        if (comptime !implemented.get_innerHTML) @compileError("ShadowRootImpl declares no get_innerHTML: ShadowRoot.innerHTML is not implemented");
         return try ShadowRootImpl.get_innerHTML(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_innerHTML(instance: *runtime.Instance, value: typedefs.TrustedHTMLOrDOMString) anyerror!void {
+        if (comptime !implemented.set_innerHTML) @compileError("ShadowRootImpl declares no set_innerHTML: ShadowRoot.innerHTML is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -403,17 +413,21 @@ pub const ShadowRoot = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_streamAppendHTMLUnsafe(instance: *runtime.Instance, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_streamAppendHTMLUnsafe) @compileError("ShadowRootImpl declares no call_streamAppendHTMLUnsafe: ShadowRoot.streamAppendHTMLUnsafe is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try ShadowRootImpl.call_streamAppendHTMLUnsafe(instance, options);
     }
 
     pub fn call_elementFromPoint(instance: *runtime.Instance, x: f64, y: f64) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_elementFromPoint) @compileError("ShadowRootImpl declares no call_elementFromPoint: ShadowRoot.elementFromPoint is not implemented");
+
         return try ShadowRootImpl.call_elementFromPoint(instance, x, y);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_setHTML(instance: *runtime.Instance, html: runtime.DOMString, options: webidl.Opt(SetHTMLOptions)) anyerror!void {
+        if (comptime !implemented.call_setHTML) @compileError("ShadowRootImpl declares no call_setHTML: ShadowRoot.setHTML is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -422,11 +436,14 @@ pub const ShadowRoot = struct {
     }
 
     pub fn call_elementsFromPoint(instance: *runtime.Instance, x: f64, y: f64) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_elementsFromPoint) @compileError("ShadowRootImpl declares no call_elementsFromPoint: ShadowRoot.elementsFromPoint is not implemented");
+
         return try ShadowRootImpl.call_elementsFromPoint(instance, x, y);
     }
 
     /// Extended attributes: [CEReactions], [NewObject]
     pub fn call_streamHTMLUnsafe(instance: *runtime.Instance, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_streamHTMLUnsafe) @compileError("ShadowRootImpl declares no call_streamHTMLUnsafe: ShadowRoot.streamHTMLUnsafe is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         // [NewObject] - Caller owns the returned object
@@ -444,6 +461,7 @@ pub const ShadowRoot = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_streamAppendHTML(instance: *runtime.Instance, options: webidl.Opt(SetHTMLOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_streamAppendHTML) @compileError("ShadowRootImpl declares no call_streamAppendHTML: ShadowRoot.streamAppendHTML is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try ShadowRootImpl.call_streamAppendHTML(instance, options);
@@ -451,6 +469,7 @@ pub const ShadowRoot = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_streamPrependHTMLUnsafe(instance: *runtime.Instance, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_streamPrependHTMLUnsafe) @compileError("ShadowRootImpl declares no call_streamPrependHTMLUnsafe: ShadowRoot.streamPrependHTMLUnsafe is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try ShadowRootImpl.call_streamPrependHTMLUnsafe(instance, options);
@@ -458,6 +477,7 @@ pub const ShadowRoot = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_setHTMLUnsafe(instance: *runtime.Instance, html: TrustedHTMLOrDOMString, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!void {
+        if (comptime !implemented.call_setHTMLUnsafe) @compileError("ShadowRootImpl declares no call_setHTMLUnsafe: ShadowRoot.setHTMLUnsafe is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -467,6 +487,7 @@ pub const ShadowRoot = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_prependHTMLUnsafe(instance: *runtime.Instance, html: TrustedHTMLOrDOMString, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!void {
+        if (comptime !implemented.call_prependHTMLUnsafe) @compileError("ShadowRootImpl declares no call_prependHTMLUnsafe: ShadowRoot.prependHTMLUnsafe is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -476,6 +497,7 @@ pub const ShadowRoot = struct {
 
     /// Extended attributes: [CEReactions], [NewObject]
     pub fn call_streamHTML(instance: *runtime.Instance, options: webidl.Opt(SetHTMLOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_streamHTML) @compileError("ShadowRootImpl declares no call_streamHTML: ShadowRoot.streamHTML is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         // [NewObject] - Caller owns the returned object
@@ -493,6 +515,7 @@ pub const ShadowRoot = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_appendHTMLUnsafe(instance: *runtime.Instance, html: TrustedHTMLOrDOMString, options: webidl.Opt(SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions)) anyerror!void {
+        if (comptime !implemented.call_appendHTMLUnsafe) @compileError("ShadowRootImpl declares no call_appendHTMLUnsafe: ShadowRoot.appendHTMLUnsafe is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -501,6 +524,8 @@ pub const ShadowRoot = struct {
     }
 
     pub fn call_getHTML(instance: *runtime.Instance, options: webidl.Opt(GetHTMLOptions)) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_getHTML) @compileError("ShadowRootImpl declares no call_getHTML: ShadowRoot.getHTML is not implemented");
+
         return try ShadowRootImpl.call_getHTML(instance, options);
     }
 
@@ -508,6 +533,7 @@ pub const ShadowRoot = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_appendHTML(instance: *runtime.Instance, html: runtime.DOMString, options: webidl.Opt(SetHTMLOptions)) anyerror!void {
+        if (comptime !implemented.call_appendHTML) @compileError("ShadowRootImpl declares no call_appendHTML: ShadowRoot.appendHTML is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -517,6 +543,7 @@ pub const ShadowRoot = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_streamPrependHTML(instance: *runtime.Instance, options: webidl.Opt(SetHTMLOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_streamPrependHTML) @compileError("ShadowRootImpl declares no call_streamPrependHTML: ShadowRoot.streamPrependHTML is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try ShadowRootImpl.call_streamPrependHTML(instance, options);
@@ -524,6 +551,7 @@ pub const ShadowRoot = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_prependHTML(instance: *runtime.Instance, html: runtime.DOMString, options: webidl.Opt(SetHTMLOptions)) anyerror!void {
+        if (comptime !implemented.call_prependHTML) @compileError("ShadowRootImpl declares no call_prependHTML: ShadowRoot.prependHTML is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -573,5 +601,47 @@ pub const ShadowRoot = struct {
         "call_appendHTMLUnsafe",
         "call_appendHTML",
         "call_prependHTML",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_mode = @hasDecl(ShadowRootImpl, "get_mode"),
+        .get_delegatesFocus = @hasDecl(ShadowRootImpl, "get_delegatesFocus"),
+        .get_serializable = @hasDecl(ShadowRootImpl, "get_serializable"),
+        .get_slotAssignment = @hasDecl(ShadowRootImpl, "get_slotAssignment"),
+        .get_clonable = @hasDecl(ShadowRootImpl, "get_clonable"),
+        .get_host = @hasDecl(ShadowRootImpl, "get_host"),
+        .get_onslotchange = true,
+        .set_onslotchange = true,
+        .get_innerHTML = @hasDecl(ShadowRootImpl, "get_innerHTML"),
+        .set_innerHTML = @hasDecl(ShadowRootImpl, "set_innerHTML"),
+        .get_customElementRegistry = mixins.DocumentOrShadowRoot.implemented.get_customElementRegistry,
+        .get_styleSheets = mixins.DocumentOrShadowRoot.implemented.get_styleSheets,
+        .get_adoptedStyleSheets = mixins.DocumentOrShadowRoot.implemented.get_adoptedStyleSheets,
+        .set_adoptedStyleSheets = mixins.DocumentOrShadowRoot.implemented.set_adoptedStyleSheets,
+        .get_fullscreenElement = mixins.DocumentOrShadowRoot.implemented.get_fullscreenElement,
+        .set_fullscreenElement = mixins.DocumentOrShadowRoot.implemented.set_fullscreenElement,
+        .get_activeElement = mixins.DocumentOrShadowRoot.implemented.get_activeElement,
+        .get_pictureInPictureElement = mixins.DocumentOrShadowRoot.implemented.get_pictureInPictureElement,
+        .get_pointerLockElement = mixins.DocumentOrShadowRoot.implemented.get_pointerLockElement,
+        .call_streamAppendHTMLUnsafe = @hasDecl(ShadowRootImpl, "call_streamAppendHTMLUnsafe"),
+        .call_elementFromPoint = @hasDecl(ShadowRootImpl, "call_elementFromPoint"),
+        .call_setHTML = @hasDecl(ShadowRootImpl, "call_setHTML"),
+        .call_elementsFromPoint = @hasDecl(ShadowRootImpl, "call_elementsFromPoint"),
+        .call_streamHTMLUnsafe = @hasDecl(ShadowRootImpl, "call_streamHTMLUnsafe"),
+        .call_streamAppendHTML = @hasDecl(ShadowRootImpl, "call_streamAppendHTML"),
+        .call_streamPrependHTMLUnsafe = @hasDecl(ShadowRootImpl, "call_streamPrependHTMLUnsafe"),
+        .call_setHTMLUnsafe = @hasDecl(ShadowRootImpl, "call_setHTMLUnsafe"),
+        .call_prependHTMLUnsafe = @hasDecl(ShadowRootImpl, "call_prependHTMLUnsafe"),
+        .call_streamHTML = @hasDecl(ShadowRootImpl, "call_streamHTML"),
+        .call_appendHTMLUnsafe = @hasDecl(ShadowRootImpl, "call_appendHTMLUnsafe"),
+        .call_getHTML = @hasDecl(ShadowRootImpl, "call_getHTML"),
+        .call_getAnimations = mixins.DocumentOrShadowRoot.implemented.call_getAnimations,
+        .call_appendHTML = @hasDecl(ShadowRootImpl, "call_appendHTML"),
+        .call_streamPrependHTML = @hasDecl(ShadowRootImpl, "call_streamPrependHTML"),
+        .call_prependHTML = @hasDecl(ShadowRootImpl, "call_prependHTML"),
     };
 };

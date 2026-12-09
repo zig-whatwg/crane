@@ -48,18 +48,20 @@ pub const Worker = struct {
             .SharedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Worker", implemented, .{
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "onmessageerror", "get_onmessageerror", "set_onmessageerror" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "terminate", "call_terminate", 0 },
             .{ "postMessage", "call_postMessage", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -76,16 +78,16 @@ pub const Worker = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Worker", implemented, .{
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "onmessageerror", "get_onmessageerror", "set_onmessageerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Worker", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -97,16 +99,16 @@ pub const Worker = struct {
     );
 
     const delegates = .{
-        .get_onerror = &get_onerror,
-        .get_onmessage = &get_onmessage,
-        .get_onmessageerror = &get_onmessageerror,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onmessage = if (implemented.get_onmessage) &get_onmessage else null,
+        .get_onmessageerror = if (implemented.get_onmessageerror) &get_onmessageerror else null,
 
-        .set_onerror = &set_onerror,
-        .set_onmessage = &set_onmessage,
-        .set_onmessageerror = &set_onmessageerror,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onmessage = if (implemented.set_onmessage) &set_onmessage else null,
+        .set_onmessageerror = if (implemented.set_onmessageerror) &set_onmessageerror else null,
 
-        .call_postMessage = &call_postMessage,
-        .call_terminate = &call_terminate,
+        .call_postMessage = if (implemented.call_postMessage) &call_postMessage else null,
+        .call_terminate = if (implemented.call_terminate) &call_terminate else null,
 
         .deinit = &deinit,
     };
@@ -204,6 +206,7 @@ pub const Worker = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, scriptURL: TrustedScriptURLOrUSVString, options: webidl.Opt(WorkerOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("WorkerImpl declares no call_constructor: Worker's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(WorkerImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -230,10 +233,13 @@ pub const Worker = struct {
     pub const set_onmessageerror = mixins.MessageEventTarget.set_onmessageerror;
 
     pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_postMessage) @compileError("WorkerImpl declares no call_postMessage: Worker.postMessage is not implemented");
+
         return try WorkerImpl.call_postMessage(instance, message, transfer);
     }
 
     pub fn call_terminate(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_terminate) @compileError("WorkerImpl declares no call_terminate: Worker.terminate is not implemented");
         return try WorkerImpl.call_terminate(instance);
     }
 
@@ -263,5 +269,21 @@ pub const Worker = struct {
     /// not an Object throws a TypeError (bit i = argument i).
     pub const object_arguments = .{
         .{ "call_postMessage", 0b10 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onerror = mixins.AbstractWorker.implemented.get_onerror,
+        .set_onerror = mixins.AbstractWorker.implemented.set_onerror,
+        .get_onmessage = mixins.MessageEventTarget.implemented.get_onmessage,
+        .set_onmessage = mixins.MessageEventTarget.implemented.set_onmessage,
+        .get_onmessageerror = mixins.MessageEventTarget.implemented.get_onmessageerror,
+        .set_onmessageerror = mixins.MessageEventTarget.implemented.set_onmessageerror,
+        .call_postMessage = webidl.exposure.overloadSet("Worker", "postMessage", .{ @hasDecl(WorkerImpl, "call_postMessage"), @hasDecl(WorkerImpl, "call_postMessage__1") }),
+        .call_terminate = @hasDecl(WorkerImpl, "call_terminate"),
+        .call_constructor = @hasDecl(WorkerImpl, "call_constructor"),
     };
 };

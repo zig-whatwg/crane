@@ -33,20 +33,22 @@ pub const NDEFRecord = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NDEFRecord", implemented, .{
             .{ "recordType", "get_recordType", null },
             .{ "mediaType", "get_mediaType", null },
             .{ "id", "get_id", null },
             .{ "data", "get_data", null },
             .{ "encoding", "get_encoding", null },
             .{ "lang", "get_lang", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toRecords", "call_toRecords", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -57,19 +59,19 @@ pub const NDEFRecord = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NDEFRecord", implemented, .{
             .{ "recordType", "get_recordType", null },
             .{ "mediaType", "get_mediaType", null },
             .{ "id", "get_id", null },
             .{ "data", "get_data", null },
             .{ "encoding", "get_encoding", null },
             .{ "lang", "get_lang", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NDEFRecord", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -81,14 +83,14 @@ pub const NDEFRecord = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
-        .get_encoding = &get_encoding,
-        .get_id = &get_id,
-        .get_lang = &get_lang,
-        .get_mediaType = &get_mediaType,
-        .get_recordType = &get_recordType,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_encoding = if (implemented.get_encoding) &get_encoding else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_lang = if (implemented.get_lang) &get_lang else null,
+        .get_mediaType = if (implemented.get_mediaType) &get_mediaType else null,
+        .get_recordType = if (implemented.get_recordType) &get_recordType else null,
 
-        .call_toRecords = &call_toRecords,
+        .call_toRecords = if (implemented.call_toRecords) &call_toRecords else null,
 
         .deinit = &deinit,
     };
@@ -184,6 +186,7 @@ pub const NDEFRecord = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, recordInit: NDEFRecordInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("NDEFRecordImpl declares no call_constructor: NDEFRecord's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(NDEFRecordImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -201,30 +204,52 @@ pub const NDEFRecord = struct {
     }
 
     pub fn get_recordType(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_recordType) @compileError("NDEFRecordImpl declares no get_recordType: NDEFRecord.recordType is not implemented");
         return try NDEFRecordImpl.get_recordType(instance);
     }
 
     pub fn get_mediaType(instance: *runtime.Instance) anyerror!?runtime.USVString {
+        if (comptime !implemented.get_mediaType) @compileError("NDEFRecordImpl declares no get_mediaType: NDEFRecord.mediaType is not implemented");
         return try NDEFRecordImpl.get_mediaType(instance);
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!?runtime.USVString {
+        if (comptime !implemented.get_id) @compileError("NDEFRecordImpl declares no get_id: NDEFRecord.id is not implemented");
         return try NDEFRecordImpl.get_id(instance);
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_data) @compileError("NDEFRecordImpl declares no get_data: NDEFRecord.data is not implemented");
         return try NDEFRecordImpl.get_data(instance);
     }
 
     pub fn get_encoding(instance: *runtime.Instance) anyerror!?runtime.USVString {
+        if (comptime !implemented.get_encoding) @compileError("NDEFRecordImpl declares no get_encoding: NDEFRecord.encoding is not implemented");
         return try NDEFRecordImpl.get_encoding(instance);
     }
 
     pub fn get_lang(instance: *runtime.Instance) anyerror!?runtime.USVString {
+        if (comptime !implemented.get_lang) @compileError("NDEFRecordImpl declares no get_lang: NDEFRecord.lang is not implemented");
         return try NDEFRecordImpl.get_lang(instance);
     }
 
     pub fn call_toRecords(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.call_toRecords) @compileError("NDEFRecordImpl declares no call_toRecords: NDEFRecord.toRecords is not implemented");
         return try NDEFRecordImpl.call_toRecords(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_recordType = @hasDecl(NDEFRecordImpl, "get_recordType"),
+        .get_mediaType = @hasDecl(NDEFRecordImpl, "get_mediaType"),
+        .get_id = @hasDecl(NDEFRecordImpl, "get_id"),
+        .get_data = @hasDecl(NDEFRecordImpl, "get_data"),
+        .get_encoding = @hasDecl(NDEFRecordImpl, "get_encoding"),
+        .get_lang = @hasDecl(NDEFRecordImpl, "get_lang"),
+        .call_toRecords = @hasDecl(NDEFRecordImpl, "call_toRecords"),
+        .call_constructor = @hasDecl(NDEFRecordImpl, "call_constructor"),
+    };
 };

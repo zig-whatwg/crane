@@ -33,18 +33,20 @@ pub const VideoColorSpace = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("VideoColorSpace", implemented, .{
             .{ "primaries", "get_primaries", null },
             .{ "transfer", "get_transfer", null },
             .{ "matrix", "get_matrix", null },
             .{ "fullRange", "get_fullRange", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,17 +57,17 @@ pub const VideoColorSpace = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("VideoColorSpace", implemented, .{
             .{ "primaries", "get_primaries", null },
             .{ "transfer", "get_transfer", null },
             .{ "matrix", "get_matrix", null },
             .{ "fullRange", "get_fullRange", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("VideoColorSpace", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -78,18 +80,18 @@ pub const VideoColorSpace = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "primaries", @import("interfaces").VideoColorSpace, "get_primaries" },
-        .{ "transfer", @import("interfaces").VideoColorSpace, "get_transfer" },
-        .{ "matrix", @import("interfaces").VideoColorSpace, "get_matrix" },
-        .{ "fullRange", @import("interfaces").VideoColorSpace, "get_fullRange" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").VideoColorSpace.implemented.get_primaries, .{ "primaries", @import("interfaces").VideoColorSpace, "get_primaries" } },
+        .{ @import("interfaces").VideoColorSpace.implemented.get_transfer, .{ "transfer", @import("interfaces").VideoColorSpace, "get_transfer" } },
+        .{ @import("interfaces").VideoColorSpace.implemented.get_matrix, .{ "matrix", @import("interfaces").VideoColorSpace, "get_matrix" } },
+        .{ @import("interfaces").VideoColorSpace.implemented.get_fullRange, .{ "fullRange", @import("interfaces").VideoColorSpace, "get_fullRange" } },
+    });
 
     const delegates = .{
-        .get_fullRange = &get_fullRange,
-        .get_matrix = &get_matrix,
-        .get_primaries = &get_primaries,
-        .get_transfer = &get_transfer,
+        .get_fullRange = if (implemented.get_fullRange) &get_fullRange else null,
+        .get_matrix = if (implemented.get_matrix) &get_matrix else null,
+        .get_primaries = if (implemented.get_primaries) &get_primaries else null,
+        .get_transfer = if (implemented.get_transfer) &get_transfer else null,
 
         .deinit = &deinit,
     };
@@ -185,6 +187,7 @@ pub const VideoColorSpace = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: webidl.Opt(VideoColorSpaceInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("VideoColorSpaceImpl declares no call_constructor: VideoColorSpace's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(VideoColorSpaceImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -202,18 +205,35 @@ pub const VideoColorSpace = struct {
     }
 
     pub fn get_primaries(instance: *runtime.Instance) anyerror!?VideoColorPrimaries {
+        if (comptime !implemented.get_primaries) @compileError("VideoColorSpaceImpl declares no get_primaries: VideoColorSpace.primaries is not implemented");
         return try VideoColorSpaceImpl.get_primaries(instance);
     }
 
     pub fn get_transfer(instance: *runtime.Instance) anyerror!?VideoTransferCharacteristics {
+        if (comptime !implemented.get_transfer) @compileError("VideoColorSpaceImpl declares no get_transfer: VideoColorSpace.transfer is not implemented");
         return try VideoColorSpaceImpl.get_transfer(instance);
     }
 
     pub fn get_matrix(instance: *runtime.Instance) anyerror!?VideoMatrixCoefficients {
+        if (comptime !implemented.get_matrix) @compileError("VideoColorSpaceImpl declares no get_matrix: VideoColorSpace.matrix is not implemented");
         return try VideoColorSpaceImpl.get_matrix(instance);
     }
 
     pub fn get_fullRange(instance: *runtime.Instance) anyerror!?bool {
+        if (comptime !implemented.get_fullRange) @compileError("VideoColorSpaceImpl declares no get_fullRange: VideoColorSpace.fullRange is not implemented");
         return try VideoColorSpaceImpl.get_fullRange(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_primaries = @hasDecl(VideoColorSpaceImpl, "get_primaries"),
+        .get_transfer = @hasDecl(VideoColorSpaceImpl, "get_transfer"),
+        .get_matrix = @hasDecl(VideoColorSpaceImpl, "get_matrix"),
+        .get_fullRange = @hasDecl(VideoColorSpaceImpl, "get_fullRange"),
+        .call_toJSON = true,
+        .call_constructor = @hasDecl(VideoColorSpaceImpl, "call_constructor"),
+    };
 };

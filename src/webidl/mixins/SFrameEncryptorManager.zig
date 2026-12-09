@@ -25,6 +25,8 @@ pub fn installHooks() void {
 }
 
 pub fn call_setEncryptionKey(instance: *runtime.Instance, key: *runtime.Instance, keyId: CryptoKeyID) anyerror!runtime.JSValue {
+    if (comptime !implemented.call_setEncryptionKey) @compileError("SFrameEncryptorManagerImpl declares no call_setEncryptionKey: SFrameEncryptorManager.setEncryptionKey is not implemented");
+
     return try SFrameEncryptorManagerImpl.call_setEncryptionKey(instance, key, keyId);
 }
 
@@ -40,4 +42,12 @@ pub const interface_arguments = .{
 /// their steps becomes a rejected promise.
 pub const promise_returning = .{
     "call_setEncryptionKey",
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .call_setEncryptionKey = @hasDecl(SFrameEncryptorManagerImpl, "call_setEncryptionKey"),
 };

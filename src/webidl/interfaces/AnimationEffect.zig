@@ -30,15 +30,17 @@ pub const AnimationEffect = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AnimationEffect", implemented, .{
             .{ "parent", "get_parent", null },
             .{ "previousSibling", "get_previousSibling", null },
             .{ "nextSibling", "get_nextSibling", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getTiming", "call_getTiming", 0 },
             .{ "getComputedTiming", "call_getComputedTiming", 0 },
             .{ "updateTiming", "call_updateTiming", 0 },
@@ -46,7 +48,7 @@ pub const AnimationEffect = struct {
             .{ "after", "call_after", 0 },
             .{ "replace", "call_replace", 0 },
             .{ "remove", "call_remove", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -63,14 +65,14 @@ pub const AnimationEffect = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AnimationEffect", implemented, .{
             .{ "parent", "get_parent", null },
             .{ "previousSibling", "get_previousSibling", null },
             .{ "nextSibling", "get_nextSibling", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AnimationEffect", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -94,17 +96,17 @@ pub const AnimationEffect = struct {
     );
 
     const delegates = .{
-        .get_nextSibling = &get_nextSibling,
-        .get_parent = &get_parent,
-        .get_previousSibling = &get_previousSibling,
+        .get_nextSibling = if (implemented.get_nextSibling) &get_nextSibling else null,
+        .get_parent = if (implemented.get_parent) &get_parent else null,
+        .get_previousSibling = if (implemented.get_previousSibling) &get_previousSibling else null,
 
-        .call_after = &call_after,
-        .call_before = &call_before,
-        .call_getComputedTiming = &call_getComputedTiming,
-        .call_getTiming = &call_getTiming,
-        .call_remove = &call_remove,
-        .call_replace = &call_replace,
-        .call_updateTiming = &call_updateTiming,
+        .call_after = if (implemented.call_after) &call_after else null,
+        .call_before = if (implemented.call_before) &call_before else null,
+        .call_getComputedTiming = if (implemented.call_getComputedTiming) &call_getComputedTiming else null,
+        .call_getTiming = if (implemented.call_getTiming) &call_getTiming else null,
+        .call_remove = if (implemented.call_remove) &call_remove else null,
+        .call_replace = if (implemented.call_replace) &call_replace else null,
+        .call_updateTiming = if (implemented.call_updateTiming) &call_updateTiming else null,
 
         .deinit = &deinit,
     };
@@ -196,48 +198,62 @@ pub const AnimationEffect = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_parent(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_parent) @compileError("AnimationEffectImpl declares no get_parent: AnimationEffect.parent is not implemented");
         return try AnimationEffectImpl.get_parent(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_previousSibling(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_previousSibling) @compileError("AnimationEffectImpl declares no get_previousSibling: AnimationEffect.previousSibling is not implemented");
         return try AnimationEffectImpl.get_previousSibling(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_nextSibling(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_nextSibling) @compileError("AnimationEffectImpl declares no get_nextSibling: AnimationEffect.nextSibling is not implemented");
         return try AnimationEffectImpl.get_nextSibling(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_before(instance: *runtime.Instance, effects: []const *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_before) @compileError("AnimationEffectImpl declares no call_before: AnimationEffect.before is not implemented");
+
         return try AnimationEffectImpl.call_before(instance, effects);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_replace(instance: *runtime.Instance, effects: []const *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_replace) @compileError("AnimationEffectImpl declares no call_replace: AnimationEffect.replace is not implemented");
+
         return try AnimationEffectImpl.call_replace(instance, effects);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_remove(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_remove) @compileError("AnimationEffectImpl declares no call_remove: AnimationEffect.remove is not implemented");
         return try AnimationEffectImpl.call_remove(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_after(instance: *runtime.Instance, effects: []const *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_after) @compileError("AnimationEffectImpl declares no call_after: AnimationEffect.after is not implemented");
+
         return try AnimationEffectImpl.call_after(instance, effects);
     }
 
     pub fn call_getComputedTiming(instance: *runtime.Instance) anyerror!ComputedEffectTiming {
+        if (comptime !implemented.call_getComputedTiming) @compileError("AnimationEffectImpl declares no call_getComputedTiming: AnimationEffect.getComputedTiming is not implemented");
         return try AnimationEffectImpl.call_getComputedTiming(instance);
     }
 
     pub fn call_updateTiming(instance: *runtime.Instance, timing: webidl.Opt(OptionalEffectTiming)) anyerror!void {
+        if (comptime !implemented.call_updateTiming) @compileError("AnimationEffectImpl declares no call_updateTiming: AnimationEffect.updateTiming is not implemented");
+
         return try AnimationEffectImpl.call_updateTiming(instance, timing);
     }
 
     pub fn call_getTiming(instance: *runtime.Instance) anyerror!EffectTiming {
+        if (comptime !implemented.call_getTiming) @compileError("AnimationEffectImpl declares no call_getTiming: AnimationEffect.getTiming is not implemented");
         return try AnimationEffectImpl.call_getTiming(instance);
     }
 
@@ -249,5 +265,22 @@ pub const AnimationEffect = struct {
         .{ "call_before", 0, "AnimationEffect" },
         .{ "call_replace", 0, "AnimationEffect" },
         .{ "call_after", 0, "AnimationEffect" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_parent = @hasDecl(AnimationEffectImpl, "get_parent"),
+        .get_previousSibling = @hasDecl(AnimationEffectImpl, "get_previousSibling"),
+        .get_nextSibling = @hasDecl(AnimationEffectImpl, "get_nextSibling"),
+        .call_before = @hasDecl(AnimationEffectImpl, "call_before"),
+        .call_replace = @hasDecl(AnimationEffectImpl, "call_replace"),
+        .call_remove = @hasDecl(AnimationEffectImpl, "call_remove"),
+        .call_after = @hasDecl(AnimationEffectImpl, "call_after"),
+        .call_getComputedTiming = @hasDecl(AnimationEffectImpl, "call_getComputedTiming"),
+        .call_updateTiming = @hasDecl(AnimationEffectImpl, "call_updateTiming"),
+        .call_getTiming = @hasDecl(AnimationEffectImpl, "call_getTiming"),
     };
 };

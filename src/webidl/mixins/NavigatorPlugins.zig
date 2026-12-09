@@ -26,18 +26,33 @@ pub fn installHooks() void {
 
 /// Extended attributes: [SameObject]
 pub fn get_plugins(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_plugins) @compileError("NavigatorPluginsImpl declares no get_plugins: NavigatorPlugins.plugins is not implemented");
     return try NavigatorPluginsImpl.get_plugins(instance);
 }
 
 /// Extended attributes: [SameObject]
 pub fn get_mimeTypes(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_mimeTypes) @compileError("NavigatorPluginsImpl declares no get_mimeTypes: NavigatorPlugins.mimeTypes is not implemented");
     return try NavigatorPluginsImpl.get_mimeTypes(instance);
 }
 
 pub fn get_pdfViewerEnabled(instance: *runtime.Instance) anyerror!bool {
+    if (comptime !implemented.get_pdfViewerEnabled) @compileError("NavigatorPluginsImpl declares no get_pdfViewerEnabled: NavigatorPlugins.pdfViewerEnabled is not implemented");
     return try NavigatorPluginsImpl.get_pdfViewerEnabled(instance);
 }
 
 pub fn call_javaEnabled(instance: *runtime.Instance) anyerror!bool {
+    if (comptime !implemented.call_javaEnabled) @compileError("NavigatorPluginsImpl declares no call_javaEnabled: NavigatorPlugins.javaEnabled is not implemented");
     return try NavigatorPluginsImpl.call_javaEnabled(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_plugins = @hasDecl(NavigatorPluginsImpl, "get_plugins"),
+    .get_mimeTypes = @hasDecl(NavigatorPluginsImpl, "get_mimeTypes"),
+    .get_pdfViewerEnabled = @hasDecl(NavigatorPluginsImpl, "get_pdfViewerEnabled"),
+    .call_javaEnabled = @hasDecl(NavigatorPluginsImpl, "call_javaEnabled"),
+};

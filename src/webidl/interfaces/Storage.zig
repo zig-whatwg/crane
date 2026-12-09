@@ -27,19 +27,21 @@ pub const Storage = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Storage", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "key", "call_key", 1 },
             .{ "getItem", "call_getItem", 1 },
             .{ "setItem", "call_setItem", 2 },
             .{ "removeItem", "call_removeItem", 1 },
             .{ "clear", "call_clear", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,12 +56,12 @@ pub const Storage = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Storage", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Storage", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -83,13 +85,13 @@ pub const Storage = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
-        .call_clear = &call_clear,
-        .call_getItem = &call_getItem,
-        .call_key = &call_key,
-        .call_removeItem = &call_removeItem,
-        .call_setItem = &call_setItem,
+        .call_clear = if (implemented.call_clear) &call_clear else null,
+        .call_getItem = if (implemented.call_getItem) &call_getItem else null,
+        .call_key = if (implemented.call_key) &call_key else null,
+        .call_removeItem = if (implemented.call_removeItem) &call_removeItem else null,
+        .call_setItem = if (implemented.call_setItem) &call_setItem else null,
 
         .deinit = &deinit,
     };
@@ -180,28 +182,51 @@ pub const Storage = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("StorageImpl declares no get_length: Storage.length is not implemented");
         return try StorageImpl.get_length(instance);
     }
 
     pub fn call_getItem(instance: *runtime.Instance, key: runtime.DOMString) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_getItem) @compileError("StorageImpl declares no call_getItem: Storage.getItem is not implemented");
+
         return try StorageImpl.call_getItem(instance, key);
     }
 
     pub fn call_removeItem(instance: *runtime.Instance, key: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_removeItem) @compileError("StorageImpl declares no call_removeItem: Storage.removeItem is not implemented");
+
         return try StorageImpl.call_removeItem(instance, key);
     }
 
     pub fn call_clear(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clear) @compileError("StorageImpl declares no call_clear: Storage.clear is not implemented");
         return try StorageImpl.call_clear(instance);
     }
 
     pub fn call_setItem(instance: *runtime.Instance, key: runtime.DOMString, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setItem) @compileError("StorageImpl declares no call_setItem: Storage.setItem is not implemented");
+
         return try StorageImpl.call_setItem(instance, key, value);
     }
 
     pub fn call_key(instance: *runtime.Instance, index: u32) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_key) @compileError("StorageImpl declares no call_key: Storage.key is not implemented");
+
         return try StorageImpl.call_key(instance, index);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(StorageImpl, "get_length"),
+        .call_getItem = @hasDecl(StorageImpl, "call_getItem"),
+        .call_removeItem = @hasDecl(StorageImpl, "call_removeItem"),
+        .call_clear = @hasDecl(StorageImpl, "call_clear"),
+        .call_setItem = @hasDecl(StorageImpl, "call_setItem"),
+        .call_key = @hasDecl(StorageImpl, "call_key"),
+    };
 
     /// Get supported property names for named property enumeration (Reflect.ownKeys, etc.)
     /// Per WebIDL spec §3.9.3, returns names in list order for proper enumeration

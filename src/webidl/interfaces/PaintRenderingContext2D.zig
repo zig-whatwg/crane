@@ -62,8 +62,9 @@ pub const PaintRenderingContext2D = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .PaintWorklet = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PaintRenderingContext2D", implemented, .{
             .{ "globalAlpha", "get_globalAlpha", "set_globalAlpha" },
             .{ "globalCompositeOperation", "get_globalCompositeOperation", "set_globalCompositeOperation" },
             .{ "imageSmoothingEnabled", "get_imageSmoothingEnabled", "set_imageSmoothingEnabled" },
@@ -79,10 +80,11 @@ pub const PaintRenderingContext2D = struct {
             .{ "lineJoin", "get_lineJoin", "set_lineJoin" },
             .{ "miterLimit", "get_miterLimit", "set_miterLimit" },
             .{ "lineDashOffset", "get_lineDashOffset", "set_lineDashOffset" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "save", "call_save", 0 },
             .{ "restore", "call_restore", 0 },
             .{ "reset", "call_reset", 0 },
@@ -120,7 +122,7 @@ pub const PaintRenderingContext2D = struct {
             .{ "roundRect", "call_roundRect", 4 },
             .{ "arc", "call_arc", 5 },
             .{ "ellipse", "call_ellipse", 7 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -167,7 +169,7 @@ pub const PaintRenderingContext2D = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PaintRenderingContext2D", implemented, .{
             .{ "globalAlpha", "get_globalAlpha", "set_globalAlpha" },
             .{ "globalCompositeOperation", "get_globalCompositeOperation", "set_globalCompositeOperation" },
             .{ "imageSmoothingEnabled", "get_imageSmoothingEnabled", "set_imageSmoothingEnabled" },
@@ -183,10 +185,10 @@ pub const PaintRenderingContext2D = struct {
             .{ "lineJoin", "get_lineJoin", "set_lineJoin" },
             .{ "miterLimit", "get_miterLimit", "set_miterLimit" },
             .{ "lineDashOffset", "get_lineDashOffset", "set_lineDashOffset" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PaintRenderingContext2D", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -200,75 +202,75 @@ pub const PaintRenderingContext2D = struct {
     );
 
     const delegates = .{
-        .get_fillStyle = &get_fillStyle,
-        .get_globalAlpha = &get_globalAlpha,
-        .get_globalCompositeOperation = &get_globalCompositeOperation,
-        .get_imageSmoothingEnabled = &get_imageSmoothingEnabled,
-        .get_imageSmoothingQuality = &get_imageSmoothingQuality,
-        .get_lineCap = &get_lineCap,
-        .get_lineDashOffset = &get_lineDashOffset,
-        .get_lineJoin = &get_lineJoin,
-        .get_lineWidth = &get_lineWidth,
-        .get_miterLimit = &get_miterLimit,
-        .get_shadowBlur = &get_shadowBlur,
-        .get_shadowColor = &get_shadowColor,
-        .get_shadowOffsetX = &get_shadowOffsetX,
-        .get_shadowOffsetY = &get_shadowOffsetY,
-        .get_strokeStyle = &get_strokeStyle,
+        .get_fillStyle = if (implemented.get_fillStyle) &get_fillStyle else null,
+        .get_globalAlpha = if (implemented.get_globalAlpha) &get_globalAlpha else null,
+        .get_globalCompositeOperation = if (implemented.get_globalCompositeOperation) &get_globalCompositeOperation else null,
+        .get_imageSmoothingEnabled = if (implemented.get_imageSmoothingEnabled) &get_imageSmoothingEnabled else null,
+        .get_imageSmoothingQuality = if (implemented.get_imageSmoothingQuality) &get_imageSmoothingQuality else null,
+        .get_lineCap = if (implemented.get_lineCap) &get_lineCap else null,
+        .get_lineDashOffset = if (implemented.get_lineDashOffset) &get_lineDashOffset else null,
+        .get_lineJoin = if (implemented.get_lineJoin) &get_lineJoin else null,
+        .get_lineWidth = if (implemented.get_lineWidth) &get_lineWidth else null,
+        .get_miterLimit = if (implemented.get_miterLimit) &get_miterLimit else null,
+        .get_shadowBlur = if (implemented.get_shadowBlur) &get_shadowBlur else null,
+        .get_shadowColor = if (implemented.get_shadowColor) &get_shadowColor else null,
+        .get_shadowOffsetX = if (implemented.get_shadowOffsetX) &get_shadowOffsetX else null,
+        .get_shadowOffsetY = if (implemented.get_shadowOffsetY) &get_shadowOffsetY else null,
+        .get_strokeStyle = if (implemented.get_strokeStyle) &get_strokeStyle else null,
 
-        .set_fillStyle = &set_fillStyle,
-        .set_globalAlpha = &set_globalAlpha,
-        .set_globalCompositeOperation = &set_globalCompositeOperation,
-        .set_imageSmoothingEnabled = &set_imageSmoothingEnabled,
-        .set_imageSmoothingQuality = &set_imageSmoothingQuality,
-        .set_lineCap = &set_lineCap,
-        .set_lineDashOffset = &set_lineDashOffset,
-        .set_lineJoin = &set_lineJoin,
-        .set_lineWidth = &set_lineWidth,
-        .set_miterLimit = &set_miterLimit,
-        .set_shadowBlur = &set_shadowBlur,
-        .set_shadowColor = &set_shadowColor,
-        .set_shadowOffsetX = &set_shadowOffsetX,
-        .set_shadowOffsetY = &set_shadowOffsetY,
-        .set_strokeStyle = &set_strokeStyle,
+        .set_fillStyle = if (implemented.set_fillStyle) &set_fillStyle else null,
+        .set_globalAlpha = if (implemented.set_globalAlpha) &set_globalAlpha else null,
+        .set_globalCompositeOperation = if (implemented.set_globalCompositeOperation) &set_globalCompositeOperation else null,
+        .set_imageSmoothingEnabled = if (implemented.set_imageSmoothingEnabled) &set_imageSmoothingEnabled else null,
+        .set_imageSmoothingQuality = if (implemented.set_imageSmoothingQuality) &set_imageSmoothingQuality else null,
+        .set_lineCap = if (implemented.set_lineCap) &set_lineCap else null,
+        .set_lineDashOffset = if (implemented.set_lineDashOffset) &set_lineDashOffset else null,
+        .set_lineJoin = if (implemented.set_lineJoin) &set_lineJoin else null,
+        .set_lineWidth = if (implemented.set_lineWidth) &set_lineWidth else null,
+        .set_miterLimit = if (implemented.set_miterLimit) &set_miterLimit else null,
+        .set_shadowBlur = if (implemented.set_shadowBlur) &set_shadowBlur else null,
+        .set_shadowColor = if (implemented.set_shadowColor) &set_shadowColor else null,
+        .set_shadowOffsetX = if (implemented.set_shadowOffsetX) &set_shadowOffsetX else null,
+        .set_shadowOffsetY = if (implemented.set_shadowOffsetY) &set_shadowOffsetY else null,
+        .set_strokeStyle = if (implemented.set_strokeStyle) &set_strokeStyle else null,
 
-        .call_arc = &call_arc,
-        .call_arcTo = &call_arcTo,
-        .call_beginPath = &call_beginPath,
-        .call_bezierCurveTo = &call_bezierCurveTo,
-        .call_clearRect = &call_clearRect,
-        .call_clip = &call_clip,
-        .call_closePath = &call_closePath,
-        .call_createConicGradient = &call_createConicGradient,
-        .call_createLinearGradient = &call_createLinearGradient,
-        .call_createPattern = &call_createPattern,
-        .call_createRadialGradient = &call_createRadialGradient,
-        .call_drawImage = &call_drawImage,
-        .call_ellipse = &call_ellipse,
-        .call_fill = &call_fill,
-        .call_fillRect = &call_fillRect,
-        .call_getLineDash = &call_getLineDash,
-        .call_getTransform = &call_getTransform,
-        .call_isContextLost = &call_isContextLost,
-        .call_isPointInPath = &call_isPointInPath,
-        .call_isPointInStroke = &call_isPointInStroke,
-        .call_lineTo = &call_lineTo,
-        .call_moveTo = &call_moveTo,
-        .call_quadraticCurveTo = &call_quadraticCurveTo,
-        .call_rect = &call_rect,
-        .call_reset = &call_reset,
-        .call_resetTransform = &call_resetTransform,
-        .call_restore = &call_restore,
-        .call_rotate = &call_rotate,
-        .call_roundRect = &call_roundRect,
-        .call_save = &call_save,
-        .call_scale = &call_scale,
-        .call_setLineDash = &call_setLineDash,
-        .call_setTransform = &call_setTransform,
-        .call_stroke = &call_stroke,
-        .call_strokeRect = &call_strokeRect,
-        .call_transform = &call_transform,
-        .call_translate = &call_translate,
+        .call_arc = if (implemented.call_arc) &call_arc else null,
+        .call_arcTo = if (implemented.call_arcTo) &call_arcTo else null,
+        .call_beginPath = if (implemented.call_beginPath) &call_beginPath else null,
+        .call_bezierCurveTo = if (implemented.call_bezierCurveTo) &call_bezierCurveTo else null,
+        .call_clearRect = if (implemented.call_clearRect) &call_clearRect else null,
+        .call_clip = if (implemented.call_clip) &call_clip else null,
+        .call_closePath = if (implemented.call_closePath) &call_closePath else null,
+        .call_createConicGradient = if (implemented.call_createConicGradient) &call_createConicGradient else null,
+        .call_createLinearGradient = if (implemented.call_createLinearGradient) &call_createLinearGradient else null,
+        .call_createPattern = if (implemented.call_createPattern) &call_createPattern else null,
+        .call_createRadialGradient = if (implemented.call_createRadialGradient) &call_createRadialGradient else null,
+        .call_drawImage = if (implemented.call_drawImage) &call_drawImage else null,
+        .call_ellipse = if (implemented.call_ellipse) &call_ellipse else null,
+        .call_fill = if (implemented.call_fill) &call_fill else null,
+        .call_fillRect = if (implemented.call_fillRect) &call_fillRect else null,
+        .call_getLineDash = if (implemented.call_getLineDash) &call_getLineDash else null,
+        .call_getTransform = if (implemented.call_getTransform) &call_getTransform else null,
+        .call_isContextLost = if (implemented.call_isContextLost) &call_isContextLost else null,
+        .call_isPointInPath = if (implemented.call_isPointInPath) &call_isPointInPath else null,
+        .call_isPointInStroke = if (implemented.call_isPointInStroke) &call_isPointInStroke else null,
+        .call_lineTo = if (implemented.call_lineTo) &call_lineTo else null,
+        .call_moveTo = if (implemented.call_moveTo) &call_moveTo else null,
+        .call_quadraticCurveTo = if (implemented.call_quadraticCurveTo) &call_quadraticCurveTo else null,
+        .call_rect = if (implemented.call_rect) &call_rect else null,
+        .call_reset = if (implemented.call_reset) &call_reset else null,
+        .call_resetTransform = if (implemented.call_resetTransform) &call_resetTransform else null,
+        .call_restore = if (implemented.call_restore) &call_restore else null,
+        .call_rotate = if (implemented.call_rotate) &call_rotate else null,
+        .call_roundRect = if (implemented.call_roundRect) &call_roundRect else null,
+        .call_save = if (implemented.call_save) &call_save else null,
+        .call_scale = if (implemented.call_scale) &call_scale else null,
+        .call_setLineDash = if (implemented.call_setLineDash) &call_setLineDash else null,
+        .call_setTransform = if (implemented.call_setTransform) &call_setTransform else null,
+        .call_stroke = if (implemented.call_stroke) &call_stroke else null,
+        .call_strokeRect = if (implemented.call_strokeRect) &call_strokeRect else null,
+        .call_transform = if (implemented.call_transform) &call_transform else null,
+        .call_translate = if (implemented.call_translate) &call_translate else null,
 
         .deinit = &deinit,
     };
@@ -560,5 +562,79 @@ pub const PaintRenderingContext2D = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_getTransform",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_globalAlpha = mixins.CanvasCompositing.implemented.get_globalAlpha,
+        .set_globalAlpha = mixins.CanvasCompositing.implemented.set_globalAlpha,
+        .get_globalCompositeOperation = mixins.CanvasCompositing.implemented.get_globalCompositeOperation,
+        .set_globalCompositeOperation = mixins.CanvasCompositing.implemented.set_globalCompositeOperation,
+        .get_imageSmoothingEnabled = mixins.CanvasImageSmoothing.implemented.get_imageSmoothingEnabled,
+        .set_imageSmoothingEnabled = mixins.CanvasImageSmoothing.implemented.set_imageSmoothingEnabled,
+        .get_imageSmoothingQuality = mixins.CanvasImageSmoothing.implemented.get_imageSmoothingQuality,
+        .set_imageSmoothingQuality = mixins.CanvasImageSmoothing.implemented.set_imageSmoothingQuality,
+        .get_strokeStyle = mixins.CanvasFillStrokeStyles.implemented.get_strokeStyle,
+        .set_strokeStyle = mixins.CanvasFillStrokeStyles.implemented.set_strokeStyle,
+        .get_fillStyle = mixins.CanvasFillStrokeStyles.implemented.get_fillStyle,
+        .set_fillStyle = mixins.CanvasFillStrokeStyles.implemented.set_fillStyle,
+        .get_shadowOffsetX = mixins.CanvasShadowStyles.implemented.get_shadowOffsetX,
+        .set_shadowOffsetX = mixins.CanvasShadowStyles.implemented.set_shadowOffsetX,
+        .get_shadowOffsetY = mixins.CanvasShadowStyles.implemented.get_shadowOffsetY,
+        .set_shadowOffsetY = mixins.CanvasShadowStyles.implemented.set_shadowOffsetY,
+        .get_shadowBlur = mixins.CanvasShadowStyles.implemented.get_shadowBlur,
+        .set_shadowBlur = mixins.CanvasShadowStyles.implemented.set_shadowBlur,
+        .get_shadowColor = mixins.CanvasShadowStyles.implemented.get_shadowColor,
+        .set_shadowColor = mixins.CanvasShadowStyles.implemented.set_shadowColor,
+        .get_lineWidth = mixins.CanvasPathDrawingStyles.implemented.get_lineWidth,
+        .set_lineWidth = mixins.CanvasPathDrawingStyles.implemented.set_lineWidth,
+        .get_lineCap = mixins.CanvasPathDrawingStyles.implemented.get_lineCap,
+        .set_lineCap = mixins.CanvasPathDrawingStyles.implemented.set_lineCap,
+        .get_lineJoin = mixins.CanvasPathDrawingStyles.implemented.get_lineJoin,
+        .set_lineJoin = mixins.CanvasPathDrawingStyles.implemented.set_lineJoin,
+        .get_miterLimit = mixins.CanvasPathDrawingStyles.implemented.get_miterLimit,
+        .set_miterLimit = mixins.CanvasPathDrawingStyles.implemented.set_miterLimit,
+        .get_lineDashOffset = mixins.CanvasPathDrawingStyles.implemented.get_lineDashOffset,
+        .set_lineDashOffset = mixins.CanvasPathDrawingStyles.implemented.set_lineDashOffset,
+        .call_createRadialGradient = mixins.CanvasFillStrokeStyles.implemented.call_createRadialGradient,
+        .call_save = mixins.CanvasState.implemented.call_save,
+        .call_moveTo = mixins.CanvasPath.implemented.call_moveTo,
+        .call_stroke = mixins.CanvasDrawPath.implemented.call_stroke,
+        .call_setLineDash = mixins.CanvasPathDrawingStyles.implemented.call_setLineDash,
+        .call_bezierCurveTo = mixins.CanvasPath.implemented.call_bezierCurveTo,
+        .call_fillRect = mixins.CanvasRect.implemented.call_fillRect,
+        .call_createConicGradient = mixins.CanvasFillStrokeStyles.implemented.call_createConicGradient,
+        .call_getTransform = mixins.CanvasTransform.implemented.call_getTransform,
+        .call_roundRect = mixins.CanvasPath.implemented.call_roundRect,
+        .call_ellipse = mixins.CanvasPath.implemented.call_ellipse,
+        .call_arc = mixins.CanvasPath.implemented.call_arc,
+        .call_rect = mixins.CanvasPath.implemented.call_rect,
+        .call_isPointInPath = mixins.CanvasDrawPath.implemented.call_isPointInPath,
+        .call_isContextLost = mixins.CanvasState.implemented.call_isContextLost,
+        .call_rotate = mixins.CanvasTransform.implemented.call_rotate,
+        .call_beginPath = mixins.CanvasDrawPath.implemented.call_beginPath,
+        .call_clearRect = mixins.CanvasRect.implemented.call_clearRect,
+        .call_scale = mixins.CanvasTransform.implemented.call_scale,
+        .call_strokeRect = mixins.CanvasRect.implemented.call_strokeRect,
+        .call_reset = mixins.CanvasState.implemented.call_reset,
+        .call_translate = mixins.CanvasTransform.implemented.call_translate,
+        .call_drawImage = mixins.CanvasDrawImage.implemented.call_drawImage,
+        .call_createLinearGradient = mixins.CanvasFillStrokeStyles.implemented.call_createLinearGradient,
+        .call_setTransform = mixins.CanvasTransform.implemented.call_setTransform,
+        .call_fill = mixins.CanvasDrawPath.implemented.call_fill,
+        .call_getLineDash = mixins.CanvasPathDrawingStyles.implemented.call_getLineDash,
+        .call_restore = mixins.CanvasState.implemented.call_restore,
+        .call_arcTo = mixins.CanvasPath.implemented.call_arcTo,
+        .call_closePath = mixins.CanvasPath.implemented.call_closePath,
+        .call_createPattern = mixins.CanvasFillStrokeStyles.implemented.call_createPattern,
+        .call_resetTransform = mixins.CanvasTransform.implemented.call_resetTransform,
+        .call_isPointInStroke = mixins.CanvasDrawPath.implemented.call_isPointInStroke,
+        .call_transform = mixins.CanvasTransform.implemented.call_transform,
+        .call_quadraticCurveTo = mixins.CanvasPath.implemented.call_quadraticCurveTo,
+        .call_lineTo = mixins.CanvasPath.implemented.call_lineTo,
+        .call_clip = mixins.CanvasDrawPath.implemented.call_clip,
     };
 };

@@ -105,8 +105,9 @@ pub const HTMLGeolocationElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLGeolocationElement", implemented, .{
             .{ "position", "get_position", null },
             .{ "error", "get_error", null },
             .{ "autolocate", "get_autolocate", "set_autolocate" },
@@ -119,10 +120,11 @@ pub const HTMLGeolocationElement = struct {
             .{ "permissionStatus", "get_permissionStatus", null },
             .{ "onpromptaction", "get_onpromptaction", "set_onpromptaction" },
             .{ "onpromptdismiss", "get_onpromptdismiss", "set_onpromptdismiss" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -248,7 +250,7 @@ pub const HTMLGeolocationElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLGeolocationElement", implemented, .{
             .{ "position", "get_position", null },
             .{ "error", "get_error", null },
             .{ "autolocate", "get_autolocate", "set_autolocate" },
@@ -261,12 +263,12 @@ pub const HTMLGeolocationElement = struct {
             .{ "permissionStatus", "get_permissionStatus", null },
             .{ "onpromptaction", "get_onpromptaction", "set_onpromptaction" },
             .{ "onpromptdismiss", "get_onpromptdismiss", "set_onpromptdismiss" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLGeolocationElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -283,25 +285,25 @@ pub const HTMLGeolocationElement = struct {
     );
 
     const delegates = .{
-        .get_autolocate = &get_autolocate,
-        .get_error = &get_error,
-        .get_initialPermissionStatus = &get_initialPermissionStatus,
-        .get_invalidReason = &get_invalidReason,
-        .get_isValid = &get_isValid,
-        .get_onlocation = &get_onlocation,
-        .get_onpromptaction = &get_onpromptaction,
-        .get_onpromptdismiss = &get_onpromptdismiss,
-        .get_onvalidationstatuschange = &get_onvalidationstatuschange,
-        .get_permissionStatus = &get_permissionStatus,
-        .get_position = &get_position,
-        .get_watch = &get_watch,
+        .get_autolocate = if (implemented.get_autolocate) &get_autolocate else null,
+        .get_error = if (implemented.get_error) &get_error else null,
+        .get_initialPermissionStatus = if (implemented.get_initialPermissionStatus) &get_initialPermissionStatus else null,
+        .get_invalidReason = if (implemented.get_invalidReason) &get_invalidReason else null,
+        .get_isValid = if (implemented.get_isValid) &get_isValid else null,
+        .get_onlocation = if (implemented.get_onlocation) &get_onlocation else null,
+        .get_onpromptaction = if (implemented.get_onpromptaction) &get_onpromptaction else null,
+        .get_onpromptdismiss = if (implemented.get_onpromptdismiss) &get_onpromptdismiss else null,
+        .get_onvalidationstatuschange = if (implemented.get_onvalidationstatuschange) &get_onvalidationstatuschange else null,
+        .get_permissionStatus = if (implemented.get_permissionStatus) &get_permissionStatus else null,
+        .get_position = if (implemented.get_position) &get_position else null,
+        .get_watch = if (implemented.get_watch) &get_watch else null,
 
-        .set_autolocate = &set_autolocate,
-        .set_onlocation = &set_onlocation,
-        .set_onpromptaction = &set_onpromptaction,
-        .set_onpromptdismiss = &set_onpromptdismiss,
-        .set_onvalidationstatuschange = &set_onvalidationstatuschange,
-        .set_watch = &set_watch,
+        .set_autolocate = if (implemented.set_autolocate) &set_autolocate else null,
+        .set_onlocation = if (implemented.set_onlocation) &set_onlocation else null,
+        .set_onpromptaction = if (implemented.set_onpromptaction) &set_onpromptaction else null,
+        .set_onpromptdismiss = if (implemented.set_onpromptdismiss) &set_onpromptdismiss else null,
+        .set_onvalidationstatuschange = if (implemented.set_onvalidationstatuschange) &set_onvalidationstatuschange else null,
+        .set_watch = if (implemented.set_watch) &set_watch else null,
 
         .deinit = &deinit,
     };
@@ -399,6 +401,7 @@ pub const HTMLGeolocationElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLGeolocationElementImpl declares no call_constructor: HTMLGeolocationElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLGeolocationElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -416,10 +419,12 @@ pub const HTMLGeolocationElement = struct {
     }
 
     pub fn get_position(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_position) @compileError("HTMLGeolocationElementImpl declares no get_position: HTMLGeolocationElement.position is not implemented");
         return try HTMLGeolocationElementImpl.get_position(instance);
     }
 
     pub fn get_error(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_error) @compileError("HTMLGeolocationElementImpl declares no get_error: HTMLGeolocationElement.error is not implemented");
         return try HTMLGeolocationElementImpl.get_error(instance);
     }
 
@@ -496,5 +501,31 @@ pub const HTMLGeolocationElement = struct {
     pub const ce_reactions = .{
         "set_autolocate",
         "set_watch",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_position = @hasDecl(HTMLGeolocationElementImpl, "get_position"),
+        .get_error = @hasDecl(HTMLGeolocationElementImpl, "get_error"),
+        .get_autolocate = true,
+        .set_autolocate = true,
+        .get_watch = true,
+        .set_watch = true,
+        .get_onlocation = true,
+        .set_onlocation = true,
+        .get_isValid = mixins.ActivationBlockersMixin.implemented.get_isValid,
+        .get_invalidReason = mixins.ActivationBlockersMixin.implemented.get_invalidReason,
+        .get_onvalidationstatuschange = mixins.ActivationBlockersMixin.implemented.get_onvalidationstatuschange,
+        .set_onvalidationstatuschange = mixins.ActivationBlockersMixin.implemented.set_onvalidationstatuschange,
+        .get_initialPermissionStatus = mixins.PowerfulFeatureObserver.implemented.get_initialPermissionStatus,
+        .get_permissionStatus = mixins.PowerfulFeatureObserver.implemented.get_permissionStatus,
+        .get_onpromptaction = mixins.PowerfulFeatureObserver.implemented.get_onpromptaction,
+        .set_onpromptaction = mixins.PowerfulFeatureObserver.implemented.set_onpromptaction,
+        .get_onpromptdismiss = mixins.PowerfulFeatureObserver.implemented.get_onpromptdismiss,
+        .set_onpromptdismiss = mixins.PowerfulFeatureObserver.implemented.set_onpromptdismiss,
+        .call_constructor = @hasDecl(HTMLGeolocationElementImpl, "call_constructor"),
     };
 };

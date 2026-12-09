@@ -47,15 +47,16 @@ pub const HIDDevice = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"ServiceWorker"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HIDDevice", implemented, .{
             .{ "oninputreport", "get_oninputreport", "set_oninputreport" },
             .{ "opened", "get_opened", null },
             .{ "vendorId", "get_vendorId", null },
             .{ "productId", "get_productId", null },
             .{ "productName", "get_productName", null },
             .{ "collections", "get_collections", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -63,15 +64,16 @@ pub const HIDDevice = struct {
             "collections",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "open", "call_open", 0 },
             .{ "close", "call_close", 0 },
             .{ "forget", "call_forget", 0 },
             .{ "sendReport", "call_sendReport", 2 },
             .{ "sendFeatureReport", "call_sendFeatureReport", 2 },
             .{ "receiveFeatureReport", "call_receiveFeatureReport", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -92,17 +94,17 @@ pub const HIDDevice = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HIDDevice", implemented, .{
             .{ "oninputreport", "get_oninputreport", "set_oninputreport" },
             .{ "opened", "get_opened", null },
             .{ "vendorId", "get_vendorId", null },
             .{ "productId", "get_productId", null },
             .{ "productName", "get_productName", null },
             .{ "collections", "get_collections", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HIDDevice", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -116,21 +118,21 @@ pub const HIDDevice = struct {
     );
 
     const delegates = .{
-        .get_collections = &get_collections,
-        .get_oninputreport = &get_oninputreport,
-        .get_opened = &get_opened,
-        .get_productId = &get_productId,
-        .get_productName = &get_productName,
-        .get_vendorId = &get_vendorId,
+        .get_collections = if (implemented.get_collections) &get_collections else null,
+        .get_oninputreport = if (implemented.get_oninputreport) &get_oninputreport else null,
+        .get_opened = if (implemented.get_opened) &get_opened else null,
+        .get_productId = if (implemented.get_productId) &get_productId else null,
+        .get_productName = if (implemented.get_productName) &get_productName else null,
+        .get_vendorId = if (implemented.get_vendorId) &get_vendorId else null,
 
-        .set_oninputreport = &set_oninputreport,
+        .set_oninputreport = if (implemented.set_oninputreport) &set_oninputreport else null,
 
-        .call_close = &call_close,
-        .call_forget = &call_forget,
-        .call_open = &call_open,
-        .call_receiveFeatureReport = &call_receiveFeatureReport,
-        .call_sendFeatureReport = &call_sendFeatureReport,
-        .call_sendReport = &call_sendReport,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_forget = if (implemented.call_forget) &call_forget else null,
+        .call_open = if (implemented.call_open) &call_open else null,
+        .call_receiveFeatureReport = if (implemented.call_receiveFeatureReport) &call_receiveFeatureReport else null,
+        .call_sendFeatureReport = if (implemented.call_sendFeatureReport) &call_sendFeatureReport else null,
+        .call_sendReport = if (implemented.call_sendReport) &call_sendReport else null,
 
         .deinit = &deinit,
     };
@@ -235,46 +237,60 @@ pub const HIDDevice = struct {
     }
 
     pub fn get_opened(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_opened) @compileError("HIDDeviceImpl declares no get_opened: HIDDevice.opened is not implemented");
         return try HIDDeviceImpl.get_opened(instance);
     }
 
     pub fn get_vendorId(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_vendorId) @compileError("HIDDeviceImpl declares no get_vendorId: HIDDevice.vendorId is not implemented");
         return try HIDDeviceImpl.get_vendorId(instance);
     }
 
     pub fn get_productId(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_productId) @compileError("HIDDeviceImpl declares no get_productId: HIDDevice.productId is not implemented");
         return try HIDDeviceImpl.get_productId(instance);
     }
 
     pub fn get_productName(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_productName) @compileError("HIDDeviceImpl declares no get_productName: HIDDevice.productName is not implemented");
         return try HIDDeviceImpl.get_productName(instance);
     }
 
     pub fn get_collections(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_collections) @compileError("HIDDeviceImpl declares no get_collections: HIDDevice.collections is not implemented");
         return try HIDDeviceImpl.get_collections(instance);
     }
 
     pub fn call_sendFeatureReport(instance: *runtime.Instance, reportId: u8, data: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_sendFeatureReport) @compileError("HIDDeviceImpl declares no call_sendFeatureReport: HIDDevice.sendFeatureReport is not implemented");
+
         return try HIDDeviceImpl.call_sendFeatureReport(instance, reportId, data);
     }
 
     pub fn call_receiveFeatureReport(instance: *runtime.Instance, reportId: u8) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_receiveFeatureReport) @compileError("HIDDeviceImpl declares no call_receiveFeatureReport: HIDDevice.receiveFeatureReport is not implemented");
+
         return try HIDDeviceImpl.call_receiveFeatureReport(instance, reportId);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_close) @compileError("HIDDeviceImpl declares no call_close: HIDDevice.close is not implemented");
         return try HIDDeviceImpl.call_close(instance);
     }
 
     pub fn call_forget(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_forget) @compileError("HIDDeviceImpl declares no call_forget: HIDDevice.forget is not implemented");
         return try HIDDeviceImpl.call_forget(instance);
     }
 
     pub fn call_open(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_open) @compileError("HIDDeviceImpl declares no call_open: HIDDevice.open is not implemented");
         return try HIDDeviceImpl.call_open(instance);
     }
 
     pub fn call_sendReport(instance: *runtime.Instance, reportId: u8, data: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_sendReport) @compileError("HIDDeviceImpl declares no call_sendReport: HIDDevice.sendReport is not implemented");
+
         return try HIDDeviceImpl.call_sendReport(instance, reportId, data);
     }
 
@@ -299,5 +315,25 @@ pub const HIDDevice = struct {
         "call_forget",
         "call_open",
         "call_sendReport",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_oninputreport = true,
+        .set_oninputreport = true,
+        .get_opened = @hasDecl(HIDDeviceImpl, "get_opened"),
+        .get_vendorId = @hasDecl(HIDDeviceImpl, "get_vendorId"),
+        .get_productId = @hasDecl(HIDDeviceImpl, "get_productId"),
+        .get_productName = @hasDecl(HIDDeviceImpl, "get_productName"),
+        .get_collections = @hasDecl(HIDDeviceImpl, "get_collections"),
+        .call_sendFeatureReport = @hasDecl(HIDDeviceImpl, "call_sendFeatureReport"),
+        .call_receiveFeatureReport = @hasDecl(HIDDeviceImpl, "call_receiveFeatureReport"),
+        .call_close = @hasDecl(HIDDeviceImpl, "call_close"),
+        .call_forget = @hasDecl(HIDDeviceImpl, "call_forget"),
+        .call_open = @hasDecl(HIDDeviceImpl, "call_open"),
+        .call_sendReport = @hasDecl(HIDDeviceImpl, "call_sendReport"),
     };
 };

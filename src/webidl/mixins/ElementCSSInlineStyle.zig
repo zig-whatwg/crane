@@ -26,6 +26,7 @@ pub fn installHooks() void {
 
 /// Extended attributes: [SameObject], [PutForwards=cssText]
 pub fn get_style(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_style) @compileError("ElementCSSInlineStyleImpl declares no get_style: ElementCSSInlineStyle.style is not implemented");
     return try ElementCSSInlineStyleImpl.get_style(instance);
 }
 
@@ -42,5 +43,16 @@ pub fn set_style(instance: *runtime.Instance, value: runtime.DOMString) anyerror
 
 /// Extended attributes: [SameObject]
 pub fn get_attributeStyleMap(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_attributeStyleMap) @compileError("ElementCSSInlineStyleImpl declares no get_attributeStyleMap: ElementCSSInlineStyle.attributeStyleMap is not implemented");
     return try ElementCSSInlineStyleImpl.get_attributeStyleMap(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_style = @hasDecl(ElementCSSInlineStyleImpl, "get_style"),
+    .set_style = @hasDecl(ElementCSSInlineStyleImpl, "get_style"),
+    .get_attributeStyleMap = @hasDecl(ElementCSSInlineStyleImpl, "get_attributeStyleMap"),
+};

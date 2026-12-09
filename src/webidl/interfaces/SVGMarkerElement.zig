@@ -102,8 +102,9 @@ pub const SVGMarkerElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGMarkerElement", implemented, .{
             .{ "refX", "get_refX", null },
             .{ "refY", "get_refY", null },
             .{ "markerUnits", "get_markerUnits", null },
@@ -114,7 +115,7 @@ pub const SVGMarkerElement = struct {
             .{ "orient", "get_orient", "set_orient" },
             .{ "viewBox", "get_viewBox", null },
             .{ "preserveAspectRatio", "get_preserveAspectRatio", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -130,11 +131,12 @@ pub const SVGMarkerElement = struct {
             "preserveAspectRatio",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setOrientToAuto", "call_setOrientToAuto", 0 },
             .{ "setOrientToAngle", "call_setOrientToAngle", 1 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -269,7 +271,7 @@ pub const SVGMarkerElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGMarkerElement", implemented, .{
             .{ "refX", "get_refX", null },
             .{ "refY", "get_refY", null },
             .{ "markerUnits", "get_markerUnits", null },
@@ -280,10 +282,10 @@ pub const SVGMarkerElement = struct {
             .{ "orient", "get_orient", "set_orient" },
             .{ "viewBox", "get_viewBox", null },
             .{ "preserveAspectRatio", "get_preserveAspectRatio", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGMarkerElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -352,21 +354,21 @@ pub const SVGMarkerElement = struct {
         .get_SVG_MARKER_ORIENT_AUTO = &get_SVG_MARKER_ORIENT_AUTO,
         .get_SVG_MARKER_ORIENT_AUTO_START_REVERSE = &get_SVG_MARKER_ORIENT_AUTO_START_REVERSE,
         .get_SVG_MARKER_ORIENT_UNKNOWN = &get_SVG_MARKER_ORIENT_UNKNOWN,
-        .get_markerHeight = &get_markerHeight,
-        .get_markerUnits = &get_markerUnits,
-        .get_markerWidth = &get_markerWidth,
-        .get_orient = &get_orient,
-        .get_orientAngle = &get_orientAngle,
-        .get_orientType = &get_orientType,
-        .get_preserveAspectRatio = &get_preserveAspectRatio,
-        .get_refX = &get_refX,
-        .get_refY = &get_refY,
-        .get_viewBox = &get_viewBox,
+        .get_markerHeight = if (implemented.get_markerHeight) &get_markerHeight else null,
+        .get_markerUnits = if (implemented.get_markerUnits) &get_markerUnits else null,
+        .get_markerWidth = if (implemented.get_markerWidth) &get_markerWidth else null,
+        .get_orient = if (implemented.get_orient) &get_orient else null,
+        .get_orientAngle = if (implemented.get_orientAngle) &get_orientAngle else null,
+        .get_orientType = if (implemented.get_orientType) &get_orientType else null,
+        .get_preserveAspectRatio = if (implemented.get_preserveAspectRatio) &get_preserveAspectRatio else null,
+        .get_refX = if (implemented.get_refX) &get_refX else null,
+        .get_refY = if (implemented.get_refY) &get_refY else null,
+        .get_viewBox = if (implemented.get_viewBox) &get_viewBox else null,
 
-        .set_orient = &set_orient,
+        .set_orient = if (implemented.set_orient) &set_orient else null,
 
-        .call_setOrientToAngle = &call_setOrientToAngle,
-        .call_setOrientToAuto = &call_setOrientToAuto,
+        .call_setOrientToAngle = if (implemented.call_setOrientToAngle) &call_setOrientToAngle else null,
+        .call_setOrientToAuto = if (implemented.call_setOrientToAuto) &call_setOrientToAuto else null,
 
         .deinit = &deinit,
     };
@@ -461,6 +463,7 @@ pub const SVGMarkerElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_refX(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_refX) @compileError("SVGMarkerElementImpl declares no get_refX: SVGMarkerElement.refX is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_refX) |cached| {
@@ -474,6 +477,7 @@ pub const SVGMarkerElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_refY(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_refY) @compileError("SVGMarkerElementImpl declares no get_refY: SVGMarkerElement.refY is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_refY) |cached| {
@@ -487,6 +491,7 @@ pub const SVGMarkerElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_markerUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_markerUnits) @compileError("SVGMarkerElementImpl declares no get_markerUnits: SVGMarkerElement.markerUnits is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_markerUnits) |cached| {
@@ -500,6 +505,7 @@ pub const SVGMarkerElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_markerWidth(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_markerWidth) @compileError("SVGMarkerElementImpl declares no get_markerWidth: SVGMarkerElement.markerWidth is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_markerWidth) |cached| {
@@ -513,6 +519,7 @@ pub const SVGMarkerElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_markerHeight(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_markerHeight) @compileError("SVGMarkerElementImpl declares no get_markerHeight: SVGMarkerElement.markerHeight is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_markerHeight) |cached| {
@@ -526,6 +533,7 @@ pub const SVGMarkerElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_orientType(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_orientType) @compileError("SVGMarkerElementImpl declares no get_orientType: SVGMarkerElement.orientType is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_orientType) |cached| {
@@ -539,6 +547,7 @@ pub const SVGMarkerElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_orientAngle(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_orientAngle) @compileError("SVGMarkerElementImpl declares no get_orientAngle: SVGMarkerElement.orientAngle is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_orientAngle) |cached| {
@@ -551,10 +560,12 @@ pub const SVGMarkerElement = struct {
     }
 
     pub fn get_orient(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_orient) @compileError("SVGMarkerElementImpl declares no get_orient: SVGMarkerElement.orient is not implemented");
         return try SVGMarkerElementImpl.get_orient(instance);
     }
 
     pub fn set_orient(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_orient) @compileError("SVGMarkerElementImpl declares no set_orient: SVGMarkerElement.orient is not implemented");
         try SVGMarkerElementImpl.set_orient(instance, value);
     }
 
@@ -585,10 +596,13 @@ pub const SVGMarkerElement = struct {
     }
 
     pub fn call_setOrientToAngle(instance: *runtime.Instance, angle: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_setOrientToAngle) @compileError("SVGMarkerElementImpl declares no call_setOrientToAngle: SVGMarkerElement.setOrientToAngle is not implemented");
+
         return try SVGMarkerElementImpl.call_setOrientToAngle(instance, angle);
     }
 
     pub fn call_setOrientToAuto(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_setOrientToAuto) @compileError("SVGMarkerElementImpl declares no call_setOrientToAuto: SVGMarkerElement.setOrientToAuto is not implemented");
         return try SVGMarkerElementImpl.call_setOrientToAuto(instance);
     }
 
@@ -598,5 +612,25 @@ pub const SVGMarkerElement = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_setOrientToAngle", 0, "SVGAngle" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_refX = @hasDecl(SVGMarkerElementImpl, "get_refX"),
+        .get_refY = @hasDecl(SVGMarkerElementImpl, "get_refY"),
+        .get_markerUnits = @hasDecl(SVGMarkerElementImpl, "get_markerUnits"),
+        .get_markerWidth = @hasDecl(SVGMarkerElementImpl, "get_markerWidth"),
+        .get_markerHeight = @hasDecl(SVGMarkerElementImpl, "get_markerHeight"),
+        .get_orientType = @hasDecl(SVGMarkerElementImpl, "get_orientType"),
+        .get_orientAngle = @hasDecl(SVGMarkerElementImpl, "get_orientAngle"),
+        .get_orient = @hasDecl(SVGMarkerElementImpl, "get_orient"),
+        .set_orient = @hasDecl(SVGMarkerElementImpl, "set_orient"),
+        .get_viewBox = mixins.SVGFitToViewBox.implemented.get_viewBox,
+        .get_preserveAspectRatio = mixins.SVGFitToViewBox.implemented.get_preserveAspectRatio,
+        .call_setOrientToAngle = @hasDecl(SVGMarkerElementImpl, "call_setOrientToAngle"),
+        .call_setOrientToAuto = @hasDecl(SVGMarkerElementImpl, "call_setOrientToAuto"),
     };
 };

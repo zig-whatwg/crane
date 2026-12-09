@@ -32,14 +32,16 @@ pub const CSSScopeRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSScopeRule", implemented, .{
             .{ "start", "get_start", null },
             .{ "end", "get_end", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -51,13 +53,13 @@ pub const CSSScopeRule = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSScopeRule", implemented, .{
             .{ "start", "get_start", null },
             .{ "end", "get_end", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSScopeRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,8 +73,8 @@ pub const CSSScopeRule = struct {
     );
 
     const delegates = .{
-        .get_end = &get_end,
-        .get_start = &get_start,
+        .get_end = if (implemented.get_end) &get_end else null,
+        .get_start = if (implemented.get_start) &get_start else null,
 
         .deinit = &deinit,
     };
@@ -165,10 +167,21 @@ pub const CSSScopeRule = struct {
     }
 
     pub fn get_start(instance: *runtime.Instance) anyerror!?CSSOMString {
+        if (comptime !implemented.get_start) @compileError("CSSScopeRuleImpl declares no get_start: CSSScopeRule.start is not implemented");
         return try CSSScopeRuleImpl.get_start(instance);
     }
 
     pub fn get_end(instance: *runtime.Instance) anyerror!?CSSOMString {
+        if (comptime !implemented.get_end) @compileError("CSSScopeRuleImpl declares no get_end: CSSScopeRule.end is not implemented");
         return try CSSScopeRuleImpl.get_end(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_start = @hasDecl(CSSScopeRuleImpl, "get_start"),
+        .get_end = @hasDecl(CSSScopeRuleImpl, "get_end"),
+    };
 };

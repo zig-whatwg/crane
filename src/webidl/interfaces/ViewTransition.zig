@@ -28,14 +28,15 @@ pub const ViewTransition = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ViewTransition", implemented, .{
             .{ "updateCallbackDone", "get_updateCallbackDone", null },
             .{ "ready", "get_ready", null },
             .{ "finished", "get_finished", null },
             .{ "types", "get_types", null },
             .{ "transitionRoot", "get_transitionRoot", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -43,11 +44,12 @@ pub const ViewTransition = struct {
             "types",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "skipTransition", "call_skipTransition", 0 },
             .{ "waitUntil", "call_waitUntil", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -59,16 +61,16 @@ pub const ViewTransition = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ViewTransition", implemented, .{
             .{ "updateCallbackDone", "get_updateCallbackDone", null },
             .{ "ready", "get_ready", null },
             .{ "finished", "get_finished", null },
             .{ "types", "get_types", null },
             .{ "transitionRoot", "get_transitionRoot", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ViewTransition", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -83,14 +85,14 @@ pub const ViewTransition = struct {
     );
 
     const delegates = .{
-        .get_finished = &get_finished,
-        .get_ready = &get_ready,
-        .get_transitionRoot = &get_transitionRoot,
-        .get_types = &get_types,
-        .get_updateCallbackDone = &get_updateCallbackDone,
+        .get_finished = if (implemented.get_finished) &get_finished else null,
+        .get_ready = if (implemented.get_ready) &get_ready else null,
+        .get_transitionRoot = if (implemented.get_transitionRoot) &get_transitionRoot else null,
+        .get_types = if (implemented.get_types) &get_types else null,
+        .get_updateCallbackDone = if (implemented.get_updateCallbackDone) &get_updateCallbackDone else null,
 
-        .call_skipTransition = &call_skipTransition,
-        .call_waitUntil = &call_waitUntil,
+        .call_skipTransition = if (implemented.call_skipTransition) &call_skipTransition else null,
+        .call_waitUntil = if (implemented.call_waitUntil) &call_waitUntil else null,
 
         .deinit = &deinit,
     };
@@ -182,19 +184,23 @@ pub const ViewTransition = struct {
     }
 
     pub fn get_updateCallbackDone(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_updateCallbackDone) @compileError("ViewTransitionImpl declares no get_updateCallbackDone: ViewTransition.updateCallbackDone is not implemented");
         return try ViewTransitionImpl.get_updateCallbackDone(instance);
     }
 
     pub fn get_ready(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_ready) @compileError("ViewTransitionImpl declares no get_ready: ViewTransition.ready is not implemented");
         return try ViewTransitionImpl.get_ready(instance);
     }
 
     pub fn get_finished(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_finished) @compileError("ViewTransitionImpl declares no get_finished: ViewTransition.finished is not implemented");
         return try ViewTransitionImpl.get_finished(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_types(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_types) @compileError("ViewTransitionImpl declares no get_types: ViewTransition.types is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_types) |cached| {
@@ -207,14 +213,18 @@ pub const ViewTransition = struct {
     }
 
     pub fn get_transitionRoot(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_transitionRoot) @compileError("ViewTransitionImpl declares no get_transitionRoot: ViewTransition.transitionRoot is not implemented");
         return try ViewTransitionImpl.get_transitionRoot(instance);
     }
 
     pub fn call_skipTransition(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_skipTransition) @compileError("ViewTransitionImpl declares no call_skipTransition: ViewTransition.skipTransition is not implemented");
         return try ViewTransitionImpl.call_skipTransition(instance);
     }
 
     pub fn call_waitUntil(instance: *runtime.Instance, promise: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_waitUntil) @compileError("ViewTransitionImpl declares no call_waitUntil: ViewTransition.waitUntil is not implemented");
+
         return try ViewTransitionImpl.call_waitUntil(instance, promise);
     }
 
@@ -225,5 +235,19 @@ pub const ViewTransition = struct {
         "get_updateCallbackDone",
         "get_ready",
         "get_finished",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_updateCallbackDone = @hasDecl(ViewTransitionImpl, "get_updateCallbackDone"),
+        .get_ready = @hasDecl(ViewTransitionImpl, "get_ready"),
+        .get_finished = @hasDecl(ViewTransitionImpl, "get_finished"),
+        .get_types = @hasDecl(ViewTransitionImpl, "get_types"),
+        .get_transitionRoot = @hasDecl(ViewTransitionImpl, "get_transitionRoot"),
+        .call_skipTransition = @hasDecl(ViewTransitionImpl, "call_skipTransition"),
+        .call_waitUntil = @hasDecl(ViewTransitionImpl, "call_waitUntil"),
     };
 };

@@ -29,15 +29,16 @@ pub const XRRenderState = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRRenderState", implemented, .{
             .{ "depthNear", "get_depthNear", null },
             .{ "depthFar", "get_depthFar", null },
             .{ "passthroughFullyObscured", "get_passthroughFullyObscured", null },
             .{ "inlineVerticalFieldOfView", "get_inlineVerticalFieldOfView", null },
             .{ "baseLayer", "get_baseLayer", null },
             .{ "layers", "get_layers", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -45,8 +46,9 @@ pub const XRRenderState = struct {
             "layers",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -55,17 +57,17 @@ pub const XRRenderState = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRRenderState", implemented, .{
             .{ "depthNear", "get_depthNear", null },
             .{ "depthFar", "get_depthFar", null },
             .{ "passthroughFullyObscured", "get_passthroughFullyObscured", null },
             .{ "inlineVerticalFieldOfView", "get_inlineVerticalFieldOfView", null },
             .{ "baseLayer", "get_baseLayer", null },
             .{ "layers", "get_layers", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRRenderState", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -90,12 +92,12 @@ pub const XRRenderState = struct {
     );
 
     const delegates = .{
-        .get_baseLayer = &get_baseLayer,
-        .get_depthFar = &get_depthFar,
-        .get_depthNear = &get_depthNear,
-        .get_inlineVerticalFieldOfView = &get_inlineVerticalFieldOfView,
-        .get_layers = &get_layers,
-        .get_passthroughFullyObscured = &get_passthroughFullyObscured,
+        .get_baseLayer = if (implemented.get_baseLayer) &get_baseLayer else null,
+        .get_depthFar = if (implemented.get_depthFar) &get_depthFar else null,
+        .get_depthNear = if (implemented.get_depthNear) &get_depthNear else null,
+        .get_inlineVerticalFieldOfView = if (implemented.get_inlineVerticalFieldOfView) &get_inlineVerticalFieldOfView else null,
+        .get_layers = if (implemented.get_layers) &get_layers else null,
+        .get_passthroughFullyObscured = if (implemented.get_passthroughFullyObscured) &get_passthroughFullyObscured else null,
 
         .deinit = &deinit,
     };
@@ -186,27 +188,46 @@ pub const XRRenderState = struct {
     }
 
     pub fn get_depthNear(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_depthNear) @compileError("XRRenderStateImpl declares no get_depthNear: XRRenderState.depthNear is not implemented");
         return try XRRenderStateImpl.get_depthNear(instance);
     }
 
     pub fn get_depthFar(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_depthFar) @compileError("XRRenderStateImpl declares no get_depthFar: XRRenderState.depthFar is not implemented");
         return try XRRenderStateImpl.get_depthFar(instance);
     }
 
     pub fn get_passthroughFullyObscured(instance: *runtime.Instance) anyerror!?bool {
+        if (comptime !implemented.get_passthroughFullyObscured) @compileError("XRRenderStateImpl declares no get_passthroughFullyObscured: XRRenderState.passthroughFullyObscured is not implemented");
         return try XRRenderStateImpl.get_passthroughFullyObscured(instance);
     }
 
     pub fn get_inlineVerticalFieldOfView(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_inlineVerticalFieldOfView) @compileError("XRRenderStateImpl declares no get_inlineVerticalFieldOfView: XRRenderState.inlineVerticalFieldOfView is not implemented");
         return try XRRenderStateImpl.get_inlineVerticalFieldOfView(instance);
     }
 
     pub fn get_baseLayer(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_baseLayer) @compileError("XRRenderStateImpl declares no get_baseLayer: XRRenderState.baseLayer is not implemented");
         return try XRRenderStateImpl.get_baseLayer(instance);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=Window]
     pub fn get_layers(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_layers) @compileError("XRRenderStateImpl declares no get_layers: XRRenderState.layers is not implemented");
         return try XRRenderStateImpl.get_layers(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_depthNear = @hasDecl(XRRenderStateImpl, "get_depthNear"),
+        .get_depthFar = @hasDecl(XRRenderStateImpl, "get_depthFar"),
+        .get_passthroughFullyObscured = @hasDecl(XRRenderStateImpl, "get_passthroughFullyObscured"),
+        .get_inlineVerticalFieldOfView = @hasDecl(XRRenderStateImpl, "get_inlineVerticalFieldOfView"),
+        .get_baseLayer = @hasDecl(XRRenderStateImpl, "get_baseLayer"),
+        .get_layers = @hasDecl(XRRenderStateImpl, "get_layers"),
+    };
 };

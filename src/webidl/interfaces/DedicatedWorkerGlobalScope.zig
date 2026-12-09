@@ -65,21 +65,23 @@ pub const DedicatedWorkerGlobalScope = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .DedicatedWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DedicatedWorkerGlobalScope", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "onrtctransform", "get_onrtctransform", "set_onrtctransform" },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "onmessageerror", "get_onmessageerror", "set_onmessageerror" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "postMessage", "call_postMessage", 1 },
             .{ "close", "call_close", 0 },
             .{ "requestAnimationFrame", "call_requestAnimationFrame", 1 },
             .{ "cancelAnimationFrame", "call_cancelAnimationFrame", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -111,15 +113,15 @@ pub const DedicatedWorkerGlobalScope = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DedicatedWorkerGlobalScope", implemented, .{
             .{ "name", "get_name", "set_name" },
             .{ "onrtctransform", "get_onrtctransform", "set_onrtctransform" },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "onmessageerror", "get_onmessageerror", "set_onmessageerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DedicatedWorkerGlobalScope", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -133,20 +135,20 @@ pub const DedicatedWorkerGlobalScope = struct {
     );
 
     const delegates = .{
-        .get_name = &get_name,
-        .get_onmessage = &get_onmessage,
-        .get_onmessageerror = &get_onmessageerror,
-        .get_onrtctransform = &get_onrtctransform,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_onmessage = if (implemented.get_onmessage) &get_onmessage else null,
+        .get_onmessageerror = if (implemented.get_onmessageerror) &get_onmessageerror else null,
+        .get_onrtctransform = if (implemented.get_onrtctransform) &get_onrtctransform else null,
 
-        .set_name = &set_name,
-        .set_onmessage = &set_onmessage,
-        .set_onmessageerror = &set_onmessageerror,
-        .set_onrtctransform = &set_onrtctransform,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_onmessage = if (implemented.set_onmessage) &set_onmessage else null,
+        .set_onmessageerror = if (implemented.set_onmessageerror) &set_onmessageerror else null,
+        .set_onrtctransform = if (implemented.set_onrtctransform) &set_onrtctransform else null,
 
-        .call_cancelAnimationFrame = &call_cancelAnimationFrame,
-        .call_close = &call_close,
-        .call_postMessage = &call_postMessage,
-        .call_requestAnimationFrame = &call_requestAnimationFrame,
+        .call_cancelAnimationFrame = if (implemented.call_cancelAnimationFrame) &call_cancelAnimationFrame else null,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_postMessage = if (implemented.call_postMessage) &call_postMessage else null,
+        .call_requestAnimationFrame = if (implemented.call_requestAnimationFrame) &call_requestAnimationFrame else null,
 
         .deinit = &deinit,
     };
@@ -240,6 +242,7 @@ pub const DedicatedWorkerGlobalScope = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("DedicatedWorkerGlobalScopeImpl declares no get_name: DedicatedWorkerGlobalScope.name is not implemented");
         return try DedicatedWorkerGlobalScopeImpl.get_name(instance);
     }
 
@@ -272,12 +275,15 @@ pub const DedicatedWorkerGlobalScope = struct {
     pub const call_cancelAnimationFrame = mixins.AnimationFrameProvider.call_cancelAnimationFrame;
 
     pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, transfer: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_postMessage) @compileError("DedicatedWorkerGlobalScopeImpl declares no call_postMessage: DedicatedWorkerGlobalScope.postMessage is not implemented");
+
         return try DedicatedWorkerGlobalScopeImpl.call_postMessage(instance, message, transfer);
     }
 
     pub const call_requestAnimationFrame = mixins.AnimationFrameProvider.call_requestAnimationFrame;
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("DedicatedWorkerGlobalScopeImpl declares no call_close: DedicatedWorkerGlobalScope.close is not implemented");
         return try DedicatedWorkerGlobalScopeImpl.call_close(instance);
     }
 
@@ -307,5 +313,24 @@ pub const DedicatedWorkerGlobalScope = struct {
     /// not an Object throws a TypeError (bit i = argument i).
     pub const object_arguments = .{
         .{ "call_postMessage", 0b10 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(DedicatedWorkerGlobalScopeImpl, "get_name"),
+        .set_name = @hasDecl(DedicatedWorkerGlobalScopeImpl, "get_name"),
+        .get_onrtctransform = true,
+        .set_onrtctransform = true,
+        .get_onmessage = mixins.MessageEventTarget.implemented.get_onmessage,
+        .set_onmessage = mixins.MessageEventTarget.implemented.set_onmessage,
+        .get_onmessageerror = mixins.MessageEventTarget.implemented.get_onmessageerror,
+        .set_onmessageerror = mixins.MessageEventTarget.implemented.set_onmessageerror,
+        .call_cancelAnimationFrame = mixins.AnimationFrameProvider.implemented.call_cancelAnimationFrame,
+        .call_postMessage = webidl.exposure.overloadSet("DedicatedWorkerGlobalScope", "postMessage", .{ @hasDecl(DedicatedWorkerGlobalScopeImpl, "call_postMessage"), @hasDecl(DedicatedWorkerGlobalScopeImpl, "call_postMessage__1") }),
+        .call_requestAnimationFrame = mixins.AnimationFrameProvider.implemented.call_requestAnimationFrame,
+        .call_close = @hasDecl(DedicatedWorkerGlobalScopeImpl, "call_close"),
     };
 };

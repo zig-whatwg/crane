@@ -27,16 +27,18 @@ pub const SVGPoint = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGPoint", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "matrixTransform", "call_matrixTransform", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -47,13 +49,13 @@ pub const SVGPoint = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGPoint", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGPoint", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,13 +69,13 @@ pub const SVGPoint = struct {
     );
 
     const delegates = .{
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
-        .set_x = &set_x,
-        .set_y = &set_y,
+        .set_x = if (implemented.set_x) &set_x else null,
+        .set_y = if (implemented.set_y) &set_y else null,
 
-        .call_matrixTransform = &call_matrixTransform,
+        .call_matrixTransform = if (implemented.call_matrixTransform) &call_matrixTransform else null,
 
         .deinit = &deinit,
     };
@@ -164,23 +166,28 @@ pub const SVGPoint = struct {
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_x) @compileError("SVGPointImpl declares no get_x: SVGPoint.x is not implemented");
         return try SVGPointImpl.get_x(instance);
     }
 
     pub fn set_x(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_x) @compileError("SVGPointImpl declares no set_x: SVGPoint.x is not implemented");
         try SVGPointImpl.set_x(instance, value);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_y) @compileError("SVGPointImpl declares no get_y: SVGPoint.y is not implemented");
         return try SVGPointImpl.get_y(instance);
     }
 
     pub fn set_y(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_y) @compileError("SVGPointImpl declares no set_y: SVGPoint.y is not implemented");
         try SVGPointImpl.set_y(instance, value);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_matrixTransform(instance: *runtime.Instance, matrix: webidl.Opt(DOMMatrix2DInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_matrixTransform) @compileError("SVGPointImpl declares no call_matrixTransform: SVGPoint.matrixTransform is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try SVGPointImpl.call_matrixTransform(instance, matrix);
@@ -198,5 +205,17 @@ pub const SVGPoint = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_matrixTransform",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(SVGPointImpl, "get_x"),
+        .set_x = @hasDecl(SVGPointImpl, "set_x"),
+        .get_y = @hasDecl(SVGPointImpl, "get_y"),
+        .set_y = @hasDecl(SVGPointImpl, "set_y"),
+        .call_matrixTransform = @hasDecl(SVGPointImpl, "call_matrixTransform"),
     };
 };

@@ -33,14 +33,15 @@ pub const IDBCursor = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IDBCursor", implemented, .{
             .{ "source", "get_source", null },
             .{ "direction", "get_direction", null },
             .{ "key", "get_key", null },
             .{ "primaryKey", "get_primaryKey", null },
             .{ "request", "get_request", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -48,14 +49,15 @@ pub const IDBCursor = struct {
             "request",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "advance", "call_advance", 1 },
             .{ "continue", "call_continue", 0 },
             .{ "continuePrimaryKey", "call_continuePrimaryKey", 2 },
             .{ "update", "call_update", 1 },
             .{ "delete", "call_delete", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -70,16 +72,16 @@ pub const IDBCursor = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("IDBCursor", implemented, .{
             .{ "source", "get_source", null },
             .{ "direction", "get_direction", null },
             .{ "key", "get_key", null },
             .{ "primaryKey", "get_primaryKey", null },
             .{ "request", "get_request", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IDBCursor", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -94,17 +96,17 @@ pub const IDBCursor = struct {
     );
 
     const delegates = .{
-        .get_direction = &get_direction,
-        .get_key = &get_key,
-        .get_primaryKey = &get_primaryKey,
-        .get_request = &get_request,
-        .get_source = &get_source,
+        .get_direction = if (implemented.get_direction) &get_direction else null,
+        .get_key = if (implemented.get_key) &get_key else null,
+        .get_primaryKey = if (implemented.get_primaryKey) &get_primaryKey else null,
+        .get_request = if (implemented.get_request) &get_request else null,
+        .get_source = if (implemented.get_source) &get_source else null,
 
-        .call_advance = &call_advance,
-        .call_continue = &call_continue,
-        .call_continuePrimaryKey = &call_continuePrimaryKey,
-        .call_delete = &call_delete,
-        .call_update = &call_update,
+        .call_advance = if (implemented.call_advance) &call_advance else null,
+        .call_continue = if (implemented.call_continue) &call_continue else null,
+        .call_continuePrimaryKey = if (implemented.call_continuePrimaryKey) &call_continuePrimaryKey else null,
+        .call_delete = if (implemented.call_delete) &call_delete else null,
+        .call_update = if (implemented.call_update) &call_update else null,
 
         .deinit = &deinit,
     };
@@ -196,23 +198,28 @@ pub const IDBCursor = struct {
     }
 
     pub fn get_source(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_source) @compileError("IDBCursorImpl declares no get_source: IDBCursor.source is not implemented");
         return try IDBCursorImpl.get_source(instance);
     }
 
     pub fn get_direction(instance: *runtime.Instance) anyerror!IDBCursorDirection {
+        if (comptime !implemented.get_direction) @compileError("IDBCursorImpl declares no get_direction: IDBCursor.direction is not implemented");
         return try IDBCursorImpl.get_direction(instance);
     }
 
     pub fn get_key(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_key) @compileError("IDBCursorImpl declares no get_key: IDBCursor.key is not implemented");
         return try IDBCursorImpl.get_key(instance);
     }
 
     pub fn get_primaryKey(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_primaryKey) @compileError("IDBCursorImpl declares no get_primaryKey: IDBCursor.primaryKey is not implemented");
         return try IDBCursorImpl.get_primaryKey(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_request(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_request) @compileError("IDBCursorImpl declares no get_request: IDBCursor.request is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_request) |cached| {
@@ -225,25 +232,33 @@ pub const IDBCursor = struct {
     }
 
     pub fn call_advance(instance: *runtime.Instance, count: u32) anyerror!void {
+        if (comptime !implemented.call_advance) @compileError("IDBCursorImpl declares no call_advance: IDBCursor.advance is not implemented");
+
         return try IDBCursorImpl.call_advance(instance, count);
     }
 
     pub fn call_continue(instance: *runtime.Instance, key: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_continue) @compileError("IDBCursorImpl declares no call_continue: IDBCursor.continue is not implemented");
+
         return try IDBCursorImpl.call_continue(instance, key);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_delete(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_delete) @compileError("IDBCursorImpl declares no call_delete: IDBCursor.delete is not implemented");
         // [NewObject] - Caller owns the returned object
         return try IDBCursorImpl.call_delete(instance);
     }
 
     pub fn call_continuePrimaryKey(instance: *runtime.Instance, key: runtime.JSValue, primaryKey: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_continuePrimaryKey) @compileError("IDBCursorImpl declares no call_continuePrimaryKey: IDBCursor.continuePrimaryKey is not implemented");
+
         return try IDBCursorImpl.call_continuePrimaryKey(instance, key, primaryKey);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_update(instance: *runtime.Instance, value: runtime.JSValue) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_update) @compileError("IDBCursorImpl declares no call_update: IDBCursor.update is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try IDBCursorImpl.call_update(instance, value);
@@ -261,5 +276,22 @@ pub const IDBCursor = struct {
     pub const new_object_operations = .{
         "call_delete",
         "call_update",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_source = @hasDecl(IDBCursorImpl, "get_source"),
+        .get_direction = @hasDecl(IDBCursorImpl, "get_direction"),
+        .get_key = @hasDecl(IDBCursorImpl, "get_key"),
+        .get_primaryKey = @hasDecl(IDBCursorImpl, "get_primaryKey"),
+        .get_request = @hasDecl(IDBCursorImpl, "get_request"),
+        .call_advance = @hasDecl(IDBCursorImpl, "call_advance"),
+        .call_continue = @hasDecl(IDBCursorImpl, "call_continue"),
+        .call_delete = @hasDecl(IDBCursorImpl, "call_delete"),
+        .call_continuePrimaryKey = @hasDecl(IDBCursorImpl, "call_continuePrimaryKey"),
+        .call_update = @hasDecl(IDBCursorImpl, "call_update"),
     };
 };

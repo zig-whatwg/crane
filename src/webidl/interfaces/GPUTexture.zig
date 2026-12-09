@@ -42,8 +42,9 @@ pub const GPUTexture = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPUTexture", implemented, .{
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "depthOrArrayLayers", "get_depthOrArrayLayers", null },
@@ -54,13 +55,14 @@ pub const GPUTexture = struct {
             .{ "usage", "get_usage", null },
             .{ "textureBindingViewDimension", "get_textureBindingViewDimension", null },
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createView", "call_createView", 0 },
             .{ "destroy", "call_destroy", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -72,7 +74,7 @@ pub const GPUTexture = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPUTexture", implemented, .{
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "depthOrArrayLayers", "get_depthOrArrayLayers", null },
@@ -83,10 +85,10 @@ pub const GPUTexture = struct {
             .{ "usage", "get_usage", null },
             .{ "textureBindingViewDimension", "get_textureBindingViewDimension", null },
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPUTexture", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -100,21 +102,21 @@ pub const GPUTexture = struct {
     );
 
     const delegates = .{
-        .get_depthOrArrayLayers = &get_depthOrArrayLayers,
-        .get_dimension = &get_dimension,
-        .get_format = &get_format,
-        .get_height = &get_height,
-        .get_label = &get_label,
-        .get_mipLevelCount = &get_mipLevelCount,
-        .get_sampleCount = &get_sampleCount,
-        .get_textureBindingViewDimension = &get_textureBindingViewDimension,
-        .get_usage = &get_usage,
-        .get_width = &get_width,
+        .get_depthOrArrayLayers = if (implemented.get_depthOrArrayLayers) &get_depthOrArrayLayers else null,
+        .get_dimension = if (implemented.get_dimension) &get_dimension else null,
+        .get_format = if (implemented.get_format) &get_format else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_label = if (implemented.get_label) &get_label else null,
+        .get_mipLevelCount = if (implemented.get_mipLevelCount) &get_mipLevelCount else null,
+        .get_sampleCount = if (implemented.get_sampleCount) &get_sampleCount else null,
+        .get_textureBindingViewDimension = if (implemented.get_textureBindingViewDimension) &get_textureBindingViewDimension else null,
+        .get_usage = if (implemented.get_usage) &get_usage else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_label = &set_label,
+        .set_label = if (implemented.set_label) &set_label else null,
 
-        .call_createView = &call_createView,
-        .call_destroy = &call_destroy,
+        .call_createView = if (implemented.call_createView) &call_createView else null,
+        .call_destroy = if (implemented.call_destroy) &call_destroy else null,
 
         .deinit = &deinit,
     };
@@ -205,38 +207,47 @@ pub const GPUTexture = struct {
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!GPUIntegerCoordinateOut {
+        if (comptime !implemented.get_width) @compileError("GPUTextureImpl declares no get_width: GPUTexture.width is not implemented");
         return try GPUTextureImpl.get_width(instance);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!GPUIntegerCoordinateOut {
+        if (comptime !implemented.get_height) @compileError("GPUTextureImpl declares no get_height: GPUTexture.height is not implemented");
         return try GPUTextureImpl.get_height(instance);
     }
 
     pub fn get_depthOrArrayLayers(instance: *runtime.Instance) anyerror!GPUIntegerCoordinateOut {
+        if (comptime !implemented.get_depthOrArrayLayers) @compileError("GPUTextureImpl declares no get_depthOrArrayLayers: GPUTexture.depthOrArrayLayers is not implemented");
         return try GPUTextureImpl.get_depthOrArrayLayers(instance);
     }
 
     pub fn get_mipLevelCount(instance: *runtime.Instance) anyerror!GPUIntegerCoordinateOut {
+        if (comptime !implemented.get_mipLevelCount) @compileError("GPUTextureImpl declares no get_mipLevelCount: GPUTexture.mipLevelCount is not implemented");
         return try GPUTextureImpl.get_mipLevelCount(instance);
     }
 
     pub fn get_sampleCount(instance: *runtime.Instance) anyerror!GPUSize32Out {
+        if (comptime !implemented.get_sampleCount) @compileError("GPUTextureImpl declares no get_sampleCount: GPUTexture.sampleCount is not implemented");
         return try GPUTextureImpl.get_sampleCount(instance);
     }
 
     pub fn get_dimension(instance: *runtime.Instance) anyerror!GPUTextureDimension {
+        if (comptime !implemented.get_dimension) @compileError("GPUTextureImpl declares no get_dimension: GPUTexture.dimension is not implemented");
         return try GPUTextureImpl.get_dimension(instance);
     }
 
     pub fn get_format(instance: *runtime.Instance) anyerror!GPUTextureFormat {
+        if (comptime !implemented.get_format) @compileError("GPUTextureImpl declares no get_format: GPUTexture.format is not implemented");
         return try GPUTextureImpl.get_format(instance);
     }
 
     pub fn get_usage(instance: *runtime.Instance) anyerror!GPUFlagsConstant {
+        if (comptime !implemented.get_usage) @compileError("GPUTextureImpl declares no get_usage: GPUTexture.usage is not implemented");
         return try GPUTextureImpl.get_usage(instance);
     }
 
     pub fn get_textureBindingViewDimension(instance: *runtime.Instance) anyerror!GPUTextureViewDimensionOrUndefined {
+        if (comptime !implemented.get_textureBindingViewDimension) @compileError("GPUTextureImpl declares no get_textureBindingViewDimension: GPUTexture.textureBindingViewDimension is not implemented");
         return try GPUTextureImpl.get_textureBindingViewDimension(instance);
     }
 
@@ -244,10 +255,33 @@ pub const GPUTexture = struct {
     pub const set_label = mixins.GPUObjectBase.set_label;
 
     pub fn call_createView(instance: *runtime.Instance, descriptor: webidl.Opt(GPUTextureViewDescriptor)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createView) @compileError("GPUTextureImpl declares no call_createView: GPUTexture.createView is not implemented");
+
         return try GPUTextureImpl.call_createView(instance, descriptor);
     }
 
     pub fn call_destroy(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_destroy) @compileError("GPUTextureImpl declares no call_destroy: GPUTexture.destroy is not implemented");
         return try GPUTextureImpl.call_destroy(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_width = @hasDecl(GPUTextureImpl, "get_width"),
+        .get_height = @hasDecl(GPUTextureImpl, "get_height"),
+        .get_depthOrArrayLayers = @hasDecl(GPUTextureImpl, "get_depthOrArrayLayers"),
+        .get_mipLevelCount = @hasDecl(GPUTextureImpl, "get_mipLevelCount"),
+        .get_sampleCount = @hasDecl(GPUTextureImpl, "get_sampleCount"),
+        .get_dimension = @hasDecl(GPUTextureImpl, "get_dimension"),
+        .get_format = @hasDecl(GPUTextureImpl, "get_format"),
+        .get_usage = @hasDecl(GPUTextureImpl, "get_usage"),
+        .get_textureBindingViewDimension = @hasDecl(GPUTextureImpl, "get_textureBindingViewDimension"),
+        .get_label = mixins.GPUObjectBase.implemented.get_label,
+        .set_label = mixins.GPUObjectBase.implemented.set_label,
+        .call_createView = @hasDecl(GPUTextureImpl, "call_createView"),
+        .call_destroy = @hasDecl(GPUTextureImpl, "call_destroy"),
+    };
 };

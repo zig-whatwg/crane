@@ -33,19 +33,21 @@ pub const GroupEffect = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GroupEffect", implemented, .{
             .{ "children", "get_children", null },
             .{ "firstChild", "get_firstChild", null },
             .{ "lastChild", "get_lastChild", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "clone", "call_clone", 0 },
             .{ "prepend", "call_prepend", 0 },
             .{ "append", "call_append", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,16 +60,16 @@ pub const GroupEffect = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GroupEffect", implemented, .{
             .{ "children", "get_children", null },
             .{ "firstChild", "get_firstChild", null },
             .{ "lastChild", "get_lastChild", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GroupEffect", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -79,13 +81,13 @@ pub const GroupEffect = struct {
     );
 
     const delegates = .{
-        .get_children = &get_children,
-        .get_firstChild = &get_firstChild,
-        .get_lastChild = &get_lastChild,
+        .get_children = if (implemented.get_children) &get_children else null,
+        .get_firstChild = if (implemented.get_firstChild) &get_firstChild else null,
+        .get_lastChild = if (implemented.get_lastChild) &get_lastChild else null,
 
-        .call_append = &call_append,
-        .call_clone = &call_clone,
-        .call_prepend = &call_prepend,
+        .call_append = if (implemented.call_append) &call_append else null,
+        .call_clone = if (implemented.call_clone) &call_clone else null,
+        .call_prepend = if (implemented.call_prepend) &call_prepend else null,
 
         .deinit = &deinit,
     };
@@ -181,6 +183,7 @@ pub const GroupEffect = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, children: ?runtime.JSValue, timing: webidl.Opt(UnrestrictedDoubleOrEffectTiming)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("GroupEffectImpl declares no call_constructor: GroupEffect's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(GroupEffectImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -205,26 +208,34 @@ pub const GroupEffect = struct {
     };
 
     pub fn get_children(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_children) @compileError("GroupEffectImpl declares no get_children: GroupEffect.children is not implemented");
         return try GroupEffectImpl.get_children(instance);
     }
 
     pub fn get_firstChild(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_firstChild) @compileError("GroupEffectImpl declares no get_firstChild: GroupEffect.firstChild is not implemented");
         return try GroupEffectImpl.get_firstChild(instance);
     }
 
     pub fn get_lastChild(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_lastChild) @compileError("GroupEffectImpl declares no get_lastChild: GroupEffect.lastChild is not implemented");
         return try GroupEffectImpl.get_lastChild(instance);
     }
 
     pub fn call_prepend(instance: *runtime.Instance, effects: []const *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_prepend) @compileError("GroupEffectImpl declares no call_prepend: GroupEffect.prepend is not implemented");
+
         return try GroupEffectImpl.call_prepend(instance, effects);
     }
 
     pub fn call_clone(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_clone) @compileError("GroupEffectImpl declares no call_clone: GroupEffect.clone is not implemented");
         return try GroupEffectImpl.call_clone(instance);
     }
 
     pub fn call_append(instance: *runtime.Instance, effects: []const *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_append) @compileError("GroupEffectImpl declares no call_append: GroupEffect.append is not implemented");
+
         return try GroupEffectImpl.call_append(instance, effects);
     }
 
@@ -235,5 +246,19 @@ pub const GroupEffect = struct {
     pub const interface_arguments = .{
         .{ "call_prepend", 0, "AnimationEffect" },
         .{ "call_append", 0, "AnimationEffect" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_children = @hasDecl(GroupEffectImpl, "get_children"),
+        .get_firstChild = @hasDecl(GroupEffectImpl, "get_firstChild"),
+        .get_lastChild = @hasDecl(GroupEffectImpl, "get_lastChild"),
+        .call_prepend = @hasDecl(GroupEffectImpl, "call_prepend"),
+        .call_clone = @hasDecl(GroupEffectImpl, "call_clone"),
+        .call_append = @hasDecl(GroupEffectImpl, "call_append"),
+        .call_constructor = @hasDecl(GroupEffectImpl, "call_constructor"),
     };
 };

@@ -22,13 +22,15 @@ pub const XPathNSResolver = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XPathNSResolver", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "lookupNamespaceURI", "call_lookupNamespaceURI", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -39,10 +41,10 @@ pub const XPathNSResolver = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("XPathNSResolver", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XPathNSResolver", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -56,7 +58,7 @@ pub const XPathNSResolver = struct {
     );
 
     const delegates = .{
-        .call_lookupNamespaceURI = &call_lookupNamespaceURI,
+        .call_lookupNamespaceURI = if (implemented.call_lookupNamespaceURI) &call_lookupNamespaceURI else null,
 
         .deinit = &deinit,
     };
@@ -147,8 +149,18 @@ pub const XPathNSResolver = struct {
     }
 
     pub fn call_lookupNamespaceURI(instance: *runtime.Instance, prefix: ?runtime.DOMString) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_lookupNamespaceURI) @compileError("XPathNSResolverImpl declares no call_lookupNamespaceURI: XPathNSResolver.lookupNamespaceURI is not implemented");
+
         return try XPathNSResolverImpl.call_lookupNamespaceURI(instance, prefix);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_lookupNamespaceURI = @hasDecl(XPathNSResolverImpl, "call_lookupNamespaceURI"),
+    };
 
     const engine = @import("engine");
 

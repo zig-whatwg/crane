@@ -25,9 +25,20 @@ pub fn installHooks() void {
 }
 
 pub fn get_readable(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_readable) @compileError("GenericTransformStreamImpl declares no get_readable: GenericTransformStream.readable is not implemented");
     return try GenericTransformStreamImpl.get_readable(instance);
 }
 
 pub fn get_writable(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_writable) @compileError("GenericTransformStreamImpl declares no get_writable: GenericTransformStream.writable is not implemented");
     return try GenericTransformStreamImpl.get_writable(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_readable = @hasDecl(GenericTransformStreamImpl, "get_readable"),
+    .get_writable = @hasDecl(GenericTransformStreamImpl, "get_writable"),
+};

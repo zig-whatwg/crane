@@ -23,5 +23,14 @@ pub fn installHooks() void {
 }
 
 pub fn get_onLine(instance: *runtime.Instance) anyerror!bool {
+    if (comptime !implemented.get_onLine) @compileError("NavigatorOnLineImpl declares no get_onLine: NavigatorOnLine.onLine is not implemented");
     return try NavigatorOnLineImpl.get_onLine(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_onLine = @hasDecl(NavigatorOnLineImpl, "get_onLine"),
+};

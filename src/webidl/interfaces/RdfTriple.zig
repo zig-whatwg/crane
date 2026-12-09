@@ -28,15 +28,17 @@ pub const RdfTriple = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .JsonLd = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RdfTriple", implemented, .{
             .{ "subject", "get_subject", null },
             .{ "predicate", "get_predicate", null },
             .{ "object", "get_object", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -45,16 +47,16 @@ pub const RdfTriple = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RdfTriple", implemented, .{
             .{ "subject", "get_subject", null },
             .{ "predicate", "get_predicate", null },
             .{ "object", "get_object", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RdfTriple", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -66,9 +68,9 @@ pub const RdfTriple = struct {
     );
 
     const delegates = .{
-        .get_object = &get_object,
-        .get_predicate = &get_predicate,
-        .get_subject = &get_subject,
+        .get_object = if (implemented.get_object) &get_object else null,
+        .get_predicate = if (implemented.get_predicate) &get_predicate else null,
+        .get_subject = if (implemented.get_subject) &get_subject else null,
 
         .deinit = &deinit,
     };
@@ -164,6 +166,7 @@ pub const RdfTriple = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RdfTripleImpl declares no call_constructor: RdfTriple's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RdfTripleImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -181,14 +184,28 @@ pub const RdfTriple = struct {
     }
 
     pub fn get_subject(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_subject) @compileError("RdfTripleImpl declares no get_subject: RdfTriple.subject is not implemented");
         return try RdfTripleImpl.get_subject(instance);
     }
 
     pub fn get_predicate(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_predicate) @compileError("RdfTripleImpl declares no get_predicate: RdfTriple.predicate is not implemented");
         return try RdfTripleImpl.get_predicate(instance);
     }
 
     pub fn get_object(instance: *runtime.Instance) anyerror!USVStringOrRdfLiteral {
+        if (comptime !implemented.get_object) @compileError("RdfTripleImpl declares no get_object: RdfTriple.object is not implemented");
         return try RdfTripleImpl.get_object(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_subject = @hasDecl(RdfTripleImpl, "get_subject"),
+        .get_predicate = @hasDecl(RdfTripleImpl, "get_predicate"),
+        .get_object = @hasDecl(RdfTripleImpl, "get_object"),
+        .call_constructor = @hasDecl(RdfTripleImpl, "call_constructor"),
+    };
 };

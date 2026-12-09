@@ -73,7 +73,9 @@ test "a mixin's further overloads are inherited, and the overload table asks the
     // The generated interface asks the impls module itself, which only the
     // generated layer imports: the mixin module publishes no way to its impl.
     try testing.expect(contains(out, ".implemented = @hasDecl(@import(\"impls\").Walkable, \"call_walk__1\")"));
-    try testing.expect(!contains(out, "mixins.Walkable.impl"));
+    // `mixins.Walkable.implemented` (GH #216) is the module's public table,
+    // never its private `impl` alias.
+    try testing.expectEqual(std.mem.count(u8, out, "mixins.Walkable.implemented"), std.mem.count(u8, out, "mixins.Walkable.impl"));
     try testing.expect(!contains(out, "@hasDecl(DogImpl, \"call_walk__1\")"));
 }
 

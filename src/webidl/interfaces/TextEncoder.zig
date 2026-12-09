@@ -32,16 +32,18 @@ pub const TextEncoder = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TextEncoder", implemented, .{
             .{ "encoding", "get_encoding", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "encode", "call_encode", 0 },
             .{ "encodeInto", "call_encodeInto", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,14 +55,14 @@ pub const TextEncoder = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TextEncoder", implemented, .{
             .{ "encoding", "get_encoding", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TextEncoder", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -73,10 +75,10 @@ pub const TextEncoder = struct {
     );
 
     const delegates = .{
-        .get_encoding = &get_encoding,
+        .get_encoding = if (implemented.get_encoding) &get_encoding else null,
 
-        .call_encode = &call_encode,
-        .call_encodeInto = &call_encodeInto,
+        .call_encode = if (implemented.call_encode) &call_encode else null,
+        .call_encodeInto = if (implemented.call_encodeInto) &call_encodeInto else null,
 
         .deinit = &deinit,
     };
@@ -172,6 +174,7 @@ pub const TextEncoder = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TextEncoderImpl declares no call_constructor: TextEncoder's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TextEncoderImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -191,11 +194,14 @@ pub const TextEncoder = struct {
     pub const get_encoding = mixins.TextEncoderCommon.get_encoding;
 
     pub fn call_encodeInto(instance: *runtime.Instance, source: runtime.USVString, destination: runtime.JSValue) anyerror!TextEncoderEncodeIntoResult {
+        if (comptime !implemented.call_encodeInto) @compileError("TextEncoderImpl declares no call_encodeInto: TextEncoder.encodeInto is not implemented");
+
         return try TextEncoderImpl.call_encodeInto(instance, source, destination);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_encode(instance: *runtime.Instance, input: webidl.Opt(runtime.USVString)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_encode) @compileError("TextEncoderImpl declares no call_encode: TextEncoder.encode is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try TextEncoderImpl.call_encode(instance, input);
@@ -205,5 +211,16 @@ pub const TextEncoder = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_encode",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_encoding = mixins.TextEncoderCommon.implemented.get_encoding,
+        .call_encodeInto = @hasDecl(TextEncoderImpl, "call_encodeInto"),
+        .call_encode = @hasDecl(TextEncoderImpl, "call_encode"),
+        .call_constructor = @hasDecl(TextEncoderImpl, "call_constructor"),
     };
 };

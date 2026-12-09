@@ -31,10 +31,11 @@ pub const CSSGroupingRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSGroupingRule", implemented, .{
             .{ "cssRules", "get_cssRules", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -42,11 +43,12 @@ pub const CSSGroupingRule = struct {
             "cssRules",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "insertRule", "call_insertRule", 1 },
             .{ "deleteRule", "call_deleteRule", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,12 +60,12 @@ pub const CSSGroupingRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSGroupingRule", implemented, .{
             .{ "cssRules", "get_cssRules", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSGroupingRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -78,10 +80,10 @@ pub const CSSGroupingRule = struct {
     );
 
     const delegates = .{
-        .get_cssRules = &get_cssRules,
+        .get_cssRules = if (implemented.get_cssRules) &get_cssRules else null,
 
-        .call_deleteRule = &call_deleteRule,
-        .call_insertRule = &call_insertRule,
+        .call_deleteRule = if (implemented.call_deleteRule) &call_deleteRule else null,
+        .call_insertRule = if (implemented.call_insertRule) &call_insertRule else null,
 
         .deinit = &deinit,
     };
@@ -176,6 +178,7 @@ pub const CSSGroupingRule = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_cssRules(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_cssRules) @compileError("CSSGroupingRuleImpl declares no get_cssRules: CSSGroupingRule.cssRules is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_cssRules) |cached| {
@@ -188,10 +191,24 @@ pub const CSSGroupingRule = struct {
     }
 
     pub fn call_insertRule(instance: *runtime.Instance, rule: CSSOMString, index: webidl.Opt(u32)) anyerror!u32 {
+        if (comptime !implemented.call_insertRule) @compileError("CSSGroupingRuleImpl declares no call_insertRule: CSSGroupingRule.insertRule is not implemented");
+
         return try CSSGroupingRuleImpl.call_insertRule(instance, rule, index);
     }
 
     pub fn call_deleteRule(instance: *runtime.Instance, index: u32) anyerror!void {
+        if (comptime !implemented.call_deleteRule) @compileError("CSSGroupingRuleImpl declares no call_deleteRule: CSSGroupingRule.deleteRule is not implemented");
+
         return try CSSGroupingRuleImpl.call_deleteRule(instance, index);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_cssRules = @hasDecl(CSSGroupingRuleImpl, "get_cssRules"),
+        .call_insertRule = @hasDecl(CSSGroupingRuleImpl, "call_insertRule"),
+        .call_deleteRule = @hasDecl(CSSGroupingRuleImpl, "call_deleteRule"),
+    };
 };

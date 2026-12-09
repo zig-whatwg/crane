@@ -29,15 +29,17 @@ pub const DelegatedInkTrailPresenter = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DelegatedInkTrailPresenter", implemented, .{
             .{ "presentationArea", "get_presentationArea", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "updateInkTrailStartPoint", "call_updateInkTrailStartPoint", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -48,12 +50,12 @@ pub const DelegatedInkTrailPresenter = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DelegatedInkTrailPresenter", implemented, .{
             .{ "presentationArea", "get_presentationArea", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DelegatedInkTrailPresenter", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,9 +69,9 @@ pub const DelegatedInkTrailPresenter = struct {
     );
 
     const delegates = .{
-        .get_presentationArea = &get_presentationArea,
+        .get_presentationArea = if (implemented.get_presentationArea) &get_presentationArea else null,
 
-        .call_updateInkTrailStartPoint = &call_updateInkTrailStartPoint,
+        .call_updateInkTrailStartPoint = if (implemented.call_updateInkTrailStartPoint) &call_updateInkTrailStartPoint else null,
 
         .deinit = &deinit,
     };
@@ -160,10 +162,13 @@ pub const DelegatedInkTrailPresenter = struct {
     }
 
     pub fn get_presentationArea(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_presentationArea) @compileError("DelegatedInkTrailPresenterImpl declares no get_presentationArea: DelegatedInkTrailPresenter.presentationArea is not implemented");
         return try DelegatedInkTrailPresenterImpl.get_presentationArea(instance);
     }
 
     pub fn call_updateInkTrailStartPoint(instance: *runtime.Instance, event: *runtime.Instance, style: InkTrailStyle) anyerror!void {
+        if (comptime !implemented.call_updateInkTrailStartPoint) @compileError("DelegatedInkTrailPresenterImpl declares no call_updateInkTrailStartPoint: DelegatedInkTrailPresenter.updateInkTrailStartPoint is not implemented");
+
         return try DelegatedInkTrailPresenterImpl.call_updateInkTrailStartPoint(instance, event, style);
     }
 
@@ -173,5 +178,14 @@ pub const DelegatedInkTrailPresenter = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_updateInkTrailStartPoint", 0, "PointerEvent" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_presentationArea = @hasDecl(DelegatedInkTrailPresenterImpl, "get_presentationArea"),
+        .call_updateInkTrailStartPoint = @hasDecl(DelegatedInkTrailPresenterImpl, "call_updateInkTrailStartPoint"),
     };
 };

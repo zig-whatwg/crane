@@ -27,16 +27,18 @@ pub const ReadableStreamBYOBRequest = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ReadableStreamBYOBRequest", implemented, .{
             .{ "view", "get_view", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "respond", "call_respond", 1 },
             .{ "respondWithNewView", "call_respondWithNewView", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -48,12 +50,12 @@ pub const ReadableStreamBYOBRequest = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ReadableStreamBYOBRequest", implemented, .{
             .{ "view", "get_view", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ReadableStreamBYOBRequest", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,10 +69,10 @@ pub const ReadableStreamBYOBRequest = struct {
     );
 
     const delegates = .{
-        .get_view = &get_view,
+        .get_view = if (implemented.get_view) &get_view else null,
 
-        .call_respond = &call_respond,
-        .call_respondWithNewView = &call_respondWithNewView,
+        .call_respond = if (implemented.call_respond) &call_respond else null,
+        .call_respondWithNewView = if (implemented.call_respondWithNewView) &call_respondWithNewView else null,
 
         .deinit = &deinit,
     };
@@ -161,14 +163,19 @@ pub const ReadableStreamBYOBRequest = struct {
     }
 
     pub fn get_view(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_view) @compileError("ReadableStreamBYOBRequestImpl declares no get_view: ReadableStreamBYOBRequest.view is not implemented");
         return try ReadableStreamBYOBRequestImpl.get_view(instance);
     }
 
     pub fn call_respond(instance: *runtime.Instance, bytesWritten: u64) anyerror!void {
+        if (comptime !implemented.call_respond) @compileError("ReadableStreamBYOBRequestImpl declares no call_respond: ReadableStreamBYOBRequest.respond is not implemented");
+
         return try ReadableStreamBYOBRequestImpl.call_respond(instance, bytesWritten);
     }
 
     pub fn call_respondWithNewView(instance: *runtime.Instance, view: ArrayBufferView) anyerror!void {
+        if (comptime !implemented.call_respondWithNewView) @compileError("ReadableStreamBYOBRequestImpl declares no call_respondWithNewView: ReadableStreamBYOBRequest.respondWithNewView is not implemented");
+
         return try ReadableStreamBYOBRequestImpl.call_respondWithNewView(instance, view);
     }
 
@@ -177,5 +184,15 @@ pub const ReadableStreamBYOBRequest = struct {
     /// an attribute setter's value is bit 0).
     pub const enforce_range = .{
         .{ "call_respond", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_view = @hasDecl(ReadableStreamBYOBRequestImpl, "get_view"),
+        .call_respond = @hasDecl(ReadableStreamBYOBRequestImpl, "call_respond"),
+        .call_respondWithNewView = @hasDecl(ReadableStreamBYOBRequestImpl, "call_respondWithNewView"),
     };
 };

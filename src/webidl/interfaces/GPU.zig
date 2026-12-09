@@ -34,10 +34,11 @@ pub const GPU = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPU", implemented, .{
             .{ "wgslLanguageFeatures", "get_wgslLanguageFeatures", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -45,11 +46,12 @@ pub const GPU = struct {
             "wgslLanguageFeatures",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "requestAdapter", "call_requestAdapter", 0 },
             .{ "getPreferredCanvasFormat", "call_getPreferredCanvasFormat", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -61,12 +63,12 @@ pub const GPU = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPU", implemented, .{
             .{ "wgslLanguageFeatures", "get_wgslLanguageFeatures", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPU", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -81,10 +83,10 @@ pub const GPU = struct {
     );
 
     const delegates = .{
-        .get_wgslLanguageFeatures = &get_wgslLanguageFeatures,
+        .get_wgslLanguageFeatures = if (implemented.get_wgslLanguageFeatures) &get_wgslLanguageFeatures else null,
 
-        .call_getPreferredCanvasFormat = &call_getPreferredCanvasFormat,
-        .call_requestAdapter = &call_requestAdapter,
+        .call_getPreferredCanvasFormat = if (implemented.call_getPreferredCanvasFormat) &call_getPreferredCanvasFormat else null,
+        .call_requestAdapter = if (implemented.call_requestAdapter) &call_requestAdapter else null,
 
         .deinit = &deinit,
     };
@@ -177,6 +179,7 @@ pub const GPU = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_wgslLanguageFeatures(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_wgslLanguageFeatures) @compileError("GPUImpl declares no get_wgslLanguageFeatures: GPU.wgslLanguageFeatures is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_wgslLanguageFeatures) |cached| {
@@ -189,10 +192,13 @@ pub const GPU = struct {
     }
 
     pub fn call_requestAdapter(instance: *runtime.Instance, options: webidl.Opt(GPURequestAdapterOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestAdapter) @compileError("GPUImpl declares no call_requestAdapter: GPU.requestAdapter is not implemented");
+
         return try GPUImpl.call_requestAdapter(instance, options);
     }
 
     pub fn call_getPreferredCanvasFormat(instance: *runtime.Instance) anyerror!GPUTextureFormat {
+        if (comptime !implemented.call_getPreferredCanvasFormat) @compileError("GPUImpl declares no call_getPreferredCanvasFormat: GPU.getPreferredCanvasFormat is not implemented");
         return try GPUImpl.call_getPreferredCanvasFormat(instance);
     }
 
@@ -200,5 +206,15 @@ pub const GPU = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_requestAdapter",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_wgslLanguageFeatures = @hasDecl(GPUImpl, "get_wgslLanguageFeatures"),
+        .call_requestAdapter = @hasDecl(GPUImpl, "call_requestAdapter"),
+        .call_getPreferredCanvasFormat = @hasDecl(GPUImpl, "call_getPreferredCanvasFormat"),
     };
 };

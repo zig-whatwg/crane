@@ -43,16 +43,18 @@ pub const SFrameEncryptorStream = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SFrameEncryptorStream", implemented, .{
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setEncryptionKey", "call_setEncryptionKey", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -63,15 +65,15 @@ pub const SFrameEncryptorStream = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SFrameEncryptorStream", implemented, .{
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SFrameEncryptorStream", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -83,10 +85,10 @@ pub const SFrameEncryptorStream = struct {
     );
 
     const delegates = .{
-        .get_readable = &get_readable,
-        .get_writable = &get_writable,
+        .get_readable = if (implemented.get_readable) &get_readable else null,
+        .get_writable = if (implemented.get_writable) &get_writable else null,
 
-        .call_setEncryptionKey = &call_setEncryptionKey,
+        .call_setEncryptionKey = if (implemented.call_setEncryptionKey) &call_setEncryptionKey else null,
 
         .deinit = &deinit,
     };
@@ -182,6 +184,7 @@ pub const SFrameEncryptorStream = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, options: SFrameTransformOptions) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("SFrameEncryptorStreamImpl declares no call_constructor: SFrameEncryptorStream's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(SFrameEncryptorStreamImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -216,5 +219,16 @@ pub const SFrameEncryptorStream = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_setEncryptionKey",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_readable = mixins.GenericTransformStream.implemented.get_readable,
+        .get_writable = mixins.GenericTransformStream.implemented.get_writable,
+        .call_setEncryptionKey = mixins.SFrameEncryptorManager.implemented.call_setEncryptionKey,
+        .call_constructor = @hasDecl(SFrameEncryptorStreamImpl, "call_constructor"),
     };
 };

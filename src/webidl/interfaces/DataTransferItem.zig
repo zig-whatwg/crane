@@ -31,19 +31,21 @@ pub const DataTransferItem = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DataTransferItem", implemented, .{
             .{ "kind", "get_kind", null },
             .{ "type", "get_type", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getAsString", "call_getAsString", 1 },
             .{ "getAsFile", "call_getAsFile", 0 },
             .{ "webkitGetAsEntry", "call_webkitGetAsEntry", 0 },
             .{ "getAsFileSystemHandle", "call_getAsFileSystemHandle", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -57,13 +59,13 @@ pub const DataTransferItem = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DataTransferItem", implemented, .{
             .{ "kind", "get_kind", null },
             .{ "type", "get_type", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DataTransferItem", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -77,13 +79,13 @@ pub const DataTransferItem = struct {
     );
 
     const delegates = .{
-        .get_kind = &get_kind,
-        .get_type = &get_type,
+        .get_kind = if (implemented.get_kind) &get_kind else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .call_getAsFile = &call_getAsFile,
-        .call_getAsFileSystemHandle = &call_getAsFileSystemHandle,
-        .call_getAsString = &call_getAsString,
-        .call_webkitGetAsEntry = &call_webkitGetAsEntry,
+        .call_getAsFile = if (implemented.call_getAsFile) &call_getAsFile else null,
+        .call_getAsFileSystemHandle = if (implemented.call_getAsFileSystemHandle) &call_getAsFileSystemHandle else null,
+        .call_getAsString = if (implemented.call_getAsString) &call_getAsString else null,
+        .call_webkitGetAsEntry = if (implemented.call_webkitGetAsEntry) &call_webkitGetAsEntry else null,
 
         .deinit = &deinit,
     };
@@ -174,26 +176,33 @@ pub const DataTransferItem = struct {
     }
 
     pub fn get_kind(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_kind) @compileError("DataTransferItemImpl declares no get_kind: DataTransferItem.kind is not implemented");
         return try DataTransferItemImpl.get_kind(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("DataTransferItemImpl declares no get_type: DataTransferItem.type is not implemented");
         return try DataTransferItemImpl.get_type(instance);
     }
 
     pub fn call_getAsString(instance: *runtime.Instance, callback: ?FunctionStringCallback) anyerror!void {
+        if (comptime !implemented.call_getAsString) @compileError("DataTransferItemImpl declares no call_getAsString: DataTransferItem.getAsString is not implemented");
+
         return try DataTransferItemImpl.call_getAsString(instance, callback);
     }
 
     pub fn call_webkitGetAsEntry(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_webkitGetAsEntry) @compileError("DataTransferItemImpl declares no call_webkitGetAsEntry: DataTransferItem.webkitGetAsEntry is not implemented");
         return try DataTransferItemImpl.call_webkitGetAsEntry(instance);
     }
 
     pub fn call_getAsFile(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getAsFile) @compileError("DataTransferItemImpl declares no call_getAsFile: DataTransferItem.getAsFile is not implemented");
         return try DataTransferItemImpl.call_getAsFile(instance);
     }
 
     pub fn call_getAsFileSystemHandle(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAsFileSystemHandle) @compileError("DataTransferItemImpl declares no call_getAsFileSystemHandle: DataTransferItem.getAsFileSystemHandle is not implemented");
         return try DataTransferItemImpl.call_getAsFileSystemHandle(instance);
     }
 
@@ -201,5 +210,18 @@ pub const DataTransferItem = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_getAsFileSystemHandle",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_kind = @hasDecl(DataTransferItemImpl, "get_kind"),
+        .get_type = @hasDecl(DataTransferItemImpl, "get_type"),
+        .call_getAsString = @hasDecl(DataTransferItemImpl, "call_getAsString"),
+        .call_webkitGetAsEntry = @hasDecl(DataTransferItemImpl, "call_webkitGetAsEntry"),
+        .call_getAsFile = @hasDecl(DataTransferItemImpl, "call_getAsFile"),
+        .call_getAsFileSystemHandle = @hasDecl(DataTransferItemImpl, "call_getAsFileSystemHandle"),
     };
 };

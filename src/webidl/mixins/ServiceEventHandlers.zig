@@ -57,3 +57,16 @@ pub fn set_onserviceremoved(instance: *runtime.Instance, value: EventHandler) an
 
 /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
 pub const legacy_treat_non_object_as_null = .{ "set_onserviceadded", "set_onservicechanged", "set_onserviceremoved" };
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_onserviceadded = true,
+    .set_onserviceadded = true,
+    .get_onservicechanged = true,
+    .set_onservicechanged = true,
+    .get_onserviceremoved = true,
+    .set_onserviceremoved = true,
+};

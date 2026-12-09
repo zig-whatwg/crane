@@ -23,14 +23,16 @@ pub const NavigatorContentUtils = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigatorContentUtils", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "registerProtocolHandler", "call_registerProtocolHandler", 2 },
             .{ "unregisterProtocolHandler", "call_unregisterProtocolHandler", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -42,10 +44,10 @@ pub const NavigatorContentUtils = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("NavigatorContentUtils", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigatorContentUtils", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -77,11 +79,24 @@ pub const NavigatorContentUtils = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn call_registerProtocolHandler(instance: *runtime.Instance, scheme: runtime.DOMString, url: runtime.USVString) anyerror!void {
+        if (comptime !implemented.call_registerProtocolHandler) @compileError("NavigatorContentUtilsImpl declares no call_registerProtocolHandler: NavigatorContentUtils.registerProtocolHandler is not implemented");
+
         return try NavigatorContentUtilsImpl.call_registerProtocolHandler(instance, scheme, url);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_unregisterProtocolHandler(instance: *runtime.Instance, scheme: runtime.DOMString, url: runtime.USVString) anyerror!void {
+        if (comptime !implemented.call_unregisterProtocolHandler) @compileError("NavigatorContentUtilsImpl declares no call_unregisterProtocolHandler: NavigatorContentUtils.unregisterProtocolHandler is not implemented");
+
         return try NavigatorContentUtilsImpl.call_unregisterProtocolHandler(instance, scheme, url);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_registerProtocolHandler = @hasDecl(NavigatorContentUtilsImpl, "call_registerProtocolHandler"),
+        .call_unregisterProtocolHandler = @hasDecl(NavigatorContentUtilsImpl, "call_unregisterProtocolHandler"),
+    };
 };

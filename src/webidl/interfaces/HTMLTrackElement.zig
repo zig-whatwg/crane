@@ -97,8 +97,9 @@ pub const HTMLTrackElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLTrackElement", implemented, .{
             .{ "kind", "get_kind", "set_kind" },
             .{ "src", "get_src", "set_src" },
             .{ "srclang", "get_srclang", "set_srclang" },
@@ -106,10 +107,11 @@ pub const HTMLTrackElement = struct {
             .{ "default", "get_default", "set_default" },
             .{ "readyState", "get_readyState", null },
             .{ "track", "get_track", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -243,7 +245,7 @@ pub const HTMLTrackElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLTrackElement", implemented, .{
             .{ "kind", "get_kind", "set_kind" },
             .{ "src", "get_src", "set_src" },
             .{ "srclang", "get_srclang", "set_srclang" },
@@ -251,12 +253,12 @@ pub const HTMLTrackElement = struct {
             .{ "default", "get_default", "set_default" },
             .{ "readyState", "get_readyState", null },
             .{ "track", "get_track", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLTrackElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -301,19 +303,19 @@ pub const HTMLTrackElement = struct {
         .get_LOADED = &get_LOADED,
         .get_LOADING = &get_LOADING,
         .get_NONE = &get_NONE,
-        .get_default = &get_default,
-        .get_kind = &get_kind,
-        .get_label = &get_label,
-        .get_readyState = &get_readyState,
-        .get_src = &get_src,
-        .get_srclang = &get_srclang,
-        .get_track = &get_track,
+        .get_default = if (implemented.get_default) &get_default else null,
+        .get_kind = if (implemented.get_kind) &get_kind else null,
+        .get_label = if (implemented.get_label) &get_label else null,
+        .get_readyState = if (implemented.get_readyState) &get_readyState else null,
+        .get_src = if (implemented.get_src) &get_src else null,
+        .get_srclang = if (implemented.get_srclang) &get_srclang else null,
+        .get_track = if (implemented.get_track) &get_track else null,
 
-        .set_default = &set_default,
-        .set_kind = &set_kind,
-        .set_label = &set_label,
-        .set_src = &set_src,
-        .set_srclang = &set_srclang,
+        .set_default = if (implemented.set_default) &set_default else null,
+        .set_kind = if (implemented.set_kind) &set_kind else null,
+        .set_label = if (implemented.set_label) &set_label else null,
+        .set_src = if (implemented.set_src) &set_src else null,
+        .set_srclang = if (implemented.set_srclang) &set_srclang else null,
 
         .deinit = &deinit,
     };
@@ -411,6 +413,7 @@ pub const HTMLTrackElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLTrackElementImpl declares no call_constructor: HTMLTrackElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLTrackElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -429,11 +432,13 @@ pub const HTMLTrackElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_kind(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_kind) @compileError("HTMLTrackElementImpl declares no get_kind: HTMLTrackElement.kind is not implemented");
         return try HTMLTrackElementImpl.get_kind(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_kind(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_kind) @compileError("HTMLTrackElementImpl declares no set_kind: HTMLTrackElement.kind is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -508,10 +513,12 @@ pub const HTMLTrackElement = struct {
     }
 
     pub fn get_readyState(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_readyState) @compileError("HTMLTrackElementImpl declares no get_readyState: HTMLTrackElement.readyState is not implemented");
         return try HTMLTrackElementImpl.get_readyState(instance);
     }
 
     pub fn get_track(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_track) @compileError("HTMLTrackElementImpl declares no get_track: HTMLTrackElement.track is not implemented");
         return try HTMLTrackElementImpl.get_track(instance);
     }
 
@@ -525,5 +532,25 @@ pub const HTMLTrackElement = struct {
         "set_srclang",
         "set_label",
         "set_default",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_kind = @hasDecl(HTMLTrackElementImpl, "get_kind"),
+        .set_kind = @hasDecl(HTMLTrackElementImpl, "set_kind"),
+        .get_src = true,
+        .set_src = true,
+        .get_srclang = true,
+        .set_srclang = true,
+        .get_label = true,
+        .set_label = true,
+        .get_default = true,
+        .set_default = true,
+        .get_readyState = @hasDecl(HTMLTrackElementImpl, "get_readyState"),
+        .get_track = @hasDecl(HTMLTrackElementImpl, "get_track"),
+        .call_constructor = @hasDecl(HTMLTrackElementImpl, "call_constructor"),
     };
 };

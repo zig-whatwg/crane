@@ -38,22 +38,24 @@ pub const SpeechSynthesis = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SpeechSynthesis", implemented, .{
             .{ "pending", "get_pending", null },
             .{ "speaking", "get_speaking", null },
             .{ "paused", "get_paused", null },
             .{ "onvoiceschanged", "get_onvoiceschanged", "set_onvoiceschanged" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "speak", "call_speak", 1 },
             .{ "cancel", "call_cancel", 0 },
             .{ "pause", "call_pause", 0 },
             .{ "resume", "call_resume", 0 },
             .{ "getVoices", "call_getVoices", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -73,15 +75,15 @@ pub const SpeechSynthesis = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SpeechSynthesis", implemented, .{
             .{ "pending", "get_pending", null },
             .{ "speaking", "get_speaking", null },
             .{ "paused", "get_paused", null },
             .{ "onvoiceschanged", "get_onvoiceschanged", "set_onvoiceschanged" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SpeechSynthesis", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -95,18 +97,18 @@ pub const SpeechSynthesis = struct {
     );
 
     const delegates = .{
-        .get_onvoiceschanged = &get_onvoiceschanged,
-        .get_paused = &get_paused,
-        .get_pending = &get_pending,
-        .get_speaking = &get_speaking,
+        .get_onvoiceschanged = if (implemented.get_onvoiceschanged) &get_onvoiceschanged else null,
+        .get_paused = if (implemented.get_paused) &get_paused else null,
+        .get_pending = if (implemented.get_pending) &get_pending else null,
+        .get_speaking = if (implemented.get_speaking) &get_speaking else null,
 
-        .set_onvoiceschanged = &set_onvoiceschanged,
+        .set_onvoiceschanged = if (implemented.set_onvoiceschanged) &set_onvoiceschanged else null,
 
-        .call_cancel = &call_cancel,
-        .call_getVoices = &call_getVoices,
-        .call_pause = &call_pause,
-        .call_resume = &call_resume,
-        .call_speak = &call_speak,
+        .call_cancel = if (implemented.call_cancel) &call_cancel else null,
+        .call_getVoices = if (implemented.call_getVoices) &call_getVoices else null,
+        .call_pause = if (implemented.call_pause) &call_pause else null,
+        .call_resume = if (implemented.call_resume) &call_resume else null,
+        .call_speak = if (implemented.call_speak) &call_speak else null,
 
         .deinit = &deinit,
     };
@@ -199,14 +201,17 @@ pub const SpeechSynthesis = struct {
     }
 
     pub fn get_pending(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_pending) @compileError("SpeechSynthesisImpl declares no get_pending: SpeechSynthesis.pending is not implemented");
         return try SpeechSynthesisImpl.get_pending(instance);
     }
 
     pub fn get_speaking(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_speaking) @compileError("SpeechSynthesisImpl declares no get_speaking: SpeechSynthesis.speaking is not implemented");
         return try SpeechSynthesisImpl.get_speaking(instance);
     }
 
     pub fn get_paused(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_paused) @compileError("SpeechSynthesisImpl declares no get_paused: SpeechSynthesis.paused is not implemented");
         return try SpeechSynthesisImpl.get_paused(instance);
     }
 
@@ -223,22 +228,28 @@ pub const SpeechSynthesis = struct {
     }
 
     pub fn call_resume(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_resume) @compileError("SpeechSynthesisImpl declares no call_resume: SpeechSynthesis.resume is not implemented");
         return try SpeechSynthesisImpl.call_resume(instance);
     }
 
     pub fn call_pause(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_pause) @compileError("SpeechSynthesisImpl declares no call_pause: SpeechSynthesis.pause is not implemented");
         return try SpeechSynthesisImpl.call_pause(instance);
     }
 
     pub fn call_speak(instance: *runtime.Instance, utterance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_speak) @compileError("SpeechSynthesisImpl declares no call_speak: SpeechSynthesis.speak is not implemented");
+
         return try SpeechSynthesisImpl.call_speak(instance, utterance);
     }
 
     pub fn call_getVoices(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getVoices) @compileError("SpeechSynthesisImpl declares no call_getVoices: SpeechSynthesis.getVoices is not implemented");
         return try SpeechSynthesisImpl.call_getVoices(instance);
     }
 
     pub fn call_cancel(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_cancel) @compileError("SpeechSynthesisImpl declares no call_cancel: SpeechSynthesis.cancel is not implemented");
         return try SpeechSynthesisImpl.call_cancel(instance);
     }
 
@@ -251,5 +262,22 @@ pub const SpeechSynthesis = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_speak", 0, "SpeechSynthesisUtterance" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_pending = @hasDecl(SpeechSynthesisImpl, "get_pending"),
+        .get_speaking = @hasDecl(SpeechSynthesisImpl, "get_speaking"),
+        .get_paused = @hasDecl(SpeechSynthesisImpl, "get_paused"),
+        .get_onvoiceschanged = true,
+        .set_onvoiceschanged = true,
+        .call_resume = @hasDecl(SpeechSynthesisImpl, "call_resume"),
+        .call_pause = @hasDecl(SpeechSynthesisImpl, "call_pause"),
+        .call_speak = @hasDecl(SpeechSynthesisImpl, "call_speak"),
+        .call_getVoices = @hasDecl(SpeechSynthesisImpl, "call_getVoices"),
+        .call_cancel = @hasDecl(SpeechSynthesisImpl, "call_cancel"),
     };
 };

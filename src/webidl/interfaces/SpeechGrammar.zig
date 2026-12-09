@@ -27,14 +27,16 @@ pub const SpeechGrammar = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SpeechGrammar", implemented, .{
             .{ "src", "get_src", "set_src" },
             .{ "weight", "get_weight", "set_weight" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -43,13 +45,13 @@ pub const SpeechGrammar = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SpeechGrammar", implemented, .{
             .{ "src", "get_src", "set_src" },
             .{ "weight", "get_weight", "set_weight" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SpeechGrammar", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -63,11 +65,11 @@ pub const SpeechGrammar = struct {
     );
 
     const delegates = .{
-        .get_src = &get_src,
-        .get_weight = &get_weight,
+        .get_src = if (implemented.get_src) &get_src else null,
+        .get_weight = if (implemented.get_weight) &get_weight else null,
 
-        .set_src = &set_src,
-        .set_weight = &set_weight,
+        .set_src = if (implemented.set_src) &set_src else null,
+        .set_weight = if (implemented.set_weight) &set_weight else null,
 
         .deinit = &deinit,
     };
@@ -158,18 +160,22 @@ pub const SpeechGrammar = struct {
     }
 
     pub fn get_src(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_src) @compileError("SpeechGrammarImpl declares no get_src: SpeechGrammar.src is not implemented");
         return try SpeechGrammarImpl.get_src(instance);
     }
 
     pub fn set_src(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_src) @compileError("SpeechGrammarImpl declares no set_src: SpeechGrammar.src is not implemented");
         try SpeechGrammarImpl.set_src(instance, value);
     }
 
     pub fn get_weight(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_weight) @compileError("SpeechGrammarImpl declares no get_weight: SpeechGrammar.weight is not implemented");
         return try SpeechGrammarImpl.get_weight(instance);
     }
 
     pub fn set_weight(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_weight) @compileError("SpeechGrammarImpl declares no set_weight: SpeechGrammar.weight is not implemented");
         try SpeechGrammarImpl.set_weight(instance, value);
     }
 
@@ -178,5 +184,16 @@ pub const SpeechGrammar = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "set_weight", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_src = @hasDecl(SpeechGrammarImpl, "get_src"),
+        .set_src = @hasDecl(SpeechGrammarImpl, "set_src"),
+        .get_weight = @hasDecl(SpeechGrammarImpl, "get_weight"),
+        .set_weight = @hasDecl(SpeechGrammarImpl, "set_weight"),
     };
 };

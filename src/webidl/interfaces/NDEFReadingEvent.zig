@@ -39,11 +39,12 @@ pub const NDEFReadingEvent = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NDEFReadingEvent", implemented, .{
             .{ "serialNumber", "get_serialNumber", null },
             .{ "message", "get_message", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -51,8 +52,9 @@ pub const NDEFReadingEvent = struct {
             "message",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -67,15 +69,15 @@ pub const NDEFReadingEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NDEFReadingEvent", implemented, .{
             .{ "serialNumber", "get_serialNumber", null },
             .{ "message", "get_message", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NDEFReadingEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -88,8 +90,8 @@ pub const NDEFReadingEvent = struct {
     );
 
     const delegates = .{
-        .get_message = &get_message,
-        .get_serialNumber = &get_serialNumber,
+        .get_message = if (implemented.get_message) &get_message else null,
+        .get_serialNumber = if (implemented.get_serialNumber) &get_serialNumber else null,
 
         .deinit = &deinit,
     };
@@ -188,6 +190,7 @@ pub const NDEFReadingEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, readingEventInitDict: NDEFReadingEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("NDEFReadingEventImpl declares no call_constructor: NDEFReadingEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(NDEFReadingEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -205,11 +208,13 @@ pub const NDEFReadingEvent = struct {
     }
 
     pub fn get_serialNumber(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_serialNumber) @compileError("NDEFReadingEventImpl declares no get_serialNumber: NDEFReadingEvent.serialNumber is not implemented");
         return try NDEFReadingEventImpl.get_serialNumber(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_message(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_message) @compileError("NDEFReadingEventImpl declares no get_message: NDEFReadingEvent.message is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_message) |cached| {
@@ -220,4 +225,14 @@ pub const NDEFReadingEvent = struct {
         state.own.cached_message = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_serialNumber = @hasDecl(NDEFReadingEventImpl, "get_serialNumber"),
+        .get_message = @hasDecl(NDEFReadingEventImpl, "get_message"),
+        .call_constructor = @hasDecl(NDEFReadingEventImpl, "call_constructor"),
+    };
 };

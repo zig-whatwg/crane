@@ -27,8 +27,9 @@ pub const BluetoothCharacteristicProperties = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BluetoothCharacteristicProperties", implemented, .{
             .{ "broadcast", "get_broadcast", null },
             .{ "read", "get_read", null },
             .{ "writeWithoutResponse", "get_writeWithoutResponse", null },
@@ -38,10 +39,11 @@ pub const BluetoothCharacteristicProperties = struct {
             .{ "authenticatedSignedWrites", "get_authenticatedSignedWrites", null },
             .{ "reliableWrite", "get_reliableWrite", null },
             .{ "writableAuxiliaries", "get_writableAuxiliaries", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -50,7 +52,7 @@ pub const BluetoothCharacteristicProperties = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BluetoothCharacteristicProperties", implemented, .{
             .{ "broadcast", "get_broadcast", null },
             .{ "read", "get_read", null },
             .{ "writeWithoutResponse", "get_writeWithoutResponse", null },
@@ -60,10 +62,10 @@ pub const BluetoothCharacteristicProperties = struct {
             .{ "authenticatedSignedWrites", "get_authenticatedSignedWrites", null },
             .{ "reliableWrite", "get_reliableWrite", null },
             .{ "writableAuxiliaries", "get_writableAuxiliaries", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BluetoothCharacteristicProperties", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -77,15 +79,15 @@ pub const BluetoothCharacteristicProperties = struct {
     );
 
     const delegates = .{
-        .get_authenticatedSignedWrites = &get_authenticatedSignedWrites,
-        .get_broadcast = &get_broadcast,
-        .get_indicate = &get_indicate,
-        .get_notify = &get_notify,
-        .get_read = &get_read,
-        .get_reliableWrite = &get_reliableWrite,
-        .get_writableAuxiliaries = &get_writableAuxiliaries,
-        .get_write = &get_write,
-        .get_writeWithoutResponse = &get_writeWithoutResponse,
+        .get_authenticatedSignedWrites = if (implemented.get_authenticatedSignedWrites) &get_authenticatedSignedWrites else null,
+        .get_broadcast = if (implemented.get_broadcast) &get_broadcast else null,
+        .get_indicate = if (implemented.get_indicate) &get_indicate else null,
+        .get_notify = if (implemented.get_notify) &get_notify else null,
+        .get_read = if (implemented.get_read) &get_read else null,
+        .get_reliableWrite = if (implemented.get_reliableWrite) &get_reliableWrite else null,
+        .get_writableAuxiliaries = if (implemented.get_writableAuxiliaries) &get_writableAuxiliaries else null,
+        .get_write = if (implemented.get_write) &get_write else null,
+        .get_writeWithoutResponse = if (implemented.get_writeWithoutResponse) &get_writeWithoutResponse else null,
 
         .deinit = &deinit,
     };
@@ -176,38 +178,63 @@ pub const BluetoothCharacteristicProperties = struct {
     }
 
     pub fn get_broadcast(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_broadcast) @compileError("BluetoothCharacteristicPropertiesImpl declares no get_broadcast: BluetoothCharacteristicProperties.broadcast is not implemented");
         return try BluetoothCharacteristicPropertiesImpl.get_broadcast(instance);
     }
 
     pub fn get_read(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_read) @compileError("BluetoothCharacteristicPropertiesImpl declares no get_read: BluetoothCharacteristicProperties.read is not implemented");
         return try BluetoothCharacteristicPropertiesImpl.get_read(instance);
     }
 
     pub fn get_writeWithoutResponse(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_writeWithoutResponse) @compileError("BluetoothCharacteristicPropertiesImpl declares no get_writeWithoutResponse: BluetoothCharacteristicProperties.writeWithoutResponse is not implemented");
         return try BluetoothCharacteristicPropertiesImpl.get_writeWithoutResponse(instance);
     }
 
     pub fn get_write(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_write) @compileError("BluetoothCharacteristicPropertiesImpl declares no get_write: BluetoothCharacteristicProperties.write is not implemented");
         return try BluetoothCharacteristicPropertiesImpl.get_write(instance);
     }
 
     pub fn get_notify(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_notify) @compileError("BluetoothCharacteristicPropertiesImpl declares no get_notify: BluetoothCharacteristicProperties.notify is not implemented");
         return try BluetoothCharacteristicPropertiesImpl.get_notify(instance);
     }
 
     pub fn get_indicate(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_indicate) @compileError("BluetoothCharacteristicPropertiesImpl declares no get_indicate: BluetoothCharacteristicProperties.indicate is not implemented");
         return try BluetoothCharacteristicPropertiesImpl.get_indicate(instance);
     }
 
     pub fn get_authenticatedSignedWrites(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_authenticatedSignedWrites) @compileError("BluetoothCharacteristicPropertiesImpl declares no get_authenticatedSignedWrites: BluetoothCharacteristicProperties.authenticatedSignedWrites is not implemented");
         return try BluetoothCharacteristicPropertiesImpl.get_authenticatedSignedWrites(instance);
     }
 
     pub fn get_reliableWrite(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_reliableWrite) @compileError("BluetoothCharacteristicPropertiesImpl declares no get_reliableWrite: BluetoothCharacteristicProperties.reliableWrite is not implemented");
         return try BluetoothCharacteristicPropertiesImpl.get_reliableWrite(instance);
     }
 
     pub fn get_writableAuxiliaries(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_writableAuxiliaries) @compileError("BluetoothCharacteristicPropertiesImpl declares no get_writableAuxiliaries: BluetoothCharacteristicProperties.writableAuxiliaries is not implemented");
         return try BluetoothCharacteristicPropertiesImpl.get_writableAuxiliaries(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_broadcast = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_broadcast"),
+        .get_read = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_read"),
+        .get_writeWithoutResponse = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_writeWithoutResponse"),
+        .get_write = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_write"),
+        .get_notify = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_notify"),
+        .get_indicate = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_indicate"),
+        .get_authenticatedSignedWrites = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_authenticatedSignedWrites"),
+        .get_reliableWrite = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_reliableWrite"),
+        .get_writableAuxiliaries = @hasDecl(BluetoothCharacteristicPropertiesImpl, "get_writableAuxiliaries"),
+    };
 };

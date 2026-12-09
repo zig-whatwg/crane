@@ -29,16 +29,18 @@ pub const HTMLCollection = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLCollection", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "item", "call_item", 1 },
             .{ "namedItem", "call_namedItem", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -50,12 +52,12 @@ pub const HTMLCollection = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLCollection", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLCollection", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -80,10 +82,10 @@ pub const HTMLCollection = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
-        .call_item = &call_item,
-        .call_namedItem = &call_namedItem,
+        .call_item = if (implemented.call_item) &call_item else null,
+        .call_namedItem = if (implemented.call_namedItem) &call_namedItem else null,
 
         .deinit = &deinit,
     };
@@ -174,16 +176,31 @@ pub const HTMLCollection = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("HTMLCollectionImpl declares no get_length: HTMLCollection.length is not implemented");
         return try HTMLCollectionImpl.get_length(instance);
     }
 
     pub fn call_namedItem(instance: *runtime.Instance, name: runtime.DOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_namedItem) @compileError("HTMLCollectionImpl declares no call_namedItem: HTMLCollection.namedItem is not implemented");
+
         return try HTMLCollectionImpl.call_namedItem(instance, name);
     }
 
     pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_item) @compileError("HTMLCollectionImpl declares no call_item: HTMLCollection.item is not implemented");
+
         return try HTMLCollectionImpl.call_item(instance, index);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(HTMLCollectionImpl, "get_length"),
+        .call_namedItem = @hasDecl(HTMLCollectionImpl, "call_namedItem"),
+        .call_item = @hasDecl(HTMLCollectionImpl, "call_item"),
+    };
 
     /// Get supported property names for named property enumeration (Reflect.ownKeys, etc.)
     /// Per WebIDL spec §3.9.3, returns names in list order for proper enumeration

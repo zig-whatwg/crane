@@ -34,13 +34,15 @@ pub const TextFormatUpdateEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TextFormatUpdateEvent", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getTextFormats", "call_getTextFormats", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -57,12 +59,12 @@ pub const TextFormatUpdateEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("TextFormatUpdateEvent", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TextFormatUpdateEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -74,7 +76,7 @@ pub const TextFormatUpdateEvent = struct {
     );
 
     const delegates = .{
-        .call_getTextFormats = &call_getTextFormats,
+        .call_getTextFormats = if (implemented.call_getTextFormats) &call_getTextFormats else null,
 
         .deinit = &deinit,
     };
@@ -172,6 +174,7 @@ pub const TextFormatUpdateEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, options: webidl.Opt(TextFormatUpdateEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TextFormatUpdateEventImpl declares no call_constructor: TextFormatUpdateEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TextFormatUpdateEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -189,6 +192,16 @@ pub const TextFormatUpdateEvent = struct {
     }
 
     pub fn call_getTextFormats(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getTextFormats) @compileError("TextFormatUpdateEventImpl declares no call_getTextFormats: TextFormatUpdateEvent.getTextFormats is not implemented");
         return try TextFormatUpdateEventImpl.call_getTextFormats(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_getTextFormats = @hasDecl(TextFormatUpdateEventImpl, "call_getTextFormats"),
+        .call_constructor = @hasDecl(TextFormatUpdateEventImpl, "call_constructor"),
+    };
 };

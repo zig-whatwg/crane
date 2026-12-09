@@ -42,8 +42,9 @@ pub const SpeechRecognition = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SpeechRecognition", implemented, .{
             .{ "grammars", "get_grammars", "set_grammars" },
             .{ "lang", "get_lang", "set_lang" },
             .{ "continuous", "get_continuous", "set_continuous" },
@@ -63,20 +64,21 @@ pub const SpeechRecognition = struct {
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "onstart", "get_onstart", "set_onstart" },
             .{ "onend", "get_onend", "set_onend" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "start", "call_start", 0 },
             .{ "stop", "call_stop", 0 },
             .{ "abort", "call_abort", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "available", "call_static_available", 1 },
             .{ "install", "call_static_install", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -96,7 +98,7 @@ pub const SpeechRecognition = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SpeechRecognition", implemented, .{
             .{ "grammars", "get_grammars", "set_grammars" },
             .{ "lang", "get_lang", "set_lang" },
             .{ "continuous", "get_continuous", "set_continuous" },
@@ -116,12 +118,12 @@ pub const SpeechRecognition = struct {
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "onstart", "get_onstart", "set_onstart" },
             .{ "onend", "get_onend", "set_onend" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SpeechRecognition", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -133,49 +135,49 @@ pub const SpeechRecognition = struct {
     );
 
     const delegates = .{
-        .get_continuous = &get_continuous,
-        .get_grammars = &get_grammars,
-        .get_interimResults = &get_interimResults,
-        .get_lang = &get_lang,
-        .get_maxAlternatives = &get_maxAlternatives,
-        .get_onaudioend = &get_onaudioend,
-        .get_onaudiostart = &get_onaudiostart,
-        .get_onend = &get_onend,
-        .get_onerror = &get_onerror,
-        .get_onnomatch = &get_onnomatch,
-        .get_onresult = &get_onresult,
-        .get_onsoundend = &get_onsoundend,
-        .get_onsoundstart = &get_onsoundstart,
-        .get_onspeechend = &get_onspeechend,
-        .get_onspeechstart = &get_onspeechstart,
-        .get_onstart = &get_onstart,
-        .get_phrases = &get_phrases,
-        .get_processLocally = &get_processLocally,
-        .get_unspokenPunctuation = &get_unspokenPunctuation,
+        .get_continuous = if (implemented.get_continuous) &get_continuous else null,
+        .get_grammars = if (implemented.get_grammars) &get_grammars else null,
+        .get_interimResults = if (implemented.get_interimResults) &get_interimResults else null,
+        .get_lang = if (implemented.get_lang) &get_lang else null,
+        .get_maxAlternatives = if (implemented.get_maxAlternatives) &get_maxAlternatives else null,
+        .get_onaudioend = if (implemented.get_onaudioend) &get_onaudioend else null,
+        .get_onaudiostart = if (implemented.get_onaudiostart) &get_onaudiostart else null,
+        .get_onend = if (implemented.get_onend) &get_onend else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onnomatch = if (implemented.get_onnomatch) &get_onnomatch else null,
+        .get_onresult = if (implemented.get_onresult) &get_onresult else null,
+        .get_onsoundend = if (implemented.get_onsoundend) &get_onsoundend else null,
+        .get_onsoundstart = if (implemented.get_onsoundstart) &get_onsoundstart else null,
+        .get_onspeechend = if (implemented.get_onspeechend) &get_onspeechend else null,
+        .get_onspeechstart = if (implemented.get_onspeechstart) &get_onspeechstart else null,
+        .get_onstart = if (implemented.get_onstart) &get_onstart else null,
+        .get_phrases = if (implemented.get_phrases) &get_phrases else null,
+        .get_processLocally = if (implemented.get_processLocally) &get_processLocally else null,
+        .get_unspokenPunctuation = if (implemented.get_unspokenPunctuation) &get_unspokenPunctuation else null,
 
-        .set_continuous = &set_continuous,
-        .set_grammars = &set_grammars,
-        .set_interimResults = &set_interimResults,
-        .set_lang = &set_lang,
-        .set_maxAlternatives = &set_maxAlternatives,
-        .set_onaudioend = &set_onaudioend,
-        .set_onaudiostart = &set_onaudiostart,
-        .set_onend = &set_onend,
-        .set_onerror = &set_onerror,
-        .set_onnomatch = &set_onnomatch,
-        .set_onresult = &set_onresult,
-        .set_onsoundend = &set_onsoundend,
-        .set_onsoundstart = &set_onsoundstart,
-        .set_onspeechend = &set_onspeechend,
-        .set_onspeechstart = &set_onspeechstart,
-        .set_onstart = &set_onstart,
-        .set_phrases = &set_phrases,
-        .set_processLocally = &set_processLocally,
-        .set_unspokenPunctuation = &set_unspokenPunctuation,
+        .set_continuous = if (implemented.set_continuous) &set_continuous else null,
+        .set_grammars = if (implemented.set_grammars) &set_grammars else null,
+        .set_interimResults = if (implemented.set_interimResults) &set_interimResults else null,
+        .set_lang = if (implemented.set_lang) &set_lang else null,
+        .set_maxAlternatives = if (implemented.set_maxAlternatives) &set_maxAlternatives else null,
+        .set_onaudioend = if (implemented.set_onaudioend) &set_onaudioend else null,
+        .set_onaudiostart = if (implemented.set_onaudiostart) &set_onaudiostart else null,
+        .set_onend = if (implemented.set_onend) &set_onend else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onnomatch = if (implemented.set_onnomatch) &set_onnomatch else null,
+        .set_onresult = if (implemented.set_onresult) &set_onresult else null,
+        .set_onsoundend = if (implemented.set_onsoundend) &set_onsoundend else null,
+        .set_onsoundstart = if (implemented.set_onsoundstart) &set_onsoundstart else null,
+        .set_onspeechend = if (implemented.set_onspeechend) &set_onspeechend else null,
+        .set_onspeechstart = if (implemented.set_onspeechstart) &set_onspeechstart else null,
+        .set_onstart = if (implemented.set_onstart) &set_onstart else null,
+        .set_phrases = if (implemented.set_phrases) &set_phrases else null,
+        .set_processLocally = if (implemented.set_processLocally) &set_processLocally else null,
+        .set_unspokenPunctuation = if (implemented.set_unspokenPunctuation) &set_unspokenPunctuation else null,
 
-        .call_abort = &call_abort,
-        .call_start = &call_start,
-        .call_stop = &call_stop,
+        .call_abort = if (implemented.call_abort) &call_abort else null,
+        .call_start = if (implemented.call_start) &call_start else null,
+        .call_stop = if (implemented.call_stop) &call_stop else null,
 
         .deinit = &deinit,
     };
@@ -273,6 +275,7 @@ pub const SpeechRecognition = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("SpeechRecognitionImpl declares no call_constructor: SpeechRecognition's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(SpeechRecognitionImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -290,66 +293,82 @@ pub const SpeechRecognition = struct {
     }
 
     pub fn get_grammars(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_grammars) @compileError("SpeechRecognitionImpl declares no get_grammars: SpeechRecognition.grammars is not implemented");
         return try SpeechRecognitionImpl.get_grammars(instance);
     }
 
     pub fn set_grammars(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_grammars) @compileError("SpeechRecognitionImpl declares no set_grammars: SpeechRecognition.grammars is not implemented");
         try SpeechRecognitionImpl.set_grammars(instance, value);
     }
 
     pub fn get_lang(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_lang) @compileError("SpeechRecognitionImpl declares no get_lang: SpeechRecognition.lang is not implemented");
         return try SpeechRecognitionImpl.get_lang(instance);
     }
 
     pub fn set_lang(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_lang) @compileError("SpeechRecognitionImpl declares no set_lang: SpeechRecognition.lang is not implemented");
         try SpeechRecognitionImpl.set_lang(instance, value);
     }
 
     pub fn get_continuous(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_continuous) @compileError("SpeechRecognitionImpl declares no get_continuous: SpeechRecognition.continuous is not implemented");
         return try SpeechRecognitionImpl.get_continuous(instance);
     }
 
     pub fn set_continuous(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_continuous) @compileError("SpeechRecognitionImpl declares no set_continuous: SpeechRecognition.continuous is not implemented");
         try SpeechRecognitionImpl.set_continuous(instance, value);
     }
 
     pub fn get_interimResults(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_interimResults) @compileError("SpeechRecognitionImpl declares no get_interimResults: SpeechRecognition.interimResults is not implemented");
         return try SpeechRecognitionImpl.get_interimResults(instance);
     }
 
     pub fn set_interimResults(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_interimResults) @compileError("SpeechRecognitionImpl declares no set_interimResults: SpeechRecognition.interimResults is not implemented");
         try SpeechRecognitionImpl.set_interimResults(instance, value);
     }
 
     pub fn get_unspokenPunctuation(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_unspokenPunctuation) @compileError("SpeechRecognitionImpl declares no get_unspokenPunctuation: SpeechRecognition.unspokenPunctuation is not implemented");
         return try SpeechRecognitionImpl.get_unspokenPunctuation(instance);
     }
 
     pub fn set_unspokenPunctuation(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_unspokenPunctuation) @compileError("SpeechRecognitionImpl declares no set_unspokenPunctuation: SpeechRecognition.unspokenPunctuation is not implemented");
         try SpeechRecognitionImpl.set_unspokenPunctuation(instance, value);
     }
 
     pub fn get_maxAlternatives(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_maxAlternatives) @compileError("SpeechRecognitionImpl declares no get_maxAlternatives: SpeechRecognition.maxAlternatives is not implemented");
         return try SpeechRecognitionImpl.get_maxAlternatives(instance);
     }
 
     pub fn set_maxAlternatives(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_maxAlternatives) @compileError("SpeechRecognitionImpl declares no set_maxAlternatives: SpeechRecognition.maxAlternatives is not implemented");
         try SpeechRecognitionImpl.set_maxAlternatives(instance, value);
     }
 
     pub fn get_processLocally(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_processLocally) @compileError("SpeechRecognitionImpl declares no get_processLocally: SpeechRecognition.processLocally is not implemented");
         return try SpeechRecognitionImpl.get_processLocally(instance);
     }
 
     pub fn set_processLocally(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_processLocally) @compileError("SpeechRecognitionImpl declares no set_processLocally: SpeechRecognition.processLocally is not implemented");
         try SpeechRecognitionImpl.set_processLocally(instance, value);
     }
 
     pub fn get_phrases(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_phrases) @compileError("SpeechRecognitionImpl declares no get_phrases: SpeechRecognition.phrases is not implemented");
         return try SpeechRecognitionImpl.get_phrases(instance);
     }
 
     pub fn set_phrases(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_phrases) @compileError("SpeechRecognitionImpl declares no set_phrases: SpeechRecognition.phrases is not implemented");
         try SpeechRecognitionImpl.set_phrases(instance, value);
     }
 
@@ -466,22 +485,29 @@ pub const SpeechRecognition = struct {
     }
 
     pub fn call_abort(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_abort) @compileError("SpeechRecognitionImpl declares no call_abort: SpeechRecognition.abort is not implemented");
         return try SpeechRecognitionImpl.call_abort(instance);
     }
 
     pub fn call_start(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_start) @compileError("SpeechRecognitionImpl declares no call_start: SpeechRecognition.start is not implemented");
         return try SpeechRecognitionImpl.call_start(instance);
     }
 
     pub fn call_stop(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_stop) @compileError("SpeechRecognitionImpl declares no call_stop: SpeechRecognition.stop is not implemented");
         return try SpeechRecognitionImpl.call_stop(instance);
     }
 
     pub fn call_static_install(instance: *runtime.Instance, options: SpeechRecognitionOptions) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_install) @compileError("SpeechRecognitionImpl declares no call_static_install: SpeechRecognition.install is not implemented");
+
         return try SpeechRecognitionImpl.call_static_install(instance, options);
     }
 
     pub fn call_static_available(instance: *runtime.Instance, options: SpeechRecognitionOptions) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_available) @compileError("SpeechRecognitionImpl declares no call_static_available: SpeechRecognition.available is not implemented");
+
         return try SpeechRecognitionImpl.call_static_available(instance, options);
     }
 
@@ -521,5 +547,56 @@ pub const SpeechRecognition = struct {
     pub const promise_returning = .{
         "call_static_install",
         "call_static_available",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_grammars = @hasDecl(SpeechRecognitionImpl, "get_grammars"),
+        .set_grammars = @hasDecl(SpeechRecognitionImpl, "set_grammars"),
+        .get_lang = @hasDecl(SpeechRecognitionImpl, "get_lang"),
+        .set_lang = @hasDecl(SpeechRecognitionImpl, "set_lang"),
+        .get_continuous = @hasDecl(SpeechRecognitionImpl, "get_continuous"),
+        .set_continuous = @hasDecl(SpeechRecognitionImpl, "set_continuous"),
+        .get_interimResults = @hasDecl(SpeechRecognitionImpl, "get_interimResults"),
+        .set_interimResults = @hasDecl(SpeechRecognitionImpl, "set_interimResults"),
+        .get_unspokenPunctuation = @hasDecl(SpeechRecognitionImpl, "get_unspokenPunctuation"),
+        .set_unspokenPunctuation = @hasDecl(SpeechRecognitionImpl, "set_unspokenPunctuation"),
+        .get_maxAlternatives = @hasDecl(SpeechRecognitionImpl, "get_maxAlternatives"),
+        .set_maxAlternatives = @hasDecl(SpeechRecognitionImpl, "set_maxAlternatives"),
+        .get_processLocally = @hasDecl(SpeechRecognitionImpl, "get_processLocally"),
+        .set_processLocally = @hasDecl(SpeechRecognitionImpl, "set_processLocally"),
+        .get_phrases = @hasDecl(SpeechRecognitionImpl, "get_phrases"),
+        .set_phrases = @hasDecl(SpeechRecognitionImpl, "set_phrases"),
+        .get_onaudiostart = true,
+        .set_onaudiostart = true,
+        .get_onsoundstart = true,
+        .set_onsoundstart = true,
+        .get_onspeechstart = true,
+        .set_onspeechstart = true,
+        .get_onspeechend = true,
+        .set_onspeechend = true,
+        .get_onsoundend = true,
+        .set_onsoundend = true,
+        .get_onaudioend = true,
+        .set_onaudioend = true,
+        .get_onresult = true,
+        .set_onresult = true,
+        .get_onnomatch = true,
+        .set_onnomatch = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_onstart = true,
+        .set_onstart = true,
+        .get_onend = true,
+        .set_onend = true,
+        .call_abort = @hasDecl(SpeechRecognitionImpl, "call_abort"),
+        .call_start = webidl.exposure.overloadSet("SpeechRecognition", "start", .{ @hasDecl(SpeechRecognitionImpl, "call_start"), @hasDecl(SpeechRecognitionImpl, "call_start__1") }),
+        .call_stop = @hasDecl(SpeechRecognitionImpl, "call_stop"),
+        .call_static_install = @hasDecl(SpeechRecognitionImpl, "call_static_install"),
+        .call_static_available = @hasDecl(SpeechRecognitionImpl, "call_static_available"),
+        .call_constructor = @hasDecl(SpeechRecognitionImpl, "call_constructor"),
     };
 };

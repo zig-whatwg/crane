@@ -30,14 +30,16 @@ pub const MessageChannel = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MessageChannel", implemented, .{
             .{ "port1", "get_port1", null },
             .{ "port2", "get_port2", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -46,15 +48,15 @@ pub const MessageChannel = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MessageChannel", implemented, .{
             .{ "port1", "get_port1", null },
             .{ "port2", "get_port2", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MessageChannel", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -68,8 +70,8 @@ pub const MessageChannel = struct {
     );
 
     const delegates = .{
-        .get_port1 = &get_port1,
-        .get_port2 = &get_port2,
+        .get_port1 = if (implemented.get_port1) &get_port1 else null,
+        .get_port2 = if (implemented.get_port2) &get_port2 else null,
 
         .deinit = &deinit,
     };
@@ -165,6 +167,7 @@ pub const MessageChannel = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MessageChannelImpl declares no call_constructor: MessageChannel's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MessageChannelImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -182,10 +185,22 @@ pub const MessageChannel = struct {
     }
 
     pub fn get_port1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_port1) @compileError("MessageChannelImpl declares no get_port1: MessageChannel.port1 is not implemented");
         return try MessageChannelImpl.get_port1(instance);
     }
 
     pub fn get_port2(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_port2) @compileError("MessageChannelImpl declares no get_port2: MessageChannel.port2 is not implemented");
         return try MessageChannelImpl.get_port2(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_port1 = @hasDecl(MessageChannelImpl, "get_port1"),
+        .get_port2 = @hasDecl(MessageChannelImpl, "get_port2"),
+        .call_constructor = @hasDecl(MessageChannelImpl, "call_constructor"),
+    };
 };

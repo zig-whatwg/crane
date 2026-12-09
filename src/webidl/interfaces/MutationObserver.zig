@@ -30,15 +30,17 @@ pub const MutationObserver = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MutationObserver", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "observe", "call_observe", 1 },
             .{ "disconnect", "call_disconnect", 0 },
             .{ "takeRecords", "call_takeRecords", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,12 +53,12 @@ pub const MutationObserver = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("MutationObserver", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MutationObserver", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -68,9 +70,9 @@ pub const MutationObserver = struct {
     );
 
     const delegates = .{
-        .call_disconnect = &call_disconnect,
-        .call_observe = &call_observe,
-        .call_takeRecords = &call_takeRecords,
+        .call_disconnect = if (implemented.call_disconnect) &call_disconnect else null,
+        .call_observe = if (implemented.call_observe) &call_observe else null,
+        .call_takeRecords = if (implemented.call_takeRecords) &call_takeRecords else null,
 
         .deinit = &deinit,
     };
@@ -166,6 +168,7 @@ pub const MutationObserver = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, callback: MutationCallback) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MutationObserverImpl declares no call_constructor: MutationObserver's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MutationObserverImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -183,14 +186,18 @@ pub const MutationObserver = struct {
     }
 
     pub fn call_observe(instance: *runtime.Instance, target: *runtime.Instance, options: webidl.Opt(MutationObserverInit)) anyerror!void {
+        if (comptime !implemented.call_observe) @compileError("MutationObserverImpl declares no call_observe: MutationObserver.observe is not implemented");
+
         return try MutationObserverImpl.call_observe(instance, target, options);
     }
 
     pub fn call_disconnect(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_disconnect) @compileError("MutationObserverImpl declares no call_disconnect: MutationObserver.disconnect is not implemented");
         return try MutationObserverImpl.call_disconnect(instance);
     }
 
     pub fn call_takeRecords(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_takeRecords) @compileError("MutationObserverImpl declares no call_takeRecords: MutationObserver.takeRecords is not implemented");
         return try MutationObserverImpl.call_takeRecords(instance);
     }
 
@@ -200,5 +207,16 @@ pub const MutationObserver = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_observe", 0, "Node" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_observe = @hasDecl(MutationObserverImpl, "call_observe"),
+        .call_disconnect = @hasDecl(MutationObserverImpl, "call_disconnect"),
+        .call_takeRecords = @hasDecl(MutationObserverImpl, "call_takeRecords"),
+        .call_constructor = @hasDecl(MutationObserverImpl, "call_constructor"),
     };
 };

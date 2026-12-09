@@ -31,13 +31,14 @@ pub const LayoutShift = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LayoutShift", implemented, .{
             .{ "value", "get_value", null },
             .{ "hadRecentInput", "get_hadRecentInput", null },
             .{ "lastInputTime", "get_lastInputTime", null },
             .{ "sources", "get_sources", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -45,10 +46,11 @@ pub const LayoutShift = struct {
             "sources",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -59,15 +61,15 @@ pub const LayoutShift = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LayoutShift", implemented, .{
             .{ "value", "get_value", null },
             .{ "hadRecentInput", "get_hadRecentInput", null },
             .{ "lastInputTime", "get_lastInputTime", null },
             .{ "sources", "get_sources", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LayoutShift", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -82,24 +84,24 @@ pub const LayoutShift = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-        .{ "value", @import("interfaces").LayoutShift, "get_value" },
-        .{ "hadRecentInput", @import("interfaces").LayoutShift, "get_hadRecentInput" },
-        .{ "lastInputTime", @import("interfaces").LayoutShift, "get_lastInputTime" },
-        .{ "sources", @import("interfaces").LayoutShift, "get_sources" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+        .{ @import("interfaces").LayoutShift.implemented.get_value, .{ "value", @import("interfaces").LayoutShift, "get_value" } },
+        .{ @import("interfaces").LayoutShift.implemented.get_hadRecentInput, .{ "hadRecentInput", @import("interfaces").LayoutShift, "get_hadRecentInput" } },
+        .{ @import("interfaces").LayoutShift.implemented.get_lastInputTime, .{ "lastInputTime", @import("interfaces").LayoutShift, "get_lastInputTime" } },
+        .{ @import("interfaces").LayoutShift.implemented.get_sources, .{ "sources", @import("interfaces").LayoutShift, "get_sources" } },
+    });
 
     const delegates = .{
-        .get_hadRecentInput = &get_hadRecentInput,
-        .get_lastInputTime = &get_lastInputTime,
-        .get_sources = &get_sources,
-        .get_value = &get_value,
+        .get_hadRecentInput = if (implemented.get_hadRecentInput) &get_hadRecentInput else null,
+        .get_lastInputTime = if (implemented.get_lastInputTime) &get_lastInputTime else null,
+        .get_sources = if (implemented.get_sources) &get_sources else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
         .deinit = &deinit,
     };
@@ -192,18 +194,34 @@ pub const LayoutShift = struct {
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_value) @compileError("LayoutShiftImpl declares no get_value: LayoutShift.value is not implemented");
         return try LayoutShiftImpl.get_value(instance);
     }
 
     pub fn get_hadRecentInput(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_hadRecentInput) @compileError("LayoutShiftImpl declares no get_hadRecentInput: LayoutShift.hadRecentInput is not implemented");
         return try LayoutShiftImpl.get_hadRecentInput(instance);
     }
 
     pub fn get_lastInputTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_lastInputTime) @compileError("LayoutShiftImpl declares no get_lastInputTime: LayoutShift.lastInputTime is not implemented");
         return try LayoutShiftImpl.get_lastInputTime(instance);
     }
 
     pub fn get_sources(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_sources) @compileError("LayoutShiftImpl declares no get_sources: LayoutShift.sources is not implemented");
         return try LayoutShiftImpl.get_sources(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_value = @hasDecl(LayoutShiftImpl, "get_value"),
+        .get_hadRecentInput = @hasDecl(LayoutShiftImpl, "get_hadRecentInput"),
+        .get_lastInputTime = @hasDecl(LayoutShiftImpl, "get_lastInputTime"),
+        .get_sources = @hasDecl(LayoutShiftImpl, "get_sources"),
+        .call_toJSON = true,
+    };
 };

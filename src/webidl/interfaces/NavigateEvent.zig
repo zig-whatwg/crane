@@ -39,8 +39,9 @@ pub const NavigateEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigateEvent", implemented, .{
             .{ "navigationType", "get_navigationType", null },
             .{ "destination", "get_destination", null },
             .{ "canIntercept", "get_canIntercept", null },
@@ -52,13 +53,14 @@ pub const NavigateEvent = struct {
             .{ "info", "get_info", null },
             .{ "hasUAVisualTransition", "get_hasUAVisualTransition", null },
             .{ "sourceElement", "get_sourceElement", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "intercept", "call_intercept", 0 },
             .{ "scroll", "call_scroll", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -76,7 +78,7 @@ pub const NavigateEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NavigateEvent", implemented, .{
             .{ "navigationType", "get_navigationType", null },
             .{ "destination", "get_destination", null },
             .{ "canIntercept", "get_canIntercept", null },
@@ -88,12 +90,12 @@ pub const NavigateEvent = struct {
             .{ "info", "get_info", null },
             .{ "hasUAVisualTransition", "get_hasUAVisualTransition", null },
             .{ "sourceElement", "get_sourceElement", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigateEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -116,20 +118,20 @@ pub const NavigateEvent = struct {
     );
 
     const delegates = .{
-        .get_canIntercept = &get_canIntercept,
-        .get_destination = &get_destination,
-        .get_downloadRequest = &get_downloadRequest,
-        .get_formData = &get_formData,
-        .get_hasUAVisualTransition = &get_hasUAVisualTransition,
-        .get_hashChange = &get_hashChange,
-        .get_info = &get_info,
-        .get_navigationType = &get_navigationType,
-        .get_signal = &get_signal,
-        .get_sourceElement = &get_sourceElement,
-        .get_userInitiated = &get_userInitiated,
+        .get_canIntercept = if (implemented.get_canIntercept) &get_canIntercept else null,
+        .get_destination = if (implemented.get_destination) &get_destination else null,
+        .get_downloadRequest = if (implemented.get_downloadRequest) &get_downloadRequest else null,
+        .get_formData = if (implemented.get_formData) &get_formData else null,
+        .get_hasUAVisualTransition = if (implemented.get_hasUAVisualTransition) &get_hasUAVisualTransition else null,
+        .get_hashChange = if (implemented.get_hashChange) &get_hashChange else null,
+        .get_info = if (implemented.get_info) &get_info else null,
+        .get_navigationType = if (implemented.get_navigationType) &get_navigationType else null,
+        .get_signal = if (implemented.get_signal) &get_signal else null,
+        .get_sourceElement = if (implemented.get_sourceElement) &get_sourceElement else null,
+        .get_userInitiated = if (implemented.get_userInitiated) &get_userInitiated else null,
 
-        .call_intercept = &call_intercept,
-        .call_scroll = &call_scroll,
+        .call_intercept = if (implemented.call_intercept) &call_intercept else null,
+        .call_scroll = if (implemented.call_scroll) &call_scroll else null,
 
         .deinit = &deinit,
     };
@@ -227,6 +229,7 @@ pub const NavigateEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: NavigateEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("NavigateEventImpl declares no call_constructor: NavigateEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(NavigateEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -244,54 +247,89 @@ pub const NavigateEvent = struct {
     }
 
     pub fn get_navigationType(instance: *runtime.Instance) anyerror!NavigationType {
+        if (comptime !implemented.get_navigationType) @compileError("NavigateEventImpl declares no get_navigationType: NavigateEvent.navigationType is not implemented");
         return try NavigateEventImpl.get_navigationType(instance);
     }
 
     pub fn get_destination(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_destination) @compileError("NavigateEventImpl declares no get_destination: NavigateEvent.destination is not implemented");
         return try NavigateEventImpl.get_destination(instance);
     }
 
     pub fn get_canIntercept(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_canIntercept) @compileError("NavigateEventImpl declares no get_canIntercept: NavigateEvent.canIntercept is not implemented");
         return try NavigateEventImpl.get_canIntercept(instance);
     }
 
     pub fn get_userInitiated(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_userInitiated) @compileError("NavigateEventImpl declares no get_userInitiated: NavigateEvent.userInitiated is not implemented");
         return try NavigateEventImpl.get_userInitiated(instance);
     }
 
     pub fn get_hashChange(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_hashChange) @compileError("NavigateEventImpl declares no get_hashChange: NavigateEvent.hashChange is not implemented");
         return try NavigateEventImpl.get_hashChange(instance);
     }
 
     pub fn get_signal(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_signal) @compileError("NavigateEventImpl declares no get_signal: NavigateEvent.signal is not implemented");
         return try NavigateEventImpl.get_signal(instance);
     }
 
     pub fn get_formData(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_formData) @compileError("NavigateEventImpl declares no get_formData: NavigateEvent.formData is not implemented");
         return try NavigateEventImpl.get_formData(instance);
     }
 
     pub fn get_downloadRequest(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_downloadRequest) @compileError("NavigateEventImpl declares no get_downloadRequest: NavigateEvent.downloadRequest is not implemented");
         return try NavigateEventImpl.get_downloadRequest(instance);
     }
 
     pub fn get_info(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_info) @compileError("NavigateEventImpl declares no get_info: NavigateEvent.info is not implemented");
         return try NavigateEventImpl.get_info(instance);
     }
 
     pub fn get_hasUAVisualTransition(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_hasUAVisualTransition) @compileError("NavigateEventImpl declares no get_hasUAVisualTransition: NavigateEvent.hasUAVisualTransition is not implemented");
         return try NavigateEventImpl.get_hasUAVisualTransition(instance);
     }
 
     pub fn get_sourceElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_sourceElement) @compileError("NavigateEventImpl declares no get_sourceElement: NavigateEvent.sourceElement is not implemented");
         return try NavigateEventImpl.get_sourceElement(instance);
     }
 
     pub fn call_scroll(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_scroll) @compileError("NavigateEventImpl declares no call_scroll: NavigateEvent.scroll is not implemented");
         return try NavigateEventImpl.call_scroll(instance);
     }
 
     pub fn call_intercept(instance: *runtime.Instance, options: webidl.Opt(NavigationInterceptOptions)) anyerror!void {
+        if (comptime !implemented.call_intercept) @compileError("NavigateEventImpl declares no call_intercept: NavigateEvent.intercept is not implemented");
+
         return try NavigateEventImpl.call_intercept(instance, options);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_navigationType = @hasDecl(NavigateEventImpl, "get_navigationType"),
+        .get_destination = @hasDecl(NavigateEventImpl, "get_destination"),
+        .get_canIntercept = @hasDecl(NavigateEventImpl, "get_canIntercept"),
+        .get_userInitiated = @hasDecl(NavigateEventImpl, "get_userInitiated"),
+        .get_hashChange = @hasDecl(NavigateEventImpl, "get_hashChange"),
+        .get_signal = @hasDecl(NavigateEventImpl, "get_signal"),
+        .get_formData = @hasDecl(NavigateEventImpl, "get_formData"),
+        .get_downloadRequest = @hasDecl(NavigateEventImpl, "get_downloadRequest"),
+        .get_info = @hasDecl(NavigateEventImpl, "get_info"),
+        .get_hasUAVisualTransition = @hasDecl(NavigateEventImpl, "get_hasUAVisualTransition"),
+        .get_sourceElement = @hasDecl(NavigateEventImpl, "get_sourceElement"),
+        .call_scroll = @hasDecl(NavigateEventImpl, "call_scroll"),
+        .call_intercept = @hasDecl(NavigateEventImpl, "call_intercept"),
+        .call_constructor = @hasDecl(NavigateEventImpl, "call_constructor"),
+    };
 };

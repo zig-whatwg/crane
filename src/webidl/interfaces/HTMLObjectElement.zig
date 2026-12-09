@@ -99,8 +99,9 @@ pub const HTMLObjectElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLObjectElement", implemented, .{
             .{ "data", "get_data", "set_data" },
             .{ "type", "get_type", "set_type" },
             .{ "name", "get_name", "set_name" },
@@ -123,15 +124,16 @@ pub const HTMLObjectElement = struct {
             .{ "codeType", "get_codeType", "set_codeType" },
             .{ "useMap", "get_useMap", "set_useMap" },
             .{ "border", "get_border", "set_border" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getSVGDocument", "call_getSVGDocument", 0 },
             .{ "checkValidity", "call_checkValidity", 0 },
             .{ "reportValidity", "call_reportValidity", 0 },
             .{ "setCustomValidity", "call_setCustomValidity", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -262,7 +264,7 @@ pub const HTMLObjectElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLObjectElement", implemented, .{
             .{ "data", "get_data", "set_data" },
             .{ "type", "get_type", "set_type" },
             .{ "name", "get_name", "set_name" },
@@ -285,12 +287,12 @@ pub const HTMLObjectElement = struct {
             .{ "codeType", "get_codeType", "set_codeType" },
             .{ "useMap", "get_useMap", "set_useMap" },
             .{ "border", "get_border", "set_border" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLObjectElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -307,50 +309,50 @@ pub const HTMLObjectElement = struct {
     );
 
     const delegates = .{
-        .get_align = &get_align,
-        .get_archive = &get_archive,
-        .get_border = &get_border,
-        .get_code = &get_code,
-        .get_codeBase = &get_codeBase,
-        .get_codeType = &get_codeType,
-        .get_contentDocument = &get_contentDocument,
-        .get_contentWindow = &get_contentWindow,
-        .get_data = &get_data,
-        .get_declare = &get_declare,
-        .get_form = &get_form,
-        .get_height = &get_height,
-        .get_hspace = &get_hspace,
-        .get_name = &get_name,
-        .get_standby = &get_standby,
-        .get_type = &get_type,
-        .get_useMap = &get_useMap,
-        .get_validationMessage = &get_validationMessage,
-        .get_validity = &get_validity,
-        .get_vspace = &get_vspace,
-        .get_width = &get_width,
-        .get_willValidate = &get_willValidate,
+        .get_align = if (implemented.get_align) &get_align else null,
+        .get_archive = if (implemented.get_archive) &get_archive else null,
+        .get_border = if (implemented.get_border) &get_border else null,
+        .get_code = if (implemented.get_code) &get_code else null,
+        .get_codeBase = if (implemented.get_codeBase) &get_codeBase else null,
+        .get_codeType = if (implemented.get_codeType) &get_codeType else null,
+        .get_contentDocument = if (implemented.get_contentDocument) &get_contentDocument else null,
+        .get_contentWindow = if (implemented.get_contentWindow) &get_contentWindow else null,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_declare = if (implemented.get_declare) &get_declare else null,
+        .get_form = if (implemented.get_form) &get_form else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_hspace = if (implemented.get_hspace) &get_hspace else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_standby = if (implemented.get_standby) &get_standby else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_useMap = if (implemented.get_useMap) &get_useMap else null,
+        .get_validationMessage = if (implemented.get_validationMessage) &get_validationMessage else null,
+        .get_validity = if (implemented.get_validity) &get_validity else null,
+        .get_vspace = if (implemented.get_vspace) &get_vspace else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_willValidate = if (implemented.get_willValidate) &get_willValidate else null,
 
-        .set_align = &set_align,
-        .set_archive = &set_archive,
-        .set_border = &set_border,
-        .set_code = &set_code,
-        .set_codeBase = &set_codeBase,
-        .set_codeType = &set_codeType,
-        .set_data = &set_data,
-        .set_declare = &set_declare,
-        .set_height = &set_height,
-        .set_hspace = &set_hspace,
-        .set_name = &set_name,
-        .set_standby = &set_standby,
-        .set_type = &set_type,
-        .set_useMap = &set_useMap,
-        .set_vspace = &set_vspace,
-        .set_width = &set_width,
+        .set_align = if (implemented.set_align) &set_align else null,
+        .set_archive = if (implemented.set_archive) &set_archive else null,
+        .set_border = if (implemented.set_border) &set_border else null,
+        .set_code = if (implemented.set_code) &set_code else null,
+        .set_codeBase = if (implemented.set_codeBase) &set_codeBase else null,
+        .set_codeType = if (implemented.set_codeType) &set_codeType else null,
+        .set_data = if (implemented.set_data) &set_data else null,
+        .set_declare = if (implemented.set_declare) &set_declare else null,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_hspace = if (implemented.set_hspace) &set_hspace else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_standby = if (implemented.set_standby) &set_standby else null,
+        .set_type = if (implemented.set_type) &set_type else null,
+        .set_useMap = if (implemented.set_useMap) &set_useMap else null,
+        .set_vspace = if (implemented.set_vspace) &set_vspace else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
-        .call_checkValidity = &call_checkValidity,
-        .call_getSVGDocument = &call_getSVGDocument,
-        .call_reportValidity = &call_reportValidity,
-        .call_setCustomValidity = &call_setCustomValidity,
+        .call_checkValidity = if (implemented.call_checkValidity) &call_checkValidity else null,
+        .call_getSVGDocument = if (implemented.call_getSVGDocument) &call_getSVGDocument else null,
+        .call_reportValidity = if (implemented.call_reportValidity) &call_reportValidity else null,
+        .call_setCustomValidity = if (implemented.call_setCustomValidity) &call_setCustomValidity else null,
 
         .deinit = &deinit,
     };
@@ -448,6 +450,7 @@ pub const HTMLObjectElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLObjectElementImpl declares no call_constructor: HTMLObjectElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLObjectElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -515,6 +518,7 @@ pub const HTMLObjectElement = struct {
     }
 
     pub fn get_form(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_form) @compileError("HTMLObjectElementImpl declares no get_form: HTMLObjectElement.form is not implemented");
         return try HTMLObjectElementImpl.get_form(instance);
     }
 
@@ -551,22 +555,27 @@ pub const HTMLObjectElement = struct {
     }
 
     pub fn get_contentDocument(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_contentDocument) @compileError("HTMLObjectElementImpl declares no get_contentDocument: HTMLObjectElement.contentDocument is not implemented");
         return try HTMLObjectElementImpl.get_contentDocument(instance);
     }
 
     pub fn get_contentWindow(instance: *runtime.Instance) anyerror!?WindowProxy {
+        if (comptime !implemented.get_contentWindow) @compileError("HTMLObjectElementImpl declares no get_contentWindow: HTMLObjectElement.contentWindow is not implemented");
         return try HTMLObjectElementImpl.get_contentWindow(instance);
     }
 
     pub fn get_willValidate(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_willValidate) @compileError("HTMLObjectElementImpl declares no get_willValidate: HTMLObjectElement.willValidate is not implemented");
         return try HTMLObjectElementImpl.get_willValidate(instance);
     }
 
     pub fn get_validity(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_validity) @compileError("HTMLObjectElementImpl declares no get_validity: HTMLObjectElement.validity is not implemented");
         return try HTMLObjectElementImpl.get_validity(instance);
     }
 
     pub fn get_validationMessage(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_validationMessage) @compileError("HTMLObjectElementImpl declares no get_validationMessage: HTMLObjectElement.validationMessage is not implemented");
         return try HTMLObjectElementImpl.get_validationMessage(instance);
     }
 
@@ -747,18 +756,23 @@ pub const HTMLObjectElement = struct {
     }
 
     pub fn call_setCustomValidity(instance: *runtime.Instance, @"error": runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setCustomValidity) @compileError("HTMLObjectElementImpl declares no call_setCustomValidity: HTMLObjectElement.setCustomValidity is not implemented");
+
         return try HTMLObjectElementImpl.call_setCustomValidity(instance, @"error");
     }
 
     pub fn call_reportValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_reportValidity) @compileError("HTMLObjectElementImpl declares no call_reportValidity: HTMLObjectElement.reportValidity is not implemented");
         return try HTMLObjectElementImpl.call_reportValidity(instance);
     }
 
     pub fn call_getSVGDocument(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getSVGDocument) @compileError("HTMLObjectElementImpl declares no call_getSVGDocument: HTMLObjectElement.getSVGDocument is not implemented");
         return try HTMLObjectElementImpl.call_getSVGDocument(instance);
     }
 
     pub fn call_checkValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_checkValidity) @compileError("HTMLObjectElementImpl declares no call_checkValidity: HTMLObjectElement.checkValidity is not implemented");
         return try HTMLObjectElementImpl.call_checkValidity(instance);
     }
 
@@ -789,5 +803,55 @@ pub const HTMLObjectElement = struct {
         "set_codeType",
         "set_useMap",
         "set_border",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_data = true,
+        .set_data = true,
+        .get_type = true,
+        .set_type = true,
+        .get_name = true,
+        .set_name = true,
+        .get_form = @hasDecl(HTMLObjectElementImpl, "get_form"),
+        .get_width = true,
+        .set_width = true,
+        .get_height = true,
+        .set_height = true,
+        .get_contentDocument = @hasDecl(HTMLObjectElementImpl, "get_contentDocument"),
+        .get_contentWindow = @hasDecl(HTMLObjectElementImpl, "get_contentWindow"),
+        .get_willValidate = @hasDecl(HTMLObjectElementImpl, "get_willValidate"),
+        .get_validity = @hasDecl(HTMLObjectElementImpl, "get_validity"),
+        .get_validationMessage = @hasDecl(HTMLObjectElementImpl, "get_validationMessage"),
+        .get_align = true,
+        .set_align = true,
+        .get_archive = true,
+        .set_archive = true,
+        .get_code = true,
+        .set_code = true,
+        .get_declare = true,
+        .set_declare = true,
+        .get_hspace = true,
+        .set_hspace = true,
+        .get_standby = true,
+        .set_standby = true,
+        .get_vspace = true,
+        .set_vspace = true,
+        .get_codeBase = true,
+        .set_codeBase = true,
+        .get_codeType = true,
+        .set_codeType = true,
+        .get_useMap = true,
+        .set_useMap = true,
+        .get_border = true,
+        .set_border = true,
+        .call_setCustomValidity = @hasDecl(HTMLObjectElementImpl, "call_setCustomValidity"),
+        .call_reportValidity = @hasDecl(HTMLObjectElementImpl, "call_reportValidity"),
+        .call_getSVGDocument = @hasDecl(HTMLObjectElementImpl, "call_getSVGDocument"),
+        .call_checkValidity = @hasDecl(HTMLObjectElementImpl, "call_checkValidity"),
+        .call_constructor = @hasDecl(HTMLObjectElementImpl, "call_constructor"),
     };
 };

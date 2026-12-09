@@ -116,8 +116,9 @@ pub const Window = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Window", implemented, .{
             .{ "window", "get_window", null },
             .{ "self", "get_self", "set_self" },
             .{ "document", "get_document", null },
@@ -315,7 +316,7 @@ pub const Window = struct {
             .{ "sessionStorage", "get_sessionStorage", null },
             .{ "localStorage", "get_localStorage", null },
             .{ "pushManager", "get_pushManager", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -345,8 +346,9 @@ pub const Window = struct {
             "onmouseleave",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "close", "call_close", 0 },
             .{ "stop", "call_stop", 0 },
             .{ "focus", "call_focus", 0 },
@@ -398,7 +400,7 @@ pub const Window = struct {
             .{ "fetch", "call_fetch", 1 },
             .{ "requestAnimationFrame", "call_requestAnimationFrame", 1 },
             .{ "cancelAnimationFrame", "call_cancelAnimationFrame", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -464,7 +466,7 @@ pub const Window = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Window", implemented, .{
             .{ "window", "get_window", null },
             .{ "self", "get_self", "set_self" },
             .{ "document", "get_document", null },
@@ -662,10 +664,10 @@ pub const Window = struct {
             .{ "sessionStorage", "get_sessionStorage", null },
             .{ "localStorage", "get_localStorage", null },
             .{ "pushManager", "get_pushManager", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Window", implemented, .{});
 
         pub const has_constructor = false;
         pub const unforgeable_members = .{ "window", "document", "location", "top" };
@@ -729,426 +731,426 @@ pub const Window = struct {
     );
 
     const delegates = .{
-        .get_caches = &get_caches,
-        .get_clientInformation = &get_clientInformation,
-        .get_closed = &get_closed,
-        .get_cookieStore = &get_cookieStore,
-        .get_crashReport = &get_crashReport,
-        .get_credentialless = &get_credentialless,
-        .get_crossOriginIsolated = &get_crossOriginIsolated,
-        .get_crypto = &get_crypto,
-        .get_customElements = &get_customElements,
-        .get_devicePixelRatio = &get_devicePixelRatio,
-        .get_document = &get_document,
-        .get_documentPictureInPicture = &get_documentPictureInPicture,
-        .get_event = &get_event,
-        .get_external = &get_external,
-        .get_fence = &get_fence,
-        .get_frameElement = &get_frameElement,
-        .get_frames = &get_frames,
-        .get_history = &get_history,
-        .get_indexedDB = &get_indexedDB,
-        .get_innerHeight = &get_innerHeight,
-        .get_innerWidth = &get_innerWidth,
-        .get_isSecureContext = &get_isSecureContext,
-        .get_launchQueue = &get_launchQueue,
-        .get_length = &get_length,
-        .get_localStorage = &get_localStorage,
-        .get_location = &get_location,
-        .get_locationbar = &get_locationbar,
-        .get_menubar = &get_menubar,
-        .get_name = &get_name,
-        .get_navigation = &get_navigation,
-        .get_navigator = &get_navigator,
-        .get_onabort = &get_onabort,
-        .get_onafterprint = &get_onafterprint,
-        .get_onanimationcancel = &get_onanimationcancel,
-        .get_onanimationend = &get_onanimationend,
-        .get_onanimationiteration = &get_onanimationiteration,
-        .get_onanimationstart = &get_onanimationstart,
-        .get_onappinstalled = &get_onappinstalled,
-        .get_onauxclick = &get_onauxclick,
-        .get_onbeforeinput = &get_onbeforeinput,
-        .get_onbeforeinstallprompt = &get_onbeforeinstallprompt,
-        .get_onbeforematch = &get_onbeforematch,
-        .get_onbeforeprint = &get_onbeforeprint,
-        .get_onbeforetoggle = &get_onbeforetoggle,
-        .get_onbeforeunload = &get_onbeforeunload,
-        .get_onbeforexrselect = &get_onbeforexrselect,
-        .get_onblur = &get_onblur,
-        .get_oncancel = &get_oncancel,
-        .get_oncanplay = &get_oncanplay,
-        .get_oncanplaythrough = &get_oncanplaythrough,
-        .get_onchange = &get_onchange,
-        .get_onclick = &get_onclick,
-        .get_onclose = &get_onclose,
-        .get_oncommand = &get_oncommand,
-        .get_oncontextlost = &get_oncontextlost,
-        .get_oncontextmenu = &get_oncontextmenu,
-        .get_oncontextrestored = &get_oncontextrestored,
-        .get_oncopy = &get_oncopy,
-        .get_oncuechange = &get_oncuechange,
-        .get_oncut = &get_oncut,
-        .get_ondblclick = &get_ondblclick,
-        .get_ondevicemotion = &get_ondevicemotion,
-        .get_ondeviceorientation = &get_ondeviceorientation,
-        .get_ondeviceorientationabsolute = &get_ondeviceorientationabsolute,
-        .get_ondrag = &get_ondrag,
-        .get_ondragend = &get_ondragend,
-        .get_ondragenter = &get_ondragenter,
-        .get_ondragleave = &get_ondragleave,
-        .get_ondragover = &get_ondragover,
-        .get_ondragstart = &get_ondragstart,
-        .get_ondrop = &get_ondrop,
-        .get_ondurationchange = &get_ondurationchange,
-        .get_onemptied = &get_onemptied,
-        .get_onended = &get_onended,
-        .get_onerror = &get_onerror,
-        .get_onfencedtreeclick = &get_onfencedtreeclick,
-        .get_onfocus = &get_onfocus,
-        .get_onformdata = &get_onformdata,
-        .get_ongamepadconnected = &get_ongamepadconnected,
-        .get_ongamepaddisconnected = &get_ongamepaddisconnected,
-        .get_ongotpointercapture = &get_ongotpointercapture,
-        .get_onhashchange = &get_onhashchange,
-        .get_oninput = &get_oninput,
-        .get_oninstallresult = &get_oninstallresult,
-        .get_oninvalid = &get_oninvalid,
-        .get_onkeydown = &get_onkeydown,
-        .get_onkeypress = &get_onkeypress,
-        .get_onkeyup = &get_onkeyup,
-        .get_onlanguagechange = &get_onlanguagechange,
-        .get_onload = &get_onload,
-        .get_onloadeddata = &get_onloadeddata,
-        .get_onloadedmetadata = &get_onloadedmetadata,
-        .get_onloadstart = &get_onloadstart,
-        .get_onlostpointercapture = &get_onlostpointercapture,
-        .get_onmessage = &get_onmessage,
-        .get_onmessageerror = &get_onmessageerror,
-        .get_onmousedown = &get_onmousedown,
-        .get_onmouseenter = &get_onmouseenter,
-        .get_onmouseleave = &get_onmouseleave,
-        .get_onmousemove = &get_onmousemove,
-        .get_onmouseout = &get_onmouseout,
-        .get_onmouseover = &get_onmouseover,
-        .get_onmouseup = &get_onmouseup,
-        .get_onoffline = &get_onoffline,
-        .get_ononline = &get_ononline,
-        .get_onorientationchange = &get_onorientationchange,
-        .get_onpagehide = &get_onpagehide,
-        .get_onpagereveal = &get_onpagereveal,
-        .get_onpageshow = &get_onpageshow,
-        .get_onpageswap = &get_onpageswap,
-        .get_onpaste = &get_onpaste,
-        .get_onpause = &get_onpause,
-        .get_onplay = &get_onplay,
-        .get_onplaying = &get_onplaying,
-        .get_onpointercancel = &get_onpointercancel,
-        .get_onpointerdown = &get_onpointerdown,
-        .get_onpointerenter = &get_onpointerenter,
-        .get_onpointerleave = &get_onpointerleave,
-        .get_onpointermove = &get_onpointermove,
-        .get_onpointerout = &get_onpointerout,
-        .get_onpointerover = &get_onpointerover,
-        .get_onpointerrawupdate = &get_onpointerrawupdate,
-        .get_onpointerup = &get_onpointerup,
-        .get_onpopstate = &get_onpopstate,
-        .get_onportalactivate = &get_onportalactivate,
-        .get_onprogress = &get_onprogress,
-        .get_onratechange = &get_onratechange,
-        .get_onrejectionhandled = &get_onrejectionhandled,
-        .get_onreset = &get_onreset,
-        .get_onresize = &get_onresize,
-        .get_onscroll = &get_onscroll,
-        .get_onscrollend = &get_onscrollend,
-        .get_onsecuritypolicyviolation = &get_onsecuritypolicyviolation,
-        .get_onseeked = &get_onseeked,
-        .get_onseeking = &get_onseeking,
-        .get_onselect = &get_onselect,
-        .get_onselectionchange = &get_onselectionchange,
-        .get_onselectstart = &get_onselectstart,
-        .get_onslotchange = &get_onslotchange,
-        .get_onsnapchanged = &get_onsnapchanged,
-        .get_onsnapchanging = &get_onsnapchanging,
-        .get_onstalled = &get_onstalled,
-        .get_onstorage = &get_onstorage,
-        .get_onsubmit = &get_onsubmit,
-        .get_onsuspend = &get_onsuspend,
-        .get_ontimeupdate = &get_ontimeupdate,
-        .get_ontoggle = &get_ontoggle,
-        .get_ontouchcancel = &get_ontouchcancel,
-        .get_ontouchend = &get_ontouchend,
-        .get_ontouchmove = &get_ontouchmove,
-        .get_ontouchstart = &get_ontouchstart,
-        .get_ontransitioncancel = &get_ontransitioncancel,
-        .get_ontransitionend = &get_ontransitionend,
-        .get_ontransitionrun = &get_ontransitionrun,
-        .get_ontransitionstart = &get_ontransitionstart,
-        .get_onunhandledrejection = &get_onunhandledrejection,
-        .get_onunload = &get_onunload,
-        .get_onvolumechange = &get_onvolumechange,
-        .get_onwaiting = &get_onwaiting,
-        .get_onwebkitanimationend = &get_onwebkitanimationend,
-        .get_onwebkitanimationiteration = &get_onwebkitanimationiteration,
-        .get_onwebkitanimationstart = &get_onwebkitanimationstart,
-        .get_onwebkittransitionend = &get_onwebkittransitionend,
-        .get_onwheel = &get_onwheel,
-        .get_opener = &get_opener,
-        .get_orientation = &get_orientation,
-        .get_origin = &get_origin,
-        .get_originAgentCluster = &get_originAgentCluster,
-        .get_outerHeight = &get_outerHeight,
-        .get_outerWidth = &get_outerWidth,
-        .get_pageXOffset = &get_pageXOffset,
-        .get_pageYOffset = &get_pageYOffset,
-        .get_parent = &get_parent,
-        .get_performance = &get_performance,
-        .get_personalbar = &get_personalbar,
-        .get_portalHost = &get_portalHost,
-        .get_pushManager = &get_pushManager,
-        .get_scheduler = &get_scheduler,
-        .get_screen = &get_screen,
-        .get_screenLeft = &get_screenLeft,
-        .get_screenTop = &get_screenTop,
-        .get_screenX = &get_screenX,
-        .get_screenY = &get_screenY,
-        .get_scrollX = &get_scrollX,
-        .get_scrollY = &get_scrollY,
-        .get_scrollbars = &get_scrollbars,
-        .get_self = &get_self,
-        .get_sessionStorage = &get_sessionStorage,
-        .get_speechSynthesis = &get_speechSynthesis,
-        .get_status = &get_status,
-        .get_statusbar = &get_statusbar,
-        .get_toolbar = &get_toolbar,
-        .get_top = &get_top,
-        .get_trustedTypes = &get_trustedTypes,
-        .get_viewport = &get_viewport,
-        .get_visualViewport = &get_visualViewport,
-        .get_window = &get_window,
+        .get_caches = if (implemented.get_caches) &get_caches else null,
+        .get_clientInformation = if (implemented.get_clientInformation) &get_clientInformation else null,
+        .get_closed = if (implemented.get_closed) &get_closed else null,
+        .get_cookieStore = if (implemented.get_cookieStore) &get_cookieStore else null,
+        .get_crashReport = if (implemented.get_crashReport) &get_crashReport else null,
+        .get_credentialless = if (implemented.get_credentialless) &get_credentialless else null,
+        .get_crossOriginIsolated = if (implemented.get_crossOriginIsolated) &get_crossOriginIsolated else null,
+        .get_crypto = if (implemented.get_crypto) &get_crypto else null,
+        .get_customElements = if (implemented.get_customElements) &get_customElements else null,
+        .get_devicePixelRatio = if (implemented.get_devicePixelRatio) &get_devicePixelRatio else null,
+        .get_document = if (implemented.get_document) &get_document else null,
+        .get_documentPictureInPicture = if (implemented.get_documentPictureInPicture) &get_documentPictureInPicture else null,
+        .get_event = if (implemented.get_event) &get_event else null,
+        .get_external = if (implemented.get_external) &get_external else null,
+        .get_fence = if (implemented.get_fence) &get_fence else null,
+        .get_frameElement = if (implemented.get_frameElement) &get_frameElement else null,
+        .get_frames = if (implemented.get_frames) &get_frames else null,
+        .get_history = if (implemented.get_history) &get_history else null,
+        .get_indexedDB = if (implemented.get_indexedDB) &get_indexedDB else null,
+        .get_innerHeight = if (implemented.get_innerHeight) &get_innerHeight else null,
+        .get_innerWidth = if (implemented.get_innerWidth) &get_innerWidth else null,
+        .get_isSecureContext = if (implemented.get_isSecureContext) &get_isSecureContext else null,
+        .get_launchQueue = if (implemented.get_launchQueue) &get_launchQueue else null,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_localStorage = if (implemented.get_localStorage) &get_localStorage else null,
+        .get_location = if (implemented.get_location) &get_location else null,
+        .get_locationbar = if (implemented.get_locationbar) &get_locationbar else null,
+        .get_menubar = if (implemented.get_menubar) &get_menubar else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_navigation = if (implemented.get_navigation) &get_navigation else null,
+        .get_navigator = if (implemented.get_navigator) &get_navigator else null,
+        .get_onabort = if (implemented.get_onabort) &get_onabort else null,
+        .get_onafterprint = if (implemented.get_onafterprint) &get_onafterprint else null,
+        .get_onanimationcancel = if (implemented.get_onanimationcancel) &get_onanimationcancel else null,
+        .get_onanimationend = if (implemented.get_onanimationend) &get_onanimationend else null,
+        .get_onanimationiteration = if (implemented.get_onanimationiteration) &get_onanimationiteration else null,
+        .get_onanimationstart = if (implemented.get_onanimationstart) &get_onanimationstart else null,
+        .get_onappinstalled = if (implemented.get_onappinstalled) &get_onappinstalled else null,
+        .get_onauxclick = if (implemented.get_onauxclick) &get_onauxclick else null,
+        .get_onbeforeinput = if (implemented.get_onbeforeinput) &get_onbeforeinput else null,
+        .get_onbeforeinstallprompt = if (implemented.get_onbeforeinstallprompt) &get_onbeforeinstallprompt else null,
+        .get_onbeforematch = if (implemented.get_onbeforematch) &get_onbeforematch else null,
+        .get_onbeforeprint = if (implemented.get_onbeforeprint) &get_onbeforeprint else null,
+        .get_onbeforetoggle = if (implemented.get_onbeforetoggle) &get_onbeforetoggle else null,
+        .get_onbeforeunload = if (implemented.get_onbeforeunload) &get_onbeforeunload else null,
+        .get_onbeforexrselect = if (implemented.get_onbeforexrselect) &get_onbeforexrselect else null,
+        .get_onblur = if (implemented.get_onblur) &get_onblur else null,
+        .get_oncancel = if (implemented.get_oncancel) &get_oncancel else null,
+        .get_oncanplay = if (implemented.get_oncanplay) &get_oncanplay else null,
+        .get_oncanplaythrough = if (implemented.get_oncanplaythrough) &get_oncanplaythrough else null,
+        .get_onchange = if (implemented.get_onchange) &get_onchange else null,
+        .get_onclick = if (implemented.get_onclick) &get_onclick else null,
+        .get_onclose = if (implemented.get_onclose) &get_onclose else null,
+        .get_oncommand = if (implemented.get_oncommand) &get_oncommand else null,
+        .get_oncontextlost = if (implemented.get_oncontextlost) &get_oncontextlost else null,
+        .get_oncontextmenu = if (implemented.get_oncontextmenu) &get_oncontextmenu else null,
+        .get_oncontextrestored = if (implemented.get_oncontextrestored) &get_oncontextrestored else null,
+        .get_oncopy = if (implemented.get_oncopy) &get_oncopy else null,
+        .get_oncuechange = if (implemented.get_oncuechange) &get_oncuechange else null,
+        .get_oncut = if (implemented.get_oncut) &get_oncut else null,
+        .get_ondblclick = if (implemented.get_ondblclick) &get_ondblclick else null,
+        .get_ondevicemotion = if (implemented.get_ondevicemotion) &get_ondevicemotion else null,
+        .get_ondeviceorientation = if (implemented.get_ondeviceorientation) &get_ondeviceorientation else null,
+        .get_ondeviceorientationabsolute = if (implemented.get_ondeviceorientationabsolute) &get_ondeviceorientationabsolute else null,
+        .get_ondrag = if (implemented.get_ondrag) &get_ondrag else null,
+        .get_ondragend = if (implemented.get_ondragend) &get_ondragend else null,
+        .get_ondragenter = if (implemented.get_ondragenter) &get_ondragenter else null,
+        .get_ondragleave = if (implemented.get_ondragleave) &get_ondragleave else null,
+        .get_ondragover = if (implemented.get_ondragover) &get_ondragover else null,
+        .get_ondragstart = if (implemented.get_ondragstart) &get_ondragstart else null,
+        .get_ondrop = if (implemented.get_ondrop) &get_ondrop else null,
+        .get_ondurationchange = if (implemented.get_ondurationchange) &get_ondurationchange else null,
+        .get_onemptied = if (implemented.get_onemptied) &get_onemptied else null,
+        .get_onended = if (implemented.get_onended) &get_onended else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onfencedtreeclick = if (implemented.get_onfencedtreeclick) &get_onfencedtreeclick else null,
+        .get_onfocus = if (implemented.get_onfocus) &get_onfocus else null,
+        .get_onformdata = if (implemented.get_onformdata) &get_onformdata else null,
+        .get_ongamepadconnected = if (implemented.get_ongamepadconnected) &get_ongamepadconnected else null,
+        .get_ongamepaddisconnected = if (implemented.get_ongamepaddisconnected) &get_ongamepaddisconnected else null,
+        .get_ongotpointercapture = if (implemented.get_ongotpointercapture) &get_ongotpointercapture else null,
+        .get_onhashchange = if (implemented.get_onhashchange) &get_onhashchange else null,
+        .get_oninput = if (implemented.get_oninput) &get_oninput else null,
+        .get_oninstallresult = if (implemented.get_oninstallresult) &get_oninstallresult else null,
+        .get_oninvalid = if (implemented.get_oninvalid) &get_oninvalid else null,
+        .get_onkeydown = if (implemented.get_onkeydown) &get_onkeydown else null,
+        .get_onkeypress = if (implemented.get_onkeypress) &get_onkeypress else null,
+        .get_onkeyup = if (implemented.get_onkeyup) &get_onkeyup else null,
+        .get_onlanguagechange = if (implemented.get_onlanguagechange) &get_onlanguagechange else null,
+        .get_onload = if (implemented.get_onload) &get_onload else null,
+        .get_onloadeddata = if (implemented.get_onloadeddata) &get_onloadeddata else null,
+        .get_onloadedmetadata = if (implemented.get_onloadedmetadata) &get_onloadedmetadata else null,
+        .get_onloadstart = if (implemented.get_onloadstart) &get_onloadstart else null,
+        .get_onlostpointercapture = if (implemented.get_onlostpointercapture) &get_onlostpointercapture else null,
+        .get_onmessage = if (implemented.get_onmessage) &get_onmessage else null,
+        .get_onmessageerror = if (implemented.get_onmessageerror) &get_onmessageerror else null,
+        .get_onmousedown = if (implemented.get_onmousedown) &get_onmousedown else null,
+        .get_onmouseenter = if (implemented.get_onmouseenter) &get_onmouseenter else null,
+        .get_onmouseleave = if (implemented.get_onmouseleave) &get_onmouseleave else null,
+        .get_onmousemove = if (implemented.get_onmousemove) &get_onmousemove else null,
+        .get_onmouseout = if (implemented.get_onmouseout) &get_onmouseout else null,
+        .get_onmouseover = if (implemented.get_onmouseover) &get_onmouseover else null,
+        .get_onmouseup = if (implemented.get_onmouseup) &get_onmouseup else null,
+        .get_onoffline = if (implemented.get_onoffline) &get_onoffline else null,
+        .get_ononline = if (implemented.get_ononline) &get_ononline else null,
+        .get_onorientationchange = if (implemented.get_onorientationchange) &get_onorientationchange else null,
+        .get_onpagehide = if (implemented.get_onpagehide) &get_onpagehide else null,
+        .get_onpagereveal = if (implemented.get_onpagereveal) &get_onpagereveal else null,
+        .get_onpageshow = if (implemented.get_onpageshow) &get_onpageshow else null,
+        .get_onpageswap = if (implemented.get_onpageswap) &get_onpageswap else null,
+        .get_onpaste = if (implemented.get_onpaste) &get_onpaste else null,
+        .get_onpause = if (implemented.get_onpause) &get_onpause else null,
+        .get_onplay = if (implemented.get_onplay) &get_onplay else null,
+        .get_onplaying = if (implemented.get_onplaying) &get_onplaying else null,
+        .get_onpointercancel = if (implemented.get_onpointercancel) &get_onpointercancel else null,
+        .get_onpointerdown = if (implemented.get_onpointerdown) &get_onpointerdown else null,
+        .get_onpointerenter = if (implemented.get_onpointerenter) &get_onpointerenter else null,
+        .get_onpointerleave = if (implemented.get_onpointerleave) &get_onpointerleave else null,
+        .get_onpointermove = if (implemented.get_onpointermove) &get_onpointermove else null,
+        .get_onpointerout = if (implemented.get_onpointerout) &get_onpointerout else null,
+        .get_onpointerover = if (implemented.get_onpointerover) &get_onpointerover else null,
+        .get_onpointerrawupdate = if (implemented.get_onpointerrawupdate) &get_onpointerrawupdate else null,
+        .get_onpointerup = if (implemented.get_onpointerup) &get_onpointerup else null,
+        .get_onpopstate = if (implemented.get_onpopstate) &get_onpopstate else null,
+        .get_onportalactivate = if (implemented.get_onportalactivate) &get_onportalactivate else null,
+        .get_onprogress = if (implemented.get_onprogress) &get_onprogress else null,
+        .get_onratechange = if (implemented.get_onratechange) &get_onratechange else null,
+        .get_onrejectionhandled = if (implemented.get_onrejectionhandled) &get_onrejectionhandled else null,
+        .get_onreset = if (implemented.get_onreset) &get_onreset else null,
+        .get_onresize = if (implemented.get_onresize) &get_onresize else null,
+        .get_onscroll = if (implemented.get_onscroll) &get_onscroll else null,
+        .get_onscrollend = if (implemented.get_onscrollend) &get_onscrollend else null,
+        .get_onsecuritypolicyviolation = if (implemented.get_onsecuritypolicyviolation) &get_onsecuritypolicyviolation else null,
+        .get_onseeked = if (implemented.get_onseeked) &get_onseeked else null,
+        .get_onseeking = if (implemented.get_onseeking) &get_onseeking else null,
+        .get_onselect = if (implemented.get_onselect) &get_onselect else null,
+        .get_onselectionchange = if (implemented.get_onselectionchange) &get_onselectionchange else null,
+        .get_onselectstart = if (implemented.get_onselectstart) &get_onselectstart else null,
+        .get_onslotchange = if (implemented.get_onslotchange) &get_onslotchange else null,
+        .get_onsnapchanged = if (implemented.get_onsnapchanged) &get_onsnapchanged else null,
+        .get_onsnapchanging = if (implemented.get_onsnapchanging) &get_onsnapchanging else null,
+        .get_onstalled = if (implemented.get_onstalled) &get_onstalled else null,
+        .get_onstorage = if (implemented.get_onstorage) &get_onstorage else null,
+        .get_onsubmit = if (implemented.get_onsubmit) &get_onsubmit else null,
+        .get_onsuspend = if (implemented.get_onsuspend) &get_onsuspend else null,
+        .get_ontimeupdate = if (implemented.get_ontimeupdate) &get_ontimeupdate else null,
+        .get_ontoggle = if (implemented.get_ontoggle) &get_ontoggle else null,
+        .get_ontouchcancel = if (implemented.get_ontouchcancel) &get_ontouchcancel else null,
+        .get_ontouchend = if (implemented.get_ontouchend) &get_ontouchend else null,
+        .get_ontouchmove = if (implemented.get_ontouchmove) &get_ontouchmove else null,
+        .get_ontouchstart = if (implemented.get_ontouchstart) &get_ontouchstart else null,
+        .get_ontransitioncancel = if (implemented.get_ontransitioncancel) &get_ontransitioncancel else null,
+        .get_ontransitionend = if (implemented.get_ontransitionend) &get_ontransitionend else null,
+        .get_ontransitionrun = if (implemented.get_ontransitionrun) &get_ontransitionrun else null,
+        .get_ontransitionstart = if (implemented.get_ontransitionstart) &get_ontransitionstart else null,
+        .get_onunhandledrejection = if (implemented.get_onunhandledrejection) &get_onunhandledrejection else null,
+        .get_onunload = if (implemented.get_onunload) &get_onunload else null,
+        .get_onvolumechange = if (implemented.get_onvolumechange) &get_onvolumechange else null,
+        .get_onwaiting = if (implemented.get_onwaiting) &get_onwaiting else null,
+        .get_onwebkitanimationend = if (implemented.get_onwebkitanimationend) &get_onwebkitanimationend else null,
+        .get_onwebkitanimationiteration = if (implemented.get_onwebkitanimationiteration) &get_onwebkitanimationiteration else null,
+        .get_onwebkitanimationstart = if (implemented.get_onwebkitanimationstart) &get_onwebkitanimationstart else null,
+        .get_onwebkittransitionend = if (implemented.get_onwebkittransitionend) &get_onwebkittransitionend else null,
+        .get_onwheel = if (implemented.get_onwheel) &get_onwheel else null,
+        .get_opener = if (implemented.get_opener) &get_opener else null,
+        .get_orientation = if (implemented.get_orientation) &get_orientation else null,
+        .get_origin = if (implemented.get_origin) &get_origin else null,
+        .get_originAgentCluster = if (implemented.get_originAgentCluster) &get_originAgentCluster else null,
+        .get_outerHeight = if (implemented.get_outerHeight) &get_outerHeight else null,
+        .get_outerWidth = if (implemented.get_outerWidth) &get_outerWidth else null,
+        .get_pageXOffset = if (implemented.get_pageXOffset) &get_pageXOffset else null,
+        .get_pageYOffset = if (implemented.get_pageYOffset) &get_pageYOffset else null,
+        .get_parent = if (implemented.get_parent) &get_parent else null,
+        .get_performance = if (implemented.get_performance) &get_performance else null,
+        .get_personalbar = if (implemented.get_personalbar) &get_personalbar else null,
+        .get_portalHost = if (implemented.get_portalHost) &get_portalHost else null,
+        .get_pushManager = if (implemented.get_pushManager) &get_pushManager else null,
+        .get_scheduler = if (implemented.get_scheduler) &get_scheduler else null,
+        .get_screen = if (implemented.get_screen) &get_screen else null,
+        .get_screenLeft = if (implemented.get_screenLeft) &get_screenLeft else null,
+        .get_screenTop = if (implemented.get_screenTop) &get_screenTop else null,
+        .get_screenX = if (implemented.get_screenX) &get_screenX else null,
+        .get_screenY = if (implemented.get_screenY) &get_screenY else null,
+        .get_scrollX = if (implemented.get_scrollX) &get_scrollX else null,
+        .get_scrollY = if (implemented.get_scrollY) &get_scrollY else null,
+        .get_scrollbars = if (implemented.get_scrollbars) &get_scrollbars else null,
+        .get_self = if (implemented.get_self) &get_self else null,
+        .get_sessionStorage = if (implemented.get_sessionStorage) &get_sessionStorage else null,
+        .get_speechSynthesis = if (implemented.get_speechSynthesis) &get_speechSynthesis else null,
+        .get_status = if (implemented.get_status) &get_status else null,
+        .get_statusbar = if (implemented.get_statusbar) &get_statusbar else null,
+        .get_toolbar = if (implemented.get_toolbar) &get_toolbar else null,
+        .get_top = if (implemented.get_top) &get_top else null,
+        .get_trustedTypes = if (implemented.get_trustedTypes) &get_trustedTypes else null,
+        .get_viewport = if (implemented.get_viewport) &get_viewport else null,
+        .get_visualViewport = if (implemented.get_visualViewport) &get_visualViewport else null,
+        .get_window = if (implemented.get_window) &get_window else null,
 
-        .set_clientInformation = &set_clientInformation,
-        .set_devicePixelRatio = &set_devicePixelRatio,
-        .set_event = &set_event,
-        .set_external = &set_external,
-        .set_frames = &set_frames,
-        .set_innerHeight = &set_innerHeight,
-        .set_innerWidth = &set_innerWidth,
-        .set_length = &set_length,
-        .set_location = &set_location,
-        .set_locationbar = &set_locationbar,
-        .set_menubar = &set_menubar,
-        .set_name = &set_name,
-        .set_navigation = &set_navigation,
-        .set_onabort = &set_onabort,
-        .set_onafterprint = &set_onafterprint,
-        .set_onanimationcancel = &set_onanimationcancel,
-        .set_onanimationend = &set_onanimationend,
-        .set_onanimationiteration = &set_onanimationiteration,
-        .set_onanimationstart = &set_onanimationstart,
-        .set_onappinstalled = &set_onappinstalled,
-        .set_onauxclick = &set_onauxclick,
-        .set_onbeforeinput = &set_onbeforeinput,
-        .set_onbeforeinstallprompt = &set_onbeforeinstallprompt,
-        .set_onbeforematch = &set_onbeforematch,
-        .set_onbeforeprint = &set_onbeforeprint,
-        .set_onbeforetoggle = &set_onbeforetoggle,
-        .set_onbeforeunload = &set_onbeforeunload,
-        .set_onbeforexrselect = &set_onbeforexrselect,
-        .set_onblur = &set_onblur,
-        .set_oncancel = &set_oncancel,
-        .set_oncanplay = &set_oncanplay,
-        .set_oncanplaythrough = &set_oncanplaythrough,
-        .set_onchange = &set_onchange,
-        .set_onclick = &set_onclick,
-        .set_onclose = &set_onclose,
-        .set_oncommand = &set_oncommand,
-        .set_oncontextlost = &set_oncontextlost,
-        .set_oncontextmenu = &set_oncontextmenu,
-        .set_oncontextrestored = &set_oncontextrestored,
-        .set_oncopy = &set_oncopy,
-        .set_oncuechange = &set_oncuechange,
-        .set_oncut = &set_oncut,
-        .set_ondblclick = &set_ondblclick,
-        .set_ondevicemotion = &set_ondevicemotion,
-        .set_ondeviceorientation = &set_ondeviceorientation,
-        .set_ondeviceorientationabsolute = &set_ondeviceorientationabsolute,
-        .set_ondrag = &set_ondrag,
-        .set_ondragend = &set_ondragend,
-        .set_ondragenter = &set_ondragenter,
-        .set_ondragleave = &set_ondragleave,
-        .set_ondragover = &set_ondragover,
-        .set_ondragstart = &set_ondragstart,
-        .set_ondrop = &set_ondrop,
-        .set_ondurationchange = &set_ondurationchange,
-        .set_onemptied = &set_onemptied,
-        .set_onended = &set_onended,
-        .set_onerror = &set_onerror,
-        .set_onfencedtreeclick = &set_onfencedtreeclick,
-        .set_onfocus = &set_onfocus,
-        .set_onformdata = &set_onformdata,
-        .set_ongamepadconnected = &set_ongamepadconnected,
-        .set_ongamepaddisconnected = &set_ongamepaddisconnected,
-        .set_ongotpointercapture = &set_ongotpointercapture,
-        .set_onhashchange = &set_onhashchange,
-        .set_oninput = &set_oninput,
-        .set_oninstallresult = &set_oninstallresult,
-        .set_oninvalid = &set_oninvalid,
-        .set_onkeydown = &set_onkeydown,
-        .set_onkeypress = &set_onkeypress,
-        .set_onkeyup = &set_onkeyup,
-        .set_onlanguagechange = &set_onlanguagechange,
-        .set_onload = &set_onload,
-        .set_onloadeddata = &set_onloadeddata,
-        .set_onloadedmetadata = &set_onloadedmetadata,
-        .set_onloadstart = &set_onloadstart,
-        .set_onlostpointercapture = &set_onlostpointercapture,
-        .set_onmessage = &set_onmessage,
-        .set_onmessageerror = &set_onmessageerror,
-        .set_onmousedown = &set_onmousedown,
-        .set_onmouseenter = &set_onmouseenter,
-        .set_onmouseleave = &set_onmouseleave,
-        .set_onmousemove = &set_onmousemove,
-        .set_onmouseout = &set_onmouseout,
-        .set_onmouseover = &set_onmouseover,
-        .set_onmouseup = &set_onmouseup,
-        .set_onoffline = &set_onoffline,
-        .set_ononline = &set_ononline,
-        .set_onorientationchange = &set_onorientationchange,
-        .set_onpagehide = &set_onpagehide,
-        .set_onpagereveal = &set_onpagereveal,
-        .set_onpageshow = &set_onpageshow,
-        .set_onpageswap = &set_onpageswap,
-        .set_onpaste = &set_onpaste,
-        .set_onpause = &set_onpause,
-        .set_onplay = &set_onplay,
-        .set_onplaying = &set_onplaying,
-        .set_onpointercancel = &set_onpointercancel,
-        .set_onpointerdown = &set_onpointerdown,
-        .set_onpointerenter = &set_onpointerenter,
-        .set_onpointerleave = &set_onpointerleave,
-        .set_onpointermove = &set_onpointermove,
-        .set_onpointerout = &set_onpointerout,
-        .set_onpointerover = &set_onpointerover,
-        .set_onpointerrawupdate = &set_onpointerrawupdate,
-        .set_onpointerup = &set_onpointerup,
-        .set_onpopstate = &set_onpopstate,
-        .set_onportalactivate = &set_onportalactivate,
-        .set_onprogress = &set_onprogress,
-        .set_onratechange = &set_onratechange,
-        .set_onrejectionhandled = &set_onrejectionhandled,
-        .set_onreset = &set_onreset,
-        .set_onresize = &set_onresize,
-        .set_onscroll = &set_onscroll,
-        .set_onscrollend = &set_onscrollend,
-        .set_onsecuritypolicyviolation = &set_onsecuritypolicyviolation,
-        .set_onseeked = &set_onseeked,
-        .set_onseeking = &set_onseeking,
-        .set_onselect = &set_onselect,
-        .set_onselectionchange = &set_onselectionchange,
-        .set_onselectstart = &set_onselectstart,
-        .set_onslotchange = &set_onslotchange,
-        .set_onsnapchanged = &set_onsnapchanged,
-        .set_onsnapchanging = &set_onsnapchanging,
-        .set_onstalled = &set_onstalled,
-        .set_onstorage = &set_onstorage,
-        .set_onsubmit = &set_onsubmit,
-        .set_onsuspend = &set_onsuspend,
-        .set_ontimeupdate = &set_ontimeupdate,
-        .set_ontoggle = &set_ontoggle,
-        .set_ontouchcancel = &set_ontouchcancel,
-        .set_ontouchend = &set_ontouchend,
-        .set_ontouchmove = &set_ontouchmove,
-        .set_ontouchstart = &set_ontouchstart,
-        .set_ontransitioncancel = &set_ontransitioncancel,
-        .set_ontransitionend = &set_ontransitionend,
-        .set_ontransitionrun = &set_ontransitionrun,
-        .set_ontransitionstart = &set_ontransitionstart,
-        .set_onunhandledrejection = &set_onunhandledrejection,
-        .set_onunload = &set_onunload,
-        .set_onvolumechange = &set_onvolumechange,
-        .set_onwaiting = &set_onwaiting,
-        .set_onwebkitanimationend = &set_onwebkitanimationend,
-        .set_onwebkitanimationiteration = &set_onwebkitanimationiteration,
-        .set_onwebkitanimationstart = &set_onwebkitanimationstart,
-        .set_onwebkittransitionend = &set_onwebkittransitionend,
-        .set_onwheel = &set_onwheel,
-        .set_opener = &set_opener,
-        .set_origin = &set_origin,
-        .set_outerHeight = &set_outerHeight,
-        .set_outerWidth = &set_outerWidth,
-        .set_pageXOffset = &set_pageXOffset,
-        .set_pageYOffset = &set_pageYOffset,
-        .set_parent = &set_parent,
-        .set_performance = &set_performance,
-        .set_personalbar = &set_personalbar,
-        .set_scheduler = &set_scheduler,
-        .set_screen = &set_screen,
-        .set_screenLeft = &set_screenLeft,
-        .set_screenTop = &set_screenTop,
-        .set_screenX = &set_screenX,
-        .set_screenY = &set_screenY,
-        .set_scrollX = &set_scrollX,
-        .set_scrollY = &set_scrollY,
-        .set_scrollbars = &set_scrollbars,
-        .set_self = &set_self,
-        .set_status = &set_status,
-        .set_statusbar = &set_statusbar,
-        .set_toolbar = &set_toolbar,
-        .set_viewport = &set_viewport,
-        .set_visualViewport = &set_visualViewport,
+        .set_clientInformation = if (implemented.set_clientInformation) &set_clientInformation else null,
+        .set_devicePixelRatio = if (implemented.set_devicePixelRatio) &set_devicePixelRatio else null,
+        .set_event = if (implemented.set_event) &set_event else null,
+        .set_external = if (implemented.set_external) &set_external else null,
+        .set_frames = if (implemented.set_frames) &set_frames else null,
+        .set_innerHeight = if (implemented.set_innerHeight) &set_innerHeight else null,
+        .set_innerWidth = if (implemented.set_innerWidth) &set_innerWidth else null,
+        .set_length = if (implemented.set_length) &set_length else null,
+        .set_location = if (implemented.set_location) &set_location else null,
+        .set_locationbar = if (implemented.set_locationbar) &set_locationbar else null,
+        .set_menubar = if (implemented.set_menubar) &set_menubar else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_navigation = if (implemented.set_navigation) &set_navigation else null,
+        .set_onabort = if (implemented.set_onabort) &set_onabort else null,
+        .set_onafterprint = if (implemented.set_onafterprint) &set_onafterprint else null,
+        .set_onanimationcancel = if (implemented.set_onanimationcancel) &set_onanimationcancel else null,
+        .set_onanimationend = if (implemented.set_onanimationend) &set_onanimationend else null,
+        .set_onanimationiteration = if (implemented.set_onanimationiteration) &set_onanimationiteration else null,
+        .set_onanimationstart = if (implemented.set_onanimationstart) &set_onanimationstart else null,
+        .set_onappinstalled = if (implemented.set_onappinstalled) &set_onappinstalled else null,
+        .set_onauxclick = if (implemented.set_onauxclick) &set_onauxclick else null,
+        .set_onbeforeinput = if (implemented.set_onbeforeinput) &set_onbeforeinput else null,
+        .set_onbeforeinstallprompt = if (implemented.set_onbeforeinstallprompt) &set_onbeforeinstallprompt else null,
+        .set_onbeforematch = if (implemented.set_onbeforematch) &set_onbeforematch else null,
+        .set_onbeforeprint = if (implemented.set_onbeforeprint) &set_onbeforeprint else null,
+        .set_onbeforetoggle = if (implemented.set_onbeforetoggle) &set_onbeforetoggle else null,
+        .set_onbeforeunload = if (implemented.set_onbeforeunload) &set_onbeforeunload else null,
+        .set_onbeforexrselect = if (implemented.set_onbeforexrselect) &set_onbeforexrselect else null,
+        .set_onblur = if (implemented.set_onblur) &set_onblur else null,
+        .set_oncancel = if (implemented.set_oncancel) &set_oncancel else null,
+        .set_oncanplay = if (implemented.set_oncanplay) &set_oncanplay else null,
+        .set_oncanplaythrough = if (implemented.set_oncanplaythrough) &set_oncanplaythrough else null,
+        .set_onchange = if (implemented.set_onchange) &set_onchange else null,
+        .set_onclick = if (implemented.set_onclick) &set_onclick else null,
+        .set_onclose = if (implemented.set_onclose) &set_onclose else null,
+        .set_oncommand = if (implemented.set_oncommand) &set_oncommand else null,
+        .set_oncontextlost = if (implemented.set_oncontextlost) &set_oncontextlost else null,
+        .set_oncontextmenu = if (implemented.set_oncontextmenu) &set_oncontextmenu else null,
+        .set_oncontextrestored = if (implemented.set_oncontextrestored) &set_oncontextrestored else null,
+        .set_oncopy = if (implemented.set_oncopy) &set_oncopy else null,
+        .set_oncuechange = if (implemented.set_oncuechange) &set_oncuechange else null,
+        .set_oncut = if (implemented.set_oncut) &set_oncut else null,
+        .set_ondblclick = if (implemented.set_ondblclick) &set_ondblclick else null,
+        .set_ondevicemotion = if (implemented.set_ondevicemotion) &set_ondevicemotion else null,
+        .set_ondeviceorientation = if (implemented.set_ondeviceorientation) &set_ondeviceorientation else null,
+        .set_ondeviceorientationabsolute = if (implemented.set_ondeviceorientationabsolute) &set_ondeviceorientationabsolute else null,
+        .set_ondrag = if (implemented.set_ondrag) &set_ondrag else null,
+        .set_ondragend = if (implemented.set_ondragend) &set_ondragend else null,
+        .set_ondragenter = if (implemented.set_ondragenter) &set_ondragenter else null,
+        .set_ondragleave = if (implemented.set_ondragleave) &set_ondragleave else null,
+        .set_ondragover = if (implemented.set_ondragover) &set_ondragover else null,
+        .set_ondragstart = if (implemented.set_ondragstart) &set_ondragstart else null,
+        .set_ondrop = if (implemented.set_ondrop) &set_ondrop else null,
+        .set_ondurationchange = if (implemented.set_ondurationchange) &set_ondurationchange else null,
+        .set_onemptied = if (implemented.set_onemptied) &set_onemptied else null,
+        .set_onended = if (implemented.set_onended) &set_onended else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onfencedtreeclick = if (implemented.set_onfencedtreeclick) &set_onfencedtreeclick else null,
+        .set_onfocus = if (implemented.set_onfocus) &set_onfocus else null,
+        .set_onformdata = if (implemented.set_onformdata) &set_onformdata else null,
+        .set_ongamepadconnected = if (implemented.set_ongamepadconnected) &set_ongamepadconnected else null,
+        .set_ongamepaddisconnected = if (implemented.set_ongamepaddisconnected) &set_ongamepaddisconnected else null,
+        .set_ongotpointercapture = if (implemented.set_ongotpointercapture) &set_ongotpointercapture else null,
+        .set_onhashchange = if (implemented.set_onhashchange) &set_onhashchange else null,
+        .set_oninput = if (implemented.set_oninput) &set_oninput else null,
+        .set_oninstallresult = if (implemented.set_oninstallresult) &set_oninstallresult else null,
+        .set_oninvalid = if (implemented.set_oninvalid) &set_oninvalid else null,
+        .set_onkeydown = if (implemented.set_onkeydown) &set_onkeydown else null,
+        .set_onkeypress = if (implemented.set_onkeypress) &set_onkeypress else null,
+        .set_onkeyup = if (implemented.set_onkeyup) &set_onkeyup else null,
+        .set_onlanguagechange = if (implemented.set_onlanguagechange) &set_onlanguagechange else null,
+        .set_onload = if (implemented.set_onload) &set_onload else null,
+        .set_onloadeddata = if (implemented.set_onloadeddata) &set_onloadeddata else null,
+        .set_onloadedmetadata = if (implemented.set_onloadedmetadata) &set_onloadedmetadata else null,
+        .set_onloadstart = if (implemented.set_onloadstart) &set_onloadstart else null,
+        .set_onlostpointercapture = if (implemented.set_onlostpointercapture) &set_onlostpointercapture else null,
+        .set_onmessage = if (implemented.set_onmessage) &set_onmessage else null,
+        .set_onmessageerror = if (implemented.set_onmessageerror) &set_onmessageerror else null,
+        .set_onmousedown = if (implemented.set_onmousedown) &set_onmousedown else null,
+        .set_onmouseenter = if (implemented.set_onmouseenter) &set_onmouseenter else null,
+        .set_onmouseleave = if (implemented.set_onmouseleave) &set_onmouseleave else null,
+        .set_onmousemove = if (implemented.set_onmousemove) &set_onmousemove else null,
+        .set_onmouseout = if (implemented.set_onmouseout) &set_onmouseout else null,
+        .set_onmouseover = if (implemented.set_onmouseover) &set_onmouseover else null,
+        .set_onmouseup = if (implemented.set_onmouseup) &set_onmouseup else null,
+        .set_onoffline = if (implemented.set_onoffline) &set_onoffline else null,
+        .set_ononline = if (implemented.set_ononline) &set_ononline else null,
+        .set_onorientationchange = if (implemented.set_onorientationchange) &set_onorientationchange else null,
+        .set_onpagehide = if (implemented.set_onpagehide) &set_onpagehide else null,
+        .set_onpagereveal = if (implemented.set_onpagereveal) &set_onpagereveal else null,
+        .set_onpageshow = if (implemented.set_onpageshow) &set_onpageshow else null,
+        .set_onpageswap = if (implemented.set_onpageswap) &set_onpageswap else null,
+        .set_onpaste = if (implemented.set_onpaste) &set_onpaste else null,
+        .set_onpause = if (implemented.set_onpause) &set_onpause else null,
+        .set_onplay = if (implemented.set_onplay) &set_onplay else null,
+        .set_onplaying = if (implemented.set_onplaying) &set_onplaying else null,
+        .set_onpointercancel = if (implemented.set_onpointercancel) &set_onpointercancel else null,
+        .set_onpointerdown = if (implemented.set_onpointerdown) &set_onpointerdown else null,
+        .set_onpointerenter = if (implemented.set_onpointerenter) &set_onpointerenter else null,
+        .set_onpointerleave = if (implemented.set_onpointerleave) &set_onpointerleave else null,
+        .set_onpointermove = if (implemented.set_onpointermove) &set_onpointermove else null,
+        .set_onpointerout = if (implemented.set_onpointerout) &set_onpointerout else null,
+        .set_onpointerover = if (implemented.set_onpointerover) &set_onpointerover else null,
+        .set_onpointerrawupdate = if (implemented.set_onpointerrawupdate) &set_onpointerrawupdate else null,
+        .set_onpointerup = if (implemented.set_onpointerup) &set_onpointerup else null,
+        .set_onpopstate = if (implemented.set_onpopstate) &set_onpopstate else null,
+        .set_onportalactivate = if (implemented.set_onportalactivate) &set_onportalactivate else null,
+        .set_onprogress = if (implemented.set_onprogress) &set_onprogress else null,
+        .set_onratechange = if (implemented.set_onratechange) &set_onratechange else null,
+        .set_onrejectionhandled = if (implemented.set_onrejectionhandled) &set_onrejectionhandled else null,
+        .set_onreset = if (implemented.set_onreset) &set_onreset else null,
+        .set_onresize = if (implemented.set_onresize) &set_onresize else null,
+        .set_onscroll = if (implemented.set_onscroll) &set_onscroll else null,
+        .set_onscrollend = if (implemented.set_onscrollend) &set_onscrollend else null,
+        .set_onsecuritypolicyviolation = if (implemented.set_onsecuritypolicyviolation) &set_onsecuritypolicyviolation else null,
+        .set_onseeked = if (implemented.set_onseeked) &set_onseeked else null,
+        .set_onseeking = if (implemented.set_onseeking) &set_onseeking else null,
+        .set_onselect = if (implemented.set_onselect) &set_onselect else null,
+        .set_onselectionchange = if (implemented.set_onselectionchange) &set_onselectionchange else null,
+        .set_onselectstart = if (implemented.set_onselectstart) &set_onselectstart else null,
+        .set_onslotchange = if (implemented.set_onslotchange) &set_onslotchange else null,
+        .set_onsnapchanged = if (implemented.set_onsnapchanged) &set_onsnapchanged else null,
+        .set_onsnapchanging = if (implemented.set_onsnapchanging) &set_onsnapchanging else null,
+        .set_onstalled = if (implemented.set_onstalled) &set_onstalled else null,
+        .set_onstorage = if (implemented.set_onstorage) &set_onstorage else null,
+        .set_onsubmit = if (implemented.set_onsubmit) &set_onsubmit else null,
+        .set_onsuspend = if (implemented.set_onsuspend) &set_onsuspend else null,
+        .set_ontimeupdate = if (implemented.set_ontimeupdate) &set_ontimeupdate else null,
+        .set_ontoggle = if (implemented.set_ontoggle) &set_ontoggle else null,
+        .set_ontouchcancel = if (implemented.set_ontouchcancel) &set_ontouchcancel else null,
+        .set_ontouchend = if (implemented.set_ontouchend) &set_ontouchend else null,
+        .set_ontouchmove = if (implemented.set_ontouchmove) &set_ontouchmove else null,
+        .set_ontouchstart = if (implemented.set_ontouchstart) &set_ontouchstart else null,
+        .set_ontransitioncancel = if (implemented.set_ontransitioncancel) &set_ontransitioncancel else null,
+        .set_ontransitionend = if (implemented.set_ontransitionend) &set_ontransitionend else null,
+        .set_ontransitionrun = if (implemented.set_ontransitionrun) &set_ontransitionrun else null,
+        .set_ontransitionstart = if (implemented.set_ontransitionstart) &set_ontransitionstart else null,
+        .set_onunhandledrejection = if (implemented.set_onunhandledrejection) &set_onunhandledrejection else null,
+        .set_onunload = if (implemented.set_onunload) &set_onunload else null,
+        .set_onvolumechange = if (implemented.set_onvolumechange) &set_onvolumechange else null,
+        .set_onwaiting = if (implemented.set_onwaiting) &set_onwaiting else null,
+        .set_onwebkitanimationend = if (implemented.set_onwebkitanimationend) &set_onwebkitanimationend else null,
+        .set_onwebkitanimationiteration = if (implemented.set_onwebkitanimationiteration) &set_onwebkitanimationiteration else null,
+        .set_onwebkitanimationstart = if (implemented.set_onwebkitanimationstart) &set_onwebkitanimationstart else null,
+        .set_onwebkittransitionend = if (implemented.set_onwebkittransitionend) &set_onwebkittransitionend else null,
+        .set_onwheel = if (implemented.set_onwheel) &set_onwheel else null,
+        .set_opener = if (implemented.set_opener) &set_opener else null,
+        .set_origin = if (implemented.set_origin) &set_origin else null,
+        .set_outerHeight = if (implemented.set_outerHeight) &set_outerHeight else null,
+        .set_outerWidth = if (implemented.set_outerWidth) &set_outerWidth else null,
+        .set_pageXOffset = if (implemented.set_pageXOffset) &set_pageXOffset else null,
+        .set_pageYOffset = if (implemented.set_pageYOffset) &set_pageYOffset else null,
+        .set_parent = if (implemented.set_parent) &set_parent else null,
+        .set_performance = if (implemented.set_performance) &set_performance else null,
+        .set_personalbar = if (implemented.set_personalbar) &set_personalbar else null,
+        .set_scheduler = if (implemented.set_scheduler) &set_scheduler else null,
+        .set_screen = if (implemented.set_screen) &set_screen else null,
+        .set_screenLeft = if (implemented.set_screenLeft) &set_screenLeft else null,
+        .set_screenTop = if (implemented.set_screenTop) &set_screenTop else null,
+        .set_screenX = if (implemented.set_screenX) &set_screenX else null,
+        .set_screenY = if (implemented.set_screenY) &set_screenY else null,
+        .set_scrollX = if (implemented.set_scrollX) &set_scrollX else null,
+        .set_scrollY = if (implemented.set_scrollY) &set_scrollY else null,
+        .set_scrollbars = if (implemented.set_scrollbars) &set_scrollbars else null,
+        .set_self = if (implemented.set_self) &set_self else null,
+        .set_status = if (implemented.set_status) &set_status else null,
+        .set_statusbar = if (implemented.set_statusbar) &set_statusbar else null,
+        .set_toolbar = if (implemented.set_toolbar) &set_toolbar else null,
+        .set_viewport = if (implemented.set_viewport) &set_viewport else null,
+        .set_visualViewport = if (implemented.set_visualViewport) &set_visualViewport else null,
 
-        .call_alert = &call_alert,
-        .call_atob = &call_atob,
-        .call_blur = &call_blur,
-        .call_btoa = &call_btoa,
-        .call_cancelAnimationFrame = &call_cancelAnimationFrame,
-        .call_cancelIdleCallback = &call_cancelIdleCallback,
-        .call_captureEvents = &call_captureEvents,
-        .call_clearInterval = &call_clearInterval,
-        .call_clearTimeout = &call_clearTimeout,
-        .call_close = &call_close,
-        .call_confirm = &call_confirm,
-        .call_createImageBitmap = &call_createImageBitmap,
-        .call_fetch = &call_fetch,
-        .call_fetchLater = &call_fetchLater,
-        .call_find = &call_find,
-        .call_focus = &call_focus,
-        .call_getComputedStyle = &call_getComputedStyle,
-        .call_getDigitalGoodsService = &call_getDigitalGoodsService,
-        .call_getScreenDetails = &call_getScreenDetails,
-        .call_getSelection = &call_getSelection,
-        .call_matchMedia = &call_matchMedia,
-        .call_maximize = &call_maximize,
-        .call_minimize = &call_minimize,
-        .call_moveBy = &call_moveBy,
-        .call_moveTo = &call_moveTo,
-        .call_navigate = &call_navigate,
-        .call_open = &call_open,
-        .call_postMessage = &call_postMessage,
-        .call_print = &call_print,
-        .call_prompt = &call_prompt,
-        .call_queryLocalFonts = &call_queryLocalFonts,
-        .call_queueMicrotask = &call_queueMicrotask,
-        .call_releaseEvents = &call_releaseEvents,
-        .call_reportError = &call_reportError,
-        .call_requestAnimationFrame = &call_requestAnimationFrame,
-        .call_requestIdleCallback = &call_requestIdleCallback,
-        .call_requestResize = &call_requestResize,
-        .call_resizeBy = &call_resizeBy,
-        .call_resizeTo = &call_resizeTo,
-        .call_restore = &call_restore,
-        .call_scroll = &call_scroll,
-        .call_scrollBy = &call_scrollBy,
-        .call_scrollTo = &call_scrollTo,
-        .call_setInterval = &call_setInterval,
-        .call_setResizable = &call_setResizable,
-        .call_setTimeout = &call_setTimeout,
-        .call_showDirectoryPicker = &call_showDirectoryPicker,
-        .call_showOpenFilePicker = &call_showOpenFilePicker,
-        .call_showSaveFilePicker = &call_showSaveFilePicker,
-        .call_stop = &call_stop,
-        .call_structuredClone = &call_structuredClone,
+        .call_alert = if (implemented.call_alert) &call_alert else null,
+        .call_atob = if (implemented.call_atob) &call_atob else null,
+        .call_blur = if (implemented.call_blur) &call_blur else null,
+        .call_btoa = if (implemented.call_btoa) &call_btoa else null,
+        .call_cancelAnimationFrame = if (implemented.call_cancelAnimationFrame) &call_cancelAnimationFrame else null,
+        .call_cancelIdleCallback = if (implemented.call_cancelIdleCallback) &call_cancelIdleCallback else null,
+        .call_captureEvents = if (implemented.call_captureEvents) &call_captureEvents else null,
+        .call_clearInterval = if (implemented.call_clearInterval) &call_clearInterval else null,
+        .call_clearTimeout = if (implemented.call_clearTimeout) &call_clearTimeout else null,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_confirm = if (implemented.call_confirm) &call_confirm else null,
+        .call_createImageBitmap = if (implemented.call_createImageBitmap) &call_createImageBitmap else null,
+        .call_fetch = if (implemented.call_fetch) &call_fetch else null,
+        .call_fetchLater = if (implemented.call_fetchLater) &call_fetchLater else null,
+        .call_find = if (implemented.call_find) &call_find else null,
+        .call_focus = if (implemented.call_focus) &call_focus else null,
+        .call_getComputedStyle = if (implemented.call_getComputedStyle) &call_getComputedStyle else null,
+        .call_getDigitalGoodsService = if (implemented.call_getDigitalGoodsService) &call_getDigitalGoodsService else null,
+        .call_getScreenDetails = if (implemented.call_getScreenDetails) &call_getScreenDetails else null,
+        .call_getSelection = if (implemented.call_getSelection) &call_getSelection else null,
+        .call_matchMedia = if (implemented.call_matchMedia) &call_matchMedia else null,
+        .call_maximize = if (implemented.call_maximize) &call_maximize else null,
+        .call_minimize = if (implemented.call_minimize) &call_minimize else null,
+        .call_moveBy = if (implemented.call_moveBy) &call_moveBy else null,
+        .call_moveTo = if (implemented.call_moveTo) &call_moveTo else null,
+        .call_navigate = if (implemented.call_navigate) &call_navigate else null,
+        .call_open = if (implemented.call_open) &call_open else null,
+        .call_postMessage = if (implemented.call_postMessage) &call_postMessage else null,
+        .call_print = if (implemented.call_print) &call_print else null,
+        .call_prompt = if (implemented.call_prompt) &call_prompt else null,
+        .call_queryLocalFonts = if (implemented.call_queryLocalFonts) &call_queryLocalFonts else null,
+        .call_queueMicrotask = if (implemented.call_queueMicrotask) &call_queueMicrotask else null,
+        .call_releaseEvents = if (implemented.call_releaseEvents) &call_releaseEvents else null,
+        .call_reportError = if (implemented.call_reportError) &call_reportError else null,
+        .call_requestAnimationFrame = if (implemented.call_requestAnimationFrame) &call_requestAnimationFrame else null,
+        .call_requestIdleCallback = if (implemented.call_requestIdleCallback) &call_requestIdleCallback else null,
+        .call_requestResize = if (implemented.call_requestResize) &call_requestResize else null,
+        .call_resizeBy = if (implemented.call_resizeBy) &call_resizeBy else null,
+        .call_resizeTo = if (implemented.call_resizeTo) &call_resizeTo else null,
+        .call_restore = if (implemented.call_restore) &call_restore else null,
+        .call_scroll = if (implemented.call_scroll) &call_scroll else null,
+        .call_scrollBy = if (implemented.call_scrollBy) &call_scrollBy else null,
+        .call_scrollTo = if (implemented.call_scrollTo) &call_scrollTo else null,
+        .call_setInterval = if (implemented.call_setInterval) &call_setInterval else null,
+        .call_setResizable = if (implemented.call_setResizable) &call_setResizable else null,
+        .call_setTimeout = if (implemented.call_setTimeout) &call_setTimeout else null,
+        .call_showDirectoryPicker = if (implemented.call_showDirectoryPicker) &call_showDirectoryPicker else null,
+        .call_showOpenFilePicker = if (implemented.call_showOpenFilePicker) &call_showOpenFilePicker else null,
+        .call_showSaveFilePicker = if (implemented.call_showSaveFilePicker) &call_showSaveFilePicker else null,
+        .call_stop = if (implemented.call_stop) &call_stop else null,
+        .call_structuredClone = if (implemented.call_structuredClone) &call_structuredClone else null,
 
         .deinit = &deinit,
     };
@@ -1243,11 +1245,13 @@ pub const Window = struct {
 
     /// Extended attributes: [LegacyUnforgeable]
     pub fn get_window(instance: *runtime.Instance) anyerror!WindowProxy {
+        if (comptime !implemented.get_window) @compileError("WindowImpl declares no get_window: Window.window is not implemented");
         return try WindowImpl.get_window(instance);
     }
 
     /// Extended attributes: [Replaceable]
     pub fn get_self(instance: *runtime.Instance) anyerror!WindowProxy {
+        if (comptime !implemented.get_self) @compileError("WindowImpl declares no get_self: Window.self is not implemented");
         return try WindowImpl.get_self(instance);
     }
 
@@ -1261,19 +1265,23 @@ pub const Window = struct {
 
     /// Extended attributes: [LegacyUnforgeable]
     pub fn get_document(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_document) @compileError("WindowImpl declares no get_document: Window.document is not implemented");
         return try WindowImpl.get_document(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("WindowImpl declares no get_name: Window.name is not implemented");
         return try WindowImpl.get_name(instance);
     }
 
     pub fn set_name(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_name) @compileError("WindowImpl declares no set_name: Window.name is not implemented");
         try WindowImpl.set_name(instance, value);
     }
 
     /// Extended attributes: [PutForwards=href], [LegacyUnforgeable]
     pub fn get_location(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_location) @compileError("WindowImpl declares no get_location: Window.location is not implemented");
         return try WindowImpl.get_location(instance);
     }
 
@@ -1289,11 +1297,13 @@ pub const Window = struct {
     }
 
     pub fn get_history(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_history) @compileError("WindowImpl declares no get_history: Window.history is not implemented");
         return try WindowImpl.get_history(instance);
     }
 
     /// Extended attributes: [Replaceable]
     pub fn get_navigation(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_navigation) @compileError("WindowImpl declares no get_navigation: Window.navigation is not implemented");
         return try WindowImpl.get_navigation(instance);
     }
 
@@ -1306,11 +1316,13 @@ pub const Window = struct {
     }
 
     pub fn get_customElements(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_customElements) @compileError("WindowImpl declares no get_customElements: Window.customElements is not implemented");
         return try WindowImpl.get_customElements(instance);
     }
 
     /// Extended attributes: [Replaceable]
     pub fn get_locationbar(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_locationbar) @compileError("WindowImpl declares no get_locationbar: Window.locationbar is not implemented");
         return try WindowImpl.get_locationbar(instance);
     }
 
@@ -1324,6 +1336,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_menubar(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_menubar) @compileError("WindowImpl declares no get_menubar: Window.menubar is not implemented");
         return try WindowImpl.get_menubar(instance);
     }
 
@@ -1337,6 +1350,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_personalbar(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_personalbar) @compileError("WindowImpl declares no get_personalbar: Window.personalbar is not implemented");
         return try WindowImpl.get_personalbar(instance);
     }
 
@@ -1350,6 +1364,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_scrollbars(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_scrollbars) @compileError("WindowImpl declares no get_scrollbars: Window.scrollbars is not implemented");
         return try WindowImpl.get_scrollbars(instance);
     }
 
@@ -1363,6 +1378,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_statusbar(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_statusbar) @compileError("WindowImpl declares no get_statusbar: Window.statusbar is not implemented");
         return try WindowImpl.get_statusbar(instance);
     }
 
@@ -1376,6 +1392,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_toolbar(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_toolbar) @compileError("WindowImpl declares no get_toolbar: Window.toolbar is not implemented");
         return try WindowImpl.get_toolbar(instance);
     }
 
@@ -1388,19 +1405,23 @@ pub const Window = struct {
     }
 
     pub fn get_status(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_status) @compileError("WindowImpl declares no get_status: Window.status is not implemented");
         return try WindowImpl.get_status(instance);
     }
 
     pub fn set_status(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_status) @compileError("WindowImpl declares no set_status: Window.status is not implemented");
         try WindowImpl.set_status(instance, value);
     }
 
     pub fn get_closed(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_closed) @compileError("WindowImpl declares no get_closed: Window.closed is not implemented");
         return try WindowImpl.get_closed(instance);
     }
 
     /// Extended attributes: [Replaceable]
     pub fn get_frames(instance: *runtime.Instance) anyerror!WindowProxy {
+        if (comptime !implemented.get_frames) @compileError("WindowImpl declares no get_frames: Window.frames is not implemented");
         return try WindowImpl.get_frames(instance);
     }
 
@@ -1414,6 +1435,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("WindowImpl declares no get_length: Window.length is not implemented");
         return try WindowImpl.get_length(instance);
     }
 
@@ -1427,19 +1449,23 @@ pub const Window = struct {
 
     /// Extended attributes: [LegacyUnforgeable]
     pub fn get_top(instance: *runtime.Instance) anyerror!?WindowProxy {
+        if (comptime !implemented.get_top) @compileError("WindowImpl declares no get_top: Window.top is not implemented");
         return try WindowImpl.get_top(instance);
     }
 
     pub fn get_opener(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_opener) @compileError("WindowImpl declares no get_opener: Window.opener is not implemented");
         return try WindowImpl.get_opener(instance);
     }
 
     pub fn set_opener(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_opener) @compileError("WindowImpl declares no set_opener: Window.opener is not implemented");
         try WindowImpl.set_opener(instance, value);
     }
 
     /// Extended attributes: [Replaceable]
     pub fn get_parent(instance: *runtime.Instance) anyerror!?WindowProxy {
+        if (comptime !implemented.get_parent) @compileError("WindowImpl declares no get_parent: Window.parent is not implemented");
         return try WindowImpl.get_parent(instance);
     }
 
@@ -1452,15 +1478,18 @@ pub const Window = struct {
     }
 
     pub fn get_frameElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_frameElement) @compileError("WindowImpl declares no get_frameElement: Window.frameElement is not implemented");
         return try WindowImpl.get_frameElement(instance);
     }
 
     pub fn get_navigator(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_navigator) @compileError("WindowImpl declares no get_navigator: Window.navigator is not implemented");
         return try WindowImpl.get_navigator(instance);
     }
 
     /// Extended attributes: [Replaceable]
     pub fn get_clientInformation(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_clientInformation) @compileError("WindowImpl declares no get_clientInformation: Window.clientInformation is not implemented");
         return try WindowImpl.get_clientInformation(instance);
     }
 
@@ -1473,14 +1502,17 @@ pub const Window = struct {
     }
 
     pub fn get_originAgentCluster(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_originAgentCluster) @compileError("WindowImpl declares no get_originAgentCluster: Window.originAgentCluster is not implemented");
         return try WindowImpl.get_originAgentCluster(instance);
     }
 
     pub fn get_credentialless(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_credentialless) @compileError("WindowImpl declares no get_credentialless: Window.credentialless is not implemented");
         return try WindowImpl.get_credentialless(instance);
     }
 
     pub fn get_orientation(instance: *runtime.Instance) anyerror!i16 {
+        if (comptime !implemented.get_orientation) @compileError("WindowImpl declares no get_orientation: Window.orientation is not implemented");
         return try WindowImpl.get_orientation(instance);
     }
 
@@ -1498,6 +1530,7 @@ pub const Window = struct {
 
     /// Extended attributes: [SameObject], [SecureContext]
     pub fn get_cookieStore(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_cookieStore) @compileError("WindowImpl declares no get_cookieStore: Window.cookieStore is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_cookieStore) |cached| {
@@ -1510,11 +1543,13 @@ pub const Window = struct {
     }
 
     pub fn get_crashReport(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_crashReport) @compileError("WindowImpl declares no get_crashReport: Window.crashReport is not implemented");
         return try WindowImpl.get_crashReport(instance);
     }
 
     /// Extended attributes: [SameObject], [Replaceable]
     pub fn get_viewport(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_viewport) @compileError("WindowImpl declares no get_viewport: Window.viewport is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_viewport) |cached| {
@@ -1536,6 +1571,7 @@ pub const Window = struct {
 
     /// Extended attributes: [SameObject], [Replaceable]
     pub fn get_screen(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_screen) @compileError("WindowImpl declares no get_screen: Window.screen is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_screen) |cached| {
@@ -1557,6 +1593,7 @@ pub const Window = struct {
 
     /// Extended attributes: [SameObject], [Replaceable]
     pub fn get_visualViewport(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_visualViewport) @compileError("WindowImpl declares no get_visualViewport: Window.visualViewport is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_visualViewport) |cached| {
@@ -1578,6 +1615,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_innerWidth(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_innerWidth) @compileError("WindowImpl declares no get_innerWidth: Window.innerWidth is not implemented");
         return try WindowImpl.get_innerWidth(instance);
     }
 
@@ -1591,6 +1629,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_innerHeight(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_innerHeight) @compileError("WindowImpl declares no get_innerHeight: Window.innerHeight is not implemented");
         return try WindowImpl.get_innerHeight(instance);
     }
 
@@ -1604,6 +1643,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_scrollX(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_scrollX) @compileError("WindowImpl declares no get_scrollX: Window.scrollX is not implemented");
         return try WindowImpl.get_scrollX(instance);
     }
 
@@ -1617,6 +1657,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_pageXOffset(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_pageXOffset) @compileError("WindowImpl declares no get_pageXOffset: Window.pageXOffset is not implemented");
         return try WindowImpl.get_pageXOffset(instance);
     }
 
@@ -1630,6 +1671,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_scrollY(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_scrollY) @compileError("WindowImpl declares no get_scrollY: Window.scrollY is not implemented");
         return try WindowImpl.get_scrollY(instance);
     }
 
@@ -1643,6 +1685,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_pageYOffset(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_pageYOffset) @compileError("WindowImpl declares no get_pageYOffset: Window.pageYOffset is not implemented");
         return try WindowImpl.get_pageYOffset(instance);
     }
 
@@ -1656,6 +1699,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_screenX(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_screenX) @compileError("WindowImpl declares no get_screenX: Window.screenX is not implemented");
         return try WindowImpl.get_screenX(instance);
     }
 
@@ -1669,6 +1713,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_screenLeft(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_screenLeft) @compileError("WindowImpl declares no get_screenLeft: Window.screenLeft is not implemented");
         return try WindowImpl.get_screenLeft(instance);
     }
 
@@ -1682,6 +1727,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_screenY(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_screenY) @compileError("WindowImpl declares no get_screenY: Window.screenY is not implemented");
         return try WindowImpl.get_screenY(instance);
     }
 
@@ -1695,6 +1741,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_screenTop(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_screenTop) @compileError("WindowImpl declares no get_screenTop: Window.screenTop is not implemented");
         return try WindowImpl.get_screenTop(instance);
     }
 
@@ -1708,6 +1755,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_outerWidth(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_outerWidth) @compileError("WindowImpl declares no get_outerWidth: Window.outerWidth is not implemented");
         return try WindowImpl.get_outerWidth(instance);
     }
 
@@ -1721,6 +1769,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_outerHeight(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_outerHeight) @compileError("WindowImpl declares no get_outerHeight: Window.outerHeight is not implemented");
         return try WindowImpl.get_outerHeight(instance);
     }
 
@@ -1734,6 +1783,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_devicePixelRatio(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_devicePixelRatio) @compileError("WindowImpl declares no get_devicePixelRatio: Window.devicePixelRatio is not implemented");
         return try WindowImpl.get_devicePixelRatio(instance);
     }
 
@@ -1747,6 +1797,7 @@ pub const Window = struct {
 
     /// Extended attributes: [SameObject], [SecureContext], [Exposed=Window]
     pub fn get_documentPictureInPicture(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_documentPictureInPicture) @compileError("WindowImpl declares no get_documentPictureInPicture: Window.documentPictureInPicture is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_documentPictureInPicture) |cached| {
@@ -1760,6 +1811,7 @@ pub const Window = struct {
 
     /// Extended attributes: [Replaceable]
     pub fn get_event(instance: *runtime.Instance) anyerror!EventOrUndefined {
+        if (comptime !implemented.get_event) @compileError("WindowImpl declares no get_event: Window.event is not implemented");
         return try WindowImpl.get_event(instance);
     }
 
@@ -1772,11 +1824,13 @@ pub const Window = struct {
     }
 
     pub fn get_fence(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_fence) @compileError("WindowImpl declares no get_fence: Window.fence is not implemented");
         return try WindowImpl.get_fence(instance);
     }
 
     /// Extended attributes: [Replaceable], [SameObject]
     pub fn get_external(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_external) @compileError("WindowImpl declares no get_external: Window.external is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_external) |cached| {
@@ -1853,11 +1907,13 @@ pub const Window = struct {
     }
 
     pub fn get_portalHost(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_portalHost) @compileError("WindowImpl declares no get_portalHost: Window.portalHost is not implemented");
         return try WindowImpl.get_portalHost(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_speechSynthesis(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_speechSynthesis) @compileError("WindowImpl declares no get_speechSynthesis: Window.speechSynthesis is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_speechSynthesis) |cached| {
@@ -1870,6 +1926,7 @@ pub const Window = struct {
     }
 
     pub fn get_launchQueue(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_launchQueue) @compileError("WindowImpl declares no get_launchQueue: Window.launchQueue is not implemented");
         return try WindowImpl.get_launchQueue(instance);
     }
 
@@ -2340,28 +2397,39 @@ pub const Window = struct {
     pub const call_structuredClone = mixins.WindowOrWorkerGlobalScope.call_structuredClone;
 
     pub fn call_requestResize(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_requestResize) @compileError("WindowImpl declares no call_requestResize: Window.requestResize is not implemented");
         return try WindowImpl.call_requestResize(instance);
     }
 
     pub const call_atob = mixins.WindowOrWorkerGlobalScope.call_atob;
 
     pub fn call_open(instance: *runtime.Instance, url: webidl.Opt(runtime.USVString), target: webidl.Opt(runtime.DOMString), features: webidl.Opt(runtime.DOMString)) anyerror!?WindowProxy {
+        if (comptime !implemented.call_open) @compileError("WindowImpl declares no call_open: Window.open is not implemented");
+
         return try WindowImpl.call_open(instance, url, target, features);
     }
 
     pub fn call_moveTo(instance: *runtime.Instance, x: i32, y: i32) anyerror!void {
+        if (comptime !implemented.call_moveTo) @compileError("WindowImpl declares no call_moveTo: Window.moveTo is not implemented");
+
         return try WindowImpl.call_moveTo(instance, x, y);
     }
 
     pub fn call_confirm(instance: *runtime.Instance, message: webidl.Opt(runtime.DOMString)) anyerror!bool {
+        if (comptime !implemented.call_confirm) @compileError("WindowImpl declares no call_confirm: Window.confirm is not implemented");
+
         return try WindowImpl.call_confirm(instance, message);
     }
 
     pub fn call_requestIdleCallback(instance: *runtime.Instance, callback: IdleRequestCallback, options: webidl.Opt(IdleRequestOptions)) anyerror!u32 {
+        if (comptime !implemented.call_requestIdleCallback) @compileError("WindowImpl declares no call_requestIdleCallback: Window.requestIdleCallback is not implemented");
+
         return try WindowImpl.call_requestIdleCallback(instance, callback, options);
     }
 
     pub fn call_cancelIdleCallback(instance: *runtime.Instance, handle: u32) anyerror!void {
+        if (comptime !implemented.call_cancelIdleCallback) @compileError("WindowImpl declares no call_cancelIdleCallback: Window.cancelIdleCallback is not implemented");
+
         return try WindowImpl.call_cancelIdleCallback(instance, handle);
     }
 
@@ -2369,36 +2437,45 @@ pub const Window = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn call_getScreenDetails(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getScreenDetails) @compileError("WindowImpl declares no call_getScreenDetails: Window.getScreenDetails is not implemented");
         return try WindowImpl.call_getScreenDetails(instance);
     }
 
     pub const call_clearTimeout = mixins.WindowOrWorkerGlobalScope.call_clearTimeout;
 
     pub fn call_prompt(instance: *runtime.Instance, message: webidl.Opt(runtime.DOMString), default: webidl.Opt(runtime.DOMString)) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_prompt) @compileError("WindowImpl declares no call_prompt: Window.prompt is not implemented");
+
         return try WindowImpl.call_prompt(instance, message, default);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_matchMedia(instance: *runtime.Instance, query: CSSOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_matchMedia) @compileError("WindowImpl declares no call_matchMedia: Window.matchMedia is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try WindowImpl.call_matchMedia(instance, query);
     }
 
     pub fn call_alert(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_alert) @compileError("WindowImpl declares no call_alert: Window.alert is not implemented");
         return try WindowImpl.call_alert(instance);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("WindowImpl declares no call_close: Window.close is not implemented");
         return try WindowImpl.call_close(instance);
     }
 
     pub fn call_moveBy(instance: *runtime.Instance, x: i32, y: i32) anyerror!void {
+        if (comptime !implemented.call_moveBy) @compileError("WindowImpl declares no call_moveBy: Window.moveBy is not implemented");
+
         return try WindowImpl.call_moveBy(instance, x, y);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_maximize(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_maximize) @compileError("WindowImpl declares no call_maximize: Window.maximize is not implemented");
         return try WindowImpl.call_maximize(instance);
     }
 
@@ -2407,20 +2484,26 @@ pub const Window = struct {
     pub const call_createImageBitmap = mixins.WindowOrWorkerGlobalScope.call_createImageBitmap;
 
     pub fn call_print(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_print) @compileError("WindowImpl declares no call_print: Window.print is not implemented");
         return try WindowImpl.call_print(instance);
     }
 
     pub fn call_navigate(instance: *runtime.Instance, dir: SpatialNavigationDirection) anyerror!void {
+        if (comptime !implemented.call_navigate) @compileError("WindowImpl declares no call_navigate: Window.navigate is not implemented");
+
         return try WindowImpl.call_navigate(instance, dir);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_showOpenFilePicker(instance: *runtime.Instance, options: webidl.Opt(OpenFilePickerOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_showOpenFilePicker) @compileError("WindowImpl declares no call_showOpenFilePicker: Window.showOpenFilePicker is not implemented");
+
         return try WindowImpl.call_showOpenFilePicker(instance, options);
     }
 
     /// Extended attributes: [NewObject], [SecureContext]
     pub fn call_fetchLater(instance: *runtime.Instance, input: RequestInfo, init_data: webidl.Opt(DeferredRequestInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_fetchLater) @compileError("WindowImpl declares no call_fetchLater: Window.fetchLater is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try WindowImpl.call_fetchLater(instance, input, init_data);
@@ -2428,10 +2511,13 @@ pub const Window = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn call_minimize(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_minimize) @compileError("WindowImpl declares no call_minimize: Window.minimize is not implemented");
         return try WindowImpl.call_minimize(instance);
     }
 
     pub fn call_scroll(instance: *runtime.Instance, options: webidl.Opt(ScrollToOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_scroll) @compileError("WindowImpl declares no call_scroll: Window.scroll is not implemented");
+
         return try WindowImpl.call_scroll(instance, options);
     }
 
@@ -2441,6 +2527,8 @@ pub const Window = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn call_showSaveFilePicker(instance: *runtime.Instance, options: webidl.Opt(SaveFilePickerOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_showSaveFilePicker) @compileError("WindowImpl declares no call_showSaveFilePicker: Window.showSaveFilePicker is not implemented");
+
         return try WindowImpl.call_showSaveFilePicker(instance, options);
     }
 
@@ -2449,86 +2537,114 @@ pub const Window = struct {
     pub const call_requestAnimationFrame = mixins.AnimationFrameProvider.call_requestAnimationFrame;
 
     pub fn call_focus(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_focus) @compileError("WindowImpl declares no call_focus: Window.focus is not implemented");
         return try WindowImpl.call_focus(instance);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_getDigitalGoodsService(instance: *runtime.Instance, serviceProvider: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getDigitalGoodsService) @compileError("WindowImpl declares no call_getDigitalGoodsService: Window.getDigitalGoodsService is not implemented");
+
         return try WindowImpl.call_getDigitalGoodsService(instance, serviceProvider);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_setResizable(instance: *runtime.Instance, resizable: bool) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_setResizable) @compileError("WindowImpl declares no call_setResizable: Window.setResizable is not implemented");
+
         return try WindowImpl.call_setResizable(instance, resizable);
     }
 
     pub fn call_find(instance: *runtime.Instance, string: webidl.Opt(runtime.DOMString), caseSensitive: webidl.Opt(bool), backwards: webidl.Opt(bool), wrap: webidl.Opt(bool), wholeWord: webidl.Opt(bool), searchInFrames: webidl.Opt(bool), showDialog: webidl.Opt(bool)) anyerror!bool {
+        if (comptime !implemented.call_find) @compileError("WindowImpl declares no call_find: Window.find is not implemented");
+
         return try WindowImpl.call_find(instance, string, caseSensitive, backwards, wrap, wholeWord, searchInFrames, showDialog);
     }
 
     pub fn call_blur(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_blur) @compileError("WindowImpl declares no call_blur: Window.blur is not implemented");
         return try WindowImpl.call_blur(instance);
     }
 
     pub fn call_captureEvents(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_captureEvents) @compileError("WindowImpl declares no call_captureEvents: Window.captureEvents is not implemented");
         return try WindowImpl.call_captureEvents(instance);
     }
 
     pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, targetOrigin: runtime.USVString, transfer: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_postMessage) @compileError("WindowImpl declares no call_postMessage: Window.postMessage is not implemented");
+
         return try WindowImpl.call_postMessage(instance, message, targetOrigin, transfer);
     }
 
     pub fn call_scrollBy(instance: *runtime.Instance, options: webidl.Opt(ScrollToOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_scrollBy) @compileError("WindowImpl declares no call_scrollBy: Window.scrollBy is not implemented");
+
         return try WindowImpl.call_scrollBy(instance, options);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_queryLocalFonts(instance: *runtime.Instance, options: webidl.Opt(QueryOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_queryLocalFonts) @compileError("WindowImpl declares no call_queryLocalFonts: Window.queryLocalFonts is not implemented");
+
         return try WindowImpl.call_queryLocalFonts(instance, options);
     }
 
     pub fn call_releaseEvents(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_releaseEvents) @compileError("WindowImpl declares no call_releaseEvents: Window.releaseEvents is not implemented");
         return try WindowImpl.call_releaseEvents(instance);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_showDirectoryPicker(instance: *runtime.Instance, options: webidl.Opt(DirectoryPickerOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_showDirectoryPicker) @compileError("WindowImpl declares no call_showDirectoryPicker: Window.showDirectoryPicker is not implemented");
+
         return try WindowImpl.call_showDirectoryPicker(instance, options);
     }
 
     pub const call_setTimeout = mixins.WindowOrWorkerGlobalScope.call_setTimeout;
 
     pub fn call_scrollTo(instance: *runtime.Instance, options: webidl.Opt(ScrollToOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_scrollTo) @compileError("WindowImpl declares no call_scrollTo: Window.scrollTo is not implemented");
+
         return try WindowImpl.call_scrollTo(instance, options);
     }
 
     pub fn call_resizeTo(instance: *runtime.Instance, width: i32, height: i32) anyerror!void {
+        if (comptime !implemented.call_resizeTo) @compileError("WindowImpl declares no call_resizeTo: Window.resizeTo is not implemented");
+
         return try WindowImpl.call_resizeTo(instance, width, height);
     }
 
     pub const call_fetch = mixins.WindowOrWorkerGlobalScope.call_fetch;
 
     pub fn call_resizeBy(instance: *runtime.Instance, x: i32, y: i32) anyerror!void {
+        if (comptime !implemented.call_resizeBy) @compileError("WindowImpl declares no call_resizeBy: Window.resizeBy is not implemented");
+
         return try WindowImpl.call_resizeBy(instance, x, y);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_getComputedStyle(instance: *runtime.Instance, elt: *runtime.Instance, pseudoElt: webidl.Opt(?CSSOMString)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getComputedStyle) @compileError("WindowImpl declares no call_getComputedStyle: Window.getComputedStyle is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try WindowImpl.call_getComputedStyle(instance, elt, pseudoElt);
     }
 
     pub fn call_getSelection(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getSelection) @compileError("WindowImpl declares no call_getSelection: Window.getSelection is not implemented");
         return try WindowImpl.call_getSelection(instance);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_restore(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_restore) @compileError("WindowImpl declares no call_restore: Window.restore is not implemented");
         return try WindowImpl.call_restore(instance);
     }
 
     pub fn call_stop(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_stop) @compileError("WindowImpl declares no call_stop: Window.stop is not implemented");
         return try WindowImpl.call_stop(instance);
     }
 
@@ -2665,6 +2781,431 @@ pub const Window = struct {
         "call_matchMedia",
         "call_fetchLater",
         "call_getComputedStyle",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_window = @hasDecl(WindowImpl, "get_window"),
+        .get_self = @hasDecl(WindowImpl, "get_self"),
+        .set_self = @hasDecl(WindowImpl, "get_self"),
+        .get_document = @hasDecl(WindowImpl, "get_document"),
+        .get_name = @hasDecl(WindowImpl, "get_name"),
+        .set_name = @hasDecl(WindowImpl, "set_name"),
+        .get_location = @hasDecl(WindowImpl, "get_location"),
+        .set_location = @hasDecl(WindowImpl, "get_location"),
+        .get_history = @hasDecl(WindowImpl, "get_history"),
+        .get_navigation = @hasDecl(WindowImpl, "get_navigation"),
+        .set_navigation = @hasDecl(WindowImpl, "get_navigation"),
+        .get_customElements = @hasDecl(WindowImpl, "get_customElements"),
+        .get_locationbar = @hasDecl(WindowImpl, "get_locationbar"),
+        .set_locationbar = @hasDecl(WindowImpl, "get_locationbar"),
+        .get_menubar = @hasDecl(WindowImpl, "get_menubar"),
+        .set_menubar = @hasDecl(WindowImpl, "get_menubar"),
+        .get_personalbar = @hasDecl(WindowImpl, "get_personalbar"),
+        .set_personalbar = @hasDecl(WindowImpl, "get_personalbar"),
+        .get_scrollbars = @hasDecl(WindowImpl, "get_scrollbars"),
+        .set_scrollbars = @hasDecl(WindowImpl, "get_scrollbars"),
+        .get_statusbar = @hasDecl(WindowImpl, "get_statusbar"),
+        .set_statusbar = @hasDecl(WindowImpl, "get_statusbar"),
+        .get_toolbar = @hasDecl(WindowImpl, "get_toolbar"),
+        .set_toolbar = @hasDecl(WindowImpl, "get_toolbar"),
+        .get_status = @hasDecl(WindowImpl, "get_status"),
+        .set_status = @hasDecl(WindowImpl, "set_status"),
+        .get_closed = @hasDecl(WindowImpl, "get_closed"),
+        .get_frames = @hasDecl(WindowImpl, "get_frames"),
+        .set_frames = @hasDecl(WindowImpl, "get_frames"),
+        .get_length = @hasDecl(WindowImpl, "get_length"),
+        .set_length = @hasDecl(WindowImpl, "get_length"),
+        .get_top = @hasDecl(WindowImpl, "get_top"),
+        .get_opener = @hasDecl(WindowImpl, "get_opener"),
+        .set_opener = @hasDecl(WindowImpl, "set_opener"),
+        .get_parent = @hasDecl(WindowImpl, "get_parent"),
+        .set_parent = @hasDecl(WindowImpl, "get_parent"),
+        .get_frameElement = @hasDecl(WindowImpl, "get_frameElement"),
+        .get_navigator = @hasDecl(WindowImpl, "get_navigator"),
+        .get_clientInformation = @hasDecl(WindowImpl, "get_clientInformation"),
+        .set_clientInformation = @hasDecl(WindowImpl, "get_clientInformation"),
+        .get_originAgentCluster = @hasDecl(WindowImpl, "get_originAgentCluster"),
+        .get_credentialless = @hasDecl(WindowImpl, "get_credentialless"),
+        .get_orientation = @hasDecl(WindowImpl, "get_orientation"),
+        .get_onorientationchange = true,
+        .set_onorientationchange = true,
+        .get_cookieStore = @hasDecl(WindowImpl, "get_cookieStore"),
+        .get_crashReport = @hasDecl(WindowImpl, "get_crashReport"),
+        .get_viewport = @hasDecl(WindowImpl, "get_viewport"),
+        .set_viewport = @hasDecl(WindowImpl, "get_viewport"),
+        .get_screen = @hasDecl(WindowImpl, "get_screen"),
+        .set_screen = @hasDecl(WindowImpl, "get_screen"),
+        .get_visualViewport = @hasDecl(WindowImpl, "get_visualViewport"),
+        .set_visualViewport = @hasDecl(WindowImpl, "get_visualViewport"),
+        .get_innerWidth = @hasDecl(WindowImpl, "get_innerWidth"),
+        .set_innerWidth = @hasDecl(WindowImpl, "get_innerWidth"),
+        .get_innerHeight = @hasDecl(WindowImpl, "get_innerHeight"),
+        .set_innerHeight = @hasDecl(WindowImpl, "get_innerHeight"),
+        .get_scrollX = @hasDecl(WindowImpl, "get_scrollX"),
+        .set_scrollX = @hasDecl(WindowImpl, "get_scrollX"),
+        .get_pageXOffset = @hasDecl(WindowImpl, "get_pageXOffset"),
+        .set_pageXOffset = @hasDecl(WindowImpl, "get_pageXOffset"),
+        .get_scrollY = @hasDecl(WindowImpl, "get_scrollY"),
+        .set_scrollY = @hasDecl(WindowImpl, "get_scrollY"),
+        .get_pageYOffset = @hasDecl(WindowImpl, "get_pageYOffset"),
+        .set_pageYOffset = @hasDecl(WindowImpl, "get_pageYOffset"),
+        .get_screenX = @hasDecl(WindowImpl, "get_screenX"),
+        .set_screenX = @hasDecl(WindowImpl, "get_screenX"),
+        .get_screenLeft = @hasDecl(WindowImpl, "get_screenLeft"),
+        .set_screenLeft = @hasDecl(WindowImpl, "get_screenLeft"),
+        .get_screenY = @hasDecl(WindowImpl, "get_screenY"),
+        .set_screenY = @hasDecl(WindowImpl, "get_screenY"),
+        .get_screenTop = @hasDecl(WindowImpl, "get_screenTop"),
+        .set_screenTop = @hasDecl(WindowImpl, "get_screenTop"),
+        .get_outerWidth = @hasDecl(WindowImpl, "get_outerWidth"),
+        .set_outerWidth = @hasDecl(WindowImpl, "get_outerWidth"),
+        .get_outerHeight = @hasDecl(WindowImpl, "get_outerHeight"),
+        .set_outerHeight = @hasDecl(WindowImpl, "get_outerHeight"),
+        .get_devicePixelRatio = @hasDecl(WindowImpl, "get_devicePixelRatio"),
+        .set_devicePixelRatio = @hasDecl(WindowImpl, "get_devicePixelRatio"),
+        .get_documentPictureInPicture = @hasDecl(WindowImpl, "get_documentPictureInPicture"),
+        .get_event = @hasDecl(WindowImpl, "get_event"),
+        .set_event = @hasDecl(WindowImpl, "get_event"),
+        .get_fence = @hasDecl(WindowImpl, "get_fence"),
+        .get_external = @hasDecl(WindowImpl, "get_external"),
+        .set_external = @hasDecl(WindowImpl, "get_external"),
+        .get_onappinstalled = true,
+        .set_onappinstalled = true,
+        .get_onbeforeinstallprompt = true,
+        .set_onbeforeinstallprompt = true,
+        .get_ondeviceorientation = true,
+        .set_ondeviceorientation = true,
+        .get_ondeviceorientationabsolute = true,
+        .set_ondeviceorientationabsolute = true,
+        .get_ondevicemotion = true,
+        .set_ondevicemotion = true,
+        .get_portalHost = @hasDecl(WindowImpl, "get_portalHost"),
+        .get_speechSynthesis = @hasDecl(WindowImpl, "get_speechSynthesis"),
+        .get_launchQueue = @hasDecl(WindowImpl, "get_launchQueue"),
+        .get_onabort = mixins.GlobalEventHandlers.implemented.get_onabort,
+        .set_onabort = mixins.GlobalEventHandlers.implemented.set_onabort,
+        .get_onauxclick = mixins.GlobalEventHandlers.implemented.get_onauxclick,
+        .set_onauxclick = mixins.GlobalEventHandlers.implemented.set_onauxclick,
+        .get_onbeforeinput = mixins.GlobalEventHandlers.implemented.get_onbeforeinput,
+        .set_onbeforeinput = mixins.GlobalEventHandlers.implemented.set_onbeforeinput,
+        .get_onbeforematch = mixins.GlobalEventHandlers.implemented.get_onbeforematch,
+        .set_onbeforematch = mixins.GlobalEventHandlers.implemented.set_onbeforematch,
+        .get_onbeforetoggle = mixins.GlobalEventHandlers.implemented.get_onbeforetoggle,
+        .set_onbeforetoggle = mixins.GlobalEventHandlers.implemented.set_onbeforetoggle,
+        .get_onblur = mixins.GlobalEventHandlers.implemented.get_onblur,
+        .set_onblur = mixins.GlobalEventHandlers.implemented.set_onblur,
+        .get_oncancel = mixins.GlobalEventHandlers.implemented.get_oncancel,
+        .set_oncancel = mixins.GlobalEventHandlers.implemented.set_oncancel,
+        .get_oncanplay = mixins.GlobalEventHandlers.implemented.get_oncanplay,
+        .set_oncanplay = mixins.GlobalEventHandlers.implemented.set_oncanplay,
+        .get_oncanplaythrough = mixins.GlobalEventHandlers.implemented.get_oncanplaythrough,
+        .set_oncanplaythrough = mixins.GlobalEventHandlers.implemented.set_oncanplaythrough,
+        .get_onchange = mixins.GlobalEventHandlers.implemented.get_onchange,
+        .set_onchange = mixins.GlobalEventHandlers.implemented.set_onchange,
+        .get_onclick = mixins.GlobalEventHandlers.implemented.get_onclick,
+        .set_onclick = mixins.GlobalEventHandlers.implemented.set_onclick,
+        .get_onclose = mixins.GlobalEventHandlers.implemented.get_onclose,
+        .set_onclose = mixins.GlobalEventHandlers.implemented.set_onclose,
+        .get_oncommand = mixins.GlobalEventHandlers.implemented.get_oncommand,
+        .set_oncommand = mixins.GlobalEventHandlers.implemented.set_oncommand,
+        .get_oncontextlost = mixins.GlobalEventHandlers.implemented.get_oncontextlost,
+        .set_oncontextlost = mixins.GlobalEventHandlers.implemented.set_oncontextlost,
+        .get_oncontextmenu = mixins.GlobalEventHandlers.implemented.get_oncontextmenu,
+        .set_oncontextmenu = mixins.GlobalEventHandlers.implemented.set_oncontextmenu,
+        .get_oncontextrestored = mixins.GlobalEventHandlers.implemented.get_oncontextrestored,
+        .set_oncontextrestored = mixins.GlobalEventHandlers.implemented.set_oncontextrestored,
+        .get_oncopy = mixins.GlobalEventHandlers.implemented.get_oncopy,
+        .set_oncopy = mixins.GlobalEventHandlers.implemented.set_oncopy,
+        .get_oncuechange = mixins.GlobalEventHandlers.implemented.get_oncuechange,
+        .set_oncuechange = mixins.GlobalEventHandlers.implemented.set_oncuechange,
+        .get_oncut = mixins.GlobalEventHandlers.implemented.get_oncut,
+        .set_oncut = mixins.GlobalEventHandlers.implemented.set_oncut,
+        .get_ondblclick = mixins.GlobalEventHandlers.implemented.get_ondblclick,
+        .set_ondblclick = mixins.GlobalEventHandlers.implemented.set_ondblclick,
+        .get_ondrag = mixins.GlobalEventHandlers.implemented.get_ondrag,
+        .set_ondrag = mixins.GlobalEventHandlers.implemented.set_ondrag,
+        .get_ondragend = mixins.GlobalEventHandlers.implemented.get_ondragend,
+        .set_ondragend = mixins.GlobalEventHandlers.implemented.set_ondragend,
+        .get_ondragenter = mixins.GlobalEventHandlers.implemented.get_ondragenter,
+        .set_ondragenter = mixins.GlobalEventHandlers.implemented.set_ondragenter,
+        .get_ondragleave = mixins.GlobalEventHandlers.implemented.get_ondragleave,
+        .set_ondragleave = mixins.GlobalEventHandlers.implemented.set_ondragleave,
+        .get_ondragover = mixins.GlobalEventHandlers.implemented.get_ondragover,
+        .set_ondragover = mixins.GlobalEventHandlers.implemented.set_ondragover,
+        .get_ondragstart = mixins.GlobalEventHandlers.implemented.get_ondragstart,
+        .set_ondragstart = mixins.GlobalEventHandlers.implemented.set_ondragstart,
+        .get_ondrop = mixins.GlobalEventHandlers.implemented.get_ondrop,
+        .set_ondrop = mixins.GlobalEventHandlers.implemented.set_ondrop,
+        .get_ondurationchange = mixins.GlobalEventHandlers.implemented.get_ondurationchange,
+        .set_ondurationchange = mixins.GlobalEventHandlers.implemented.set_ondurationchange,
+        .get_onemptied = mixins.GlobalEventHandlers.implemented.get_onemptied,
+        .set_onemptied = mixins.GlobalEventHandlers.implemented.set_onemptied,
+        .get_onended = mixins.GlobalEventHandlers.implemented.get_onended,
+        .set_onended = mixins.GlobalEventHandlers.implemented.set_onended,
+        .get_onerror = mixins.GlobalEventHandlers.implemented.get_onerror,
+        .set_onerror = mixins.GlobalEventHandlers.implemented.set_onerror,
+        .get_onfocus = mixins.GlobalEventHandlers.implemented.get_onfocus,
+        .set_onfocus = mixins.GlobalEventHandlers.implemented.set_onfocus,
+        .get_onformdata = mixins.GlobalEventHandlers.implemented.get_onformdata,
+        .set_onformdata = mixins.GlobalEventHandlers.implemented.set_onformdata,
+        .get_oninput = mixins.GlobalEventHandlers.implemented.get_oninput,
+        .set_oninput = mixins.GlobalEventHandlers.implemented.set_oninput,
+        .get_oninvalid = mixins.GlobalEventHandlers.implemented.get_oninvalid,
+        .set_oninvalid = mixins.GlobalEventHandlers.implemented.set_oninvalid,
+        .get_onkeydown = mixins.GlobalEventHandlers.implemented.get_onkeydown,
+        .set_onkeydown = mixins.GlobalEventHandlers.implemented.set_onkeydown,
+        .get_onkeypress = mixins.GlobalEventHandlers.implemented.get_onkeypress,
+        .set_onkeypress = mixins.GlobalEventHandlers.implemented.set_onkeypress,
+        .get_onkeyup = mixins.GlobalEventHandlers.implemented.get_onkeyup,
+        .set_onkeyup = mixins.GlobalEventHandlers.implemented.set_onkeyup,
+        .get_onload = mixins.GlobalEventHandlers.implemented.get_onload,
+        .set_onload = mixins.GlobalEventHandlers.implemented.set_onload,
+        .get_onloadeddata = mixins.GlobalEventHandlers.implemented.get_onloadeddata,
+        .set_onloadeddata = mixins.GlobalEventHandlers.implemented.set_onloadeddata,
+        .get_onloadedmetadata = mixins.GlobalEventHandlers.implemented.get_onloadedmetadata,
+        .set_onloadedmetadata = mixins.GlobalEventHandlers.implemented.set_onloadedmetadata,
+        .get_onloadstart = mixins.GlobalEventHandlers.implemented.get_onloadstart,
+        .set_onloadstart = mixins.GlobalEventHandlers.implemented.set_onloadstart,
+        .get_onmousedown = mixins.GlobalEventHandlers.implemented.get_onmousedown,
+        .set_onmousedown = mixins.GlobalEventHandlers.implemented.set_onmousedown,
+        .get_onmouseenter = mixins.GlobalEventHandlers.implemented.get_onmouseenter,
+        .set_onmouseenter = mixins.GlobalEventHandlers.implemented.set_onmouseenter,
+        .get_onmouseleave = mixins.GlobalEventHandlers.implemented.get_onmouseleave,
+        .set_onmouseleave = mixins.GlobalEventHandlers.implemented.set_onmouseleave,
+        .get_onmousemove = mixins.GlobalEventHandlers.implemented.get_onmousemove,
+        .set_onmousemove = mixins.GlobalEventHandlers.implemented.set_onmousemove,
+        .get_onmouseout = mixins.GlobalEventHandlers.implemented.get_onmouseout,
+        .set_onmouseout = mixins.GlobalEventHandlers.implemented.set_onmouseout,
+        .get_onmouseover = mixins.GlobalEventHandlers.implemented.get_onmouseover,
+        .set_onmouseover = mixins.GlobalEventHandlers.implemented.set_onmouseover,
+        .get_onmouseup = mixins.GlobalEventHandlers.implemented.get_onmouseup,
+        .set_onmouseup = mixins.GlobalEventHandlers.implemented.set_onmouseup,
+        .get_onpaste = mixins.GlobalEventHandlers.implemented.get_onpaste,
+        .set_onpaste = mixins.GlobalEventHandlers.implemented.set_onpaste,
+        .get_onpause = mixins.GlobalEventHandlers.implemented.get_onpause,
+        .set_onpause = mixins.GlobalEventHandlers.implemented.set_onpause,
+        .get_onplay = mixins.GlobalEventHandlers.implemented.get_onplay,
+        .set_onplay = mixins.GlobalEventHandlers.implemented.set_onplay,
+        .get_onplaying = mixins.GlobalEventHandlers.implemented.get_onplaying,
+        .set_onplaying = mixins.GlobalEventHandlers.implemented.set_onplaying,
+        .get_onprogress = mixins.GlobalEventHandlers.implemented.get_onprogress,
+        .set_onprogress = mixins.GlobalEventHandlers.implemented.set_onprogress,
+        .get_onratechange = mixins.GlobalEventHandlers.implemented.get_onratechange,
+        .set_onratechange = mixins.GlobalEventHandlers.implemented.set_onratechange,
+        .get_onreset = mixins.GlobalEventHandlers.implemented.get_onreset,
+        .set_onreset = mixins.GlobalEventHandlers.implemented.set_onreset,
+        .get_onresize = mixins.GlobalEventHandlers.implemented.get_onresize,
+        .set_onresize = mixins.GlobalEventHandlers.implemented.set_onresize,
+        .get_onscroll = mixins.GlobalEventHandlers.implemented.get_onscroll,
+        .set_onscroll = mixins.GlobalEventHandlers.implemented.set_onscroll,
+        .get_onscrollend = mixins.GlobalEventHandlers.implemented.get_onscrollend,
+        .set_onscrollend = mixins.GlobalEventHandlers.implemented.set_onscrollend,
+        .get_onsecuritypolicyviolation = mixins.GlobalEventHandlers.implemented.get_onsecuritypolicyviolation,
+        .set_onsecuritypolicyviolation = mixins.GlobalEventHandlers.implemented.set_onsecuritypolicyviolation,
+        .get_onseeked = mixins.GlobalEventHandlers.implemented.get_onseeked,
+        .set_onseeked = mixins.GlobalEventHandlers.implemented.set_onseeked,
+        .get_onseeking = mixins.GlobalEventHandlers.implemented.get_onseeking,
+        .set_onseeking = mixins.GlobalEventHandlers.implemented.set_onseeking,
+        .get_onselect = mixins.GlobalEventHandlers.implemented.get_onselect,
+        .set_onselect = mixins.GlobalEventHandlers.implemented.set_onselect,
+        .get_onslotchange = mixins.GlobalEventHandlers.implemented.get_onslotchange,
+        .set_onslotchange = mixins.GlobalEventHandlers.implemented.set_onslotchange,
+        .get_onstalled = mixins.GlobalEventHandlers.implemented.get_onstalled,
+        .set_onstalled = mixins.GlobalEventHandlers.implemented.set_onstalled,
+        .get_onsubmit = mixins.GlobalEventHandlers.implemented.get_onsubmit,
+        .set_onsubmit = mixins.GlobalEventHandlers.implemented.set_onsubmit,
+        .get_onsuspend = mixins.GlobalEventHandlers.implemented.get_onsuspend,
+        .set_onsuspend = mixins.GlobalEventHandlers.implemented.set_onsuspend,
+        .get_ontimeupdate = mixins.GlobalEventHandlers.implemented.get_ontimeupdate,
+        .set_ontimeupdate = mixins.GlobalEventHandlers.implemented.set_ontimeupdate,
+        .get_ontoggle = mixins.GlobalEventHandlers.implemented.get_ontoggle,
+        .set_ontoggle = mixins.GlobalEventHandlers.implemented.set_ontoggle,
+        .get_onvolumechange = mixins.GlobalEventHandlers.implemented.get_onvolumechange,
+        .set_onvolumechange = mixins.GlobalEventHandlers.implemented.set_onvolumechange,
+        .get_onwaiting = mixins.GlobalEventHandlers.implemented.get_onwaiting,
+        .set_onwaiting = mixins.GlobalEventHandlers.implemented.set_onwaiting,
+        .get_onwebkitanimationend = mixins.GlobalEventHandlers.implemented.get_onwebkitanimationend,
+        .set_onwebkitanimationend = mixins.GlobalEventHandlers.implemented.set_onwebkitanimationend,
+        .get_onwebkitanimationiteration = mixins.GlobalEventHandlers.implemented.get_onwebkitanimationiteration,
+        .set_onwebkitanimationiteration = mixins.GlobalEventHandlers.implemented.set_onwebkitanimationiteration,
+        .get_onwebkitanimationstart = mixins.GlobalEventHandlers.implemented.get_onwebkitanimationstart,
+        .set_onwebkitanimationstart = mixins.GlobalEventHandlers.implemented.set_onwebkitanimationstart,
+        .get_onwebkittransitionend = mixins.GlobalEventHandlers.implemented.get_onwebkittransitionend,
+        .set_onwebkittransitionend = mixins.GlobalEventHandlers.implemented.set_onwebkittransitionend,
+        .get_onwheel = mixins.GlobalEventHandlers.implemented.get_onwheel,
+        .set_onwheel = mixins.GlobalEventHandlers.implemented.set_onwheel,
+        .get_onanimationstart = mixins.GlobalEventHandlers.implemented.get_onanimationstart,
+        .set_onanimationstart = mixins.GlobalEventHandlers.implemented.set_onanimationstart,
+        .get_onanimationiteration = mixins.GlobalEventHandlers.implemented.get_onanimationiteration,
+        .set_onanimationiteration = mixins.GlobalEventHandlers.implemented.set_onanimationiteration,
+        .get_onanimationend = mixins.GlobalEventHandlers.implemented.get_onanimationend,
+        .set_onanimationend = mixins.GlobalEventHandlers.implemented.set_onanimationend,
+        .get_onanimationcancel = mixins.GlobalEventHandlers.implemented.get_onanimationcancel,
+        .set_onanimationcancel = mixins.GlobalEventHandlers.implemented.set_onanimationcancel,
+        .get_onsnapchanged = mixins.GlobalEventHandlers.implemented.get_onsnapchanged,
+        .set_onsnapchanged = mixins.GlobalEventHandlers.implemented.set_onsnapchanged,
+        .get_onsnapchanging = mixins.GlobalEventHandlers.implemented.get_onsnapchanging,
+        .set_onsnapchanging = mixins.GlobalEventHandlers.implemented.set_onsnapchanging,
+        .get_ontransitionrun = mixins.GlobalEventHandlers.implemented.get_ontransitionrun,
+        .set_ontransitionrun = mixins.GlobalEventHandlers.implemented.set_ontransitionrun,
+        .get_ontransitionstart = mixins.GlobalEventHandlers.implemented.get_ontransitionstart,
+        .set_ontransitionstart = mixins.GlobalEventHandlers.implemented.set_ontransitionstart,
+        .get_ontransitionend = mixins.GlobalEventHandlers.implemented.get_ontransitionend,
+        .set_ontransitionend = mixins.GlobalEventHandlers.implemented.set_ontransitionend,
+        .get_ontransitioncancel = mixins.GlobalEventHandlers.implemented.get_ontransitioncancel,
+        .set_ontransitioncancel = mixins.GlobalEventHandlers.implemented.set_ontransitioncancel,
+        .get_onfencedtreeclick = mixins.GlobalEventHandlers.implemented.get_onfencedtreeclick,
+        .set_onfencedtreeclick = mixins.GlobalEventHandlers.implemented.set_onfencedtreeclick,
+        .get_oninstallresult = mixins.GlobalEventHandlers.implemented.get_oninstallresult,
+        .set_oninstallresult = mixins.GlobalEventHandlers.implemented.set_oninstallresult,
+        .get_onpointerover = mixins.GlobalEventHandlers.implemented.get_onpointerover,
+        .set_onpointerover = mixins.GlobalEventHandlers.implemented.set_onpointerover,
+        .get_onpointerenter = mixins.GlobalEventHandlers.implemented.get_onpointerenter,
+        .set_onpointerenter = mixins.GlobalEventHandlers.implemented.set_onpointerenter,
+        .get_onpointerdown = mixins.GlobalEventHandlers.implemented.get_onpointerdown,
+        .set_onpointerdown = mixins.GlobalEventHandlers.implemented.set_onpointerdown,
+        .get_onpointermove = mixins.GlobalEventHandlers.implemented.get_onpointermove,
+        .set_onpointermove = mixins.GlobalEventHandlers.implemented.set_onpointermove,
+        .get_onpointerrawupdate = mixins.GlobalEventHandlers.implemented.get_onpointerrawupdate,
+        .set_onpointerrawupdate = mixins.GlobalEventHandlers.implemented.set_onpointerrawupdate,
+        .get_onpointerup = mixins.GlobalEventHandlers.implemented.get_onpointerup,
+        .set_onpointerup = mixins.GlobalEventHandlers.implemented.set_onpointerup,
+        .get_onpointercancel = mixins.GlobalEventHandlers.implemented.get_onpointercancel,
+        .set_onpointercancel = mixins.GlobalEventHandlers.implemented.set_onpointercancel,
+        .get_onpointerout = mixins.GlobalEventHandlers.implemented.get_onpointerout,
+        .set_onpointerout = mixins.GlobalEventHandlers.implemented.set_onpointerout,
+        .get_onpointerleave = mixins.GlobalEventHandlers.implemented.get_onpointerleave,
+        .set_onpointerleave = mixins.GlobalEventHandlers.implemented.set_onpointerleave,
+        .get_ongotpointercapture = mixins.GlobalEventHandlers.implemented.get_ongotpointercapture,
+        .set_ongotpointercapture = mixins.GlobalEventHandlers.implemented.set_ongotpointercapture,
+        .get_onlostpointercapture = mixins.GlobalEventHandlers.implemented.get_onlostpointercapture,
+        .set_onlostpointercapture = mixins.GlobalEventHandlers.implemented.set_onlostpointercapture,
+        .get_onselectstart = mixins.GlobalEventHandlers.implemented.get_onselectstart,
+        .set_onselectstart = mixins.GlobalEventHandlers.implemented.set_onselectstart,
+        .get_onselectionchange = mixins.GlobalEventHandlers.implemented.get_onselectionchange,
+        .set_onselectionchange = mixins.GlobalEventHandlers.implemented.set_onselectionchange,
+        .get_ontouchstart = mixins.GlobalEventHandlers.implemented.get_ontouchstart,
+        .set_ontouchstart = mixins.GlobalEventHandlers.implemented.set_ontouchstart,
+        .get_ontouchend = mixins.GlobalEventHandlers.implemented.get_ontouchend,
+        .set_ontouchend = mixins.GlobalEventHandlers.implemented.set_ontouchend,
+        .get_ontouchmove = mixins.GlobalEventHandlers.implemented.get_ontouchmove,
+        .set_ontouchmove = mixins.GlobalEventHandlers.implemented.set_ontouchmove,
+        .get_ontouchcancel = mixins.GlobalEventHandlers.implemented.get_ontouchcancel,
+        .set_ontouchcancel = mixins.GlobalEventHandlers.implemented.set_ontouchcancel,
+        .get_onbeforexrselect = mixins.GlobalEventHandlers.implemented.get_onbeforexrselect,
+        .set_onbeforexrselect = mixins.GlobalEventHandlers.implemented.set_onbeforexrselect,
+        .get_onafterprint = mixins.WindowEventHandlers.implemented.get_onafterprint,
+        .set_onafterprint = mixins.WindowEventHandlers.implemented.set_onafterprint,
+        .get_onbeforeprint = mixins.WindowEventHandlers.implemented.get_onbeforeprint,
+        .set_onbeforeprint = mixins.WindowEventHandlers.implemented.set_onbeforeprint,
+        .get_onbeforeunload = mixins.WindowEventHandlers.implemented.get_onbeforeunload,
+        .set_onbeforeunload = mixins.WindowEventHandlers.implemented.set_onbeforeunload,
+        .get_onhashchange = mixins.WindowEventHandlers.implemented.get_onhashchange,
+        .set_onhashchange = mixins.WindowEventHandlers.implemented.set_onhashchange,
+        .get_onlanguagechange = mixins.WindowEventHandlers.implemented.get_onlanguagechange,
+        .set_onlanguagechange = mixins.WindowEventHandlers.implemented.set_onlanguagechange,
+        .get_onmessage = mixins.WindowEventHandlers.implemented.get_onmessage,
+        .set_onmessage = mixins.WindowEventHandlers.implemented.set_onmessage,
+        .get_onmessageerror = mixins.WindowEventHandlers.implemented.get_onmessageerror,
+        .set_onmessageerror = mixins.WindowEventHandlers.implemented.set_onmessageerror,
+        .get_onoffline = mixins.WindowEventHandlers.implemented.get_onoffline,
+        .set_onoffline = mixins.WindowEventHandlers.implemented.set_onoffline,
+        .get_ononline = mixins.WindowEventHandlers.implemented.get_ononline,
+        .set_ononline = mixins.WindowEventHandlers.implemented.set_ononline,
+        .get_onpagehide = mixins.WindowEventHandlers.implemented.get_onpagehide,
+        .set_onpagehide = mixins.WindowEventHandlers.implemented.set_onpagehide,
+        .get_onpagereveal = mixins.WindowEventHandlers.implemented.get_onpagereveal,
+        .set_onpagereveal = mixins.WindowEventHandlers.implemented.set_onpagereveal,
+        .get_onpageshow = mixins.WindowEventHandlers.implemented.get_onpageshow,
+        .set_onpageshow = mixins.WindowEventHandlers.implemented.set_onpageshow,
+        .get_onpageswap = mixins.WindowEventHandlers.implemented.get_onpageswap,
+        .set_onpageswap = mixins.WindowEventHandlers.implemented.set_onpageswap,
+        .get_onpopstate = mixins.WindowEventHandlers.implemented.get_onpopstate,
+        .set_onpopstate = mixins.WindowEventHandlers.implemented.set_onpopstate,
+        .get_onrejectionhandled = mixins.WindowEventHandlers.implemented.get_onrejectionhandled,
+        .set_onrejectionhandled = mixins.WindowEventHandlers.implemented.set_onrejectionhandled,
+        .get_onstorage = mixins.WindowEventHandlers.implemented.get_onstorage,
+        .set_onstorage = mixins.WindowEventHandlers.implemented.set_onstorage,
+        .get_onunhandledrejection = mixins.WindowEventHandlers.implemented.get_onunhandledrejection,
+        .set_onunhandledrejection = mixins.WindowEventHandlers.implemented.set_onunhandledrejection,
+        .get_onunload = mixins.WindowEventHandlers.implemented.get_onunload,
+        .set_onunload = mixins.WindowEventHandlers.implemented.set_onunload,
+        .get_ongamepadconnected = mixins.WindowEventHandlers.implemented.get_ongamepadconnected,
+        .set_ongamepadconnected = mixins.WindowEventHandlers.implemented.set_ongamepadconnected,
+        .get_ongamepaddisconnected = mixins.WindowEventHandlers.implemented.get_ongamepaddisconnected,
+        .set_ongamepaddisconnected = mixins.WindowEventHandlers.implemented.set_ongamepaddisconnected,
+        .get_onportalactivate = mixins.WindowEventHandlers.implemented.get_onportalactivate,
+        .set_onportalactivate = mixins.WindowEventHandlers.implemented.set_onportalactivate,
+        .get_origin = mixins.WindowOrWorkerGlobalScope.implemented.get_origin,
+        .set_origin = mixins.WindowOrWorkerGlobalScope.implemented.set_origin,
+        .get_isSecureContext = mixins.WindowOrWorkerGlobalScope.implemented.get_isSecureContext,
+        .get_crossOriginIsolated = mixins.WindowOrWorkerGlobalScope.implemented.get_crossOriginIsolated,
+        .get_indexedDB = mixins.WindowOrWorkerGlobalScope.implemented.get_indexedDB,
+        .get_performance = mixins.WindowOrWorkerGlobalScope.implemented.get_performance,
+        .set_performance = mixins.WindowOrWorkerGlobalScope.implemented.set_performance,
+        .get_scheduler = mixins.WindowOrWorkerGlobalScope.implemented.get_scheduler,
+        .set_scheduler = mixins.WindowOrWorkerGlobalScope.implemented.set_scheduler,
+        .get_caches = mixins.WindowOrWorkerGlobalScope.implemented.get_caches,
+        .get_trustedTypes = mixins.WindowOrWorkerGlobalScope.implemented.get_trustedTypes,
+        .get_crypto = mixins.WindowOrWorkerGlobalScope.implemented.get_crypto,
+        .get_sessionStorage = mixins.WindowSessionStorage.implemented.get_sessionStorage,
+        .get_localStorage = mixins.WindowLocalStorage.implemented.get_localStorage,
+        .get_pushManager = mixins.PushManagerAttribute.implemented.get_pushManager,
+        .call_structuredClone = mixins.WindowOrWorkerGlobalScope.implemented.call_structuredClone,
+        .call_requestResize = @hasDecl(WindowImpl, "call_requestResize"),
+        .call_atob = mixins.WindowOrWorkerGlobalScope.implemented.call_atob,
+        .call_open = @hasDecl(WindowImpl, "call_open"),
+        .call_moveTo = @hasDecl(WindowImpl, "call_moveTo"),
+        .call_confirm = @hasDecl(WindowImpl, "call_confirm"),
+        .call_requestIdleCallback = @hasDecl(WindowImpl, "call_requestIdleCallback"),
+        .call_cancelIdleCallback = @hasDecl(WindowImpl, "call_cancelIdleCallback"),
+        .call_clearInterval = mixins.WindowOrWorkerGlobalScope.implemented.call_clearInterval,
+        .call_getScreenDetails = @hasDecl(WindowImpl, "call_getScreenDetails"),
+        .call_clearTimeout = mixins.WindowOrWorkerGlobalScope.implemented.call_clearTimeout,
+        .call_prompt = @hasDecl(WindowImpl, "call_prompt"),
+        .call_matchMedia = @hasDecl(WindowImpl, "call_matchMedia"),
+        .call_alert = webidl.exposure.overloadSet("Window", "alert", .{ @hasDecl(WindowImpl, "call_alert"), @hasDecl(WindowImpl, "call_alert__1") }),
+        .call_close = @hasDecl(WindowImpl, "call_close"),
+        .call_moveBy = @hasDecl(WindowImpl, "call_moveBy"),
+        .call_maximize = @hasDecl(WindowImpl, "call_maximize"),
+        .call_setInterval = mixins.WindowOrWorkerGlobalScope.implemented.call_setInterval,
+        .call_createImageBitmap = mixins.WindowOrWorkerGlobalScope.implemented.call_createImageBitmap,
+        .call_print = @hasDecl(WindowImpl, "call_print"),
+        .call_navigate = @hasDecl(WindowImpl, "call_navigate"),
+        .call_showOpenFilePicker = @hasDecl(WindowImpl, "call_showOpenFilePicker"),
+        .call_fetchLater = @hasDecl(WindowImpl, "call_fetchLater"),
+        .call_minimize = @hasDecl(WindowImpl, "call_minimize"),
+        .call_scroll = webidl.exposure.overloadSet("Window", "scroll", .{ @hasDecl(WindowImpl, "call_scroll"), @hasDecl(WindowImpl, "call_scroll__1") }),
+        .call_btoa = mixins.WindowOrWorkerGlobalScope.implemented.call_btoa,
+        .call_reportError = mixins.WindowOrWorkerGlobalScope.implemented.call_reportError,
+        .call_showSaveFilePicker = @hasDecl(WindowImpl, "call_showSaveFilePicker"),
+        .call_queueMicrotask = mixins.WindowOrWorkerGlobalScope.implemented.call_queueMicrotask,
+        .call_requestAnimationFrame = mixins.AnimationFrameProvider.implemented.call_requestAnimationFrame,
+        .call_focus = @hasDecl(WindowImpl, "call_focus"),
+        .call_getDigitalGoodsService = @hasDecl(WindowImpl, "call_getDigitalGoodsService"),
+        .call_setResizable = @hasDecl(WindowImpl, "call_setResizable"),
+        .call_find = @hasDecl(WindowImpl, "call_find"),
+        .call_blur = @hasDecl(WindowImpl, "call_blur"),
+        .call_captureEvents = @hasDecl(WindowImpl, "call_captureEvents"),
+        .call_postMessage = webidl.exposure.overloadSet("Window", "postMessage", .{ @hasDecl(WindowImpl, "call_postMessage"), @hasDecl(WindowImpl, "call_postMessage__1") }),
+        .call_scrollBy = webidl.exposure.overloadSet("Window", "scrollBy", .{ @hasDecl(WindowImpl, "call_scrollBy"), @hasDecl(WindowImpl, "call_scrollBy__1") }),
+        .call_queryLocalFonts = @hasDecl(WindowImpl, "call_queryLocalFonts"),
+        .call_releaseEvents = @hasDecl(WindowImpl, "call_releaseEvents"),
+        .call_showDirectoryPicker = @hasDecl(WindowImpl, "call_showDirectoryPicker"),
+        .call_setTimeout = mixins.WindowOrWorkerGlobalScope.implemented.call_setTimeout,
+        .call_scrollTo = webidl.exposure.overloadSet("Window", "scrollTo", .{ @hasDecl(WindowImpl, "call_scrollTo"), @hasDecl(WindowImpl, "call_scrollTo__1") }),
+        .call_resizeTo = @hasDecl(WindowImpl, "call_resizeTo"),
+        .call_fetch = mixins.WindowOrWorkerGlobalScope.implemented.call_fetch,
+        .call_resizeBy = @hasDecl(WindowImpl, "call_resizeBy"),
+        .call_getComputedStyle = @hasDecl(WindowImpl, "call_getComputedStyle"),
+        .call_getSelection = @hasDecl(WindowImpl, "call_getSelection"),
+        .call_restore = @hasDecl(WindowImpl, "call_restore"),
+        .call_stop = @hasDecl(WindowImpl, "call_stop"),
+        .call_cancelAnimationFrame = mixins.AnimationFrameProvider.implemented.call_cancelAnimationFrame,
     };
 
     /// Get supported property names for named property enumeration (Reflect.ownKeys, etc.)

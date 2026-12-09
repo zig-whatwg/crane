@@ -42,17 +42,19 @@ pub const Serial = struct {
             .Window = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Serial", implemented, .{
             .{ "onconnect", "get_onconnect", "set_onconnect" },
             .{ "ondisconnect", "get_ondisconnect", "set_ondisconnect" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getPorts", "call_getPorts", 0 },
             .{ "requestPort", "call_requestPort", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -69,13 +71,13 @@ pub const Serial = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Serial", implemented, .{
             .{ "onconnect", "get_onconnect", "set_onconnect" },
             .{ "ondisconnect", "get_ondisconnect", "set_ondisconnect" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Serial", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -93,14 +95,14 @@ pub const Serial = struct {
     );
 
     const delegates = .{
-        .get_onconnect = &get_onconnect,
-        .get_ondisconnect = &get_ondisconnect,
+        .get_onconnect = if (implemented.get_onconnect) &get_onconnect else null,
+        .get_ondisconnect = if (implemented.get_ondisconnect) &get_ondisconnect else null,
 
-        .set_onconnect = &set_onconnect,
-        .set_ondisconnect = &set_ondisconnect,
+        .set_onconnect = if (implemented.set_onconnect) &set_onconnect else null,
+        .set_ondisconnect = if (implemented.set_ondisconnect) &set_ondisconnect else null,
 
-        .call_getPorts = &call_getPorts,
-        .call_requestPort = &call_requestPort,
+        .call_getPorts = if (implemented.call_getPorts) &call_getPorts else null,
+        .call_requestPort = if (implemented.call_requestPort) &call_requestPort else null,
 
         .deinit = &deinit,
     };
@@ -215,11 +217,14 @@ pub const Serial = struct {
     }
 
     pub fn call_getPorts(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getPorts) @compileError("SerialImpl declares no call_getPorts: Serial.getPorts is not implemented");
         return try SerialImpl.call_getPorts(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_requestPort(instance: *runtime.Instance, options: webidl.Opt(SerialPortRequestOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestPort) @compileError("SerialImpl declares no call_requestPort: Serial.requestPort is not implemented");
+
         return try SerialImpl.call_requestPort(instance, options);
     }
 
@@ -231,5 +236,18 @@ pub const Serial = struct {
     pub const promise_returning = .{
         "call_getPorts",
         "call_requestPort",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onconnect = true,
+        .set_onconnect = true,
+        .get_ondisconnect = true,
+        .set_ondisconnect = true,
+        .call_getPorts = @hasDecl(SerialImpl, "call_getPorts"),
+        .call_requestPort = @hasDecl(SerialImpl, "call_requestPort"),
     };
 };

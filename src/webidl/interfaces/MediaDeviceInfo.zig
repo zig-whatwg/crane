@@ -29,18 +29,20 @@ pub const MediaDeviceInfo = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaDeviceInfo", implemented, .{
             .{ "deviceId", "get_deviceId", null },
             .{ "kind", "get_kind", null },
             .{ "label", "get_label", null },
             .{ "groupId", "get_groupId", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,15 +53,15 @@ pub const MediaDeviceInfo = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaDeviceInfo", implemented, .{
             .{ "deviceId", "get_deviceId", null },
             .{ "kind", "get_kind", null },
             .{ "label", "get_label", null },
             .{ "groupId", "get_groupId", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaDeviceInfo", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -74,18 +76,18 @@ pub const MediaDeviceInfo = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "deviceId", @import("interfaces").MediaDeviceInfo, "get_deviceId" },
-        .{ "kind", @import("interfaces").MediaDeviceInfo, "get_kind" },
-        .{ "label", @import("interfaces").MediaDeviceInfo, "get_label" },
-        .{ "groupId", @import("interfaces").MediaDeviceInfo, "get_groupId" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").MediaDeviceInfo.implemented.get_deviceId, .{ "deviceId", @import("interfaces").MediaDeviceInfo, "get_deviceId" } },
+        .{ @import("interfaces").MediaDeviceInfo.implemented.get_kind, .{ "kind", @import("interfaces").MediaDeviceInfo, "get_kind" } },
+        .{ @import("interfaces").MediaDeviceInfo.implemented.get_label, .{ "label", @import("interfaces").MediaDeviceInfo, "get_label" } },
+        .{ @import("interfaces").MediaDeviceInfo.implemented.get_groupId, .{ "groupId", @import("interfaces").MediaDeviceInfo, "get_groupId" } },
+    });
 
     const delegates = .{
-        .get_deviceId = &get_deviceId,
-        .get_groupId = &get_groupId,
-        .get_kind = &get_kind,
-        .get_label = &get_label,
+        .get_deviceId = if (implemented.get_deviceId) &get_deviceId else null,
+        .get_groupId = if (implemented.get_groupId) &get_groupId else null,
+        .get_kind = if (implemented.get_kind) &get_kind else null,
+        .get_label = if (implemented.get_label) &get_label else null,
 
         .deinit = &deinit,
     };
@@ -176,18 +178,34 @@ pub const MediaDeviceInfo = struct {
     }
 
     pub fn get_deviceId(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_deviceId) @compileError("MediaDeviceInfoImpl declares no get_deviceId: MediaDeviceInfo.deviceId is not implemented");
         return try MediaDeviceInfoImpl.get_deviceId(instance);
     }
 
     pub fn get_kind(instance: *runtime.Instance) anyerror!MediaDeviceKind {
+        if (comptime !implemented.get_kind) @compileError("MediaDeviceInfoImpl declares no get_kind: MediaDeviceInfo.kind is not implemented");
         return try MediaDeviceInfoImpl.get_kind(instance);
     }
 
     pub fn get_label(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_label) @compileError("MediaDeviceInfoImpl declares no get_label: MediaDeviceInfo.label is not implemented");
         return try MediaDeviceInfoImpl.get_label(instance);
     }
 
     pub fn get_groupId(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_groupId) @compileError("MediaDeviceInfoImpl declares no get_groupId: MediaDeviceInfo.groupId is not implemented");
         return try MediaDeviceInfoImpl.get_groupId(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_deviceId = @hasDecl(MediaDeviceInfoImpl, "get_deviceId"),
+        .get_kind = @hasDecl(MediaDeviceInfoImpl, "get_kind"),
+        .get_label = @hasDecl(MediaDeviceInfoImpl, "get_label"),
+        .get_groupId = @hasDecl(MediaDeviceInfoImpl, "get_groupId"),
+        .call_toJSON = true,
+    };
 };

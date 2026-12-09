@@ -45,18 +45,20 @@ pub const NDEFReader = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NDEFReader", implemented, .{
             .{ "onreading", "get_onreading", "set_onreading" },
             .{ "onreadingerror", "get_onreadingerror", "set_onreadingerror" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "scan", "call_scan", 0 },
             .{ "write", "call_write", 1 },
             .{ "makeReadOnly", "call_makeReadOnly", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -74,15 +76,15 @@ pub const NDEFReader = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NDEFReader", implemented, .{
             .{ "onreading", "get_onreading", "set_onreading" },
             .{ "onreadingerror", "get_onreadingerror", "set_onreadingerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NDEFReader", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -94,15 +96,15 @@ pub const NDEFReader = struct {
     );
 
     const delegates = .{
-        .get_onreading = &get_onreading,
-        .get_onreadingerror = &get_onreadingerror,
+        .get_onreading = if (implemented.get_onreading) &get_onreading else null,
+        .get_onreadingerror = if (implemented.get_onreadingerror) &get_onreadingerror else null,
 
-        .set_onreading = &set_onreading,
-        .set_onreadingerror = &set_onreadingerror,
+        .set_onreading = if (implemented.set_onreading) &set_onreading else null,
+        .set_onreadingerror = if (implemented.set_onreadingerror) &set_onreadingerror else null,
 
-        .call_makeReadOnly = &call_makeReadOnly,
-        .call_scan = &call_scan,
-        .call_write = &call_write,
+        .call_makeReadOnly = if (implemented.call_makeReadOnly) &call_makeReadOnly else null,
+        .call_scan = if (implemented.call_scan) &call_scan else null,
+        .call_write = if (implemented.call_write) &call_write else null,
 
         .deinit = &deinit,
     };
@@ -200,6 +202,7 @@ pub const NDEFReader = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("NDEFReaderImpl declares no call_constructor: NDEFReader's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(NDEFReaderImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -239,14 +242,20 @@ pub const NDEFReader = struct {
     }
 
     pub fn call_write(instance: *runtime.Instance, message: NDEFMessageSource, options: webidl.Opt(NDEFWriteOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_write) @compileError("NDEFReaderImpl declares no call_write: NDEFReader.write is not implemented");
+
         return try NDEFReaderImpl.call_write(instance, message, options);
     }
 
     pub fn call_scan(instance: *runtime.Instance, options: webidl.Opt(NDEFScanOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_scan) @compileError("NDEFReaderImpl declares no call_scan: NDEFReader.scan is not implemented");
+
         return try NDEFReaderImpl.call_scan(instance, options);
     }
 
     pub fn call_makeReadOnly(instance: *runtime.Instance, options: webidl.Opt(NDEFMakeReadOnlyOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_makeReadOnly) @compileError("NDEFReaderImpl declares no call_makeReadOnly: NDEFReader.makeReadOnly is not implemented");
+
         return try NDEFReaderImpl.call_makeReadOnly(instance, options);
     }
 
@@ -259,5 +268,20 @@ pub const NDEFReader = struct {
         "call_write",
         "call_scan",
         "call_makeReadOnly",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onreading = true,
+        .set_onreading = true,
+        .get_onreadingerror = true,
+        .set_onreadingerror = true,
+        .call_write = @hasDecl(NDEFReaderImpl, "call_write"),
+        .call_scan = @hasDecl(NDEFReaderImpl, "call_scan"),
+        .call_makeReadOnly = @hasDecl(NDEFReaderImpl, "call_makeReadOnly"),
+        .call_constructor = @hasDecl(NDEFReaderImpl, "call_constructor"),
     };
 };

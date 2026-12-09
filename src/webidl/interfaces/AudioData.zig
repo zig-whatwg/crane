@@ -35,23 +35,25 @@ pub const AudioData = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioData", implemented, .{
             .{ "format", "get_format", null },
             .{ "sampleRate", "get_sampleRate", null },
             .{ "numberOfFrames", "get_numberOfFrames", null },
             .{ "numberOfChannels", "get_numberOfChannels", null },
             .{ "duration", "get_duration", null },
             .{ "timestamp", "get_timestamp", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "allocationSize", "call_allocationSize", 1 },
             .{ "copyTo", "call_copyTo", 2 },
             .{ "clone", "call_clone", 0 },
             .{ "close", "call_close", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -65,19 +67,19 @@ pub const AudioData = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioData", implemented, .{
             .{ "format", "get_format", null },
             .{ "sampleRate", "get_sampleRate", null },
             .{ "numberOfFrames", "get_numberOfFrames", null },
             .{ "numberOfChannels", "get_numberOfChannels", null },
             .{ "duration", "get_duration", null },
             .{ "timestamp", "get_timestamp", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioData", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -89,17 +91,17 @@ pub const AudioData = struct {
     );
 
     const delegates = .{
-        .get_duration = &get_duration,
-        .get_format = &get_format,
-        .get_numberOfChannels = &get_numberOfChannels,
-        .get_numberOfFrames = &get_numberOfFrames,
-        .get_sampleRate = &get_sampleRate,
-        .get_timestamp = &get_timestamp,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_format = if (implemented.get_format) &get_format else null,
+        .get_numberOfChannels = if (implemented.get_numberOfChannels) &get_numberOfChannels else null,
+        .get_numberOfFrames = if (implemented.get_numberOfFrames) &get_numberOfFrames else null,
+        .get_sampleRate = if (implemented.get_sampleRate) &get_sampleRate else null,
+        .get_timestamp = if (implemented.get_timestamp) &get_timestamp else null,
 
-        .call_allocationSize = &call_allocationSize,
-        .call_clone = &call_clone,
-        .call_close = &call_close,
-        .call_copyTo = &call_copyTo,
+        .call_allocationSize = if (implemented.call_allocationSize) &call_allocationSize else null,
+        .call_clone = if (implemented.call_clone) &call_clone else null,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_copyTo = if (implemented.call_copyTo) &call_copyTo else null,
 
         .deinit = &deinit,
     };
@@ -232,6 +234,7 @@ pub const AudioData = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: AudioDataInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AudioDataImpl declares no call_constructor: AudioData's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AudioDataImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -249,42 +252,72 @@ pub const AudioData = struct {
     }
 
     pub fn get_format(instance: *runtime.Instance) anyerror!?AudioSampleFormat {
+        if (comptime !implemented.get_format) @compileError("AudioDataImpl declares no get_format: AudioData.format is not implemented");
         return try AudioDataImpl.get_format(instance);
     }
 
     pub fn get_sampleRate(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_sampleRate) @compileError("AudioDataImpl declares no get_sampleRate: AudioData.sampleRate is not implemented");
         return try AudioDataImpl.get_sampleRate(instance);
     }
 
     pub fn get_numberOfFrames(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_numberOfFrames) @compileError("AudioDataImpl declares no get_numberOfFrames: AudioData.numberOfFrames is not implemented");
         return try AudioDataImpl.get_numberOfFrames(instance);
     }
 
     pub fn get_numberOfChannels(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_numberOfChannels) @compileError("AudioDataImpl declares no get_numberOfChannels: AudioData.numberOfChannels is not implemented");
         return try AudioDataImpl.get_numberOfChannels(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_duration) @compileError("AudioDataImpl declares no get_duration: AudioData.duration is not implemented");
         return try AudioDataImpl.get_duration(instance);
     }
 
     pub fn get_timestamp(instance: *runtime.Instance) anyerror!i64 {
+        if (comptime !implemented.get_timestamp) @compileError("AudioDataImpl declares no get_timestamp: AudioData.timestamp is not implemented");
         return try AudioDataImpl.get_timestamp(instance);
     }
 
     pub fn call_allocationSize(instance: *runtime.Instance, options: AudioDataCopyToOptions) anyerror!u32 {
+        if (comptime !implemented.call_allocationSize) @compileError("AudioDataImpl declares no call_allocationSize: AudioData.allocationSize is not implemented");
+
         return try AudioDataImpl.call_allocationSize(instance, options);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("AudioDataImpl declares no call_close: AudioData.close is not implemented");
         return try AudioDataImpl.call_close(instance);
     }
 
     pub fn call_copyTo(instance: *runtime.Instance, destination: AllowSharedBufferSource, options: AudioDataCopyToOptions) anyerror!void {
+        if (comptime !implemented.call_copyTo) @compileError("AudioDataImpl declares no call_copyTo: AudioData.copyTo is not implemented");
+
         return try AudioDataImpl.call_copyTo(instance, destination, options);
     }
 
     pub fn call_clone(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_clone) @compileError("AudioDataImpl declares no call_clone: AudioData.clone is not implemented");
         return try AudioDataImpl.call_clone(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_format = @hasDecl(AudioDataImpl, "get_format"),
+        .get_sampleRate = @hasDecl(AudioDataImpl, "get_sampleRate"),
+        .get_numberOfFrames = @hasDecl(AudioDataImpl, "get_numberOfFrames"),
+        .get_numberOfChannels = @hasDecl(AudioDataImpl, "get_numberOfChannels"),
+        .get_duration = @hasDecl(AudioDataImpl, "get_duration"),
+        .get_timestamp = @hasDecl(AudioDataImpl, "get_timestamp"),
+        .call_allocationSize = @hasDecl(AudioDataImpl, "call_allocationSize"),
+        .call_close = @hasDecl(AudioDataImpl, "call_close"),
+        .call_copyTo = @hasDecl(AudioDataImpl, "call_copyTo"),
+        .call_clone = @hasDecl(AudioDataImpl, "call_clone"),
+        .call_constructor = @hasDecl(AudioDataImpl, "call_constructor"),
+    };
 };

@@ -37,20 +37,22 @@ pub const NavigationHistoryEntry = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigationHistoryEntry", implemented, .{
             .{ "url", "get_url", null },
             .{ "key", "get_key", null },
             .{ "id", "get_id", null },
             .{ "index", "get_index", null },
             .{ "sameDocument", "get_sameDocument", null },
             .{ "ondispose", "get_ondispose", "set_ondispose" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getState", "call_getState", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -66,17 +68,17 @@ pub const NavigationHistoryEntry = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NavigationHistoryEntry", implemented, .{
             .{ "url", "get_url", null },
             .{ "key", "get_key", null },
             .{ "id", "get_id", null },
             .{ "index", "get_index", null },
             .{ "sameDocument", "get_sameDocument", null },
             .{ "ondispose", "get_ondispose", "set_ondispose" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigationHistoryEntry", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -90,16 +92,16 @@ pub const NavigationHistoryEntry = struct {
     );
 
     const delegates = .{
-        .get_id = &get_id,
-        .get_index = &get_index,
-        .get_key = &get_key,
-        .get_ondispose = &get_ondispose,
-        .get_sameDocument = &get_sameDocument,
-        .get_url = &get_url,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_index = if (implemented.get_index) &get_index else null,
+        .get_key = if (implemented.get_key) &get_key else null,
+        .get_ondispose = if (implemented.get_ondispose) &get_ondispose else null,
+        .get_sameDocument = if (implemented.get_sameDocument) &get_sameDocument else null,
+        .get_url = if (implemented.get_url) &get_url else null,
 
-        .set_ondispose = &set_ondispose,
+        .set_ondispose = if (implemented.set_ondispose) &set_ondispose else null,
 
-        .call_getState = &call_getState,
+        .call_getState = if (implemented.call_getState) &call_getState else null,
 
         .deinit = &deinit,
     };
@@ -192,22 +194,27 @@ pub const NavigationHistoryEntry = struct {
     }
 
     pub fn get_url(instance: *runtime.Instance) anyerror!?runtime.USVString {
+        if (comptime !implemented.get_url) @compileError("NavigationHistoryEntryImpl declares no get_url: NavigationHistoryEntry.url is not implemented");
         return try NavigationHistoryEntryImpl.get_url(instance);
     }
 
     pub fn get_key(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_key) @compileError("NavigationHistoryEntryImpl declares no get_key: NavigationHistoryEntry.key is not implemented");
         return try NavigationHistoryEntryImpl.get_key(instance);
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("NavigationHistoryEntryImpl declares no get_id: NavigationHistoryEntry.id is not implemented");
         return try NavigationHistoryEntryImpl.get_id(instance);
     }
 
     pub fn get_index(instance: *runtime.Instance) anyerror!i64 {
+        if (comptime !implemented.get_index) @compileError("NavigationHistoryEntryImpl declares no get_index: NavigationHistoryEntry.index is not implemented");
         return try NavigationHistoryEntryImpl.get_index(instance);
     }
 
     pub fn get_sameDocument(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_sameDocument) @compileError("NavigationHistoryEntryImpl declares no get_sameDocument: NavigationHistoryEntry.sameDocument is not implemented");
         return try NavigationHistoryEntryImpl.get_sameDocument(instance);
     }
 
@@ -224,9 +231,25 @@ pub const NavigationHistoryEntry = struct {
     }
 
     pub fn call_getState(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getState) @compileError("NavigationHistoryEntryImpl declares no call_getState: NavigationHistoryEntry.getState is not implemented");
         return try NavigationHistoryEntryImpl.call_getState(instance);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_ondispose"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_url = @hasDecl(NavigationHistoryEntryImpl, "get_url"),
+        .get_key = @hasDecl(NavigationHistoryEntryImpl, "get_key"),
+        .get_id = @hasDecl(NavigationHistoryEntryImpl, "get_id"),
+        .get_index = @hasDecl(NavigationHistoryEntryImpl, "get_index"),
+        .get_sameDocument = @hasDecl(NavigationHistoryEntryImpl, "get_sameDocument"),
+        .get_ondispose = true,
+        .set_ondispose = true,
+        .call_getState = @hasDecl(NavigationHistoryEntryImpl, "call_getState"),
+    };
 };

@@ -35,13 +35,14 @@ pub const DOMQuad = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DOMQuad", implemented, .{
             .{ "p1", "get_p1", null },
             .{ "p2", "get_p2", null },
             .{ "p3", "get_p3", null },
             .{ "p4", "get_p4", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -52,17 +53,18 @@ pub const DOMQuad = struct {
             "p4",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getBounds", "call_getBounds", 0 },
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "fromRect", "call_static_fromRect", 0 },
             .{ "fromQuad", "call_static_fromQuad", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -76,17 +78,17 @@ pub const DOMQuad = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DOMQuad", implemented, .{
             .{ "p1", "get_p1", null },
             .{ "p2", "get_p2", null },
             .{ "p3", "get_p3", null },
             .{ "p4", "get_p4", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DOMQuad", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -107,20 +109,20 @@ pub const DOMQuad = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "p1", @import("interfaces").DOMQuad, "get_p1" },
-        .{ "p2", @import("interfaces").DOMQuad, "get_p2" },
-        .{ "p3", @import("interfaces").DOMQuad, "get_p3" },
-        .{ "p4", @import("interfaces").DOMQuad, "get_p4" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").DOMQuad.implemented.get_p1, .{ "p1", @import("interfaces").DOMQuad, "get_p1" } },
+        .{ @import("interfaces").DOMQuad.implemented.get_p2, .{ "p2", @import("interfaces").DOMQuad, "get_p2" } },
+        .{ @import("interfaces").DOMQuad.implemented.get_p3, .{ "p3", @import("interfaces").DOMQuad, "get_p3" } },
+        .{ @import("interfaces").DOMQuad.implemented.get_p4, .{ "p4", @import("interfaces").DOMQuad, "get_p4" } },
+    });
 
     const delegates = .{
-        .get_p1 = &get_p1,
-        .get_p2 = &get_p2,
-        .get_p3 = &get_p3,
-        .get_p4 = &get_p4,
+        .get_p1 = if (implemented.get_p1) &get_p1 else null,
+        .get_p2 = if (implemented.get_p2) &get_p2 else null,
+        .get_p3 = if (implemented.get_p3) &get_p3 else null,
+        .get_p4 = if (implemented.get_p4) &get_p4 else null,
 
-        .call_getBounds = &call_getBounds,
+        .call_getBounds = if (implemented.call_getBounds) &call_getBounds else null,
 
         .deinit = &deinit,
     };
@@ -254,6 +256,7 @@ pub const DOMQuad = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, p1: webidl.Opt(DOMPointInit), p2: webidl.Opt(DOMPointInit), p3: webidl.Opt(DOMPointInit), p4: webidl.Opt(DOMPointInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DOMQuadImpl declares no call_constructor: DOMQuad's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DOMQuadImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -272,6 +275,7 @@ pub const DOMQuad = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_p1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_p1) @compileError("DOMQuadImpl declares no get_p1: DOMQuad.p1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_p1) |cached| {
@@ -285,6 +289,7 @@ pub const DOMQuad = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_p2(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_p2) @compileError("DOMQuadImpl declares no get_p2: DOMQuad.p2 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_p2) |cached| {
@@ -298,6 +303,7 @@ pub const DOMQuad = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_p3(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_p3) @compileError("DOMQuadImpl declares no get_p3: DOMQuad.p3 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_p3) |cached| {
@@ -311,6 +317,7 @@ pub const DOMQuad = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_p4(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_p4) @compileError("DOMQuadImpl declares no get_p4: DOMQuad.p4 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_p4) |cached| {
@@ -324,12 +331,14 @@ pub const DOMQuad = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_getBounds(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getBounds) @compileError("DOMQuadImpl declares no call_getBounds: DOMQuad.getBounds is not implemented");
         // [NewObject] - Caller owns the returned object
         return try DOMQuadImpl.call_getBounds(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_static_fromRect(instance: *runtime.Instance, other: webidl.Opt(DOMRectInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_fromRect) @compileError("DOMQuadImpl declares no call_static_fromRect: DOMQuad.fromRect is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DOMQuadImpl.call_static_fromRect(instance, other);
@@ -337,6 +346,7 @@ pub const DOMQuad = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_static_fromQuad(instance: *runtime.Instance, other: webidl.Opt(DOMQuadInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_fromQuad) @compileError("DOMQuadImpl declares no call_static_fromQuad: DOMQuad.fromQuad is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DOMQuadImpl.call_static_fromQuad(instance, other);
@@ -348,5 +358,21 @@ pub const DOMQuad = struct {
         "call_getBounds",
         "call_static_fromRect",
         "call_static_fromQuad",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_p1 = @hasDecl(DOMQuadImpl, "get_p1"),
+        .get_p2 = @hasDecl(DOMQuadImpl, "get_p2"),
+        .get_p3 = @hasDecl(DOMQuadImpl, "get_p3"),
+        .get_p4 = @hasDecl(DOMQuadImpl, "get_p4"),
+        .call_getBounds = @hasDecl(DOMQuadImpl, "call_getBounds"),
+        .call_toJSON = true,
+        .call_static_fromRect = @hasDecl(DOMQuadImpl, "call_static_fromRect"),
+        .call_static_fromQuad = @hasDecl(DOMQuadImpl, "call_static_fromQuad"),
+        .call_constructor = @hasDecl(DOMQuadImpl, "call_constructor"),
     };
 };

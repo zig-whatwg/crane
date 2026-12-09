@@ -96,10 +96,11 @@ pub const HTMLDataListElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLDataListElement", implemented, .{
             .{ "options", "get_options", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -107,8 +108,9 @@ pub const HTMLDataListElement = struct {
             "options",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -234,14 +236,14 @@ pub const HTMLDataListElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLDataListElement", implemented, .{
             .{ "options", "get_options", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLDataListElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -260,7 +262,7 @@ pub const HTMLDataListElement = struct {
     );
 
     const delegates = .{
-        .get_options = &get_options,
+        .get_options = if (implemented.get_options) &get_options else null,
 
         .deinit = &deinit,
     };
@@ -359,6 +361,7 @@ pub const HTMLDataListElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLDataListElementImpl declares no call_constructor: HTMLDataListElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLDataListElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -377,6 +380,7 @@ pub const HTMLDataListElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_options(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_options) @compileError("HTMLDataListElementImpl declares no get_options: HTMLDataListElement.options is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_options) |cached| {
@@ -388,4 +392,13 @@ pub const HTMLDataListElement = struct {
         state.own.cached_options_generation = runtime.SlabAllocator.generationOf(value);
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_options = @hasDecl(HTMLDataListElementImpl, "get_options"),
+        .call_constructor = @hasDecl(HTMLDataListElementImpl, "call_constructor"),
+    };
 };

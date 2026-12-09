@@ -33,17 +33,19 @@ pub const HTMLOptionsCollection = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLOptionsCollection", implemented, .{
             .{ "length", "get_length", "set_length" },
             .{ "selectedIndex", "get_selectedIndex", "set_selectedIndex" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "add", "call_add", 1 },
             .{ "remove", "call_remove", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,13 +60,13 @@ pub const HTMLOptionsCollection = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLOptionsCollection", implemented, .{
             .{ "length", "get_length", "set_length" },
             .{ "selectedIndex", "get_selectedIndex", "set_selectedIndex" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLOptionsCollection", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -89,14 +91,14 @@ pub const HTMLOptionsCollection = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
-        .get_selectedIndex = &get_selectedIndex,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_selectedIndex = if (implemented.get_selectedIndex) &get_selectedIndex else null,
 
-        .set_length = &set_length,
-        .set_selectedIndex = &set_selectedIndex,
+        .set_length = if (implemented.set_length) &set_length else null,
+        .set_selectedIndex = if (implemented.set_selectedIndex) &set_selectedIndex else null,
 
-        .call_add = &call_add,
-        .call_remove = &call_remove,
+        .call_add = if (implemented.call_add) &call_add else null,
+        .call_remove = if (implemented.call_remove) &call_remove else null,
 
         .deinit = &deinit,
     };
@@ -190,11 +192,13 @@ pub const HTMLOptionsCollection = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("HTMLOptionsCollectionImpl declares no get_length: HTMLOptionsCollection.length is not implemented");
         return try HTMLOptionsCollectionImpl.get_length(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_length(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_length) @compileError("HTMLOptionsCollectionImpl declares no set_length: HTMLOptionsCollection.length is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -204,11 +208,13 @@ pub const HTMLOptionsCollection = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_selectedIndex(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_selectedIndex) @compileError("HTMLOptionsCollectionImpl declares no get_selectedIndex: HTMLOptionsCollection.selectedIndex is not implemented");
         return try HTMLOptionsCollectionImpl.get_selectedIndex(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_selectedIndex(instance: *runtime.Instance, value: i32) anyerror!void {
+        if (comptime !implemented.set_selectedIndex) @compileError("HTMLOptionsCollectionImpl declares no set_selectedIndex: HTMLOptionsCollection.selectedIndex is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -231,6 +237,7 @@ pub const HTMLOptionsCollection = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_remove(instance: *runtime.Instance, index: i32) anyerror!void {
+        if (comptime !implemented.call_remove) @compileError("HTMLOptionsCollectionImpl declares no call_remove: HTMLOptionsCollection.remove is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -240,6 +247,7 @@ pub const HTMLOptionsCollection = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_add(instance: *runtime.Instance, element: HTMLOptionElementOrHTMLOptGroupElement, before: webidl.Opt(?HTMLElementOrLong)) anyerror!void {
+        if (comptime !implemented.call_add) @compileError("HTMLOptionsCollectionImpl declares no call_add: HTMLOptionsCollection.add is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -265,6 +273,19 @@ pub const HTMLOptionsCollection = struct {
         "call_setter",
         "call_remove",
         "call_add",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(HTMLOptionsCollectionImpl, "get_length"),
+        .set_length = @hasDecl(HTMLOptionsCollectionImpl, "set_length"),
+        .get_selectedIndex = @hasDecl(HTMLOptionsCollectionImpl, "get_selectedIndex"),
+        .set_selectedIndex = @hasDecl(HTMLOptionsCollectionImpl, "set_selectedIndex"),
+        .call_remove = @hasDecl(HTMLOptionsCollectionImpl, "call_remove"),
+        .call_add = @hasDecl(HTMLOptionsCollectionImpl, "call_add"),
     };
 
     pub const call_item = HTMLCollection.call_item;

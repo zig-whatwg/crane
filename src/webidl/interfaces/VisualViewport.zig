@@ -36,8 +36,9 @@ pub const VisualViewport = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("VisualViewport", implemented, .{
             .{ "offsetLeft", "get_offsetLeft", null },
             .{ "offsetTop", "get_offsetTop", null },
             .{ "pageLeft", "get_pageLeft", null },
@@ -48,10 +49,11 @@ pub const VisualViewport = struct {
             .{ "onresize", "get_onresize", "set_onresize" },
             .{ "onscroll", "get_onscroll", "set_onscroll" },
             .{ "onscrollend", "get_onscrollend", "set_onscrollend" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -65,7 +67,7 @@ pub const VisualViewport = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("VisualViewport", implemented, .{
             .{ "offsetLeft", "get_offsetLeft", null },
             .{ "offsetTop", "get_offsetTop", null },
             .{ "pageLeft", "get_pageLeft", null },
@@ -76,10 +78,10 @@ pub const VisualViewport = struct {
             .{ "onresize", "get_onresize", "set_onresize" },
             .{ "onscroll", "get_onscroll", "set_onscroll" },
             .{ "onscrollend", "get_onscrollend", "set_onscrollend" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("VisualViewport", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -93,20 +95,20 @@ pub const VisualViewport = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_offsetLeft = &get_offsetLeft,
-        .get_offsetTop = &get_offsetTop,
-        .get_onresize = &get_onresize,
-        .get_onscroll = &get_onscroll,
-        .get_onscrollend = &get_onscrollend,
-        .get_pageLeft = &get_pageLeft,
-        .get_pageTop = &get_pageTop,
-        .get_scale = &get_scale,
-        .get_width = &get_width,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_offsetLeft = if (implemented.get_offsetLeft) &get_offsetLeft else null,
+        .get_offsetTop = if (implemented.get_offsetTop) &get_offsetTop else null,
+        .get_onresize = if (implemented.get_onresize) &get_onresize else null,
+        .get_onscroll = if (implemented.get_onscroll) &get_onscroll else null,
+        .get_onscrollend = if (implemented.get_onscrollend) &get_onscrollend else null,
+        .get_pageLeft = if (implemented.get_pageLeft) &get_pageLeft else null,
+        .get_pageTop = if (implemented.get_pageTop) &get_pageTop else null,
+        .get_scale = if (implemented.get_scale) &get_scale else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_onresize = &set_onresize,
-        .set_onscroll = &set_onscroll,
-        .set_onscrollend = &set_onscrollend,
+        .set_onresize = if (implemented.set_onresize) &set_onresize else null,
+        .set_onscroll = if (implemented.set_onscroll) &set_onscroll else null,
+        .set_onscrollend = if (implemented.set_onscrollend) &set_onscrollend else null,
 
         .deinit = &deinit,
     };
@@ -199,30 +201,37 @@ pub const VisualViewport = struct {
     }
 
     pub fn get_offsetLeft(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_offsetLeft) @compileError("VisualViewportImpl declares no get_offsetLeft: VisualViewport.offsetLeft is not implemented");
         return try VisualViewportImpl.get_offsetLeft(instance);
     }
 
     pub fn get_offsetTop(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_offsetTop) @compileError("VisualViewportImpl declares no get_offsetTop: VisualViewport.offsetTop is not implemented");
         return try VisualViewportImpl.get_offsetTop(instance);
     }
 
     pub fn get_pageLeft(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_pageLeft) @compileError("VisualViewportImpl declares no get_pageLeft: VisualViewport.pageLeft is not implemented");
         return try VisualViewportImpl.get_pageLeft(instance);
     }
 
     pub fn get_pageTop(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_pageTop) @compileError("VisualViewportImpl declares no get_pageTop: VisualViewport.pageTop is not implemented");
         return try VisualViewportImpl.get_pageTop(instance);
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_width) @compileError("VisualViewportImpl declares no get_width: VisualViewport.width is not implemented");
         return try VisualViewportImpl.get_width(instance);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_height) @compileError("VisualViewportImpl declares no get_height: VisualViewport.height is not implemented");
         return try VisualViewportImpl.get_height(instance);
     }
 
     pub fn get_scale(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_scale) @compileError("VisualViewportImpl declares no get_scale: VisualViewport.scale is not implemented");
         return try VisualViewportImpl.get_scale(instance);
     }
 
@@ -260,4 +269,24 @@ pub const VisualViewport = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onresize", "set_onscroll", "set_onscrollend" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_offsetLeft = @hasDecl(VisualViewportImpl, "get_offsetLeft"),
+        .get_offsetTop = @hasDecl(VisualViewportImpl, "get_offsetTop"),
+        .get_pageLeft = @hasDecl(VisualViewportImpl, "get_pageLeft"),
+        .get_pageTop = @hasDecl(VisualViewportImpl, "get_pageTop"),
+        .get_width = @hasDecl(VisualViewportImpl, "get_width"),
+        .get_height = @hasDecl(VisualViewportImpl, "get_height"),
+        .get_scale = @hasDecl(VisualViewportImpl, "get_scale"),
+        .get_onresize = true,
+        .set_onresize = true,
+        .get_onscroll = true,
+        .set_onscroll = true,
+        .get_onscrollend = true,
+        .set_onscrollend = true,
+    };
 };

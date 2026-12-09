@@ -36,13 +36,15 @@ pub const FaceDetector = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FaceDetector", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "detect", "call_detect", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,12 +55,12 @@ pub const FaceDetector = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("FaceDetector", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FaceDetector", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -70,7 +72,7 @@ pub const FaceDetector = struct {
     );
 
     const delegates = .{
-        .call_detect = &call_detect,
+        .call_detect = if (implemented.call_detect) &call_detect else null,
 
         .deinit = &deinit,
     };
@@ -166,6 +168,7 @@ pub const FaceDetector = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, faceDetectorOptions: webidl.Opt(FaceDetectorOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("FaceDetectorImpl declares no call_constructor: FaceDetector's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(FaceDetectorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -183,6 +186,8 @@ pub const FaceDetector = struct {
     }
 
     pub fn call_detect(instance: *runtime.Instance, image: ImageBitmapSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_detect) @compileError("FaceDetectorImpl declares no call_detect: FaceDetector.detect is not implemented");
+
         return try FaceDetectorImpl.call_detect(instance, image);
     }
 
@@ -190,5 +195,14 @@ pub const FaceDetector = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_detect",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_detect = @hasDecl(FaceDetectorImpl, "call_detect"),
+        .call_constructor = @hasDecl(FaceDetectorImpl, "call_constructor"),
     };
 };

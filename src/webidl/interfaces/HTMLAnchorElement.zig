@@ -101,8 +101,9 @@ pub const HTMLAnchorElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLAnchorElement", implemented, .{
             .{ "download", "get_download", "set_download" },
             .{ "ping", "get_ping", "set_ping" },
             .{ "rel", "get_rel", "set_rel" },
@@ -129,7 +130,7 @@ pub const HTMLAnchorElement = struct {
             .{ "type", "get_type", "set_type" },
             .{ "href", "get_href", "set_href" },
             .{ "target", "get_target", "set_target" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -143,10 +144,11 @@ pub const HTMLAnchorElement = struct {
             .{ "relList", "value" },
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toString", "get_href", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -274,7 +276,7 @@ pub const HTMLAnchorElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLAnchorElement", implemented, .{
             .{ "download", "get_download", "set_download" },
             .{ "ping", "get_ping", "set_ping" },
             .{ "rel", "get_rel", "set_rel" },
@@ -301,12 +303,12 @@ pub const HTMLAnchorElement = struct {
             .{ "type", "get_type", "set_type" },
             .{ "href", "get_href", "set_href" },
             .{ "target", "get_target", "set_target" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLAnchorElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -324,58 +326,58 @@ pub const HTMLAnchorElement = struct {
     );
 
     const delegates = .{
-        .get_attributionSourceId = &get_attributionSourceId,
-        .get_charset = &get_charset,
-        .get_coords = &get_coords,
-        .get_download = &get_download,
-        .get_hash = &get_hash,
-        .get_host = &get_host,
-        .get_hostname = &get_hostname,
-        .get_href = &get_href,
-        .get_hreflang = &get_hreflang,
-        .get_name = &get_name,
-        .get_origin = &get_origin,
-        .get_password = &get_password,
-        .get_pathname = &get_pathname,
-        .get_ping = &get_ping,
-        .get_port = &get_port,
-        .get_protocol = &get_protocol,
-        .get_referrerPolicy = &get_referrerPolicy,
-        .get_rel = &get_rel,
-        .get_relList = &get_relList,
-        .get_rev = &get_rev,
-        .get_search = &get_search,
-        .get_shape = &get_shape,
-        .get_target = &get_target,
-        .get_text = &get_text,
-        .get_type = &get_type,
-        .get_username = &get_username,
+        .get_attributionSourceId = if (implemented.get_attributionSourceId) &get_attributionSourceId else null,
+        .get_charset = if (implemented.get_charset) &get_charset else null,
+        .get_coords = if (implemented.get_coords) &get_coords else null,
+        .get_download = if (implemented.get_download) &get_download else null,
+        .get_hash = if (implemented.get_hash) &get_hash else null,
+        .get_host = if (implemented.get_host) &get_host else null,
+        .get_hostname = if (implemented.get_hostname) &get_hostname else null,
+        .get_href = if (implemented.get_href) &get_href else null,
+        .get_hreflang = if (implemented.get_hreflang) &get_hreflang else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_origin = if (implemented.get_origin) &get_origin else null,
+        .get_password = if (implemented.get_password) &get_password else null,
+        .get_pathname = if (implemented.get_pathname) &get_pathname else null,
+        .get_ping = if (implemented.get_ping) &get_ping else null,
+        .get_port = if (implemented.get_port) &get_port else null,
+        .get_protocol = if (implemented.get_protocol) &get_protocol else null,
+        .get_referrerPolicy = if (implemented.get_referrerPolicy) &get_referrerPolicy else null,
+        .get_rel = if (implemented.get_rel) &get_rel else null,
+        .get_relList = if (implemented.get_relList) &get_relList else null,
+        .get_rev = if (implemented.get_rev) &get_rev else null,
+        .get_search = if (implemented.get_search) &get_search else null,
+        .get_shape = if (implemented.get_shape) &get_shape else null,
+        .get_target = if (implemented.get_target) &get_target else null,
+        .get_text = if (implemented.get_text) &get_text else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_username = if (implemented.get_username) &get_username else null,
 
-        .set_attributionSourceId = &set_attributionSourceId,
-        .set_charset = &set_charset,
-        .set_coords = &set_coords,
-        .set_download = &set_download,
-        .set_hash = &set_hash,
-        .set_host = &set_host,
-        .set_hostname = &set_hostname,
-        .set_href = &set_href,
-        .set_hreflang = &set_hreflang,
-        .set_name = &set_name,
-        .set_password = &set_password,
-        .set_pathname = &set_pathname,
-        .set_ping = &set_ping,
-        .set_port = &set_port,
-        .set_protocol = &set_protocol,
-        .set_referrerPolicy = &set_referrerPolicy,
-        .set_rel = &set_rel,
-        .set_relList = &set_relList,
-        .set_rev = &set_rev,
-        .set_search = &set_search,
-        .set_shape = &set_shape,
-        .set_target = &set_target,
-        .set_text = &set_text,
-        .set_type = &set_type,
-        .set_username = &set_username,
+        .set_attributionSourceId = if (implemented.set_attributionSourceId) &set_attributionSourceId else null,
+        .set_charset = if (implemented.set_charset) &set_charset else null,
+        .set_coords = if (implemented.set_coords) &set_coords else null,
+        .set_download = if (implemented.set_download) &set_download else null,
+        .set_hash = if (implemented.set_hash) &set_hash else null,
+        .set_host = if (implemented.set_host) &set_host else null,
+        .set_hostname = if (implemented.set_hostname) &set_hostname else null,
+        .set_href = if (implemented.set_href) &set_href else null,
+        .set_hreflang = if (implemented.set_hreflang) &set_hreflang else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_password = if (implemented.set_password) &set_password else null,
+        .set_pathname = if (implemented.set_pathname) &set_pathname else null,
+        .set_ping = if (implemented.set_ping) &set_ping else null,
+        .set_port = if (implemented.set_port) &set_port else null,
+        .set_protocol = if (implemented.set_protocol) &set_protocol else null,
+        .set_referrerPolicy = if (implemented.set_referrerPolicy) &set_referrerPolicy else null,
+        .set_rel = if (implemented.set_rel) &set_rel else null,
+        .set_relList = if (implemented.set_relList) &set_relList else null,
+        .set_rev = if (implemented.set_rev) &set_rev else null,
+        .set_search = if (implemented.set_search) &set_search else null,
+        .set_shape = if (implemented.set_shape) &set_shape else null,
+        .set_target = if (implemented.set_target) &set_target else null,
+        .set_text = if (implemented.set_text) &set_text else null,
+        .set_type = if (implemented.set_type) &set_type else null,
+        .set_username = if (implemented.set_username) &set_username else null,
 
         .deinit = &deinit,
     };
@@ -474,6 +476,7 @@ pub const HTMLAnchorElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLAnchorElementImpl declares no call_constructor: HTMLAnchorElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLAnchorElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -566,11 +569,13 @@ pub const HTMLAnchorElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_text(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_text) @compileError("HTMLAnchorElementImpl declares no get_text: HTMLAnchorElement.text is not implemented");
         return try HTMLAnchorElementImpl.get_text(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_text(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_text) @compileError("HTMLAnchorElementImpl declares no set_text: HTMLAnchorElement.text is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -580,11 +585,13 @@ pub const HTMLAnchorElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_referrerPolicy) @compileError("HTMLAnchorElementImpl declares no get_referrerPolicy: HTMLAnchorElement.referrerPolicy is not implemented");
         return try HTMLAnchorElementImpl.get_referrerPolicy(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_referrerPolicy) @compileError("HTMLAnchorElementImpl declares no set_referrerPolicy: HTMLAnchorElement.referrerPolicy is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -674,11 +681,13 @@ pub const HTMLAnchorElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_attributionSourceId(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_attributionSourceId) @compileError("HTMLAnchorElementImpl declares no get_attributionSourceId: HTMLAnchorElement.attributionSourceId is not implemented");
         return try HTMLAnchorElementImpl.get_attributionSourceId(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_attributionSourceId(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_attributionSourceId) @compileError("HTMLAnchorElementImpl declares no set_attributionSourceId: HTMLAnchorElement.attributionSourceId is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -769,5 +778,64 @@ pub const HTMLAnchorElement = struct {
         "set_type",
         "set_href",
         "set_target",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_download = true,
+        .set_download = true,
+        .get_ping = true,
+        .set_ping = true,
+        .get_rel = true,
+        .set_rel = true,
+        .get_relList = true,
+        .set_relList = true,
+        .get_text = @hasDecl(HTMLAnchorElementImpl, "get_text"),
+        .set_text = @hasDecl(HTMLAnchorElementImpl, "set_text"),
+        .get_referrerPolicy = @hasDecl(HTMLAnchorElementImpl, "get_referrerPolicy"),
+        .set_referrerPolicy = @hasDecl(HTMLAnchorElementImpl, "set_referrerPolicy"),
+        .get_coords = true,
+        .set_coords = true,
+        .get_charset = true,
+        .set_charset = true,
+        .get_name = true,
+        .set_name = true,
+        .get_rev = true,
+        .set_rev = true,
+        .get_shape = true,
+        .set_shape = true,
+        .get_attributionSourceId = @hasDecl(HTMLAnchorElementImpl, "get_attributionSourceId"),
+        .set_attributionSourceId = @hasDecl(HTMLAnchorElementImpl, "set_attributionSourceId"),
+        .get_origin = mixins.HyperlinkElementUtils.implemented.get_origin,
+        .get_protocol = mixins.HyperlinkElementUtils.implemented.get_protocol,
+        .set_protocol = mixins.HyperlinkElementUtils.implemented.set_protocol,
+        .get_username = mixins.HyperlinkElementUtils.implemented.get_username,
+        .set_username = mixins.HyperlinkElementUtils.implemented.set_username,
+        .get_password = mixins.HyperlinkElementUtils.implemented.get_password,
+        .set_password = mixins.HyperlinkElementUtils.implemented.set_password,
+        .get_host = mixins.HyperlinkElementUtils.implemented.get_host,
+        .set_host = mixins.HyperlinkElementUtils.implemented.set_host,
+        .get_hostname = mixins.HyperlinkElementUtils.implemented.get_hostname,
+        .set_hostname = mixins.HyperlinkElementUtils.implemented.set_hostname,
+        .get_port = mixins.HyperlinkElementUtils.implemented.get_port,
+        .set_port = mixins.HyperlinkElementUtils.implemented.set_port,
+        .get_pathname = mixins.HyperlinkElementUtils.implemented.get_pathname,
+        .set_pathname = mixins.HyperlinkElementUtils.implemented.set_pathname,
+        .get_search = mixins.HyperlinkElementUtils.implemented.get_search,
+        .set_search = mixins.HyperlinkElementUtils.implemented.set_search,
+        .get_hash = mixins.HyperlinkElementUtils.implemented.get_hash,
+        .set_hash = mixins.HyperlinkElementUtils.implemented.set_hash,
+        .get_hreflang = mixins.HyperlinkElementUtils.implemented.get_hreflang,
+        .set_hreflang = mixins.HyperlinkElementUtils.implemented.set_hreflang,
+        .get_type = mixins.HyperlinkElementUtils.implemented.get_type,
+        .set_type = mixins.HyperlinkElementUtils.implemented.set_type,
+        .get_href = mixins.HTMLHyperlinkElementUtils.implemented.get_href,
+        .set_href = mixins.HTMLHyperlinkElementUtils.implemented.set_href,
+        .get_target = mixins.HTMLHyperlinkElementUtils.implemented.get_target,
+        .set_target = mixins.HTMLHyperlinkElementUtils.implemented.set_target,
+        .call_constructor = @hasDecl(HTMLAnchorElementImpl, "call_constructor"),
     };
 };

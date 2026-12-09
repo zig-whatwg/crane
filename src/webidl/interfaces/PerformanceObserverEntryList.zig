@@ -31,15 +31,17 @@ pub const PerformanceObserverEntryList = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceObserverEntryList", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getEntries", "call_getEntries", 0 },
             .{ "getEntriesByType", "call_getEntriesByType", 1 },
             .{ "getEntriesByName", "call_getEntriesByName", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,10 +54,10 @@ pub const PerformanceObserverEntryList = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("PerformanceObserverEntryList", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceObserverEntryList", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -69,9 +71,9 @@ pub const PerformanceObserverEntryList = struct {
     );
 
     const delegates = .{
-        .call_getEntries = &call_getEntries,
-        .call_getEntriesByName = &call_getEntriesByName,
-        .call_getEntriesByType = &call_getEntriesByType,
+        .call_getEntries = if (implemented.call_getEntries) &call_getEntries else null,
+        .call_getEntriesByName = if (implemented.call_getEntriesByName) &call_getEntriesByName else null,
+        .call_getEntriesByType = if (implemented.call_getEntriesByType) &call_getEntriesByType else null,
 
         .deinit = &deinit,
     };
@@ -162,14 +164,29 @@ pub const PerformanceObserverEntryList = struct {
     }
 
     pub fn call_getEntries(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getEntries) @compileError("PerformanceObserverEntryListImpl declares no call_getEntries: PerformanceObserverEntryList.getEntries is not implemented");
         return try PerformanceObserverEntryListImpl.call_getEntries(instance);
     }
 
     pub fn call_getEntriesByType(instance: *runtime.Instance, @"type": runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getEntriesByType) @compileError("PerformanceObserverEntryListImpl declares no call_getEntriesByType: PerformanceObserverEntryList.getEntriesByType is not implemented");
+
         return try PerformanceObserverEntryListImpl.call_getEntriesByType(instance, @"type");
     }
 
     pub fn call_getEntriesByName(instance: *runtime.Instance, name: runtime.DOMString, @"type": webidl.Opt(runtime.DOMString)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getEntriesByName) @compileError("PerformanceObserverEntryListImpl declares no call_getEntriesByName: PerformanceObserverEntryList.getEntriesByName is not implemented");
+
         return try PerformanceObserverEntryListImpl.call_getEntriesByName(instance, name, @"type");
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_getEntries = @hasDecl(PerformanceObserverEntryListImpl, "call_getEntries"),
+        .call_getEntriesByType = @hasDecl(PerformanceObserverEntryListImpl, "call_getEntriesByType"),
+        .call_getEntriesByName = @hasDecl(PerformanceObserverEntryListImpl, "call_getEntriesByName"),
+    };
 };
