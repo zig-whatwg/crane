@@ -25,6 +25,7 @@
 const std = @import("std");
 const v8 = @import("v8");
 const runtime = @import("runtime");
+const interfaces = @import("interfaces");
 
 const retains = v8.interface_mod.typeRetainsContext;
 
@@ -140,6 +141,73 @@ test "one member that may keep the context makes the whole dictionary retain" {
         } = null,
     };
     try std.testing.expect(retains(Nested));
+}
+
+/// RouterCondition's shape (Service Workers' static routing): `not` is the
+/// dictionary itself, boxed (codegen's `boxed_members`), and `or` a
+/// sequence of it.
+const ConditionShaped = struct {
+    pub const webidl_dictionary = true;
+    pub const boxed_members = .{"not"};
+    requestMethod: ?runtime.ByteString = null,
+    requestMode: ?enum { cors, navigate } = null,
+    not: ?*const @This() = null,
+    @"or": ?[]const @This() = null,
+};
+
+test "leak1 RED (#194): a boxed dictionary member is as inert as its dictionary, and a self-referential dictionary as its members" {
+    // The box converts as its dictionary (conv.fromV8Value), the context used
+    // only while it does. Before: the box was an unknown pointer, and the
+    // recursion hit the depth cap - both "retains", so every
+    // InstallEvent.addRoutes() kept a Global of its current context.
+    try std.testing.expect(!retains(*const ConditionShaped));
+    try std.testing.expect(!retains(?*const ConditionShaped));
+    try std.testing.expect(!retains(ConditionShaped));
+    const RuleShaped = struct {
+        pub const webidl_dictionary = true;
+        condition: ?ConditionShaped = null,
+        source: ?union(enum) { tag: enum { network, cache }, name: runtime.DOMString } = null,
+    };
+    try std.testing.expect(!retains(union(enum) { rule: RuleShaped, rules: []const RuleShaped }));
+}
+
+test "leak1 RED (#194): InstallEvent.addRoutes()'s argument, (RouterRule or sequence<RouterRule>), does not retain the context" {
+    const Rules = @typeInfo(@TypeOf(interfaces.InstallEvent.call_addRoutes)).@"fn".param_types[1].?;
+    try std.testing.expect(!retains(Rules));
+}
+
+/// `n` dictionaries, each the only member of the one before, `Leaf` the
+/// last one's member.
+fn Chain(comptime n: usize, comptime Leaf: type) type {
+    if (n == 0) return struct {
+        pub const webidl_dictionary = true;
+        leaf: ?Leaf = null,
+    };
+    return struct {
+        pub const webidl_dictionary = true;
+        next: ?Chain(n - 1, Leaf) = null,
+    };
+}
+
+test "a self-referential dictionary with a member that may keep the context still retains, however deep the member" {
+    const RecursiveUnknown = struct {
+        pub const webidl_dictionary = true;
+        pub const boxed_members = .{"not"};
+        not: ?*const @This() = null,
+        @"or": ?[]const @This() = null,
+        p: ?*anyopaque = null,
+    };
+    try std.testing.expect(retains(RecursiveUnknown));
+    // The unknown member twelve dictionaries down, below a recursion.
+    const Deep = struct {
+        pub const webidl_dictionary = true;
+        pub const boxed_members = .{"self_"};
+        self_: ?*const @This() = null,
+        chain: ?Chain(12, *anyopaque) = null,
+    };
+    try std.testing.expect(retains(Deep));
+    // The same depth with an inert leaf is inert: depth alone decides nothing.
+    try std.testing.expect(!retains(Chain(12, bool)));
 }
 
 test "callback interfaces are inert: the value is its own handle, the context is not kept" {
