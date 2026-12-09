@@ -22,9 +22,13 @@ Placement is not the whole story. The server1 host has 16 cores and 32 hardware 
   - where: the slow files sat where the builds peaked (deciles 4, 5 and 7 of the run, p95 1.5-2.4).
 - So the placement was not the cause. The idle builds slowed the run through what a weight does not divide.
 
-**Fix**: none for timing yet. Nothing was installed: lane builds still drain before a WPT window. A design that bounds the builds' share of the hardware has to be measured the same way before it is trusted: a CPU quota (cpu.max) on the build slice during a window, or windows that use the whole host. #13's CI beside a window carries the same exposure whenever a CI build goes wide. Placing processes for a weight needs:
-- every process in a scope under one parent you control: StartTransientUnit with the process's own pid through `busctl --user` keeps its shell state;
-- `/proc/<pid>/cgroup` checked for both sides;
-- the split proved with pinned loops.
+**Fix**:
+- Builds beside a window by weight were dropped ([ruling drain1-9]): lane builds still drain before a WPT window.
+- #13's CI job beside a window was reverted the same day: the CI slot holds every window's drain again, like any build slot, and a keeper that starts sets the runner back to CPUWeight=100.
+- A design that bounds the builds' share of the hardware - a CPU quota (cpu.max) on a build slice during a window, or windows that use the whole host - is queue 374, and is trusted only after the same measurement.
+- Placing processes for a weight needs:
+  - every process in a scope under one parent you control: StartTransientUnit with the process's own pid through `busctl --user` keeps its shell state;
+  - `/proc/<pid>/cgroup` checked for both sides;
+  - the split proved with pinned loops.
 
 **Takeaway**: **A weight is relative to siblings, so first check where both processes' cgroups meet. Even among siblings, an idle weight leaves a timed run sharing cores, clock and caches with whatever fills the rest of the host: judge "idle beside a window" only by the timed run measured beside that load against quiet runs on both sides, never by the weight or by an end-to-end pass taken while the load happened to be narrow.**
