@@ -2545,14 +2545,14 @@ const AdaptiveRow = struct {
 fn adaptivePass(a: Allocator, rows: []const AdaptiveRow) !Pass {
     var records: std.ArrayList(journal.Record) = .empty;
     for (rows) |row| {
-        for (row.tip_ms, row.tip_mb, 0..) |ms, mb, i| {
-            const b: u64 = @intFromFloat(mb * 1024 * 1024);
+        for (row.tip_ms, row.tip_mb, 0..) |ms, size_mb, i| {
+            const b: u64 = @intFromFloat(size_mb * 1024 * 1024);
             var r = try testRecord(a, .crane, "t", row.workload, @intCast(i), ms, 1000, b, b, null);
             r.page = row.page;
             try records.append(a, r);
         }
-        for (row.base_ms, row.base_mb, 0..) |ms, mb, i| {
-            const b: u64 = @intFromFloat(mb * 1024 * 1024);
+        for (row.base_ms, row.base_mb, 0..) |ms, size_mb, i| {
+            const b: u64 = @intFromFloat(size_mb * 1024 * 1024);
             var r = try testRecord(a, .crane_base, "b", row.workload, @intCast(i), ms, 1000, b, b, null);
             r.page = row.page;
             try records.append(a, r);

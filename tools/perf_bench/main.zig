@@ -329,11 +329,11 @@ pub fn main(init: std.process.Init) !void {
             }
         }.f;
         var out: Io.Writer.Allocating = .init(arena);
-        const report = try daily.write(arena, &out.writer, read(arena, io, args.need("cost")), read(arena, io, args.need("merges")), args.need("today"), args.need("previous"), args.get("host") orelse "?");
-        try out.writer.print("SUMMARY: {s}\n", .{report.summary});
+        const daily_report = try daily.write(arena, &out.writer, read(arena, io, args.need("cost")), read(arena, io, args.need("merges")), args.need("today"), args.need("previous"), args.get("host") orelse "?");
+        try out.writer.print("SUMMARY: {s}\n", .{daily_report.summary});
         if (args.get("out")) |path| try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = out.written() });
         try Io.File.stdout().writeStreamingAll(io, out.written());
-        std.process.exit(report.outcome.exitCode());
+        std.process.exit(daily_report.outcome.exitCode());
     } else if (std.mem.eql(u8, cmd, "load")) {
         const urls: []const []const u8 = if (args.get("urls")) |path| try load.readUrls(arena, io, path) else &load.default_urls;
         const options: load.Options = .{
