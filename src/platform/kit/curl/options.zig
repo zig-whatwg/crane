@@ -33,6 +33,9 @@ const CURLOPT_FORBID_REUSE: c_uint = 75;
 /// CURLOPTTYPE_LONG + 99 (tests/fetch/sig1_curl_signals_test.zig checks it
 /// against curl.h).
 pub const CURLOPT_NOSIGNAL: c_uint = 99;
+/// CURLOPTTYPE_LONG + 322 (tests/fetch/dns1_resolver_test.zig checks it
+/// against curl.h).
+pub const CURLOPT_QUICK_EXIT: c_uint = 322;
 /// CURLOPTTYPE_FUNCTIONPOINT + 108 and CURLOPTTYPE_CBPOINT + 109: the SSL
 /// context callback and its data (tests/fetch/trust_store_test.zig checks
 /// them against curl.h).
@@ -147,15 +150,38 @@ pub fn apply(handle: *anyopaque, allocator: Allocator, options: HandleOptions) A
     // handlers, as Chrome sets SIGPIPE once (content/app/content_main.cc
     // SetupSignalHandlers) - because the network thread is one of many
     // (libcurl-thread(3): "set the CURLOPT_NOSIGNAL option to 1L for all
-    // handles"). Without it, curl's synchronous resolver (macOS: the package
-    // builds no resolver thread on Darwin) timed each name resolve with
-    // alarm() and a SIGALRM handler that siglongjmps (lib/hostip.c
-    // Curl_resolv_timeout), whichever thread took the signal. curl's sockets
-    // raise no SIGPIPE either way (lib/cf-socket.c nosigpipe: SO_NOSIGPIPE
-    // where the system has it; curl_setup_once.h SEND_4TH_ARG: MSG_NOSIGNAL
-    // on each send); its SIGPIPE switching around each call is not built at
-    // all (curl_build.zig, HAVE_SIGACTION).
+    // handles"). Without it, a curl with a synchronous resolver timed each
+    // name resolve with alarm() and a SIGALRM handler that siglongjmps
+    // (lib/hostip.c Curl_resolv_timeout), whichever thread took the signal -
+    // Crane's macOS curl did until GH #231 (curl_build.zig,
+    // USE_THREADS_POSIX); every curl Crane builds now resolves on threads of
+    // its own, where the transfer's connect timeout covers the lookup.
+    // curl's sockets raise no SIGPIPE either way (lib/cf-socket.c
+    // nosigpipe: SO_NOSIGPIPE where the system has it; curl_setup_once.h
+    // SEND_4TH_ARG: MSG_NOSIGNAL on each send); its SIGPIPE switching around
+    // each call is not built at all (curl_build.zig, HAVE_SIGACTION).
     _ = curl_easy_setopt(handle, CURLOPT_NOSIGNAL, @as(c_long, 1));
+    // A handle that ends while its name lookup still runs - a cancel, a
+    // connect timeout during the lookup, the Browser's end - leaves the
+    // lookup to finish on its own thread (GH #231). Without this,
+    // curl_easy_cleanup waits for curl's resolver thread to return from
+    // getaddrinfo (lib/asyn-thrdd.c Curl_async_thrdd_destroy ->
+    // asyn_thrdd_await joins it), on the thread that ends the handle: the
+    // Browser's network thread for a transfer, an agent's for a WebSocket's
+    // handshake - one slow lookup held them all again. With it curl detaches
+    // the thread (async_thrdd_destroy), which frees what it holds - its
+    // answer, its wakeup pipe, its context - when getaddrinfo returns
+    // (addr_ctx_unlink drops the last reference); nothing else waits for it,
+    // and nothing is left once it has returned. (curl reads the option only
+    // there; its docs speak of a program about to exit, for which the
+    // detached thread's short life is the cost.) Chrome abandons a cancelled
+    // lookup the same way: "Any outstanding resolve attempts cannot be
+    // cancelled, but they will post back to the current thread before
+    // checking their WeakPtrs to find that this task is cancelled"
+    // (net/dns/host_resolver_system_task.cc, ~HostResolverSystemTask, at
+    // 441df8442626: getaddrinfo runs on a thread-pool worker,
+    // PostSystemDnsResolutionTaskAndReply, CONTINUE_ON_SHUTDOWN).
+    _ = curl_easy_setopt(handle, CURLOPT_QUICK_EXIT, @as(c_long, 1));
     // An HTTP/1 response is read the way the browsers read it: a header
     // line with no colon is skipped (Chrome net/http/http_util.cc
     // HttpUtil::HeadersIterator::GetNext; Firefox nsHttpHeaderArray::

@@ -67,6 +67,20 @@ pub fn sameSite(allocator: std.mem.Allocator, a: []const u8, b: []const u8) !boo
     return sameSiteParsed(allocator, SiteUrl.of(a) orelse return false, SiteUrl.of(b) orelse return false);
 }
 
+/// HTML "obtain a site" for a serialized URL, serialized as Chromium's
+/// SchemefulSite: the scheme, "://", and the registrable domain - or the host
+/// for an IP address or a host with no registrable domain ("http://localhost").
+/// The DevTools protocol's cookie partition keys name a top-level site so
+/// (Network.CookiePartitionKey topLevelSite). Null for a URL with no host
+/// cookies are kept for. OWNED.
+pub fn siteOf(allocator: std.mem.Allocator, serialized: []const u8) !?[]u8 {
+    const site = SiteUrl.of(serialized) orelse return null;
+    if (site.host.len == 0) return null;
+    const domain = if (domain_matching.isIpAddress(site.host)) null else try public_suffix.getRegistrableDomain(allocator, .{ .domain = site.host });
+    defer if (domain) |d| allocator.free(d);
+    return try std.fmt.allocPrint(allocator, "{s}://{s}", .{ site.scheme, domain orelse site.host });
+}
+
 /// WebSockets 2.2 step 1 changes ws/wss to http/https before Fetch handles
 /// cookies. Both request retrieval and response storage use that same site.
 /// A native request without a client starts at its own site, as in Fetch;

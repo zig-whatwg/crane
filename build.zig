@@ -9702,6 +9702,7 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
         devtools_mod.addImport("fetch", fetch_mod);
         devtools_mod.addImport("infra", infra_mod);
         devtools_mod.addImport("url", url_mod); // the MCP server's validateUrl (lane mcp1)
+        devtools_mod.addImport("cookiestore", cookiestore_mod); // the CDP cookie commands (lane cookie1, GH #229)
         devtools_mod.addImport("credentials", credentials_mod); // the WebAuthn domain (lane webauthn1)
         // The page-side domains read documents and nodes through their
         // generated interfaces (DOM.describeNode, Page.getFrameTree), as the

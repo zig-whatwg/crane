@@ -17,6 +17,7 @@ const CookieJar = jar_mod.CookieJar;
 const RetrieveOptions = jar_mod.RetrieveOptions;
 const domain_matching = @import("domain_matching.zig");
 const clock = @import("clock");
+const SourceScheme = @import("cookie.zig").SourceScheme;
 
 /// The user agent's cookie age limit: 400 days.
 pub const cookie_age_limit_ms: i64 = 400 * 24 * 60 * 60 * 1000;
@@ -231,6 +232,46 @@ pub const StoreOptions = struct {
     allow_non_host_only_cookie_for_public_suffix: bool = false,
     /// Received same-site, or via an HTTP top-level navigation (5.7.18).
     same_site_strict_or_lax_allowed: bool = true,
+    /// The URL the cookie arrives from, which the stored cookie records as
+    /// its source scheme and port (Cookie.source_scheme). Null: not known -
+    /// the cookie keeps what it has (`unset` and -1 for a parsed one; a
+    /// DevTools client's own, src/devtools/cookies.zig).
+    source: ?CookieSource = null,
+};
+
+/// The URL a cookie arrives from, as Chromium records it on the cookie
+/// (CanonicalCookie source_scheme_ / source_port_; lane cookie1, [ruling
+/// cookie1-1]). Each production caller of "Store a Cookie" names its own:
+/// `RequestUrl.source`.
+pub const CookieSource = struct {
+    /// The URL's scheme is https or wss.
+    secure_scheme: bool,
+    /// The URL's port, or its scheme's default when it names none (GURL
+    /// EffectiveIntPort; url::Origin's port).
+    port: u16,
+    /// Which of Chromium's two derivations applies:
+    /// - `network`, a response's Set-Cookie (fetch, a WebSocket handshake):
+    ///   CanonicalCookie::Create (net/cookies/canonical_cookie.cc, Chromium
+    ///   157.0.8103.78) takes a cookie with the Secure attribute as from a
+    ///   secure scheme, and an http or ws URL's port 80 as 443
+    ///   (GetAndAdjustPortForTrustworthyUrls), so a cookie a trustworthy
+    ///   http origin set Secure looks set by https;
+    /// - `script`, document.cookie and the Cookie Store API: the network
+    ///   service remakes a renderer's cookie with its origin's scheme and
+    ///   port as they are (services/network/restricted_cookie_manager.cc
+    ///   RestrictedCookieManager::SetCanonicalCookie, FromStorage(...,
+    ///   source_scheme, origin_.port(), ...)).
+    api: enum { network, script },
+
+    /// The scheme and port a cookie with the Secure attribute `secure`
+    /// records.
+    fn recorded(self: CookieSource, secure: bool) struct { scheme: SourceScheme, port: i32 } {
+        const adjusted = self.api == .network and secure and !self.secure_scheme;
+        return .{
+            .scheme = if (self.secure_scheme or adjusted) .secure else .non_secure,
+            .port = if (adjusted and self.port == 80) 443 else self.port,
+        };
+    }
 };
 
 /// What "Store a Cookie" did.
@@ -299,16 +340,28 @@ pub fn storeCookie(allocator: std.mem.Allocator, jar: *CookieJar, parsed: *Parse
             if (startsWithLower(cookie.value, prefix)) return .ignored;
         }
     }
+    // The URL it came from, recorded on it (Chromium's source scheme and
+    // port; `StoreOptions.source`).
+    if (options.source) |source| {
+        const recorded = source.recorded(cookie.secure);
+        cookie.source_scheme = recorded.scheme;
+        cookie.source_port = recorded.port;
+    }
     // 18. The cookie it replaces: name, host, host-only and path the same.
     if (jar.findIdentity(cookie.*)) |index| {
         const old = jar.cookies.items[index];
         // 18.1. Only an HTTP API replaces an HttpOnly cookie.
         if (!options.http_only_allowed and old.http_only) return .ignored;
         // 18.2. Nothing to change. (The draft omits the value; a new value
-        //       is a change.)
+        //       is a change.) Chromium replaces such a cookie too, but as a
+        //       change no page observes (CookieMonster::
+        //       MaybeDeleteEquivalentCookieAndUpdateStatus: IsWebEquivalentTo,
+        //       kNotWebObservable): what no page reads - its priority and
+        //       source - follows the new cookie, and no change is told.
         if (std.mem.eql(u8, old.value, cookie.value) and old.secure == cookie.secure and old.same_site == cookie.same_site and
             old.http_only == cookie.http_only and std.meta.eql(old.expiry_time, cookie.expiry_time))
         {
+            jar.updateUnobservable(index, cookie.priority, cookie.source_scheme, cookie.source_port);
             return .unchanged;
         }
         // 18.3-18.4: the jar keeps its creation-time and removes it.
@@ -475,6 +528,14 @@ pub const RequestUrl = struct {
     path: []const u8,
     /// https or wss.
     secure: bool,
+    /// The URL's port, or its scheme's default (80 for http and ws, 443 for
+    /// https and wss) when it names none.
+    port: u16,
+
+    /// The cookie source this URL is, for `api` (StoreOptions.source).
+    pub fn source(self: RequestUrl, api: @FieldType(CookieSource, "api")) CookieSource {
+        return .{ .secure_scheme = self.secure, .port = self.port, .api = api };
+    }
 
     /// Null for a URL cookies are not kept for: anything but http(s) and
     /// ws(s).
@@ -494,10 +555,17 @@ pub const RequestUrl = struct {
             std.mem.indexOfScalar(u8, authority, ':') orelse authority.len;
         const rest = after_scheme[authority_end..];
         const path_end = std.mem.indexOfAny(u8, rest, "?#") orelse rest.len;
+        // A serialized URL names a port only when it is not its scheme's
+        // default (URL Standard "URL serializing" and port state).
+        const port_text = authority[host_end..];
+        const port: u16 = if (port_text.len > 1 and port_text[0] == ':')
+            std.fmt.parseInt(u16, port_text[1..], 10) catch return null
+        else if (secure) 443 else 80;
         return .{
             .host = authority[0..host_end],
             .path = if (path_end == 0) "/" else rest[0..path_end],
             .secure = secure,
+            .port = port,
         };
     }
 };
