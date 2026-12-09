@@ -36,6 +36,7 @@ const Registry = document_state.Registry;
 
 // A node's node document, set through Node's step (dom.node_document).
 const node_document = @import("dom").node_document;
+const dom_lifecycle = @import("dom").document_lifecycle;
 const same_object = @import("dom").same_object;
 
 // Import ParentNode mixin for shared ParentNode interface methods
@@ -4589,9 +4590,11 @@ fn completeLoadUnlessDelayed(document: *runtime.Instance) void {
     const scripts_pending = internal.scripts.scripts_to_execute_asap.items.len > 0 or internal.scripts.scripts_to_execute_in_order_asap.items.len > 0;
     if (scripts_pending or lifecycleDelaysLoadEvent(document)) {
         internal.load_waiting_on_delay = true;
+        traceLoadDelay(document, "the end waits at the parse's end (step 8)");
         return;
     }
     internal.load_waiting_on_delay = false;
+    traceLoadDelay(document, "the end completes at the parse's end");
     // A navigation of the document's navigable is planned and has not
     // started - a form submission's task, a javascript: URL's: the load
     // stays the queued task of "the end" step 9, which that navigation's
@@ -4632,9 +4635,11 @@ fn queueLoadUnlessDelayed(document: *runtime.Instance) void {
     const scripts_pending = internal.scripts.scripts_to_execute_asap.items.len > 0 or internal.scripts.scripts_to_execute_in_order_asap.items.len > 0;
     if (scripts_pending or lifecycleDelaysLoadEvent(document)) {
         internal.load_waiting_on_delay = true;
+        traceLoadDelay(document, "the end waits (step 8)");
         return;
     }
     internal.load_waiting_on_delay = false;
+    traceLoadDelay(document, "the end queues load (step 9)");
     // "The end" steps 12 (the printing steps print() asked for) and 13
     // follow queueing step 9, without waiting for that task to fire load.
     // Set this before the native no-loop fallback can synchronously run the
@@ -4644,6 +4649,33 @@ fn queueLoadUnlessDelayed(document: *runtime.Instance) void {
     const token = nextSerial(internal);
     internal.pending_load_token = token;
     queueLifecycleTaskWith(document, .load, token);
+}
+
+/// One line of the load-delay trace (dom.document_lifecycle.load_delay_log)
+/// for `document`: `what` happened, and each term of "the end" steps 7-8
+/// that holds its load now - the delay count, the ASAP script lists, script
+/// elements, child navigables, style sheets, media - with its readiness and
+/// URL. Compiled out unless a build enables the trace's scope.
+fn traceLoadDelay(document: *runtime.Instance, what: []const u8) void {
+    if (!dom_lifecycle.load_delay_traced) return;
+    const internal = getInternal(document) orelse return;
+    const dom = @import("dom");
+    const url = dom.document_internals.documentURL(document) orelse "";
+    dom_lifecycle.load_delay_log.debug("{d} ms doc {x} {s}: count={d} asap={d}/{d} scripts={} frames={} sheets={} media={} waiting={} ready={s} url={s}", .{
+        dom_lifecycle.loadDelayTraceMs(),
+        @intFromPtr(document),
+        what,
+        internal.load_event_delay_count,
+        internal.scripts.scripts_to_execute_asap.items.len,
+        internal.scripts.scripts_to_execute_in_order_asap.items.len,
+        dom.script_elements.delaysLoadEvent(document),
+        dom.content_navigables.delaysLoadEvent(document),
+        dom.style_sheet_owners.delaysLoadEvent(document),
+        dom.media_elements.mediaDelaysLoadEvent(document),
+        internal.load_waiting_on_delay,
+        @tagName(internal.ready_state),
+        url[0..@min(url.len, 160)],
+    });
 }
 
 /// The resource conditions of "the end" step 8, also read by an iframe
@@ -4829,6 +4861,7 @@ fn resumeScriptDelivery(task: *LifecycleTask) void {
 fn lifecycleDelayLoadEvent(document: *runtime.Instance) void {
     const internal = getInternal(document) orelse return;
     internal.load_event_delay_count += 1;
+    traceLoadDelay(document, "delay");
 }
 
 /// dom.document_lifecycle: one delay ended (Blink's
@@ -4836,6 +4869,7 @@ fn lifecycleDelayLoadEvent(document: *runtime.Instance) void {
 fn lifecycleUndelayLoadEvent(document: *runtime.Instance) void {
     const internal = getInternal(document) orelse return;
     internal.load_event_delay_count -|= 1;
+    traceLoadDelay(document, "undelay");
     if (internal.load_event_delay_count == 0) lifecycleLoadDelayMayHaveEnded(document);
 }
 
@@ -5732,6 +5766,7 @@ fn completeLoading(document: *runtime.Instance) void {
         updateReadiness(document, ._complete_);
         return;
     };
+    traceLoadDelay(document, "load (step 9)");
     // Step 9.1: "Update the current document readiness to "complete"."
     updateReadiness(document, ._complete_);
     // Steps 9.2-9.3: no browsing context, nothing more.

@@ -12,6 +12,7 @@
 //! Spec: https://html.spec.whatwg.org/multipage/document-lifecycle.html#unloading-documents
 //!
 //! lint-impls: hook for Document
+const std = @import("std");
 const process_start = @import("process_start.zig");
 const Hook = @import("hook.zig").Hook;
 
@@ -438,6 +439,22 @@ pub fn showInitialAboutBlank(document: *runtime.Instance) void {
     impl.show_initial_about_blank(document);
 }
 
+/// The load-delay trace (GitHub #119): what delays each document's load
+/// event and when - every delay and undelay, each wait of "the end" step 8
+/// with the predicates that hold it, an img's or a frame's delay with its
+/// URL, and the load event itself - one line per step on the `load_delay`
+/// scope at debug level, with the monotonic time in ms and the document's
+/// address as its name. A build that enables the scope at debug
+/// (`std_options.log_scope_levels`) prints it; every other build compiles
+/// the lines out, arguments included: each call stands behind `load_delay_traced`.
+pub const load_delay_log = std.log.scoped(.load_delay);
+pub const load_delay_traced = std.log.logEnabled(.debug, .load_delay);
+
+/// The trace's clock: monotonic milliseconds.
+pub fn loadDelayTraceMs() u64 {
+    return @import("platform").monotonicNow().ns / std.time.ns_per_ms;
+}
+
 /// HTML "delay the load event": `document`'s load event - "the end" step 8 -
 /// waits until a matching `undelayLoadEvent`. For work that has no other
 /// term in step 8: an object element's fetch and the task that processes it
@@ -459,7 +476,6 @@ pub fn undelayLoadEvent(document: *runtime.Instance) void {
 }
 
 test "without an installed implementation nothing is asked of a document" {
-    const std = @import("std");
     const override = implementation.overrideForTest(null);
     defer override.restore();
     // Never dereferenced: with no implementation nothing reads it.

@@ -1950,7 +1950,10 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // leaves its frame complete (LocalFrame::preventsParentFromBeingComplete),
     // so the parent completes once the cancelled load stops.
     const delays_from_commit = integration.iframe_element != null and replacesDelayingNavigation(integration, options);
-    if (integration.iframe_element != null and !delays_from_commit) integration.delaying_load = true;
+    if (integration.iframe_element != null and !delays_from_commit) {
+        if (document_lifecycle.load_delay_traced) traceFrameDelay(integration, "delays from navigate (step 16)", url);
+        integration.delaying_load = true;
+    }
 
     // Step 18: "If navigable's ongoing navigation is "traversal", then ...
     // return" - a navigable that is traversing ("apply the history step"
@@ -4169,7 +4172,10 @@ fn commitAfterFinalize(integration: *IFrameIntegration, record: *Navigation, wai
     // it from its commit, until its iframe load event steps (navigate step
     // 16's stated deviation; WebKit's FrameLoader::didOpenURL marks the
     // frame incomplete here).
-    if (record.delays_from_commit and integration.iframe_element != null) integration.delaying_load = true;
+    if (record.delays_from_commit and integration.iframe_element != null) {
+        if (document_lifecycle.load_delay_traced) traceFrameDelay(integration, "delays from its commit", "");
+        integration.delaying_load = true;
+    }
 
     // Step 5.1: the pageswap event the unload fires at the displayed
     // document, naming targetEntry - its id and keys reserved here, the
@@ -7069,10 +7075,31 @@ fn finishBusy(integration: *IFrameIntegration) void {
 /// document. The container document may be waiting on it.
 fn endLoadDelay(integration: *IFrameIntegration) void {
     if (!integration.delaying_load) return;
+    if (document_lifecycle.load_delay_traced) traceFrameDelay(integration, "ends its delay without its load event", "");
     integration.delaying_load = false;
     const element: *runtime.Instance = @ptrCast(@alignCast(integration.iframe_element orelse return));
     const document = nodeDocumentOf(element) orelse return;
     document_lifecycle.loadDelayMayHaveEnded(document);
+}
+
+/// One line of the load-delay trace (dom.document_lifecycle.load_delay_log):
+/// the frame `integration` starts or ends delaying its container's
+/// document, with `url` - the navigation's, when there is one - or the
+/// active document's. Called only behind `load_delay_traced`.
+fn traceFrameDelay(integration: *IFrameIntegration, what: []const u8, url: []const u8) void {
+    const element: ?*runtime.Instance = if (integration.iframe_element) |e| @ptrCast(@alignCast(e)) else null;
+    const container_document: ?*runtime.Instance = if (element) |e| nodeDocumentOf(e) else null;
+    const active = activeDocumentOf(integration);
+    const shown = if (url.len > 0) url else if (active) |doc| (dom_module.document_internals.documentURL(doc) orelse "") else "";
+    document_lifecycle.load_delay_log.debug("{d} ms frame {x} of doc {x} {s} (was {}; active doc {x}): {s}", .{
+        document_lifecycle.loadDelayTraceMs(),
+        @intFromPtr(integration),
+        @intFromPtr(container_document),
+        what,
+        integration.delaying_load,
+        @intFromPtr(active),
+        shown[0..@min(shown.len, 200)],
+    });
 }
 
 /// HTML §4.8.5: a container delays its node document when its active
@@ -7280,6 +7307,7 @@ const InitialAboutBlank = struct {
 /// waits for that navigation too, as it does in browsers.
 fn runIframeLoadEventSteps(element: *runtime.Instance) void {
     const internal = getInternal(element) orelse return;
+    if (document_lifecycle.load_delay_traced) traceFrameDelay(internal.integration, "load event steps end its delay", "");
     internal.integration.delaying_load = false;
     const realm = element.ctx;
     const had_engine = realm.hasEngine();
