@@ -1,0 +1,12 @@
+# Testing: Held resources in a load test need hosts of their own
+
+**Date**: 2026-12-09
+**Lesson**: A test that holds resources open for seconds, several cases in parallel, can use up a browser's six HTTP/1.1 connections to one host. The pages the cases still have to load then wait behind the held responses, and the test measures the connection pool instead of the behaviour it was written for.
+
+**Why**: Chrome, Firefox, Safari and Crane allow six connections per host for HTTP/1.1, and `wpt serve`'s http port is HTTP/1.1. A held response keeps its connection for as long as it is held. Six of them on the page's own host block every later request to that host: a frame's document, a script, the next case's page. The case whose page loads last then reads "not started" or "too late", for a reason no assertion names.
+
+**What Happened**: crane/pages3-child-resource-after-load.html runs six parent frames at once. Each parent held its own image one second and its child's image four seconds, all on web-platform.test:8000. Chrome 158 failed the grandchild case: "the child started its resource before the parent's load expected true got false". The grandchild's own document was still waiting for a connection when its parent fired load. Crane, which then waited for the held images, failed the same case the same way. Moving the parents' held images to www1. and the children's to www2. (WPT's other host names, so each name gets its own six connections) made Chrome pass 6/6. Crane then failed exactly the four cases the fix was for. A stash-based hold handler (crane/netpend1-hold.py) also refuses any token that is not a UUID. WPT's `?pipe=trickle(d<seconds>)` on a stock file such as /images/green.png or /common/blank.html holds a response with no handler and no token.
+
+**Fix**: Put each group of held resources on a host name of its own: `location.protocol + "//www1." + location.host + path`. Hold them with `?pipe=trickle(d<s>)` plus a unique query string, so no cache entry is shared. Run the test in Chrome before reading Crane's result (lane pages3 kept one: wpt-results/lanes/pages3/measure/chrome-test.mjs, a CDP script that prints each testharness test's status).
+
+**Takeaway**: **When a test holds several responses open at once, give them host names of their own (www1., www2.) and run it in a browser first: six held responses to one host stall everything else the test still has to load.**
