@@ -63,16 +63,56 @@ pub const Line = struct {
 pub const Map = struct { lines: []const Line };
 
 pub fn parseMap(arena: Allocator, text: []const u8, problem: *Problem) (Allocator.Error || error{BadLine})!Map {
-    _ = arena;
-    _ = text;
-    _ = problem;
-    return .{ .lines = &.{} };
+    var lines: std.ArrayList(Line) = .empty;
+    var it = mem.splitScalar(u8, text, '\n');
+    var n: usize = 0;
+    while (it.next()) |raw| {
+        n += 1;
+        const l = mem.trimEnd(u8, raw, " \r");
+        if (l.len == 0 or l[0] == '#') continue;
+        var fields = mem.splitScalar(u8, l, '\t');
+        const pattern = mem.trim(u8, fields.next().?, " ");
+        const reach_text = mem.trim(u8, fields.next() orelse "", " ");
+        const why = mem.trim(u8, fields.rest(), " ");
+        if (pattern.len == 0 or reach_text.len == 0) {
+            problem.* = .{ .line_no = n, .text = "not <path pattern> TAB <worklist prefixes, or * - none> TAB why" };
+            return error.BadLine;
+        }
+        const reach: Reach = if (mem.eql(u8, reach_text, "*"))
+            .wide
+        else if (mem.eql(u8, reach_text, "-"))
+            .sample
+        else if (mem.eql(u8, reach_text, "none"))
+            .none
+        else blk: {
+            var dirs: std.ArrayList([]const u8) = .empty;
+            var d = mem.splitScalar(u8, reach_text, ',');
+            while (d.next()) |one| {
+                const t = mem.trim(u8, one, " ");
+                if (badPrefix(t)) {
+                    problem.* = .{ .line_no = n, .text = "an empty prefix, a pattern, an absolute path, or * - none beside prefixes (a special value is a line's only reach)" };
+                    return error.BadLine;
+                }
+                try dirs.append(arena, mem.trimEnd(u8, t, "/"));
+            }
+            break :blk .{ .dirs = dirs.items };
+        };
+        try lines.append(arena, .{ .line_no = n, .pattern = pattern, .reach = reach, .why = why });
+    }
+    return .{ .lines = lines.items };
+}
+
+/// A prefix names a worklist directory by its relative path: not empty, not
+/// absolute, no pattern characters, not a special value.
+fn badPrefix(t: []const u8) bool {
+    if (t.len == 0 or t[0] == '/') return true;
+    if (mem.eql(u8, t, "-") or mem.eql(u8, t, "none")) return true;
+    return mem.indexOfAny(u8, t, "*?[]{} \t") != null;
 }
 
 /// The first line of `map` that `path` matches.
 pub fn firstMatch(map: Map, path: []const u8) ?*const Line {
-    _ = map;
-    _ = path;
+    for (map.lines) |*l| if (globMatch(l.pattern, path)) return l;
     return null;
 }
 
@@ -98,7 +138,8 @@ pub const Plan = struct {
     /// Whether the lane needs an A/B at all: a hit that is not `none`, or a
     /// changed Crane test.
     pub fn required(p: Plan) bool {
-        _ = p;
+        if (p.crane.len > 0) return true;
+        for (p.hits) |h| if (h.reach != .none) return true;
         return false;
     }
 };
@@ -107,11 +148,49 @@ pub const Plan = struct {
 /// gitlink's move changes inside the submodule, when it moved and merge_gate
 /// could read both ends; null when it could not (or did not move).
 pub fn plan(arena: Allocator, map: Map, paths: []const []const u8, wpt: ?[]const []const u8) Allocator.Error!Plan {
-    _ = arena;
-    _ = map;
-    _ = paths;
-    _ = wpt;
-    return .{ .hits = &.{}, .wide = false, .dirs = &.{}, .crane = &.{} };
+    var hits: std.ArrayList(Hit) = .empty;
+    var dirs: std.ArrayList([]const u8) = .empty;
+    var crane: std.ArrayList([]const u8) = .empty;
+    var wide = false;
+    for (paths) |p| {
+        // A gitlink merge_gate could read is its files, below.
+        if (wpt != null and mem.eql(u8, p, gitlink)) continue;
+        const line = firstMatch(map, p) orelse continue;
+        try hits.append(arena, .{ .path = p, .line_no = line.line_no, .pattern = line.pattern, .reach = line.reach });
+        switch (line.reach) {
+            .wide => wide = true,
+            .sample, .none => {},
+            .dirs => |ds| for (ds) |d| try dirs.append(arena, d),
+        }
+    }
+    if (wpt) |changed| for (changed) |p| {
+        if (under(p, crane_dir)) {
+            try crane.append(arena, p);
+            continue;
+        }
+        // An upstream file: the tree every test is served from moved.
+        try hits.append(arena, .{ .path = p, .line_no = 0, .pattern = gitlink ++ " (an upstream WPT file)", .reach = .wide });
+        wide = true;
+    };
+    const sorted: []const []const u8 = if (wide) &.{} else try sortUnique(arena, dirs.items);
+    return .{ .hits = hits.items, .wide = wide, .dirs = sorted, .crane = crane.items };
+}
+
+/// `paths` sorted, each once.
+pub fn sortUnique(arena: Allocator, paths: []const []const u8) Allocator.Error![]const []const u8 {
+    const out = try arena.dupe([]const u8, paths);
+    mem.sort([]const u8, out, {}, struct {
+        fn lt(_: void, a: []const u8, b: []const u8) bool {
+            return mem.order(u8, a, b) == .lt;
+        }
+    }.lt);
+    var n: usize = 0;
+    for (out) |p| {
+        if (n > 0 and mem.eql(u8, out[n - 1], p)) continue;
+        out[n] = p;
+        n += 1;
+    }
+    return out[0..n];
 }
 
 /// Whether `path` is under the directory `prefix` ("url" does not take
@@ -138,9 +217,10 @@ pub fn worklistPaths(arena: Allocator, text: []const u8) Allocator.Error![]const
 /// The 1-in-4 sample: every `sample_every`th path of the worklist, from the
 /// first (the lanes' `awk 'NR%4==1'`).
 pub fn sample(arena: Allocator, worklist: []const []const u8) Allocator.Error![]const []const u8 {
-    _ = arena;
-    _ = worklist;
-    return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < worklist.len) : (i += sample_every) try out.append(arena, worklist[i]);
+    return out.items;
 }
 
 /// The worklist files the plan requires, sorted, each once: the whole
@@ -148,10 +228,24 @@ pub fn sample(arena: Allocator, worklist: []const []const u8) Allocator.Error![]
 /// sample, and its Crane changes (a listed test itself; any other Crane file,
 /// every Crane test). Empty when no A/B is required.
 pub fn requiredList(arena: Allocator, p: Plan, worklist: []const []const u8) Allocator.Error![]const []const u8 {
-    _ = arena;
-    _ = p;
-    _ = worklist;
-    return &.{};
+    if (!p.required()) return &.{};
+    if (p.wide) return sortUnique(arena, worklist);
+    var listed: std.StringHashMapUnmanaged(void) = .empty;
+    for (worklist) |w| try listed.put(arena, w, {});
+    var dirs: std.ArrayList([]const u8) = .empty;
+    try dirs.appendSlice(arena, p.dirs);
+    var out: std.ArrayList([]const u8) = .empty;
+    for (p.crane) |c| {
+        // A listed Crane test is run itself; any other Crane file (a helper
+        // page, a support script) may be any Crane test's: all of them.
+        if (listed.contains(c)) try out.append(arena, c) else try dirs.append(arena, crane_dir);
+    }
+    for (worklist) |w| for (dirs.items) |d| if (under(w, d)) {
+        try out.append(arena, w);
+        break;
+    };
+    try out.appendSlice(arena, try sample(arena, worklist));
+    return sortUnique(arena, out.items);
 }
 
 /// The worklist's directories no targeted line reaches - its top level, and
@@ -163,10 +257,36 @@ pub fn requiredList(arena: Allocator, p: Plan, worklist: []const []const u8) All
 pub const deep = [_][]const u8{ "html", "css", "dom" };
 
 pub fn unreached(arena: Allocator, map: Map, worklist: []const []const u8) Allocator.Error![]const []const u8 {
-    _ = arena;
-    _ = map;
-    _ = worklist;
-    return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    for (worklist) |w| {
+        const d = directoryOf(w) orelse continue;
+        if (mem.eql(u8, d, crane_dir) or reached(map, d)) continue;
+        try out.append(arena, d);
+    }
+    return sortUnique(arena, out.items);
+}
+
+/// The directory `unreached` asks about for a worklist path: its top level,
+/// or its second level under one of `deep`; null for a file at the top.
+fn directoryOf(path: []const u8) ?[]const u8 {
+    const first = mem.indexOfScalar(u8, path, '/') orelse return null;
+    const top = path[0..first];
+    for (deep) |d| if (mem.eql(u8, top, d)) {
+        const second = mem.indexOfScalarPos(u8, path, first + 1, '/') orelse return top;
+        return path[0..second];
+    };
+    return top;
+}
+
+/// Whether a targeted line's prefix is `dir`, an ancestor of it or under it.
+fn reached(map: Map, dir: []const u8) bool {
+    for (map.lines) |l| switch (l.reach) {
+        .dirs => |ds| for (ds) |p| {
+            if (mem.eql(u8, p, dir) or under(dir, p) or under(p, dir)) return true;
+        },
+        else => {},
+    };
+    return false;
 }
 
 /// A prefix a line names that holds no worklist file: a typo, or a suite
@@ -174,10 +294,17 @@ pub fn unreached(arena: Allocator, map: Map, worklist: []const []const u8) Alloc
 pub const DeadPrefix = struct { line_no: usize, prefix: []const u8 };
 
 pub fn deadPrefixes(arena: Allocator, map: Map, worklist: []const []const u8) Allocator.Error![]const DeadPrefix {
-    _ = arena;
-    _ = map;
-    _ = worklist;
-    return &.{};
+    var out: std.ArrayList(DeadPrefix) = .empty;
+    for (map.lines) |l| switch (l.reach) {
+        .dirs => |ds| for (ds) |p| {
+            const holds = for (worklist) |w| {
+                if (under(w, p)) break true;
+            } else false;
+            if (!holds) try out.append(arena, .{ .line_no = l.line_no, .prefix = p });
+        },
+        else => {},
+    };
+    return out.items;
 }
 
 // ---------------------------------------------------------------------------

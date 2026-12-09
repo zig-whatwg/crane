@@ -287,8 +287,8 @@ src/webidl/*/CompositionEvent.zig	editing,dom/events	composition
 src/webidl/*/WheelEvent.zig	dom/events	wheel
 src/webidl/*/TouchEvent.zig	dom/events	touch
 src/webidl/*/Touch*.zig	dom/events	touch
-src/webidl/*/DragEvent.zig	html/editing,editing,dom/events	drag and drop
-src/webidl/*/DataTransfer*.zig	html/editing,editing,clipboard-apis	drag and drop
+src/webidl/*/DragEvent.zig	editing,dom/events	drag and drop
+src/webidl/*/DataTransfer*.zig	editing,clipboard-apis	drag and drop
 src/webidl/*/HashChangeEvent.zig	html/browsers	navigation events
 src/webidl/*/PopStateEvent.zig	html/browsers,navigation-api	navigation events
 src/webidl/*/PageTransitionEvent.zig	html/browsers	navigation events
@@ -323,7 +323,7 @@ src/webidl/*/Navigator.zig	html/webappapis,html/dom,geolocation,permissions,clip
 src/webidl/*/Navigator*.zig	html/webappapis,html/dom,geolocation,permissions,clipboard-apis,web-locks,webauthn,service-workers,screen-orientation,beacon,cookies	navigator mixins
 src/webidl/*/BarProp.zig	html/browsers	bars
 src/webidl/*/External.zig	html/webappapis	external
-src/webidl/*/ElementContentEditable.zig	editing,html/editing,html/dom	contenteditable
+src/webidl/*/ElementContentEditable.zig	editing,html/dom	contenteditable
 src/webidl/*/HTML*Element.zig	html/dom,html/semantics,html/syntax,dom/nodes	the other HTML elements
 src/webidl/*/WEBGL_*.zig	-	WebGL: no worklist directory
 src/webidl/*/WebGL*.zig	-	WebGL: no worklist directory
@@ -426,12 +426,12 @@ src/dom/bitmap_serialization.zig	html/semantics/embedded-content,webmessaging,ht
 src/dom/image_bitmaps.zig	html/semantics/embedded-content,webmessaging,html/webappapis	image bitmaps
 src/dom/blob_*.zig	FileAPI,fetch,xhr,url,IndexedDB,webmessaging,streams	Blob
 src/dom/file_lists.zig	FileAPI,html/semantics/forms	FileList
-src/dom/boundary_points.zig	dom/ranges,selection,editing,html/editing,dom/nodes	ranges
-src/dom/range_*.zig	dom/ranges,selection,editing,html/editing,dom/nodes	ranges
-src/dom/live_range_list.zig	dom/ranges,selection,editing,html/editing,dom/nodes	live ranges
-src/dom/selection.zig	selection,editing,dom/ranges,html/editing,html/semantics/forms	selection
-src/dom/editor_states.zig	editing,html/editing,selection	editing
-src/dom/drag_data_store.zig	html/editing,editing,clipboard-apis	drag and drop
+src/dom/boundary_points.zig	dom/ranges,selection,editing,dom/nodes	ranges
+src/dom/range_*.zig	dom/ranges,selection,editing,dom/nodes	ranges
+src/dom/live_range_list.zig	dom/ranges,selection,editing,dom/nodes	live ranges
+src/dom/selection.zig	selection,editing,dom/ranges,html/semantics/forms	selection
+src/dom/editor_states.zig	editing,selection	editing
+src/dom/drag_data_store.zig	editing,clipboard-apis	drag and drop
 src/dom/canvas_2d.zig	html/semantics/embedded-content,html/dom	canvas
 src/dom/client_message_queues.zig	webmessaging,workers,service-workers,html/webappapis	messaging
 src/dom/message_ports.zig	webmessaging,workers,service-workers,html/webappapis,streams	messaging
@@ -524,7 +524,7 @@ src/eventsource/**	eventsource,cors,content-security-policy,workers	EventSource
 src/permissions/**	permissions,geolocation,clipboard-apis,screen-orientation,web-locks	permissions
 src/trusted_types/**	trusted-types,content-security-policy,html/webappapis/dynamic-markup-insertion,domparsing,sanitizer-api,html/semantics/scripting-1,dom/nodes,workers	trusted types
 src/console/**	console	console
-src/intl/**	css/css-text,html/dom,editing,selection,console	segmentation, locales
+src/intl/**	css/css-text,html/dom,editing,selection,console,ecmascript	segmentation, locales
 src/urlpattern/**	urlpattern	URLPattern
 src/xml/**	domparsing,dom/nodes,html/the-xhtml-syntax,xhr,domxpath,html/browsers,editing	XML documents
 src/fs/**	FileAPI,IndexedDB	the file system
@@ -542,8 +542,8 @@ src/html/custom_elements/**	custom-elements,shadow-dom,dom/nodes,html/dom,html/s
 src/html/custom_elements.zig	custom-elements,shadow-dom,dom/nodes,html/dom,html/semantics/forms,css/selectors,html/webappapis/dynamic-markup-insertion,domparsing	custom elements
 src/html/upgrade.zig	custom-elements,shadow-dom,dom/nodes	custom element upgrades
 src/html/web_locks/**	web-locks	locks
-src/html/editing/**	editing,selection,clipboard-apis,html/editing,html/interaction,html/semantics/forms,dom/ranges	editing
-src/html/execcommand/**	editing,selection,clipboard-apis,html/editing,html/semantics/forms,dom/ranges	execCommand
+src/html/editing/**	editing,selection,clipboard-apis,html/interaction,html/semantics/forms,dom/ranges	editing
+src/html/execcommand/**	editing,selection,clipboard-apis,html/semantics/forms,dom/ranges	execCommand
 src/html/structure_commands.zig	editing,selection	editing commands
 src/html/word_navigation.zig	editing,selection	editing
 src/html/selection_focus.zig	selection,editing,html/interaction	selection
@@ -559,12 +559,12 @@ src/html/geolocation.zig	geolocation	geolocation
 src/html/screen_orientation.zig	screen-orientation	screen
 src/html/screen_info.zig	css/mediaqueries,css/cssom-view,screen-orientation	screen
 src/html/async_clipboard.zig	clipboard-apis	clipboard
-src/html/drag_and_drop.zig	html/editing,editing	drag and drop
+src/html/drag_and_drop.zig	editing	drag and drop
 src/html/webassembly_streaming.zig	wasm	wasm
 src/html/sanitizer.zig	sanitizer-api	sanitizer
 src/html/tables.zig	html/semantics/tabular-data	tables
 src/html/inner_text.zig	html/dom,editing	innerText
-src/html/access_keys.zig	html/interaction,html/editing	access keys
+src/html/access_keys.zig	html/interaction	access keys
 src/html/accessibility_host.zig	accessibility,wai-aria,accname,html-aam	accessibility
 src/html/autofocus.zig	html/interaction,html/semantics/forms	autofocus
 src/html/focus*.zig	html/interaction,html/semantics,shadow-dom,css/selectors,editing	focus
