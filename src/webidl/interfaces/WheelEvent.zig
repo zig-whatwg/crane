@@ -276,7 +276,7 @@ pub const WheelEvent = struct {
         .get_deltaY = @hasDecl(WheelEventImpl, "get_deltaY"),
         .get_deltaZ = @hasDecl(WheelEventImpl, "get_deltaZ"),
         .get_deltaMode = @hasDecl(WheelEventImpl, "get_deltaMode"),
-        .get_momentum = @hasDecl(WheelEventImpl, "get_momentum"),
+        .get_momentum = false, // WheelEventImpl.get_momentum is a NotImplemented stub
         .call_constructor = @hasDecl(WheelEventImpl, "call_constructor"),
     };
 };

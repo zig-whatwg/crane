@@ -211,8 +211,8 @@ pub const NotificationEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_notification = @hasDecl(NotificationEventImpl, "get_notification"),
-        .get_action = @hasDecl(NotificationEventImpl, "get_action"),
+        .get_notification = false, // NotificationEventImpl.get_notification is a NotImplemented stub
+        .get_action = false, // NotificationEventImpl.get_action is a NotImplemented stub
         .call_constructor = @hasDecl(NotificationEventImpl, "call_constructor"),
     };
 };

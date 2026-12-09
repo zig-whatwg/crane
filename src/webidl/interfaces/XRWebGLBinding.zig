@@ -345,19 +345,19 @@ pub const XRWebGLBinding = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_nativeProjectionScaleFactor = @hasDecl(XRWebGLBindingImpl, "get_nativeProjectionScaleFactor"),
-        .get_usesDepthValues = @hasDecl(XRWebGLBindingImpl, "get_usesDepthValues"),
-        .call_createCylinderLayer = @hasDecl(XRWebGLBindingImpl, "call_createCylinderLayer"),
-        .call_createCubeLayer = @hasDecl(XRWebGLBindingImpl, "call_createCubeLayer"),
-        .call_foveateBoundTexture = @hasDecl(XRWebGLBindingImpl, "call_foveateBoundTexture"),
+        .get_nativeProjectionScaleFactor = false, // XRWebGLBindingImpl.get_nativeProjectionScaleFactor is a NotImplemented stub
+        .get_usesDepthValues = false, // XRWebGLBindingImpl.get_usesDepthValues is a NotImplemented stub
+        .call_createCylinderLayer = false, // XRWebGLBindingImpl.call_createCylinderLayer is a NotImplemented stub
+        .call_createCubeLayer = false, // XRWebGLBindingImpl.call_createCubeLayer is a NotImplemented stub
+        .call_foveateBoundTexture = false, // XRWebGLBindingImpl.call_foveateBoundTexture is a NotImplemented stub
         .call_getReflectionCubeMap = @hasDecl(XRWebGLBindingImpl, "call_getReflectionCubeMap"),
-        .call_getSubImage = @hasDecl(XRWebGLBindingImpl, "call_getSubImage"),
-        .call_getViewSubImage = @hasDecl(XRWebGLBindingImpl, "call_getViewSubImage"),
-        .call_createQuadLayer = @hasDecl(XRWebGLBindingImpl, "call_createQuadLayer"),
+        .call_getSubImage = false, // XRWebGLBindingImpl.call_getSubImage is a NotImplemented stub
+        .call_getViewSubImage = false, // XRWebGLBindingImpl.call_getViewSubImage is a NotImplemented stub
+        .call_createQuadLayer = false, // XRWebGLBindingImpl.call_createQuadLayer is a NotImplemented stub
         .call_getDepthInformation = @hasDecl(XRWebGLBindingImpl, "call_getDepthInformation"),
         .call_getCameraImage = @hasDecl(XRWebGLBindingImpl, "call_getCameraImage"),
-        .call_createProjectionLayer = @hasDecl(XRWebGLBindingImpl, "call_createProjectionLayer"),
-        .call_createEquirectLayer = @hasDecl(XRWebGLBindingImpl, "call_createEquirectLayer"),
+        .call_createProjectionLayer = false, // XRWebGLBindingImpl.call_createProjectionLayer is a NotImplemented stub
+        .call_createEquirectLayer = false, // XRWebGLBindingImpl.call_createEquirectLayer is a NotImplemented stub
         .call_constructor = @hasDecl(XRWebGLBindingImpl, "call_constructor"),
     };
 };

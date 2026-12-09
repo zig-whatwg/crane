@@ -458,7 +458,7 @@ pub const HTMLUserMediaElement = struct {
         .set_onerror = true,
         .get_oncancel = true,
         .set_oncancel = true,
-        .call_setConstraints = @hasDecl(HTMLUserMediaElementImpl, "call_setConstraints"),
+        .call_setConstraints = false, // HTMLUserMediaElementImpl.call_setConstraints is a NotImplemented stub
         .call_constructor = @hasDecl(HTMLUserMediaElementImpl, "call_constructor"),
     };
 };

@@ -280,15 +280,15 @@ pub const PerformanceElementTiming = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_renderTime = @hasDecl(PerformanceElementTimingImpl, "get_renderTime"),
-        .get_loadTime = @hasDecl(PerformanceElementTimingImpl, "get_loadTime"),
-        .get_intersectionRect = @hasDecl(PerformanceElementTimingImpl, "get_intersectionRect"),
-        .get_identifier = @hasDecl(PerformanceElementTimingImpl, "get_identifier"),
-        .get_naturalWidth = @hasDecl(PerformanceElementTimingImpl, "get_naturalWidth"),
-        .get_naturalHeight = @hasDecl(PerformanceElementTimingImpl, "get_naturalHeight"),
-        .get_id = @hasDecl(PerformanceElementTimingImpl, "get_id"),
+        .get_renderTime = false, // PerformanceElementTimingImpl.get_renderTime is a NotImplemented stub
+        .get_loadTime = false, // PerformanceElementTimingImpl.get_loadTime is a NotImplemented stub
+        .get_intersectionRect = false, // PerformanceElementTimingImpl.get_intersectionRect is a NotImplemented stub
+        .get_identifier = false, // PerformanceElementTimingImpl.get_identifier is a NotImplemented stub
+        .get_naturalWidth = false, // PerformanceElementTimingImpl.get_naturalWidth is a NotImplemented stub
+        .get_naturalHeight = false, // PerformanceElementTimingImpl.get_naturalHeight is a NotImplemented stub
+        .get_id = false, // PerformanceElementTimingImpl.get_id is a NotImplemented stub
         .get_element = @hasDecl(PerformanceElementTimingImpl, "get_element"),
-        .get_url = @hasDecl(PerformanceElementTimingImpl, "get_url"),
+        .get_url = false, // PerformanceElementTimingImpl.get_url is a NotImplemented stub
         .get_paintTime = mixins.PaintTimingMixin.implemented.get_paintTime,
         .get_presentationTime = mixins.PaintTimingMixin.implemented.get_presentationTime,
         .call_toJSON = true,

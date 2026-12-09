@@ -252,14 +252,14 @@ pub const Translator = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_sourceLanguage = @hasDecl(TranslatorImpl, "get_sourceLanguage"),
-        .get_targetLanguage = @hasDecl(TranslatorImpl, "get_targetLanguage"),
-        .get_inputQuota = @hasDecl(TranslatorImpl, "get_inputQuota"),
-        .call_translate = @hasDecl(TranslatorImpl, "call_translate"),
-        .call_translateStreaming = @hasDecl(TranslatorImpl, "call_translateStreaming"),
+        .get_sourceLanguage = false, // TranslatorImpl.get_sourceLanguage is a NotImplemented stub
+        .get_targetLanguage = false, // TranslatorImpl.get_targetLanguage is a NotImplemented stub
+        .get_inputQuota = false, // TranslatorImpl.get_inputQuota is a NotImplemented stub
+        .call_translate = false, // TranslatorImpl.call_translate is a NotImplemented stub
+        .call_translateStreaming = false, // TranslatorImpl.call_translateStreaming is a NotImplemented stub
         .call_destroy = mixins.DestroyableModel.implemented.call_destroy,
-        .call_static_create = @hasDecl(TranslatorImpl, "call_static_create"),
-        .call_static_availability = @hasDecl(TranslatorImpl, "call_static_availability"),
-        .call_measureInputUsage = @hasDecl(TranslatorImpl, "call_measureInputUsage"),
+        .call_static_create = false, // TranslatorImpl.call_static_create is a NotImplemented stub
+        .call_static_availability = false, // TranslatorImpl.call_static_availability is a NotImplemented stub
+        .call_measureInputUsage = false, // TranslatorImpl.call_measureInputUsage is a NotImplemented stub
     };
 };

@@ -182,7 +182,7 @@ pub const SyncManager = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getTags = @hasDecl(SyncManagerImpl, "call_getTags"),
-        .call_register = @hasDecl(SyncManagerImpl, "call_register"),
+        .call_getTags = false, // SyncManagerImpl.call_getTags is a NotImplemented stub
+        .call_register = false, // SyncManagerImpl.call_register is a NotImplemented stub
     };
 };

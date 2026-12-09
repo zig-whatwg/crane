@@ -130,17 +130,30 @@ pub fn set_type(instance: *runtime.Instance, value: runtime.DOMString) anyerror!
     try dom_module.element_attributes.set(instance, "type", value.asSlice(), .{});
 }
 
-/// Getter for crossOrigin
+/// Getter for crossOrigin: SVG 2 15.10.1 "Interface SVGScriptElement", "The
+/// crossOrigin IDL attribute reflects the 'crossorigin' content attribute,
+/// limited to only known values" - HTML 2.6.1's enumerated reflection of a
+/// CORS settings attribute (HTML 2.5.4): "anonymous" and "use-credentials";
+/// the empty string and an invalid value are the Anonymous state, a missing
+/// one is null - as HTMLScriptElement's (GH #216: the attribute was a
+/// placeholder; Chrome, Firefox and Safari all ship it).
 pub fn get_crossOrigin(instance: *runtime.Instance) anyerror!?runtime.DOMString {
-    _ = instance;
-    return null;
+    return dom_module.reflection.getEnumerated(?runtime.DOMString, instance, .{
+        .name = "crossorigin",
+        .keywords = &.{ "anonymous", "use-credentials" },
+        .missing = null,
+        .invalid = "anonymous",
+    });
 }
 
-/// Setter for crossOrigin
+/// Setter for crossOrigin: HTML 2.6.1, a nullable DOMString reflection -
+/// null removes the content attribute, any other value sets it.
 pub fn set_crossOrigin(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
-    _ = instance;
-    _ = value;
-    return error.NotImplemented;
+    if (value) |v| {
+        try dom_module.element_attributes.set(instance, "crossorigin", v.asSlice(), .{});
+    } else {
+        dom_module.element_attributes.remove(instance, null, "crossorigin");
+    }
 }
 
 /// Getter for referrerPolicy: SVG 2 15.10.1 "Interface SVGScriptElement", "The referrerPolicy IDL

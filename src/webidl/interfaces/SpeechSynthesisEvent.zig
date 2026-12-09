@@ -233,11 +233,11 @@ pub const SpeechSynthesisEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_utterance = @hasDecl(SpeechSynthesisEventImpl, "get_utterance"),
-        .get_charIndex = @hasDecl(SpeechSynthesisEventImpl, "get_charIndex"),
-        .get_charLength = @hasDecl(SpeechSynthesisEventImpl, "get_charLength"),
-        .get_elapsedTime = @hasDecl(SpeechSynthesisEventImpl, "get_elapsedTime"),
-        .get_name = @hasDecl(SpeechSynthesisEventImpl, "get_name"),
+        .get_utterance = false, // SpeechSynthesisEventImpl.get_utterance is a NotImplemented stub
+        .get_charIndex = false, // SpeechSynthesisEventImpl.get_charIndex is a NotImplemented stub
+        .get_charLength = false, // SpeechSynthesisEventImpl.get_charLength is a NotImplemented stub
+        .get_elapsedTime = false, // SpeechSynthesisEventImpl.get_elapsedTime is a NotImplemented stub
+        .get_name = false, // SpeechSynthesisEventImpl.get_name is a NotImplemented stub
         .call_constructor = @hasDecl(SpeechSynthesisEventImpl, "call_constructor"),
     };
 };

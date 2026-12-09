@@ -164,6 +164,6 @@ pub const RTCIdentityProviderRegistrar = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_register = @hasDecl(RTCIdentityProviderRegistrarImpl, "call_register"),
+        .call_register = false, // RTCIdentityProviderRegistrarImpl.call_register is a NotImplemented stub
     };
 };

@@ -203,7 +203,7 @@ pub const SpeechSynthesisErrorEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_error = @hasDecl(SpeechSynthesisErrorEventImpl, "get_error"),
+        .get_error = false, // SpeechSynthesisErrorEventImpl.get_error is a NotImplemented stub
         .call_constructor = @hasDecl(SpeechSynthesisErrorEventImpl, "call_constructor"),
     };
 };

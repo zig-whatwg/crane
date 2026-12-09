@@ -174,6 +174,6 @@ pub const WakeLock = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_request = @hasDecl(WakeLockImpl, "call_request"),
+        .call_request = false, // WakeLockImpl.call_request is a NotImplemented stub
     };
 };

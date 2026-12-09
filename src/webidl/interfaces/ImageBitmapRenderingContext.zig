@@ -187,7 +187,7 @@ pub const ImageBitmapRenderingContext = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_canvas = @hasDecl(ImageBitmapRenderingContextImpl, "get_canvas"),
-        .call_transferFromImageBitmap = @hasDecl(ImageBitmapRenderingContextImpl, "call_transferFromImageBitmap"),
+        .get_canvas = false, // ImageBitmapRenderingContextImpl.get_canvas is a NotImplemented stub
+        .call_transferFromImageBitmap = false, // ImageBitmapRenderingContextImpl.call_transferFromImageBitmap is a NotImplemented stub
     };
 };

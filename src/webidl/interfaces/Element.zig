@@ -218,10 +218,10 @@ pub const Element = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "classList", "value" },
-            .{ "part", "value" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_classList, .{ "classList", "value" } },
+            .{ implemented.get_part, .{ "part", "value" } },
+        });
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
         /// and only those implemented (GH #216: webidl.exposure)
@@ -2269,7 +2269,7 @@ pub const Element = struct {
         .set_ariaValueNow = mixins.ARIAMixin.implemented.set_ariaValueNow,
         .get_ariaValueText = mixins.ARIAMixin.implemented.get_ariaValueText,
         .set_ariaValueText = mixins.ARIAMixin.implemented.set_ariaValueText,
-        .call_getSpatialNavigationContainer = @hasDecl(ElementImpl, "call_getSpatialNavigationContainer"),
+        .call_getSpatialNavigationContainer = false, // ElementImpl.call_getSpatialNavigationContainer is a NotImplemented stub
         .call_hasAttributes = @hasDecl(ElementImpl, "call_hasAttributes"),
         .call_streamPrependHTML = @hasDecl(ElementImpl, "call_streamPrependHTML"),
         .call_insertAdjacentText = @hasDecl(ElementImpl, "call_insertAdjacentText"),
@@ -2302,7 +2302,7 @@ pub const Element = struct {
         .call_replaceWithHTMLUnsafe = mixins.NonDocumentTypeChildNode.implemented.call_replaceWithHTMLUnsafe,
         .call_streamBeforeHTML = mixins.NonDocumentTypeChildNode.implemented.call_streamBeforeHTML,
         .call_getAttributeNS = @hasDecl(ElementImpl, "call_getAttributeNS"),
-        .call_startViewTransition = @hasDecl(ElementImpl, "call_startViewTransition"),
+        .call_startViewTransition = false, // ElementImpl.call_startViewTransition is a NotImplemented stub
         .call_getAttribute = @hasDecl(ElementImpl, "call_getAttribute"),
         .call_getAttributeNodeNS = @hasDecl(ElementImpl, "call_getAttributeNodeNS"),
         .call_appendHTML = @hasDecl(ElementImpl, "call_appendHTML"),
@@ -2353,7 +2353,7 @@ pub const Element = struct {
         .call_attachShadow = @hasDecl(ElementImpl, "call_attachShadow"),
         .call_getAnimations = mixins.Animatable.implemented.call_getAnimations,
         .call_releasePointerCapture = @hasDecl(ElementImpl, "call_releasePointerCapture"),
-        .call_pseudo = @hasDecl(ElementImpl, "call_pseudo"),
+        .call_pseudo = false, // ElementImpl.call_pseudo is a NotImplemented stub
         .call_removeAttributeNS = @hasDecl(ElementImpl, "call_removeAttributeNS"),
         .call_checkVisibility = @hasDecl(ElementImpl, "call_checkVisibility"),
     };

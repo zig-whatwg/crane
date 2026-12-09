@@ -236,9 +236,9 @@ pub const Profiler = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_sampleInterval = @hasDecl(ProfilerImpl, "get_sampleInterval"),
-        .get_stopped = @hasDecl(ProfilerImpl, "get_stopped"),
-        .call_stop = @hasDecl(ProfilerImpl, "call_stop"),
+        .get_sampleInterval = false, // ProfilerImpl.get_sampleInterval is a NotImplemented stub
+        .get_stopped = false, // ProfilerImpl.get_stopped is a NotImplemented stub
+        .call_stop = false, // ProfilerImpl.call_stop is a NotImplemented stub
         .call_constructor = @hasDecl(ProfilerImpl, "call_constructor"),
     };
 };

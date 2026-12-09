@@ -223,11 +223,11 @@ pub const XRRenderState = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_depthNear = @hasDecl(XRRenderStateImpl, "get_depthNear"),
-        .get_depthFar = @hasDecl(XRRenderStateImpl, "get_depthFar"),
+        .get_depthNear = false, // XRRenderStateImpl.get_depthNear is a NotImplemented stub
+        .get_depthFar = false, // XRRenderStateImpl.get_depthFar is a NotImplemented stub
         .get_passthroughFullyObscured = @hasDecl(XRRenderStateImpl, "get_passthroughFullyObscured"),
         .get_inlineVerticalFieldOfView = @hasDecl(XRRenderStateImpl, "get_inlineVerticalFieldOfView"),
         .get_baseLayer = @hasDecl(XRRenderStateImpl, "get_baseLayer"),
-        .get_layers = @hasDecl(XRRenderStateImpl, "get_layers"),
+        .get_layers = false, // XRRenderStateImpl.get_layers is a NotImplemented stub
     };
 };

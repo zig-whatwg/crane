@@ -207,8 +207,8 @@ pub const RTCSessionDescription = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(RTCSessionDescriptionImpl, "get_type"),
-        .get_sdp = @hasDecl(RTCSessionDescriptionImpl, "get_sdp"),
+        .get_type = false, // RTCSessionDescriptionImpl.get_type is a NotImplemented stub
+        .get_sdp = false, // RTCSessionDescriptionImpl.get_sdp is a NotImplemented stub
         .call_toJSON = true,
         .call_constructor = @hasDecl(RTCSessionDescriptionImpl, "call_constructor"),
     };

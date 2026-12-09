@@ -182,12 +182,12 @@ pub const XRReferenceSpace = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onreset(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRReferenceSpaceImpl, "get_onreset")) return try XRReferenceSpaceImpl.get_onreset(instance);
+        if (comptime !@hasDecl(XRReferenceSpaceImpl, "get_onreset")) @compileError("XRReferenceSpaceImpl.get_onreset was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onreset");
     }
 
     pub fn set_onreset(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRReferenceSpaceImpl, "set_onreset")) return try XRReferenceSpaceImpl.set_onreset(instance, value);
+        if (comptime !@hasDecl(XRReferenceSpaceImpl, "set_onreset")) @compileError("XRReferenceSpaceImpl.set_onreset was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onreset", value);
     }
 
@@ -223,6 +223,6 @@ pub const XRReferenceSpace = struct {
     pub const implemented = .{
         .get_onreset = true,
         .set_onreset = true,
-        .call_getOffsetReferenceSpace = @hasDecl(XRReferenceSpaceImpl, "call_getOffsetReferenceSpace"),
+        .call_getOffsetReferenceSpace = false, // XRReferenceSpaceImpl.call_getOffsetReferenceSpace is a NotImplemented stub
     };
 };

@@ -185,7 +185,7 @@ pub const ContactsManager = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_select = @hasDecl(ContactsManagerImpl, "call_select"),
-        .call_getProperties = @hasDecl(ContactsManagerImpl, "call_getProperties"),
+        .call_select = false, // ContactsManagerImpl.call_select is a NotImplemented stub
+        .call_getProperties = false, // ContactsManagerImpl.call_getProperties is a NotImplemented stub
     };
 };

@@ -235,12 +235,12 @@ pub const NetworkInformation = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(NetworkInformationImpl, "get_onchange")) return try NetworkInformationImpl.get_onchange(instance);
+        if (comptime !@hasDecl(NetworkInformationImpl, "get_onchange")) @compileError("NetworkInformationImpl.get_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onchange");
     }
 
     pub fn set_onchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(NetworkInformationImpl, "set_onchange")) return try NetworkInformationImpl.set_onchange(instance, value);
+        if (comptime !@hasDecl(NetworkInformationImpl, "set_onchange")) @compileError("NetworkInformationImpl.set_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onchange", value);
     }
 
@@ -264,11 +264,11 @@ pub const NetworkInformation = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(NetworkInformationImpl, "get_type"),
-        .get_effectiveType = @hasDecl(NetworkInformationImpl, "get_effectiveType"),
-        .get_downlinkMax = @hasDecl(NetworkInformationImpl, "get_downlinkMax"),
-        .get_downlink = @hasDecl(NetworkInformationImpl, "get_downlink"),
-        .get_rtt = @hasDecl(NetworkInformationImpl, "get_rtt"),
+        .get_type = false, // NetworkInformationImpl.get_type is a NotImplemented stub
+        .get_effectiveType = false, // NetworkInformationImpl.get_effectiveType is a NotImplemented stub
+        .get_downlinkMax = false, // NetworkInformationImpl.get_downlinkMax is a NotImplemented stub
+        .get_downlink = false, // NetworkInformationImpl.get_downlink is a NotImplemented stub
+        .get_rtt = false, // NetworkInformationImpl.get_rtt is a NotImplemented stub
         .get_onchange = true,
         .set_onchange = true,
         .get_saveData = mixins.NetworkInformationSaveData.implemented.get_saveData,

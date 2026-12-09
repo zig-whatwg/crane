@@ -218,8 +218,8 @@ pub const GamepadPose = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_hasOrientation = @hasDecl(GamepadPoseImpl, "get_hasOrientation"),
-        .get_hasPosition = @hasDecl(GamepadPoseImpl, "get_hasPosition"),
+        .get_hasOrientation = false, // GamepadPoseImpl.get_hasOrientation is a NotImplemented stub
+        .get_hasPosition = false, // GamepadPoseImpl.get_hasPosition is a NotImplemented stub
         .get_position = @hasDecl(GamepadPoseImpl, "get_position"),
         .get_linearVelocity = @hasDecl(GamepadPoseImpl, "get_linearVelocity"),
         .get_linearAcceleration = @hasDecl(GamepadPoseImpl, "get_linearAcceleration"),

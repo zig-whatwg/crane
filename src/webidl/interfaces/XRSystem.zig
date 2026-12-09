@@ -187,12 +187,12 @@ pub const XRSystem = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_ondevicechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRSystemImpl, "get_ondevicechange")) return try XRSystemImpl.get_ondevicechange(instance);
+        if (comptime !@hasDecl(XRSystemImpl, "get_ondevicechange")) @compileError("XRSystemImpl.get_ondevicechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondevicechange");
     }
 
     pub fn set_ondevicechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRSystemImpl, "set_ondevicechange")) return try XRSystemImpl.set_ondevicechange(instance, value);
+        if (comptime !@hasDecl(XRSystemImpl, "set_ondevicechange")) @compileError("XRSystemImpl.set_ondevicechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondevicechange", value);
     }
 
@@ -227,7 +227,7 @@ pub const XRSystem = struct {
     pub const implemented = .{
         .get_ondevicechange = true,
         .set_ondevicechange = true,
-        .call_requestSession = @hasDecl(XRSystemImpl, "call_requestSession"),
-        .call_isSessionSupported = @hasDecl(XRSystemImpl, "call_isSessionSupported"),
+        .call_requestSession = false, // XRSystemImpl.call_requestSession is a NotImplemented stub
+        .call_isSessionSupported = false, // XRSystemImpl.call_isSessionSupported is a NotImplemented stub
     };
 };

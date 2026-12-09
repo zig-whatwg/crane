@@ -243,9 +243,9 @@ pub const HIDInputReportEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_device = @hasDecl(HIDInputReportEventImpl, "get_device"),
-        .get_reportId = @hasDecl(HIDInputReportEventImpl, "get_reportId"),
-        .get_data = @hasDecl(HIDInputReportEventImpl, "get_data"),
+        .get_device = false, // HIDInputReportEventImpl.get_device is a NotImplemented stub
+        .get_reportId = false, // HIDInputReportEventImpl.get_reportId is a NotImplemented stub
+        .get_data = false, // HIDInputReportEventImpl.get_data is a NotImplemented stub
         .call_constructor = @hasDecl(HIDInputReportEventImpl, "call_constructor"),
     };
 };

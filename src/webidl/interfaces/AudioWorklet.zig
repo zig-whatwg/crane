@@ -172,6 +172,6 @@ pub const AudioWorklet = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_port = @hasDecl(AudioWorkletImpl, "get_port"),
+        .get_port = false, // AudioWorkletImpl.get_port is a NotImplemented stub
     };
 };

@@ -237,11 +237,11 @@ pub const PressureObserver = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_static_knownSources = @hasDecl(PressureObserverImpl, "get_static_knownSources"),
-        .call_unobserve = @hasDecl(PressureObserverImpl, "call_unobserve"),
-        .call_observe = @hasDecl(PressureObserverImpl, "call_observe"),
-        .call_disconnect = @hasDecl(PressureObserverImpl, "call_disconnect"),
-        .call_takeRecords = @hasDecl(PressureObserverImpl, "call_takeRecords"),
+        .get_static_knownSources = false, // PressureObserverImpl.get_static_knownSources is a NotImplemented stub
+        .call_unobserve = false, // PressureObserverImpl.call_unobserve is a NotImplemented stub
+        .call_observe = false, // PressureObserverImpl.call_observe is a NotImplemented stub
+        .call_disconnect = false, // PressureObserverImpl.call_disconnect is a NotImplemented stub
+        .call_takeRecords = false, // PressureObserverImpl.call_takeRecords is a NotImplemented stub
         .call_constructor = @hasDecl(PressureObserverImpl, "call_constructor"),
     };
 };

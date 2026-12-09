@@ -203,9 +203,9 @@ pub const RdfTriple = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_subject = @hasDecl(RdfTripleImpl, "get_subject"),
-        .get_predicate = @hasDecl(RdfTripleImpl, "get_predicate"),
-        .get_object = @hasDecl(RdfTripleImpl, "get_object"),
+        .get_subject = false, // RdfTripleImpl.get_subject is a NotImplemented stub
+        .get_predicate = false, // RdfTripleImpl.get_predicate is a NotImplemented stub
+        .get_object = false, // RdfTripleImpl.get_object is a NotImplemented stub
         .call_constructor = @hasDecl(RdfTripleImpl, "call_constructor"),
     };
 };

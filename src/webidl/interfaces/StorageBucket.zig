@@ -291,14 +291,14 @@ pub const StorageBucket = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(StorageBucketImpl, "get_name"),
-        .get_indexedDB = @hasDecl(StorageBucketImpl, "get_indexedDB"),
-        .get_caches = @hasDecl(StorageBucketImpl, "get_caches"),
-        .call_setExpires = @hasDecl(StorageBucketImpl, "call_setExpires"),
-        .call_getDirectory = @hasDecl(StorageBucketImpl, "call_getDirectory"),
-        .call_expires = @hasDecl(StorageBucketImpl, "call_expires"),
-        .call_persist = @hasDecl(StorageBucketImpl, "call_persist"),
-        .call_persisted = @hasDecl(StorageBucketImpl, "call_persisted"),
-        .call_estimate = @hasDecl(StorageBucketImpl, "call_estimate"),
+        .get_name = false, // StorageBucketImpl.get_name is a NotImplemented stub
+        .get_indexedDB = false, // StorageBucketImpl.get_indexedDB is a NotImplemented stub
+        .get_caches = false, // StorageBucketImpl.get_caches is a NotImplemented stub
+        .call_setExpires = false, // StorageBucketImpl.call_setExpires is a NotImplemented stub
+        .call_getDirectory = false, // StorageBucketImpl.call_getDirectory is a NotImplemented stub
+        .call_expires = false, // StorageBucketImpl.call_expires is a NotImplemented stub
+        .call_persist = false, // StorageBucketImpl.call_persist is a NotImplemented stub
+        .call_persisted = false, // StorageBucketImpl.call_persisted is a NotImplemented stub
+        .call_estimate = false, // StorageBucketImpl.call_estimate is a NotImplemented stub
     };
 };

@@ -182,8 +182,8 @@ pub const XRHand = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_size = @hasDecl(XRHandImpl, "get_size"),
-        .call_get = @hasDecl(XRHandImpl, "call_get"),
+        .get_size = false, // XRHandImpl.get_size is a NotImplemented stub
+        .call_get = false, // XRHandImpl.call_get is a NotImplemented stub
     };
 
     /// Get entries for pair iterable support (used by V8 for iteration)

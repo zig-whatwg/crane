@@ -139,6 +139,10 @@ pub const IR = struct {
     /// webref1, ruling webref1-2). Set before the first add.
     overrides: []const member_overrides.Override = &member_overrides.table,
     removals: []const member_removals.Removal = &member_removals.table,
+    /// Which impl functions are whole-body NotImplemented stubs (GH #216,
+    /// stubs.zig): not implemented, so not exposed. Null: none are (a model
+    /// built without the impls, as most tests build one).
+    stubs: ?*@import("stubs.zig").Index = null,
 
     allocator: std.mem.Allocator,
 

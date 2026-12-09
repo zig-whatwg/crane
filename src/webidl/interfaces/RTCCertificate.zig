@@ -213,7 +213,7 @@ pub const RTCCertificate = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_expires = @hasDecl(RTCCertificateImpl, "get_expires"),
-        .call_getFingerprints = @hasDecl(RTCCertificateImpl, "call_getFingerprints"),
+        .get_expires = false, // RTCCertificateImpl.get_expires is a NotImplemented stub
+        .call_getFingerprints = false, // RTCCertificateImpl.call_getFingerprints is a NotImplemented stub
     };
 };

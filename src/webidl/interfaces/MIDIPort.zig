@@ -250,12 +250,12 @@ pub const MIDIPort = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MIDIPortImpl, "get_onstatechange")) return try MIDIPortImpl.get_onstatechange(instance);
+        if (comptime !@hasDecl(MIDIPortImpl, "get_onstatechange")) @compileError("MIDIPortImpl.get_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstatechange");
     }
 
     pub fn set_onstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MIDIPortImpl, "set_onstatechange")) return try MIDIPortImpl.set_onstatechange(instance, value);
+        if (comptime !@hasDecl(MIDIPortImpl, "set_onstatechange")) @compileError("MIDIPortImpl.set_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstatechange", value);
     }
 
@@ -284,16 +284,16 @@ pub const MIDIPort = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_id = @hasDecl(MIDIPortImpl, "get_id"),
+        .get_id = false, // MIDIPortImpl.get_id is a NotImplemented stub
         .get_manufacturer = @hasDecl(MIDIPortImpl, "get_manufacturer"),
         .get_name = @hasDecl(MIDIPortImpl, "get_name"),
-        .get_type = @hasDecl(MIDIPortImpl, "get_type"),
+        .get_type = false, // MIDIPortImpl.get_type is a NotImplemented stub
         .get_version = @hasDecl(MIDIPortImpl, "get_version"),
-        .get_state = @hasDecl(MIDIPortImpl, "get_state"),
-        .get_connection = @hasDecl(MIDIPortImpl, "get_connection"),
+        .get_state = false, // MIDIPortImpl.get_state is a NotImplemented stub
+        .get_connection = false, // MIDIPortImpl.get_connection is a NotImplemented stub
         .get_onstatechange = true,
         .set_onstatechange = true,
-        .call_close = @hasDecl(MIDIPortImpl, "call_close"),
-        .call_open = @hasDecl(MIDIPortImpl, "call_open"),
+        .call_close = false, // MIDIPortImpl.call_close is a NotImplemented stub
+        .call_open = false, // MIDIPortImpl.call_open is a NotImplemented stub
     };
 };

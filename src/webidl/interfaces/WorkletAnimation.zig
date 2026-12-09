@@ -228,7 +228,7 @@ pub const WorkletAnimation = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_animatorName = @hasDecl(WorkletAnimationImpl, "get_animatorName"),
+        .get_animatorName = false, // WorkletAnimationImpl.get_animatorName is a NotImplemented stub
         .call_constructor = @hasDecl(WorkletAnimationImpl, "call_constructor"),
     };
 };

@@ -207,9 +207,9 @@ pub const IdentityCredential = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_token = @hasDecl(IdentityCredentialImpl, "get_token"),
-        .get_isAutoSelected = @hasDecl(IdentityCredentialImpl, "get_isAutoSelected"),
-        .get_configURL = @hasDecl(IdentityCredentialImpl, "get_configURL"),
-        .call_static_disconnect = @hasDecl(IdentityCredentialImpl, "call_static_disconnect"),
+        .get_token = false, // IdentityCredentialImpl.get_token is a NotImplemented stub
+        .get_isAutoSelected = false, // IdentityCredentialImpl.get_isAutoSelected is a NotImplemented stub
+        .get_configURL = false, // IdentityCredentialImpl.get_configURL is a NotImplemented stub
+        .call_static_disconnect = false, // IdentityCredentialImpl.call_static_disconnect is a NotImplemented stub
     };
 };

@@ -173,6 +173,6 @@ pub const WebTransportSendGroup = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getStats = @hasDecl(WebTransportSendGroupImpl, "call_getStats"),
+        .call_getStats = false, // WebTransportSendGroupImpl.call_getStats is a NotImplemented stub
     };
 };

@@ -204,8 +204,8 @@ pub const FileSystemWritableFileStream = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_write = @hasDecl(FileSystemWritableFileStreamImpl, "call_write"),
-        .call_seek = @hasDecl(FileSystemWritableFileStreamImpl, "call_seek"),
-        .call_truncate = @hasDecl(FileSystemWritableFileStreamImpl, "call_truncate"),
+        .call_write = false, // FileSystemWritableFileStreamImpl.call_write is a NotImplemented stub
+        .call_seek = false, // FileSystemWritableFileStreamImpl.call_seek is a NotImplemented stub
+        .call_truncate = false, // FileSystemWritableFileStreamImpl.call_truncate is a NotImplemented stub
     };
 };

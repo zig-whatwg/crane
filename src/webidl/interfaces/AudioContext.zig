@@ -331,22 +331,22 @@ pub const AudioContext = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onsinkchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioContextImpl, "get_onsinkchange")) return try AudioContextImpl.get_onsinkchange(instance);
+        if (comptime !@hasDecl(AudioContextImpl, "get_onsinkchange")) @compileError("AudioContextImpl.get_onsinkchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onsinkchange");
     }
 
     pub fn set_onsinkchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioContextImpl, "set_onsinkchange")) return try AudioContextImpl.set_onsinkchange(instance, value);
+        if (comptime !@hasDecl(AudioContextImpl, "set_onsinkchange")) @compileError("AudioContextImpl.set_onsinkchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onsinkchange", value);
     }
 
     pub fn get_onerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioContextImpl, "get_onerror")) return try AudioContextImpl.get_onerror(instance);
+        if (comptime !@hasDecl(AudioContextImpl, "get_onerror")) @compileError("AudioContextImpl.get_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onerror");
     }
 
     pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioContextImpl, "set_onerror")) return try AudioContextImpl.set_onerror(instance, value);
+        if (comptime !@hasDecl(AudioContextImpl, "set_onerror")) @compileError("AudioContextImpl.set_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onerror", value);
     }
 
@@ -441,23 +441,23 @@ pub const AudioContext = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_baseLatency = @hasDecl(AudioContextImpl, "get_baseLatency"),
-        .get_outputLatency = @hasDecl(AudioContextImpl, "get_outputLatency"),
-        .get_sinkId = @hasDecl(AudioContextImpl, "get_sinkId"),
+        .get_baseLatency = false, // AudioContextImpl.get_baseLatency is a NotImplemented stub
+        .get_outputLatency = false, // AudioContextImpl.get_outputLatency is a NotImplemented stub
+        .get_sinkId = false, // AudioContextImpl.get_sinkId is a NotImplemented stub
         .get_onsinkchange = true,
         .set_onsinkchange = true,
         .get_onerror = true,
         .set_onerror = true,
-        .get_playbackStats = @hasDecl(AudioContextImpl, "get_playbackStats"),
-        .call_createMediaStreamTrackSource = @hasDecl(AudioContextImpl, "call_createMediaStreamTrackSource"),
-        .call_createMediaElementSource = @hasDecl(AudioContextImpl, "call_createMediaElementSource"),
-        .call_createMediaStreamDestination = @hasDecl(AudioContextImpl, "call_createMediaStreamDestination"),
-        .call_resume = @hasDecl(AudioContextImpl, "call_resume"),
-        .call_setSinkId = @hasDecl(AudioContextImpl, "call_setSinkId"),
-        .call_suspend = @hasDecl(AudioContextImpl, "call_suspend"),
-        .call_close = @hasDecl(AudioContextImpl, "call_close"),
-        .call_getOutputTimestamp = @hasDecl(AudioContextImpl, "call_getOutputTimestamp"),
-        .call_createMediaStreamSource = @hasDecl(AudioContextImpl, "call_createMediaStreamSource"),
+        .get_playbackStats = false, // AudioContextImpl.get_playbackStats is a NotImplemented stub
+        .call_createMediaStreamTrackSource = false, // AudioContextImpl.call_createMediaStreamTrackSource is a NotImplemented stub
+        .call_createMediaElementSource = false, // AudioContextImpl.call_createMediaElementSource is a NotImplemented stub
+        .call_createMediaStreamDestination = false, // AudioContextImpl.call_createMediaStreamDestination is a NotImplemented stub
+        .call_resume = false, // AudioContextImpl.call_resume is a NotImplemented stub
+        .call_setSinkId = false, // AudioContextImpl.call_setSinkId is a NotImplemented stub
+        .call_suspend = false, // AudioContextImpl.call_suspend is a NotImplemented stub
+        .call_close = false, // AudioContextImpl.call_close is a NotImplemented stub
+        .call_getOutputTimestamp = false, // AudioContextImpl.call_getOutputTimestamp is a NotImplemented stub
+        .call_createMediaStreamSource = false, // AudioContextImpl.call_createMediaStreamSource is a NotImplemented stub
         .call_constructor = @hasDecl(AudioContextImpl, "call_constructor"),
     };
 };

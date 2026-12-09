@@ -653,8 +653,8 @@ pub const HTMLMarqueeElement = struct {
         .set_vspace = true,
         .get_width = true,
         .set_width = true,
-        .call_start = @hasDecl(HTMLMarqueeElementImpl, "call_start"),
-        .call_stop = @hasDecl(HTMLMarqueeElementImpl, "call_stop"),
+        .call_start = false, // HTMLMarqueeElementImpl.call_start is a NotImplemented stub
+        .call_stop = false, // HTMLMarqueeElementImpl.call_stop is a NotImplemented stub
         .call_constructor = @hasDecl(HTMLMarqueeElementImpl, "call_constructor"),
     };
 };

@@ -208,9 +208,9 @@ pub const LanguageModelToolError = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_callId = @hasDecl(LanguageModelToolErrorImpl, "get_callId"),
-        .get_name = @hasDecl(LanguageModelToolErrorImpl, "get_name"),
-        .get_errorMessage = @hasDecl(LanguageModelToolErrorImpl, "get_errorMessage"),
-        .call_constructor = @hasDecl(LanguageModelToolErrorImpl, "call_constructor"),
+        .get_callId = false, // LanguageModelToolErrorImpl.get_callId is a NotImplemented stub
+        .get_name = false, // LanguageModelToolErrorImpl.get_name is a NotImplemented stub
+        .get_errorMessage = false, // LanguageModelToolErrorImpl.get_errorMessage is a NotImplemented stub
+        .call_constructor = false, // LanguageModelToolErrorImpl.call_constructor is a NotImplemented stub
     };
 };

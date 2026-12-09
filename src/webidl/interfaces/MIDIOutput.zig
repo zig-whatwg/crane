@@ -209,7 +209,7 @@ pub const MIDIOutput = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_send = @hasDecl(MIDIOutputImpl, "call_send"),
-        .call_clear = @hasDecl(MIDIOutputImpl, "call_clear"),
+        .call_send = false, // MIDIOutputImpl.call_send is a NotImplemented stub
+        .call_clear = false, // MIDIOutputImpl.call_clear is a NotImplemented stub
     };
 };

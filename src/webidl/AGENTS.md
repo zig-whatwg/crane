@@ -83,12 +83,33 @@ else:
 | Member | Impl function |
 |--------|---------------|
 | regular attribute | `get_<name>`, `set_<name>` |
-| operation | `call_<name>`; a further overload `call_<name>__<k>` (optional: until it exists, overload 0 runs) |
+| operation | `call_<name>`; a further overload `call_<name>__<k>` (until it exists, a call resolved to it throws the TypeError an unmatched call throws) |
 | static attribute | `get_static_<name>`, `set_static_<name>` - accessors of the interface object |
 | static operation | `call_static_<name>` |
 | constant | none - the generated interface answers it (`get_<NAME>()`) |
 | special operation (indexed/named getter, setter, deleter) | bound from the generated `Meta.special_operations`, never by name; an anonymous one's delegate is `call_<keyword>`, or `call_<keyword>__<k>` for the k-th of its keyword |
 
+- **A member Crane does not implement has no implementation - never an
+  exposed stub** (GH #216, the user's rule 2026-12-08: "A member is exposed
+  if and only if its impl function exists"). Each generated module declares
+  `implemented`: per member function, the impl's `@hasDecl`, `true` for steps
+  the file writes itself, the mixin module's answer for an included member -
+  and `false` for an impl function whose whole body (after `_ = x;` discards
+  and comments) is `return error.NotImplemented;`, which codegen reads from
+  src/webidl/impls/ (src/webidl/codegen/stubs.zig). Every Meta table goes
+  through `webidl.exposure`, so such a member is on no object: a writable
+  attribute with a stub half is hidden whole, a stub overload gets the
+  no-match TypeError, a stub constructor is "Illegal constructor", and an
+  event handler or reflected attribute whose impl accessor is a stub runs
+  HTML's own steps. A delegate whose impl function is absent does not
+  compile, so no Zig caller reaches what script cannot; a writable attribute
+  whose impl declares one half and not the other is a compile error.
+- **Implementing a stub = write its body, regenerate
+  (`zig build codegen -- --dest-root src/webidl/`), commit both.** The same
+  holds for making a function a stub. The tables are committed, so
+  `zig build codegen-check` (part of `zig build test`) fails a commit that
+  forgets, naming the file
+  ([lesson](../../docs/lessons/codegen-an-exposed-stub-is-worse-than-an-absent-member.md)).
 - **A private function never takes one of those prefixes.** Name helpers in
   camelCase.
 - **A public one the generated file never calls is a map entry pointing

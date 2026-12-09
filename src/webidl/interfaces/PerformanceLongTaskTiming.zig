@@ -227,11 +227,11 @@ pub const PerformanceLongTaskTiming = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_startTime = @hasDecl(PerformanceLongTaskTimingImpl, "get_startTime"),
-        .get_duration = @hasDecl(PerformanceLongTaskTimingImpl, "get_duration"),
-        .get_name = @hasDecl(PerformanceLongTaskTimingImpl, "get_name"),
-        .get_entryType = @hasDecl(PerformanceLongTaskTimingImpl, "get_entryType"),
-        .get_attribution = @hasDecl(PerformanceLongTaskTimingImpl, "get_attribution"),
+        .get_startTime = false, // PerformanceLongTaskTimingImpl.get_startTime is a NotImplemented stub
+        .get_duration = false, // PerformanceLongTaskTimingImpl.get_duration is a NotImplemented stub
+        .get_name = false, // PerformanceLongTaskTimingImpl.get_name is a NotImplemented stub
+        .get_entryType = false, // PerformanceLongTaskTimingImpl.get_entryType is a NotImplemented stub
+        .get_attribution = false, // PerformanceLongTaskTimingImpl.get_attribution is a NotImplemented stub
         .call_toJSON = true,
     };
 };

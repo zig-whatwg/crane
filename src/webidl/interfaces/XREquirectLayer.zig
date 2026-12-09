@@ -263,12 +263,12 @@ pub const XREquirectLayer = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onredraw(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XREquirectLayerImpl, "get_onredraw")) return try XREquirectLayerImpl.get_onredraw(instance);
+        if (comptime !@hasDecl(XREquirectLayerImpl, "get_onredraw")) @compileError("XREquirectLayerImpl.get_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onredraw");
     }
 
     pub fn set_onredraw(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XREquirectLayerImpl, "set_onredraw")) return try XREquirectLayerImpl.set_onredraw(instance, value);
+        if (comptime !@hasDecl(XREquirectLayerImpl, "set_onredraw")) @compileError("XREquirectLayerImpl.set_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onredraw", value);
     }
 
@@ -299,18 +299,18 @@ pub const XREquirectLayer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_space = @hasDecl(XREquirectLayerImpl, "get_space"),
-        .set_space = @hasDecl(XREquirectLayerImpl, "set_space"),
-        .get_transform = @hasDecl(XREquirectLayerImpl, "get_transform"),
-        .set_transform = @hasDecl(XREquirectLayerImpl, "set_transform"),
-        .get_radius = @hasDecl(XREquirectLayerImpl, "get_radius"),
-        .set_radius = @hasDecl(XREquirectLayerImpl, "set_radius"),
-        .get_centralHorizontalAngle = @hasDecl(XREquirectLayerImpl, "get_centralHorizontalAngle"),
-        .set_centralHorizontalAngle = @hasDecl(XREquirectLayerImpl, "set_centralHorizontalAngle"),
-        .get_upperVerticalAngle = @hasDecl(XREquirectLayerImpl, "get_upperVerticalAngle"),
-        .set_upperVerticalAngle = @hasDecl(XREquirectLayerImpl, "set_upperVerticalAngle"),
-        .get_lowerVerticalAngle = @hasDecl(XREquirectLayerImpl, "get_lowerVerticalAngle"),
-        .set_lowerVerticalAngle = @hasDecl(XREquirectLayerImpl, "set_lowerVerticalAngle"),
+        .get_space = false, // XREquirectLayerImpl.get_space is a NotImplemented stub
+        .set_space = false, // XREquirectLayerImpl.set_space is a NotImplemented stub
+        .get_transform = false, // XREquirectLayerImpl.get_transform is a NotImplemented stub
+        .set_transform = false, // XREquirectLayerImpl.set_transform is a NotImplemented stub
+        .get_radius = false, // XREquirectLayerImpl.get_radius is a NotImplemented stub
+        .set_radius = false, // XREquirectLayerImpl.set_radius is a NotImplemented stub
+        .get_centralHorizontalAngle = false, // XREquirectLayerImpl.get_centralHorizontalAngle is a NotImplemented stub
+        .set_centralHorizontalAngle = false, // XREquirectLayerImpl.set_centralHorizontalAngle is a NotImplemented stub
+        .get_upperVerticalAngle = false, // XREquirectLayerImpl.get_upperVerticalAngle is a NotImplemented stub
+        .set_upperVerticalAngle = false, // XREquirectLayerImpl.set_upperVerticalAngle is a NotImplemented stub
+        .get_lowerVerticalAngle = false, // XREquirectLayerImpl.get_lowerVerticalAngle is a NotImplemented stub
+        .set_lowerVerticalAngle = false, // XREquirectLayerImpl.set_lowerVerticalAngle is a NotImplemented stub
         .get_onredraw = true,
         .set_onredraw = true,
     };

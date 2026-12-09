@@ -197,22 +197,22 @@ pub const Serial = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onconnect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SerialImpl, "get_onconnect")) return try SerialImpl.get_onconnect(instance);
+        if (comptime !@hasDecl(SerialImpl, "get_onconnect")) @compileError("SerialImpl.get_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onconnect");
     }
 
     pub fn set_onconnect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SerialImpl, "set_onconnect")) return try SerialImpl.set_onconnect(instance, value);
+        if (comptime !@hasDecl(SerialImpl, "set_onconnect")) @compileError("SerialImpl.set_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onconnect", value);
     }
 
     pub fn get_ondisconnect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SerialImpl, "get_ondisconnect")) return try SerialImpl.get_ondisconnect(instance);
+        if (comptime !@hasDecl(SerialImpl, "get_ondisconnect")) @compileError("SerialImpl.get_ondisconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondisconnect");
     }
 
     pub fn set_ondisconnect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SerialImpl, "set_ondisconnect")) return try SerialImpl.set_ondisconnect(instance, value);
+        if (comptime !@hasDecl(SerialImpl, "set_ondisconnect")) @compileError("SerialImpl.set_ondisconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondisconnect", value);
     }
 
@@ -247,7 +247,7 @@ pub const Serial = struct {
         .set_onconnect = true,
         .get_ondisconnect = true,
         .set_ondisconnect = true,
-        .call_getPorts = @hasDecl(SerialImpl, "call_getPorts"),
-        .call_requestPort = @hasDecl(SerialImpl, "call_requestPort"),
+        .call_getPorts = false, // SerialImpl.call_getPorts is a NotImplemented stub
+        .call_requestPort = false, // SerialImpl.call_requestPort is a NotImplemented stub
     };
 };

@@ -250,13 +250,13 @@ pub const XRProjectionLayer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_textureWidth = @hasDecl(XRProjectionLayerImpl, "get_textureWidth"),
-        .get_textureHeight = @hasDecl(XRProjectionLayerImpl, "get_textureHeight"),
-        .get_textureArrayLength = @hasDecl(XRProjectionLayerImpl, "get_textureArrayLength"),
-        .get_ignoreDepthValues = @hasDecl(XRProjectionLayerImpl, "get_ignoreDepthValues"),
-        .get_fixedFoveation = @hasDecl(XRProjectionLayerImpl, "get_fixedFoveation"),
-        .set_fixedFoveation = @hasDecl(XRProjectionLayerImpl, "set_fixedFoveation"),
-        .get_deltaPose = @hasDecl(XRProjectionLayerImpl, "get_deltaPose"),
-        .set_deltaPose = @hasDecl(XRProjectionLayerImpl, "set_deltaPose"),
+        .get_textureWidth = false, // XRProjectionLayerImpl.get_textureWidth is a NotImplemented stub
+        .get_textureHeight = false, // XRProjectionLayerImpl.get_textureHeight is a NotImplemented stub
+        .get_textureArrayLength = false, // XRProjectionLayerImpl.get_textureArrayLength is a NotImplemented stub
+        .get_ignoreDepthValues = false, // XRProjectionLayerImpl.get_ignoreDepthValues is a NotImplemented stub
+        .get_fixedFoveation = false, // hidden: XRProjectionLayerImpl.set_fixedFoveation is a NotImplemented stub
+        .set_fixedFoveation = false, // XRProjectionLayerImpl.set_fixedFoveation is a NotImplemented stub
+        .get_deltaPose = false, // hidden: XRProjectionLayerImpl.set_deltaPose is a NotImplemented stub
+        .set_deltaPose = false, // XRProjectionLayerImpl.set_deltaPose is a NotImplemented stub
     };
 };

@@ -218,10 +218,10 @@ pub const XRMesh = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_meshSpace = @hasDecl(XRMeshImpl, "get_meshSpace"),
-        .get_vertices = @hasDecl(XRMeshImpl, "get_vertices"),
-        .get_indices = @hasDecl(XRMeshImpl, "get_indices"),
-        .get_lastChangedTime = @hasDecl(XRMeshImpl, "get_lastChangedTime"),
+        .get_meshSpace = false, // XRMeshImpl.get_meshSpace is a NotImplemented stub
+        .get_vertices = false, // XRMeshImpl.get_vertices is a NotImplemented stub
+        .get_indices = false, // XRMeshImpl.get_indices is a NotImplemented stub
+        .get_lastChangedTime = false, // XRMeshImpl.get_lastChangedTime is a NotImplemented stub
         .get_semanticLabel = @hasDecl(XRMeshImpl, "get_semanticLabel"),
     };
 };

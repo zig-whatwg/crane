@@ -168,6 +168,6 @@ pub const XRJointPose = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_radius = @hasDecl(XRJointPoseImpl, "get_radius"),
+        .get_radius = false, // XRJointPoseImpl.get_radius is a NotImplemented stub
     };
 };

@@ -247,14 +247,14 @@ pub const TaskAttributionTiming = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_startTime = @hasDecl(TaskAttributionTimingImpl, "get_startTime"),
-        .get_duration = @hasDecl(TaskAttributionTimingImpl, "get_duration"),
-        .get_name = @hasDecl(TaskAttributionTimingImpl, "get_name"),
-        .get_entryType = @hasDecl(TaskAttributionTimingImpl, "get_entryType"),
-        .get_containerType = @hasDecl(TaskAttributionTimingImpl, "get_containerType"),
-        .get_containerSrc = @hasDecl(TaskAttributionTimingImpl, "get_containerSrc"),
-        .get_containerId = @hasDecl(TaskAttributionTimingImpl, "get_containerId"),
-        .get_containerName = @hasDecl(TaskAttributionTimingImpl, "get_containerName"),
+        .get_startTime = false, // TaskAttributionTimingImpl.get_startTime is a NotImplemented stub
+        .get_duration = false, // TaskAttributionTimingImpl.get_duration is a NotImplemented stub
+        .get_name = false, // TaskAttributionTimingImpl.get_name is a NotImplemented stub
+        .get_entryType = false, // TaskAttributionTimingImpl.get_entryType is a NotImplemented stub
+        .get_containerType = false, // TaskAttributionTimingImpl.get_containerType is a NotImplemented stub
+        .get_containerSrc = false, // TaskAttributionTimingImpl.get_containerSrc is a NotImplemented stub
+        .get_containerId = false, // TaskAttributionTimingImpl.get_containerId is a NotImplemented stub
+        .get_containerName = false, // TaskAttributionTimingImpl.get_containerName is a NotImplemented stub
         .call_toJSON = true,
     };
 };

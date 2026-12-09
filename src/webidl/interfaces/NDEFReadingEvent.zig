@@ -231,8 +231,8 @@ pub const NDEFReadingEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_serialNumber = @hasDecl(NDEFReadingEventImpl, "get_serialNumber"),
-        .get_message = @hasDecl(NDEFReadingEventImpl, "get_message"),
+        .get_serialNumber = false, // NDEFReadingEventImpl.get_serialNumber is a NotImplemented stub
+        .get_message = false, // NDEFReadingEventImpl.get_message is a NotImplemented stub
         .call_constructor = @hasDecl(NDEFReadingEventImpl, "call_constructor"),
     };
 };

@@ -179,6 +179,6 @@ pub const XRViewerPose = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_views = @hasDecl(XRViewerPoseImpl, "get_views"),
+        .get_views = false, // XRViewerPoseImpl.get_views is a NotImplemented stub
     };
 };

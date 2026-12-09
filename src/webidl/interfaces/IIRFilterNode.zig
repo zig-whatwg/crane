@@ -223,7 +223,7 @@ pub const IIRFilterNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getFrequencyResponse = @hasDecl(IIRFilterNodeImpl, "call_getFrequencyResponse"),
+        .call_getFrequencyResponse = false, // IIRFilterNodeImpl.call_getFrequencyResponse is a NotImplemented stub
         .call_constructor = @hasDecl(IIRFilterNodeImpl, "call_constructor"),
     };
 };

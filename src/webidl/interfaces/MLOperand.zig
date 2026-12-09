@@ -185,7 +185,7 @@ pub const MLOperand = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_dataType = @hasDecl(MLOperandImpl, "get_dataType"),
-        .get_shape = @hasDecl(MLOperandImpl, "get_shape"),
+        .get_dataType = false, // MLOperandImpl.get_dataType is a NotImplemented stub
+        .get_shape = false, // MLOperandImpl.get_shape is a NotImplemented stub
     };
 };

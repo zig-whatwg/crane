@@ -215,12 +215,12 @@ pub const GPUAdapterInfo = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_vendor = @hasDecl(GPUAdapterInfoImpl, "get_vendor"),
-        .get_architecture = @hasDecl(GPUAdapterInfoImpl, "get_architecture"),
-        .get_device = @hasDecl(GPUAdapterInfoImpl, "get_device"),
-        .get_description = @hasDecl(GPUAdapterInfoImpl, "get_description"),
-        .get_subgroupMinSize = @hasDecl(GPUAdapterInfoImpl, "get_subgroupMinSize"),
-        .get_subgroupMaxSize = @hasDecl(GPUAdapterInfoImpl, "get_subgroupMaxSize"),
-        .get_isFallbackAdapter = @hasDecl(GPUAdapterInfoImpl, "get_isFallbackAdapter"),
+        .get_vendor = false, // GPUAdapterInfoImpl.get_vendor is a NotImplemented stub
+        .get_architecture = false, // GPUAdapterInfoImpl.get_architecture is a NotImplemented stub
+        .get_device = false, // GPUAdapterInfoImpl.get_device is a NotImplemented stub
+        .get_description = false, // GPUAdapterInfoImpl.get_description is a NotImplemented stub
+        .get_subgroupMinSize = false, // GPUAdapterInfoImpl.get_subgroupMinSize is a NotImplemented stub
+        .get_subgroupMaxSize = false, // GPUAdapterInfoImpl.get_subgroupMaxSize is a NotImplemented stub
+        .get_isFallbackAdapter = false, // GPUAdapterInfoImpl.get_isFallbackAdapter is a NotImplemented stub
     };
 };

@@ -98,5 +98,5 @@ pub const implemented = .{
     .get_vendor = @hasDecl(NavigatorIDImpl, "get_vendor"),
     .get_vendorSub = @hasDecl(NavigatorIDImpl, "get_vendorSub"),
     .get_oscpu = @hasDecl(NavigatorIDImpl, "get_oscpu"),
-    .call_taintEnabled = @hasDecl(NavigatorIDImpl, "call_taintEnabled"),
+    .call_taintEnabled = false, // NavigatorIDImpl.call_taintEnabled is a NotImplemented stub
 };

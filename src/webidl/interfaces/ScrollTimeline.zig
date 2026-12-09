@@ -206,7 +206,7 @@ pub const ScrollTimeline = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_source = @hasDecl(ScrollTimelineImpl, "get_source"),
-        .get_axis = @hasDecl(ScrollTimelineImpl, "get_axis"),
+        .get_axis = false, // ScrollTimelineImpl.get_axis is a NotImplemented stub
         .call_constructor = @hasDecl(ScrollTimelineImpl, "call_constructor"),
     };
 };

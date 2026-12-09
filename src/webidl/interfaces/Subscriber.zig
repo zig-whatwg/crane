@@ -210,11 +210,11 @@ pub const Subscriber = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_active = @hasDecl(SubscriberImpl, "get_active"),
-        .get_signal = @hasDecl(SubscriberImpl, "get_signal"),
-        .call_complete = @hasDecl(SubscriberImpl, "call_complete"),
-        .call_next = @hasDecl(SubscriberImpl, "call_next"),
-        .call_error = @hasDecl(SubscriberImpl, "call_error"),
-        .call_addTeardown = @hasDecl(SubscriberImpl, "call_addTeardown"),
+        .get_active = false, // SubscriberImpl.get_active is a NotImplemented stub
+        .get_signal = false, // SubscriberImpl.get_signal is a NotImplemented stub
+        .call_complete = false, // SubscriberImpl.call_complete is a NotImplemented stub
+        .call_next = false, // SubscriberImpl.call_next is a NotImplemented stub
+        .call_error = false, // SubscriberImpl.call_error is a NotImplemented stub
+        .call_addTeardown = false, // SubscriberImpl.call_addTeardown is a NotImplemented stub
     };
 };

@@ -93,6 +93,6 @@ pub const NavigatorML = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_ml = @hasDecl(NavigatorMLImpl, "get_ml"),
+        .get_ml = false, // NavigatorMLImpl.get_ml is a NotImplemented stub
     };
 };

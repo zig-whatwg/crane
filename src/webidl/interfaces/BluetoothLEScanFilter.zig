@@ -235,9 +235,9 @@ pub const BluetoothLEScanFilter = struct {
     pub const implemented = .{
         .get_name = @hasDecl(BluetoothLEScanFilterImpl, "get_name"),
         .get_namePrefix = @hasDecl(BluetoothLEScanFilterImpl, "get_namePrefix"),
-        .get_services = @hasDecl(BluetoothLEScanFilterImpl, "get_services"),
-        .get_manufacturerData = @hasDecl(BluetoothLEScanFilterImpl, "get_manufacturerData"),
-        .get_serviceData = @hasDecl(BluetoothLEScanFilterImpl, "get_serviceData"),
+        .get_services = false, // BluetoothLEScanFilterImpl.get_services is a NotImplemented stub
+        .get_manufacturerData = false, // BluetoothLEScanFilterImpl.get_manufacturerData is a NotImplemented stub
+        .get_serviceData = false, // BluetoothLEScanFilterImpl.get_serviceData is a NotImplemented stub
         .call_constructor = @hasDecl(BluetoothLEScanFilterImpl, "call_constructor"),
     };
 };

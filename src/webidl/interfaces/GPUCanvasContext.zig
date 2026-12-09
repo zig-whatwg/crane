@@ -205,10 +205,10 @@ pub const GPUCanvasContext = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_canvas = @hasDecl(GPUCanvasContextImpl, "get_canvas"),
-        .call_configure = @hasDecl(GPUCanvasContextImpl, "call_configure"),
-        .call_getCurrentTexture = @hasDecl(GPUCanvasContextImpl, "call_getCurrentTexture"),
-        .call_unconfigure = @hasDecl(GPUCanvasContextImpl, "call_unconfigure"),
+        .get_canvas = false, // GPUCanvasContextImpl.get_canvas is a NotImplemented stub
+        .call_configure = false, // GPUCanvasContextImpl.call_configure is a NotImplemented stub
+        .call_getCurrentTexture = false, // GPUCanvasContextImpl.call_getCurrentTexture is a NotImplemented stub
+        .call_unconfigure = false, // GPUCanvasContextImpl.call_unconfigure is a NotImplemented stub
         .call_getConfiguration = @hasDecl(GPUCanvasContextImpl, "call_getConfiguration"),
     };
 };

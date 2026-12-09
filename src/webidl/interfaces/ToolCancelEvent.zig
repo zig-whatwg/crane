@@ -205,7 +205,7 @@ pub const ToolCancelEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_toolName = @hasDecl(ToolCancelEventImpl, "get_toolName"),
-        .call_constructor = @hasDecl(ToolCancelEventImpl, "call_constructor"),
+        .get_toolName = false, // ToolCancelEventImpl.get_toolName is a NotImplemented stub
+        .call_constructor = false, // ToolCancelEventImpl.call_constructor is a NotImplemented stub
     };
 };

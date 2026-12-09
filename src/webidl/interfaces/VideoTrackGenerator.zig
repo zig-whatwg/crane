@@ -210,10 +210,10 @@ pub const VideoTrackGenerator = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_writable = @hasDecl(VideoTrackGeneratorImpl, "get_writable"),
-        .get_muted = @hasDecl(VideoTrackGeneratorImpl, "get_muted"),
-        .set_muted = @hasDecl(VideoTrackGeneratorImpl, "set_muted"),
-        .get_track = @hasDecl(VideoTrackGeneratorImpl, "get_track"),
+        .get_writable = false, // VideoTrackGeneratorImpl.get_writable is a NotImplemented stub
+        .get_muted = false, // VideoTrackGeneratorImpl.get_muted is a NotImplemented stub
+        .set_muted = false, // VideoTrackGeneratorImpl.set_muted is a NotImplemented stub
+        .get_track = false, // VideoTrackGeneratorImpl.get_track is a NotImplemented stub
         .call_constructor = @hasDecl(VideoTrackGeneratorImpl, "call_constructor"),
     };
 };

@@ -202,7 +202,7 @@ pub const FaceDetector = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_detect = @hasDecl(FaceDetectorImpl, "call_detect"),
+        .call_detect = false, // FaceDetectorImpl.call_detect is a NotImplemented stub
         .call_constructor = @hasDecl(FaceDetectorImpl, "call_constructor"),
     };
 };

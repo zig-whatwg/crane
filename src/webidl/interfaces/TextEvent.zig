@@ -200,7 +200,7 @@ pub const TextEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_data = @hasDecl(TextEventImpl, "get_data"),
-        .call_initTextEvent = @hasDecl(TextEventImpl, "call_initTextEvent"),
+        .get_data = false, // TextEventImpl.get_data is a NotImplemented stub
+        .call_initTextEvent = false, // TextEventImpl.call_initTextEvent is a NotImplemented stub
     };
 };

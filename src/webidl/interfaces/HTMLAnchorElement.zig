@@ -140,9 +140,9 @@ pub const HTMLAnchorElement = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "relList", "value" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_relList, .{ "relList", "value" } },
+        });
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
         /// and only those implemented (GH #216: webidl.exposure)
@@ -807,8 +807,8 @@ pub const HTMLAnchorElement = struct {
         .set_rev = true,
         .get_shape = true,
         .set_shape = true,
-        .get_attributionSourceId = @hasDecl(HTMLAnchorElementImpl, "get_attributionSourceId"),
-        .set_attributionSourceId = @hasDecl(HTMLAnchorElementImpl, "set_attributionSourceId"),
+        .get_attributionSourceId = false, // HTMLAnchorElementImpl.get_attributionSourceId is a NotImplemented stub
+        .set_attributionSourceId = false, // HTMLAnchorElementImpl.set_attributionSourceId is a NotImplemented stub
         .get_origin = mixins.HyperlinkElementUtils.implemented.get_origin,
         .get_protocol = mixins.HyperlinkElementUtils.implemented.get_protocol,
         .set_protocol = mixins.HyperlinkElementUtils.implemented.set_protocol,

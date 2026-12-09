@@ -196,12 +196,12 @@ pub const AudioScheduledSourceNode = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onended(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioScheduledSourceNodeImpl, "get_onended")) return try AudioScheduledSourceNodeImpl.get_onended(instance);
+        if (comptime !@hasDecl(AudioScheduledSourceNodeImpl, "get_onended")) @compileError("AudioScheduledSourceNodeImpl.get_onended was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onended");
     }
 
     pub fn set_onended(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioScheduledSourceNodeImpl, "set_onended")) return try AudioScheduledSourceNodeImpl.set_onended(instance, value);
+        if (comptime !@hasDecl(AudioScheduledSourceNodeImpl, "set_onended")) @compileError("AudioScheduledSourceNodeImpl.set_onended was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onended", value);
     }
 
@@ -235,7 +235,7 @@ pub const AudioScheduledSourceNode = struct {
     pub const implemented = .{
         .get_onended = true,
         .set_onended = true,
-        .call_start = @hasDecl(AudioScheduledSourceNodeImpl, "call_start"),
-        .call_stop = @hasDecl(AudioScheduledSourceNodeImpl, "call_stop"),
+        .call_start = false, // AudioScheduledSourceNodeImpl.call_start is a NotImplemented stub
+        .call_stop = false, // AudioScheduledSourceNodeImpl.call_stop is a NotImplemented stub
     };
 };

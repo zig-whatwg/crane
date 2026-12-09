@@ -198,9 +198,9 @@ pub const SVGPathSegment = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(SVGPathSegmentImpl, "get_type"),
-        .set_type = @hasDecl(SVGPathSegmentImpl, "set_type"),
-        .get_values = @hasDecl(SVGPathSegmentImpl, "get_values"),
-        .set_values = @hasDecl(SVGPathSegmentImpl, "set_values"),
+        .get_type = false, // SVGPathSegmentImpl.get_type is a NotImplemented stub
+        .set_type = false, // SVGPathSegmentImpl.set_type is a NotImplemented stub
+        .get_values = false, // SVGPathSegmentImpl.get_values is a NotImplemented stub
+        .set_values = false, // SVGPathSegmentImpl.set_values is a NotImplemented stub
     };
 };

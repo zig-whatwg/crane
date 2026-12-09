@@ -378,26 +378,26 @@ pub const LanguageModel = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_contextUsage = @hasDecl(LanguageModelImpl, "get_contextUsage"),
-        .get_contextWindow = @hasDecl(LanguageModelImpl, "get_contextWindow"),
+        .get_contextUsage = false, // LanguageModelImpl.get_contextUsage is a NotImplemented stub
+        .get_contextWindow = false, // LanguageModelImpl.get_contextWindow is a NotImplemented stub
         .get_oncontextoverflow = true,
         .set_oncontextoverflow = true,
-        .get_inputUsage = @hasDecl(LanguageModelImpl, "get_inputUsage"),
-        .get_inputQuota = @hasDecl(LanguageModelImpl, "get_inputQuota"),
+        .get_inputUsage = false, // LanguageModelImpl.get_inputUsage is a NotImplemented stub
+        .get_inputQuota = false, // LanguageModelImpl.get_inputQuota is a NotImplemented stub
         .get_onquotaoverflow = true,
         .set_onquotaoverflow = true,
-        .get_topK = @hasDecl(LanguageModelImpl, "get_topK"),
-        .get_temperature = @hasDecl(LanguageModelImpl, "get_temperature"),
-        .get_samplingMode = @hasDecl(LanguageModelImpl, "get_samplingMode"),
-        .call_measureInputUsage = @hasDecl(LanguageModelImpl, "call_measureInputUsage"),
-        .call_clone = @hasDecl(LanguageModelImpl, "call_clone"),
+        .get_topK = false, // LanguageModelImpl.get_topK is a NotImplemented stub
+        .get_temperature = false, // LanguageModelImpl.get_temperature is a NotImplemented stub
+        .get_samplingMode = false, // LanguageModelImpl.get_samplingMode is a NotImplemented stub
+        .call_measureInputUsage = false, // LanguageModelImpl.call_measureInputUsage is a NotImplemented stub
+        .call_clone = false, // LanguageModelImpl.call_clone is a NotImplemented stub
         .call_destroy = mixins.DestroyableModel.implemented.call_destroy,
-        .call_static_availability = @hasDecl(LanguageModelImpl, "call_static_availability"),
-        .call_prompt = @hasDecl(LanguageModelImpl, "call_prompt"),
-        .call_static_params = @hasDecl(LanguageModelImpl, "call_static_params"),
-        .call_promptStreaming = @hasDecl(LanguageModelImpl, "call_promptStreaming"),
-        .call_static_create = @hasDecl(LanguageModelImpl, "call_static_create"),
-        .call_append = @hasDecl(LanguageModelImpl, "call_append"),
-        .call_measureContextUsage = @hasDecl(LanguageModelImpl, "call_measureContextUsage"),
+        .call_static_availability = false, // LanguageModelImpl.call_static_availability is a NotImplemented stub
+        .call_prompt = false, // LanguageModelImpl.call_prompt is a NotImplemented stub
+        .call_static_params = false, // LanguageModelImpl.call_static_params is a NotImplemented stub
+        .call_promptStreaming = false, // LanguageModelImpl.call_promptStreaming is a NotImplemented stub
+        .call_static_create = false, // LanguageModelImpl.call_static_create is a NotImplemented stub
+        .call_append = false, // LanguageModelImpl.call_append is a NotImplemented stub
+        .call_measureContextUsage = false, // LanguageModelImpl.call_measureContextUsage is a NotImplemented stub
     };
 };

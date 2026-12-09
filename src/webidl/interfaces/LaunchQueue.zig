@@ -164,6 +164,6 @@ pub const LaunchQueue = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_setConsumer = @hasDecl(LaunchQueueImpl, "call_setConsumer"),
+        .call_setConsumer = false, // LaunchQueueImpl.call_setConsumer is a NotImplemented stub
     };
 };

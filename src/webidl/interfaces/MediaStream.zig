@@ -269,22 +269,22 @@ pub const MediaStream = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onaddtrack(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaStreamImpl, "get_onaddtrack")) return try MediaStreamImpl.get_onaddtrack(instance);
+        if (comptime !@hasDecl(MediaStreamImpl, "get_onaddtrack")) @compileError("MediaStreamImpl.get_onaddtrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onaddtrack");
     }
 
     pub fn set_onaddtrack(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaStreamImpl, "set_onaddtrack")) return try MediaStreamImpl.set_onaddtrack(instance, value);
+        if (comptime !@hasDecl(MediaStreamImpl, "set_onaddtrack")) @compileError("MediaStreamImpl.set_onaddtrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onaddtrack", value);
     }
 
     pub fn get_onremovetrack(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaStreamImpl, "get_onremovetrack")) return try MediaStreamImpl.get_onremovetrack(instance);
+        if (comptime !@hasDecl(MediaStreamImpl, "get_onremovetrack")) @compileError("MediaStreamImpl.get_onremovetrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onremovetrack");
     }
 
     pub fn set_onremovetrack(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaStreamImpl, "set_onremovetrack")) return try MediaStreamImpl.set_onremovetrack(instance, value);
+        if (comptime !@hasDecl(MediaStreamImpl, "set_onremovetrack")) @compileError("MediaStreamImpl.set_onremovetrack was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onremovetrack", value);
     }
 
@@ -343,19 +343,19 @@ pub const MediaStream = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_id = @hasDecl(MediaStreamImpl, "get_id"),
-        .get_active = @hasDecl(MediaStreamImpl, "get_active"),
+        .get_id = false, // MediaStreamImpl.get_id is a NotImplemented stub
+        .get_active = false, // MediaStreamImpl.get_active is a NotImplemented stub
         .get_onaddtrack = true,
         .set_onaddtrack = true,
         .get_onremovetrack = true,
         .set_onremovetrack = true,
-        .call_getTracks = @hasDecl(MediaStreamImpl, "call_getTracks"),
-        .call_getVideoTracks = @hasDecl(MediaStreamImpl, "call_getVideoTracks"),
-        .call_addTrack = @hasDecl(MediaStreamImpl, "call_addTrack"),
-        .call_removeTrack = @hasDecl(MediaStreamImpl, "call_removeTrack"),
+        .call_getTracks = false, // MediaStreamImpl.call_getTracks is a NotImplemented stub
+        .call_getVideoTracks = false, // MediaStreamImpl.call_getVideoTracks is a NotImplemented stub
+        .call_addTrack = false, // MediaStreamImpl.call_addTrack is a NotImplemented stub
+        .call_removeTrack = false, // MediaStreamImpl.call_removeTrack is a NotImplemented stub
         .call_getTrackById = @hasDecl(MediaStreamImpl, "call_getTrackById"),
-        .call_getAudioTracks = @hasDecl(MediaStreamImpl, "call_getAudioTracks"),
-        .call_clone = @hasDecl(MediaStreamImpl, "call_clone"),
+        .call_getAudioTracks = false, // MediaStreamImpl.call_getAudioTracks is a NotImplemented stub
+        .call_clone = false, // MediaStreamImpl.call_clone is a NotImplemented stub
         .call_constructor = @hasDecl(MediaStreamImpl, "call_constructor"),
     };
 };

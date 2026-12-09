@@ -191,9 +191,9 @@ pub const SpeechGrammar = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_src = @hasDecl(SpeechGrammarImpl, "get_src"),
-        .set_src = @hasDecl(SpeechGrammarImpl, "set_src"),
-        .get_weight = @hasDecl(SpeechGrammarImpl, "get_weight"),
-        .set_weight = @hasDecl(SpeechGrammarImpl, "set_weight"),
+        .get_src = false, // SpeechGrammarImpl.get_src is a NotImplemented stub
+        .set_src = false, // SpeechGrammarImpl.set_src is a NotImplemented stub
+        .get_weight = false, // SpeechGrammarImpl.get_weight is a NotImplemented stub
+        .set_weight = false, // SpeechGrammarImpl.set_weight is a NotImplemented stub
     };
 };

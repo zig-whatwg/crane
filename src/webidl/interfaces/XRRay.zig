@@ -263,9 +263,9 @@ pub const XRRay = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_origin = @hasDecl(XRRayImpl, "get_origin"),
-        .get_direction = @hasDecl(XRRayImpl, "get_direction"),
-        .get_matrix = @hasDecl(XRRayImpl, "get_matrix"),
+        .get_origin = false, // XRRayImpl.get_origin is a NotImplemented stub
+        .get_direction = false, // XRRayImpl.get_direction is a NotImplemented stub
+        .get_matrix = false, // XRRayImpl.get_matrix is a NotImplemented stub
         .call_constructor = @hasDecl(XRRayImpl, "call_constructor"),
     };
 };

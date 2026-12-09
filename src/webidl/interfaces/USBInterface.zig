@@ -232,10 +232,10 @@ pub const USBInterface = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_interfaceNumber = @hasDecl(USBInterfaceImpl, "get_interfaceNumber"),
-        .get_alternate = @hasDecl(USBInterfaceImpl, "get_alternate"),
-        .get_alternates = @hasDecl(USBInterfaceImpl, "get_alternates"),
-        .get_claimed = @hasDecl(USBInterfaceImpl, "get_claimed"),
+        .get_interfaceNumber = false, // USBInterfaceImpl.get_interfaceNumber is a NotImplemented stub
+        .get_alternate = false, // USBInterfaceImpl.get_alternate is a NotImplemented stub
+        .get_alternates = false, // USBInterfaceImpl.get_alternates is a NotImplemented stub
+        .get_claimed = false, // USBInterfaceImpl.get_claimed is a NotImplemented stub
         .call_constructor = @hasDecl(USBInterfaceImpl, "call_constructor"),
     };
 };

@@ -199,7 +199,7 @@ pub const RTCIceCandidatePair = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_local = @hasDecl(RTCIceCandidatePairImpl, "get_local"),
-        .get_remote = @hasDecl(RTCIceCandidatePairImpl, "get_remote"),
+        .get_local = false, // RTCIceCandidatePairImpl.get_local is a NotImplemented stub
+        .get_remote = false, // RTCIceCandidatePairImpl.get_remote is a NotImplemented stub
     };
 };

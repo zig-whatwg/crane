@@ -192,8 +192,8 @@ pub const LayoutShiftAttribution = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_node = @hasDecl(LayoutShiftAttributionImpl, "get_node"),
-        .get_previousRect = @hasDecl(LayoutShiftAttributionImpl, "get_previousRect"),
-        .get_currentRect = @hasDecl(LayoutShiftAttributionImpl, "get_currentRect"),
+        .get_previousRect = false, // LayoutShiftAttributionImpl.get_previousRect is a NotImplemented stub
+        .get_currentRect = false, // LayoutShiftAttributionImpl.get_currentRect is a NotImplemented stub
         .call_toJSON = true,
     };
 };

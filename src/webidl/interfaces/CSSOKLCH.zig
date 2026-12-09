@@ -257,14 +257,14 @@ pub const CSSOKLCH = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_l = @hasDecl(CSSOKLCHImpl, "get_l"),
-        .set_l = @hasDecl(CSSOKLCHImpl, "set_l"),
-        .get_c = @hasDecl(CSSOKLCHImpl, "get_c"),
-        .set_c = @hasDecl(CSSOKLCHImpl, "set_c"),
-        .get_h = @hasDecl(CSSOKLCHImpl, "get_h"),
-        .set_h = @hasDecl(CSSOKLCHImpl, "set_h"),
-        .get_alpha = @hasDecl(CSSOKLCHImpl, "get_alpha"),
-        .set_alpha = @hasDecl(CSSOKLCHImpl, "set_alpha"),
+        .get_l = false, // CSSOKLCHImpl.get_l is a NotImplemented stub
+        .set_l = false, // CSSOKLCHImpl.set_l is a NotImplemented stub
+        .get_c = false, // CSSOKLCHImpl.get_c is a NotImplemented stub
+        .set_c = false, // CSSOKLCHImpl.set_c is a NotImplemented stub
+        .get_h = false, // CSSOKLCHImpl.get_h is a NotImplemented stub
+        .set_h = false, // CSSOKLCHImpl.set_h is a NotImplemented stub
+        .get_alpha = false, // CSSOKLCHImpl.get_alpha is a NotImplemented stub
+        .set_alpha = false, // CSSOKLCHImpl.set_alpha is a NotImplemented stub
         .call_constructor = @hasDecl(CSSOKLCHImpl, "call_constructor"),
     };
 };

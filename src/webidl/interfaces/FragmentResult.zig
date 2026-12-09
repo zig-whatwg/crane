@@ -194,8 +194,8 @@ pub const FragmentResult = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_inlineSize = @hasDecl(FragmentResultImpl, "get_inlineSize"),
-        .get_blockSize = @hasDecl(FragmentResultImpl, "get_blockSize"),
+        .get_inlineSize = false, // FragmentResultImpl.get_inlineSize is a NotImplemented stub
+        .get_blockSize = false, // FragmentResultImpl.get_blockSize is a NotImplemented stub
         .call_constructor = @hasDecl(FragmentResultImpl, "call_constructor"),
     };
 };

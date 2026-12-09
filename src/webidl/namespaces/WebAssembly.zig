@@ -46,11 +46,11 @@ pub const WebAssembly = struct {
     /// each operation's impl function exists. An operation is exposed if and
     /// only if it does: Meta.methods keeps only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_instantiate = webidl.exposure.overloadSet("WebAssembly", "instantiate", .{ @hasDecl(WebAssembly_impl, "call_instantiate"), @hasDecl(WebAssembly_impl, "call_instantiate__1") }),
-        .call_compileStreaming = @hasDecl(WebAssembly_impl, "call_compileStreaming"),
-        .call_instantiateStreaming = @hasDecl(WebAssembly_impl, "call_instantiateStreaming"),
-        .call_compile = @hasDecl(WebAssembly_impl, "call_compile"),
-        .call_validate = @hasDecl(WebAssembly_impl, "call_validate"),
+        .call_instantiate = webidl.exposure.overloadSet("WebAssembly", "instantiate", .{ false, false }),
+        .call_compileStreaming = false, // WebAssembly_impl.call_compileStreaming is a NotImplemented stub
+        .call_instantiateStreaming = false, // WebAssembly_impl.call_instantiateStreaming is a NotImplemented stub
+        .call_compile = false, // WebAssembly_impl.call_compile is a NotImplemented stub
+        .call_validate = false, // WebAssembly_impl.call_validate is a NotImplemented stub
     };
 
     pub const State = struct {};
@@ -95,7 +95,7 @@ pub const WebAssembly = struct {
     pub const overloads = .{
         .{ "instantiate", &[_]webidl.overload_resolution.Overload{
             .{ .function = "call_instantiate", .args = &.{ .{ .kinds = &.{ .array_buffer, .{ .typed_array = "Int8Array" }, .{ .typed_array = "Int16Array" }, .{ .typed_array = "Int32Array" }, .{ .typed_array = "Uint8Array" }, .{ .typed_array = "Uint16Array" }, .{ .typed_array = "Uint32Array" }, .{ .typed_array = "Uint8ClampedArray" }, .{ .typed_array = "BigInt64Array" }, .{ .typed_array = "BigUint64Array" }, .{ .typed_array = "Float16Array" }, .{ .typed_array = "Float32Array" }, .{ .typed_array = "Float64Array" }, .data_view } }, .{ .kinds = &.{.object}, .optionality = .optional }, .{ .kinds = &.{.dictionary}, .optionality = .optional } } },
-            .{ .function = "call_instantiate__1", .implemented = @hasDecl(WebAssembly_impl, "call_instantiate__1"), .args = &.{ .{ .kinds = &.{(if (@hasDecl(@import("interfaces"), "Module")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").Module.State) } else .other)} }, .{ .kinds = &.{.object}, .optionality = .optional } } },
+            .{ .function = "call_instantiate__1", .implemented = false, .args = &.{ .{ .kinds = &.{(if (@hasDecl(@import("interfaces"), "Module")) webidl.overload_resolution.Kind{ .interface = runtime.typeId(@import("interfaces").Module.State) } else .other)} }, .{ .kinds = &.{.object}, .optionality = .optional } } },
         } },
     };
 

@@ -181,7 +181,7 @@ pub const WEBGL_draw_instanced_base_vertex_base_instance = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_drawElementsInstancedBaseVertexBaseInstanceWEBGL = @hasDecl(WEBGL_draw_instanced_base_vertex_base_instanceImpl, "call_drawElementsInstancedBaseVertexBaseInstanceWEBGL"),
-        .call_drawArraysInstancedBaseInstanceWEBGL = @hasDecl(WEBGL_draw_instanced_base_vertex_base_instanceImpl, "call_drawArraysInstancedBaseInstanceWEBGL"),
+        .call_drawElementsInstancedBaseVertexBaseInstanceWEBGL = false, // WEBGL_draw_instanced_base_vertex_base_instanceImpl.call_drawElementsInstancedBaseVertexBaseInstanceWEBGL is a NotImplemented stub
+        .call_drawArraysInstancedBaseInstanceWEBGL = false, // WEBGL_draw_instanced_base_vertex_base_instanceImpl.call_drawArraysInstancedBaseInstanceWEBGL is a NotImplemented stub
     };
 };

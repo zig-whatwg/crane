@@ -184,3 +184,115 @@ test "a namespace's operations are exposed only when implemented" {
     try expectIn(toolbox, ".{ \"hammer\", \"call_hammer\", 1 },");
     try expectIn(toolbox, "if (comptime !implemented.call_hammer) @compileError(\"Toolbox_impl declares no call_hammer: Toolbox.hammer is not implemented\");");
 }
+
+/// The fixture generated with impls whose whole-body NotImplemented stubs
+/// codegen reads (tests/codegen/fixtures/expose1_stub_impls/): it reads the
+/// impls under its dest-root's impls/, as `zig build codegen -- --dest-root
+/// src/webidl/` reads src/webidl/impls/.
+const GeneratedWithStubs = struct {
+    tmp: testing.TmpDir,
+    root: [:0]u8,
+
+    fn init() !GeneratedWithStubs {
+        var tmp = testing.tmpDir(.{});
+        errdefer tmp.cleanup();
+        try tmp.dir.createDirPath(testing.io, "impls");
+        for ([_][]const u8{ "Gadget", "Pocket", "Toolbox" }) |name| {
+            const from = try std.fmt.allocPrint(testing.allocator, "tests/codegen/fixtures/expose1_stub_impls/{s}.zig", .{name});
+            defer testing.allocator.free(from);
+            const data = try std.Io.Dir.cwd().readFileAlloc(testing.io, from, testing.allocator, .limited(1 << 20));
+            defer testing.allocator.free(data);
+            const to = try std.fmt.allocPrint(testing.allocator, "impls/{s}.zig", .{name});
+            defer testing.allocator.free(to);
+            try tmp.dir.writeFile(testing.io, .{ .sub_path = to, .data = data });
+        }
+        const root = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+        errdefer testing.allocator.free(root);
+        var config = codegen.config.CodegenConfig{ .allocator = testing.allocator, .dest_root = root };
+        defer config.deinit();
+        try codegen.processSources(testing.allocator, &.{"tests/codegen/fixtures/expose1_implemented_members"}, &config);
+        return .{ .tmp = tmp, .root = root };
+    }
+
+    fn deinit(self: *GeneratedWithStubs) void {
+        testing.allocator.free(self.root);
+        self.tmp.cleanup();
+    }
+
+    fn file(self: *GeneratedWithStubs, dir: []const u8, name: []const u8) ![]u8 {
+        const path = try std.fmt.allocPrint(testing.allocator, "{s}/{s}/{s}.zig", .{ self.root, dir, name });
+        defer testing.allocator.free(path);
+        return std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .limited(1024 * 1024));
+    }
+};
+
+test "a whole-body NotImplemented stub is not implemented: its entry is false, and says why" {
+    var out = try GeneratedWithStubs.init();
+    defer out.deinit();
+    const gadget = try out.file("interfaces", "Gadget");
+    defer testing.allocator.free(gadget);
+
+    try expectIn(gadget, ".get_size = false, // GadgetImpl.get_size is a NotImplemented stub");
+    try expectIn(gadget, ".call_static_reset = false, // GadgetImpl.call_static_reset is a NotImplemented stub");
+    // No constructor steps: "Illegal constructor".
+    try expectIn(gadget, ".call_constructor = false, // GadgetImpl.call_constructor is a NotImplemented stub");
+    try expectIn(gadget, "pub const has_constructor = implemented.call_constructor;");
+    // Real functions are the impl's @hasDecl, as without stubs.
+    try expectIn(gadget, ".call_spin = @hasDecl(GadgetImpl, \"call_spin\"),");
+    try expectIn(gadget, ".get_static_count = @hasDecl(GadgetImpl, \"get_static_count\"),");
+    try expectIn(gadget, ".serialize = @hasDecl(GadgetImpl, \"serialize\"),");
+    // The stub stays reachable by name: its delegate still names it, gated.
+    try expectIn(gadget, "return try GadgetImpl.get_size(instance);");
+}
+
+test "a writable attribute with one half a stub is hidden whole" {
+    var out = try GeneratedWithStubs.init();
+    defer out.deinit();
+    const gadget = try out.file("interfaces", "Gadget");
+    defer testing.allocator.free(gadget);
+    // get_label is implemented, set_label is a stub: never made readonly in
+    // silence - the attribute goes, and the table says why.
+    try expectIn(gadget, ".get_label = false, // hidden: GadgetImpl.set_label is a NotImplemented stub");
+    try expectIn(gadget, ".set_label = false, // GadgetImpl.set_label is a NotImplemented stub");
+}
+
+test "a stub overload is absent from overload resolution, and the set keeps its first overload" {
+    var out = try GeneratedWithStubs.init();
+    defer out.deinit();
+    const gadget = try out.file("interfaces", "Gadget");
+    defer testing.allocator.free(gadget);
+    try expectIn(gadget, ".call_twist = webidl.exposure.overloadSet(\"Gadget\", \"twist\", .{ @hasDecl(GadgetImpl, \"call_twist\"), false }),");
+    try expectIn(gadget, ".{ .function = \"call_twist__1\", .implemented = false, .args = &.{");
+}
+
+test "an event handler whose impl accessor is a stub runs HTML's steps alone" {
+    var out = try GeneratedWithStubs.init();
+    defer out.deinit();
+    const gadget = try out.file("interfaces", "Gadget");
+    defer testing.allocator.free(gadget);
+    try expectIn(gadget, ".get_onping = true,");
+    // No branch into the stub; a compile check that the stub is still there,
+    // so deleting it without regenerating is caught.
+    try testing.expect(!contains(gadget, "if (comptime @hasDecl(GadgetImpl, \"get_onping\")) return try GadgetImpl.get_onping(instance);"));
+    try expectIn(gadget, "if (comptime !@hasDecl(GadgetImpl, \"get_onping\")) @compileError(\"GadgetImpl.get_onping was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)\");");
+    try expectIn(gadget, "return event_handlers.value(EventHandler, instance, \"onping\");");
+    // The setter, which the impl does not declare, keeps its usual form.
+    try expectIn(gadget, "if (comptime @hasDecl(GadgetImpl, \"set_onping\")) return try GadgetImpl.set_onping(instance, value);");
+}
+
+test "a mixin's and a namespace's stubs are not implemented either" {
+    var out = try GeneratedWithStubs.init();
+    defer out.deinit();
+    const pocket = try out.file("mixins", "Pocket");
+    defer testing.allocator.free(pocket);
+    try expectIn(pocket, ".get_depth = false, // PocketImpl.get_depth is a NotImplemented stub");
+    try expectIn(pocket, ".get_lining = @hasDecl(PocketImpl, \"get_lining\"),");
+    // The includer takes the mixin module's answer.
+    const gadget = try out.file("interfaces", "Gadget");
+    defer testing.allocator.free(gadget);
+    try expectIn(gadget, ".get_depth = mixins.Pocket.implemented.get_depth,");
+
+    const toolbox = try out.file("namespaces", "Toolbox");
+    defer testing.allocator.free(toolbox);
+    try expectIn(toolbox, ".call_hammer = false, // Toolbox_impl.call_hammer is a NotImplemented stub");
+}

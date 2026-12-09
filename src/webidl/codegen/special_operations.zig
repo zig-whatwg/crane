@@ -183,6 +183,9 @@ pub const Entry = struct {
     /// (writer.writeCSSPropertyNamedHandlers) - not of the IDL, and not
     /// inherited by their other heirs.
     crane_css: bool = false,
+    /// An own one whose impl function is a whole-body NotImplemented stub
+    /// (GH #216, stubs.zig): not implemented (`markStubs`).
+    stub: bool = false,
 };
 
 pub const Model = struct {
@@ -307,6 +310,20 @@ pub fn build(
     return result;
 }
 
+/// Mark each own special operation - anonymous or named - whose impl
+/// function is a whole-body NotImplemented stub (GH #216, stubs.zig): not
+/// implemented, so its `.implemented` is false and the binding installs no
+/// handler for it.
+pub fn markStubs(model: *Model, stubs: ?*@import("stubs.zig").Index, interface_name: []const u8) !void {
+    const index = stubs orelse return;
+    for (std.enums.values(Kind)) |kind| {
+        const slot = model.entries.getPtr(kind);
+        if (slot.*) |*e| {
+            if (e.inherited_from == null and !e.crane_css) e.stub = try index.isStub(interface_name, e.function);
+        }
+    }
+}
+
 /// Meta's table, inside `pub const Meta = struct {`:
 ///
 ///         pub const special_operations: webidl.SpecialOperations = .{
@@ -327,13 +344,18 @@ pub fn writeMeta(writer: anytype, model: *const Model, interface_name: []const u
     for (std.enums.values(Kind)) |kind| {
         const e = model.get(kind) orelse continue;
         try writer.print("            .{s} = .{{ .function = \"{s}\"", .{ @tagName(kind), e.function });
-        if (e.anonymous) {
+        if (e.stub) {
+            // GH #216: its impl function is a NotImplemented stub.
+            try writer.writeAll(", .implemented = false");
+        } else if (e.anonymous) {
             if (e.inherited_from) |parent| {
                 try writer.print(", .implemented = {s}.Meta.special_operations.{s}.?.implemented", .{ parent, @tagName(kind) });
             } else {
                 try writer.print(", .implemented = @hasDecl({s}Impl, \"{s}\")", .{ interface_name, e.function });
             }
         }
+        // (A named one an heir inherits keeps its parent's function: a stub
+        // there is gated in the parent's delegate, so the build says so.)
         try writer.writeAll(" },\n");
     }
     // The per-name query beside the supported property names: gated like an

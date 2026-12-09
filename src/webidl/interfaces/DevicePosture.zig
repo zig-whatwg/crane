@@ -186,12 +186,12 @@ pub const DevicePosture = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(DevicePostureImpl, "get_onchange")) return try DevicePostureImpl.get_onchange(instance);
+        if (comptime !@hasDecl(DevicePostureImpl, "get_onchange")) @compileError("DevicePostureImpl.get_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onchange");
     }
 
     pub fn set_onchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(DevicePostureImpl, "set_onchange")) return try DevicePostureImpl.set_onchange(instance, value);
+        if (comptime !@hasDecl(DevicePostureImpl, "set_onchange")) @compileError("DevicePostureImpl.set_onchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onchange", value);
     }
 
@@ -203,7 +203,7 @@ pub const DevicePosture = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(DevicePostureImpl, "get_type"),
+        .get_type = false, // DevicePostureImpl.get_type is a NotImplemented stub
         .get_onchange = true,
         .set_onchange = true,
     };

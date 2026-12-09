@@ -211,6 +211,6 @@ pub const GPUCompilationInfo = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_messages = @hasDecl(GPUCompilationInfoImpl, "get_messages"),
+        .get_messages = false, // GPUCompilationInfoImpl.get_messages is a NotImplemented stub
     };
 };

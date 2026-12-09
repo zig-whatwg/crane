@@ -269,16 +269,16 @@ pub const RTCRtpReceiver = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_track = @hasDecl(RTCRtpReceiverImpl, "get_track"),
+        .get_track = false, // RTCRtpReceiverImpl.get_track is a NotImplemented stub
         .get_transport = @hasDecl(RTCRtpReceiverImpl, "get_transport"),
-        .get_jitterBufferTarget = @hasDecl(RTCRtpReceiverImpl, "get_jitterBufferTarget"),
-        .set_jitterBufferTarget = @hasDecl(RTCRtpReceiverImpl, "set_jitterBufferTarget"),
-        .get_transform = @hasDecl(RTCRtpReceiverImpl, "get_transform"),
-        .set_transform = @hasDecl(RTCRtpReceiverImpl, "set_transform"),
-        .call_getParameters = @hasDecl(RTCRtpReceiverImpl, "call_getParameters"),
-        .call_getStats = @hasDecl(RTCRtpReceiverImpl, "call_getStats"),
+        .get_jitterBufferTarget = false, // hidden: RTCRtpReceiverImpl.set_jitterBufferTarget is a NotImplemented stub
+        .set_jitterBufferTarget = false, // RTCRtpReceiverImpl.set_jitterBufferTarget is a NotImplemented stub
+        .get_transform = false, // hidden: RTCRtpReceiverImpl.set_transform is a NotImplemented stub
+        .set_transform = false, // RTCRtpReceiverImpl.set_transform is a NotImplemented stub
+        .call_getParameters = false, // RTCRtpReceiverImpl.call_getParameters is a NotImplemented stub
+        .call_getStats = false, // RTCRtpReceiverImpl.call_getStats is a NotImplemented stub
         .call_static_getCapabilities = @hasDecl(RTCRtpReceiverImpl, "call_static_getCapabilities"),
-        .call_getSynchronizationSources = @hasDecl(RTCRtpReceiverImpl, "call_getSynchronizationSources"),
-        .call_getContributingSources = @hasDecl(RTCRtpReceiverImpl, "call_getContributingSources"),
+        .call_getSynchronizationSources = false, // RTCRtpReceiverImpl.call_getSynchronizationSources is a NotImplemented stub
+        .call_getContributingSources = false, // RTCRtpReceiverImpl.call_getContributingSources is a NotImplemented stub
     };
 };
