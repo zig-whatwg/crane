@@ -979,3 +979,66 @@ test "the context's jar is its Profile's: what CDP sets reads in another Browser
     defer cleared.deinit(allocator);
     try testing.expectEqualStrings("{\"type\":\"string\",\"value\":\"\"}", cleared.json);
 }
+
+test "a context of several renderers: each page's Network cookie commands and Storage's reach the context's one jar" {
+    if (std.c.getenv("CRANE_CDP_TRACE_CHROME_PORT") != null) return;
+    var gpa: LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // The default context with a Profile of its own and up to two renderers
+    // (lane conc1 B2): its first tab on the first, a created tab on a
+    // second (Server.placeTab: a renderer with a tab is not idle).
+    const profile = try browser_mod.Profile.create(allocator, .{});
+    defer profile.release();
+    const host = try browser_mod.BrowserHost.start(allocator, .{ .profile = profile });
+    defer host.stop();
+    _ = try host.createTab(.{});
+    const server = try devtools.Server.start(allocator, .{ .port = 0, .default_host = host, .default_profile = profile, .renderer_limit = 2 });
+    defer server.stop();
+    const path = try browserPath(allocator, server.port);
+    defer allocator.free(path);
+    const client = try cdp.Client.openWebSocket(allocator, server.port, path, null);
+    defer client.close();
+
+    const sessionOf = struct {
+        fn get(c: *cdp.Client, a: Allocator, target: []const u8) ![]const u8 {
+            const attached = try c.call("Target.attachToTarget", try std.fmt.allocPrint(a, "{{\"targetId\":\"{s}\",\"flatten\":true}}", .{target}), "");
+            defer attached.deinit();
+            return a.dupe(u8, cdp.stringAt(attached.value, "result.sessionId").?);
+        }
+    }.get;
+    const listed = try client.call("Target.getTargets", "{}", "");
+    defer listed.deinit();
+    var first: []const u8 = "";
+    for (cdp.at(listed.value, "result.targetInfos").?.array.items) |info| {
+        if (std.mem.eql(u8, cdp.stringAt(info, "type").?, "page")) first = try arena.dupe(u8, cdp.stringAt(info, "targetId").?);
+    }
+    const a = try sessionOf(client, arena, first);
+    const created = try client.call("Target.createTarget", "{\"url\":\"about:blank\"}", "");
+    defer created.deinit();
+    const b = try sessionOf(client, arena, cdp.stringAt(created.value, "result.targetId").?);
+    // Two renderers hold the Profile now (its count less the test's own).
+    try testing.expectEqual(@as(u32, 2), profile.refs.load(.acquire) - 1);
+
+    const names = struct {
+        fn of(c: *cdp.Client, a2: Allocator, method: []const u8, session: []const u8) ![]const u8 {
+            const answer = try c.call(method, "{}", session);
+            defer answer.deinit();
+            var list: std.ArrayList([]const u8) = .empty;
+            for (cdp.at(answer.value, "result.cookies").?.array.items) |cookie| try list.append(a2, try a2.dupe(u8, cdp.stringAt(cookie, "name").?));
+            return std.mem.join(a2, ",", list.items);
+        }
+    }.of;
+    (try client.call("Network.setCookie", "{\"name\":\"from_a\",\"value\":\"1\",\"domain\":\"a.test\"}", a)).deinit();
+    try testing.expectEqualStrings("from_a", try names(client, arena, "Network.getAllCookies", b));
+    (try client.call("Storage.setCookies", "{\"cookies\":[{\"name\":\"from_storage\",\"value\":\"1\",\"domain\":\"a.test\"}]}", "")).deinit();
+    try testing.expectEqualStrings("from_a,from_storage", try names(client, arena, "Network.getAllCookies", a));
+    try testing.expectEqualStrings("from_a,from_storage", try names(client, arena, "Network.getAllCookies", b));
+    (try client.call("Network.deleteCookies", "{\"name\":\"from_a\",\"domain\":\"a.test\"}", b)).deinit();
+    try testing.expectEqualStrings("from_storage", try names(client, arena, "Storage.getCookies", ""));
+    (try client.call("Network.clearBrowserCookies", "{}", a)).deinit();
+    try testing.expectEqualStrings("", try names(client, arena, "Network.getAllCookies", b));
+}
