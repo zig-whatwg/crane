@@ -30,6 +30,9 @@ const CURLOPT_SSL_VERIFYHOST: c_uint = 81;
 const CURLOPT_NOPROXY: c_uint = 10177;
 const CURLOPT_FRESH_CONNECT: c_uint = 74;
 const CURLOPT_FORBID_REUSE: c_uint = 75;
+/// CURLOPTTYPE_LONG + 99 (tests/fetch/sig1_curl_signals_test.zig checks it
+/// against curl.h).
+pub const CURLOPT_NOSIGNAL: c_uint = 99;
 /// CURLOPTTYPE_FUNCTIONPOINT + 108 and CURLOPTTYPE_CBPOINT + 109: the SSL
 /// context callback and its data (tests/fetch/trust_store_test.zig checks
 /// them against curl.h).
@@ -91,6 +94,21 @@ pub const HandleOptions = struct {
 
 /// Apply `options` to the curl easy handle `handle`.
 pub fn apply(handle: *anyopaque, allocator: Allocator, options: HandleOptions) Allocator.Error!void {
+    // No signals (GH #228): curl changes no signal's disposition for this
+    // handle and arms no alarm. A signal's disposition belongs to the
+    // process, set once at its start - std's Io.Threaded's SIGPIPE and SIGIO
+    // handlers, as Chrome sets SIGPIPE once (content/app/content_main.cc
+    // SetupSignalHandlers) - because the network thread is one of many
+    // (libcurl-thread(3): "set the CURLOPT_NOSIGNAL option to 1L for all
+    // handles"). Without it, curl's synchronous resolver (macOS: the package
+    // builds no resolver thread on Darwin) timed each name resolve with
+    // alarm() and a SIGALRM handler that siglongjmps (lib/hostip.c
+    // Curl_resolv_timeout), whichever thread took the signal. curl's sockets
+    // raise no SIGPIPE either way (lib/cf-socket.c nosigpipe: SO_NOSIGPIPE
+    // where the system has it; curl_setup_once.h SEND_4TH_ARG: MSG_NOSIGNAL
+    // on each send); its SIGPIPE switching around each call is not built at
+    // all (curl_build.zig, HAVE_SIGACTION).
+    _ = curl_easy_setopt(handle, CURLOPT_NOSIGNAL, @as(c_long, 1));
     // An HTTP/1 response is read the way the browsers read it: a header
     // line with no colon is skipped (Chrome net/http/http_util.cc
     // HttpUtil::HeadersIterator::GetNext; Firefox nsHttpHeaderArray::

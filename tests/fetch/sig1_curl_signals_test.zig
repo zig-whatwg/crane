@@ -163,3 +163,7 @@ test "a fetch transfer's handle asks curl for no signals: no SIGALRM handler is 
     try testing.expectEqual(before, resolve_probe.seen);
     try testing.expectEqual(before, disposition(.ALRM));
 }
+
+test "kit/curl's no-signals option is curl.h's CURLOPT_NOSIGNAL" {
+    try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_NOSIGNAL), kit.options.CURLOPT_NOSIGNAL);
+}
