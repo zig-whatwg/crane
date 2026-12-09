@@ -326,7 +326,10 @@ Crane helper all of crane/, any other WPT file - an update of the tree - the who
 `list.txt` (copy it beside `ab.log` into evidence/) lacks a file the diff needs, or is not the list the
 A/B ran (wpt_ab logs its sha256), and an A/B whose base is not its tip's merge base with main (or a
 commit that differs from it only in docs: an older base counts main's own changes as the lane's, or
-hides a loss of something main fixed since). A lane may always run more. `zig build test` holds every
+hides a loss of something main fixed since) unless main rules `ab-base` for it - `<id>\tab-base\t<the
+A/B's tip>\t<its base>\t<why>`, when main's later non-docs paths are disjoint from the lane's diff and
+from the A/B's list ([ruling abfast1-8]; with a shared base a rerun at the merge base is cheap, so the
+strict default stands). A lane may always run more. `zig build test` holds every
 worklist directory (html/, css/ and dom/ to their second level) to a targeted line and every prefix to
 a worklist file (`zig build test-ab-dirs`).
 

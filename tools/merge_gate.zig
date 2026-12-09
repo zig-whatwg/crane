@@ -113,7 +113,10 @@
 //! must hold every one (more is allowed) and match the sha256 wpt_ab logged
 //! for it; a diff the map does not name needs no A/B and no ruling. Every
 //! A/B's base must be its tip's merge base with main, or a commit that
-//! differs from it only in docs. `--ab-plan` prints the wpt_ab options.
+//! differs from it only in docs, or stand by main's `ab-base` ruling
+//! ([ruling abfast1-8]: `<id>\tab-base\t<the A/B's tip>\t<its base>\t<why
+//! main's later non-docs paths are disjoint from the lane's diff and the
+//! A/B's list>`). `--ab-plan` prints the wpt_ab options.
 //!
 //! A release build's graph (lane infra1, queue 244, [ruling infra1-2]): a
 //! lane that changes a file the release builds' configuration depends on
