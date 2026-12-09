@@ -1976,7 +1976,14 @@ pub const EventLoop = struct {
         const mgr = self.timer_manager orelse return render;
         // Whole milliseconds, rounded down: never later than the timer.
         const due_in_ms = mgr.getNextTimerDeadline() orelse return render;
-        const due = now + @as(i64, @intCast(due_in_ms)) * std.time.ns_per_ms;
+        // Saturated (GitHub #175): AbortSignal.timeout() takes up to 2^53 - 1
+        // ms, about 9.0e21 ns, past i64 - a timer that far ahead is due at
+        // the end of the clock, as Chromium's TimeTicks + TimeDelta saturates
+        // (base/test/task_environment.cc FastForwardUntilNoTasksRemain).
+        // Multiplied in i64 it overflowed: a page arming one beside a
+        // requestIdleCallback() panicked at the idle period's start.
+        const due_in_ns = (std.math.cast(i64, due_in_ms) orelse std.math.maxInt(i64)) *| std.time.ns_per_ms;
+        const due = now +| due_in_ns;
         return if (render) |r| @min(r, due) else due;
     }
 
@@ -2007,7 +2014,12 @@ pub const EventLoop = struct {
     fn nextWakeUpNs(self: *Self, now: i64) ?i64 {
         var wake: ?i64 = null;
         if (self.timer_manager) |mgr| {
-            if (mgr.nextDeadlineNs()) |deadline| wake = @intCast(deadline);
+            // The manager's deadline is i128: one past i64 (GitHub #175: up
+            // to 2^53 - 1 ms of AbortSignal.timeout()) saturates to the end
+            // of the clock, as `nextTimerDueNs`'s does - a wake-up no clock
+            // reaches (the virtual clock refuses one past its range:
+            // platform.BrowserClock.maybeFastForwardToWakeUp answers false).
+            if (mgr.nextDeadlineNs()) |deadline| wake = std.math.cast(i64, deadline) orelse std.math.maxInt(i64);
         }
         if (self.idleRequestsRunnable() and self.idleRequestsMayStart(now)) {
             const at = @max(self.idle_blocked_until_ns, self.idle_period_end_ns);
