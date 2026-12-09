@@ -21,9 +21,10 @@
 //! - Isolate is created from snapshot (~2ms vs ~40ms fresh)
 //! - Contexts skip interface registration (already in snapshot)
 //!
-//! Generate a snapshot:
+//! Every program carries this build's snapshot (process.zig `own_snapshot`,
+//! GitHub #211). Write one to a file, for a host that passes it explicitly:
 //! ```bash
-//! zig build snapshot-generator -- whatwg_snapshot.bin
+//! zig build snapshot-generator -- crane_snapshot.bin
 //! ```
 //!
 //! ## Usage
@@ -116,8 +117,11 @@ pub const BrowserConfig = struct {
     initial_url: ?[]const u8 = null,
     /// Enable debug logging
     debug: bool = false,
-    /// Path to V8 snapshot file (optional, auto-detected if null)
-    /// Set to empty string "" to explicitly disable snapshot loading
+    /// The snapshot the process starts from (process.zig
+    /// Options.snapshot_path), if this Browser starts it: null is this
+    /// build's own - the one built into the program (GitHub #211); a path is
+    /// that file instead (an override); "" is none, and this Browser makes
+    /// its realms without one.
     snapshot_path: ?[]const u8 = null,
     /// Whether to log performance information
     log_performance: bool = false,

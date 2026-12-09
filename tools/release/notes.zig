@@ -130,7 +130,7 @@ const install_text =
     \\crane-nightly --version
     \\```
     \\
-    \\Keep the extracted directory where it is: the binary reads `whatwg_snapshot.bin` from beside itself, through the link; unpack the `-symbols` asset beside it for source lines in a crash trace (crash reports are symbolized by the server without it).
+    \\The engine's startup snapshot is inside the binary, so it starts wherever it is copied or moved; unpack the `-symbols` asset beside it for source lines in a crash trace (crash reports are symbolized by the server without it).
     \\
     \\**macOS:** these binaries are not notarized yet, so macOS refuses one that a browser downloaded ("Apple could not verify ... is free of malware"). Install with the line above, or download with `curl -L` or `gh release download`, which do not quarantine the file; after a browser download, run `xattr -dr com.apple.quarantine crane-{[tag]s}-<target>` once on the extracted directory.
     \\
@@ -150,7 +150,7 @@ pub fn libraryNotes(a: Allocator, tag: []const u8, short_sha: []const u8, full_s
     const program_tag = tag["libcrane-".len..];
     try out.print(a, "**Looking for the `crane-nightly` program?** It is its own release: [{s}](" ++ release_url ++ "{s}).\n\n", .{ program_tag, program_tag });
     try out.print(a, "Automated nightly build of Crane's C ABI library from `main` at `{s}` ({s}). Not a release: Crane 0.1 is not tagged yet. The program (`crane-nightly`) is the `{s}` release.\n\n", .{ short_sha, full_sha, tag["libcrane-".len..] });
-    try out.appendSlice(a, "Each archive holds `lib/libcrane.a` - one self-contained static library: Crane, its JavaScript engine, the engine's C++ runtime and the C libraries Crane uses, so nothing else of Crane's is linked; it keeps its debug information (DWARF), so it is large - `lib/crane-link.txt` (the system libraries and frameworks to link beside it), `lib/whatwg_snapshot.bin` (the engine's startup snapshot: pass its path as `snapshot_path`), `include/crane.h`, the notices and `BUILD_INFO.txt`.\n\nEach was built, linked into a C program that loads a page and printed `ran 42` before it was published:\n\n");
+    try out.appendSlice(a, "Each archive holds `lib/libcrane.a` - one self-contained static library: Crane, its JavaScript engine, the engine's C++ runtime and the C libraries Crane uses, so nothing else of Crane's is linked; it keeps its debug information (DWARF), so it is large - `lib/crane-link.txt` (the system libraries and frameworks to link beside it), `include/crane.h`, the notices and `BUILD_INFO.txt`. The engine's startup snapshot is inside `lib/libcrane.a`: a program that passes no `snapshot_path` starts from it.\n\nEach was built, linked into a C program that loads a page and printed `ran 42` before it was published:\n\n");
     for (entries) |e| try out.print(a, "- `{s}`: {s}\n", .{ e.asset, e.summary });
     try out.print(a,
         \\

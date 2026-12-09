@@ -11,18 +11,17 @@ A build is for one channel, `-Dchannel=release|nightly` (default `release`; [`to
 | binary (without its debug information: its `.dSYM` or `.debug` is the `-symbols` asset) | `bin/crane` | `bin/crane-nightly` |
 | the C ABI library's release | `libcrane-<version>` | `libcrane-nightly-YYYY-MM-DD` |
 | `--version` and the startup banner | `crane 0.1.0 (<commit>)` | `crane-nightly 2026-12-03 (<commit>)` |
-| snapshot fallback in a packaged install | `<prefix>/share/crane/` | `<prefix>/share/crane-nightly/` |
 | default profile directory name (macOS / XDG) | `Crane` / `crane` | `Crane Nightly` / `crane-nightly` |
 
-The channel is fixed when the binary is built, never read from the name it was started by. The binary finds its snapshot beside its real path: a symlink on PATH is resolved first (macOS `_NSGetExecutablePath` then `realpath`; Linux `/proc/self/exe`), which `tests/cli/crane_cli_test.zig` checks by running a binary through a link. The CLI keeps no profile on disk unless `--user-data-dir` names one; the default directory names are what a host gets from `platform.defaultDataDirectory`.
+The channel is fixed when the binary is built, never read from the name it was started by. The engine's startup snapshot is built into the binary and into `libcrane.a` (GitHub #211): the V8 adapter embeds the blob its generator wrote for the build's target - natively, or under Rosetta 2 or qemu-user for another architecture of the build machine's OS - and `browser` process.zig starts from it (`own_snapshot`). So a copied, moved or linked binary starts with it, and no asset ships a snapshot file; a target whose generator the build machine cannot run (another OS) carries none, and says why when it starts. The release smoke fails a program whose output says "starting without a snapshot" (`tools/release/smoke.zig`). The `snapshot` build step still writes the file, `zig-out/bin/crane_snapshot.bin`, for a host that passes one explicitly (`snapshot_path`, an override). The CLI keeps no profile on disk unless `--user-data-dir` names one; the default directory names are what a host gets from `platform.defaultDataDirectory`.
 
 The one-line installer at the repository's root ([`install`](../install)) installs nightlies; `tests/release/install_test.zig` runs it against fixture releases, its menu on a pseudo-terminal (`script(1)`), and `tests/release/install_logo_test.zig` holds its mark to crane-www's (GitHub #215). It reads the three assets above as the release tool publishes them and puts them in one directory per nightly, `~/.crane/nightly/<tag>/`, so `current`, `previous`, `--rollback` and `--uninstall` cover every part:
 
 | part | from | into `<tag>/` |
 | :--- | :--- | :--- |
-| program (`cli`) | `crane-<tag>-<target>.tar.gz` (the nightly's release, its `SHA256SUMS.txt`) | `bin/crane-nightly`, `bin/whatwg_snapshot.bin`; linked as `~/.local/bin/crane-nightly` |
+| program (`cli`) | `crane-<tag>-<target>.tar.gz` (the nightly's release, its `SHA256SUMS.txt`) | `bin/crane-nightly` (its snapshot inside); linked as `~/.local/bin/crane-nightly` |
 | debug symbols (`symbols`) | `crane-<tag>-<target>-symbols.tar.gz` (the same release and sums) | `bin/crane-nightly.dSYM` or `bin/crane-nightly.debug`, beside the program, where `std.debug` looks |
-| library (`lib`) | `libcrane-<tag>-<target>.tar.gz` (the `libcrane-<tag>` release, its own `SHA256SUMS.txt`) | `lib/libcrane.a`, `lib/crane-link.txt`, `lib/whatwg_snapshot.bin`, `include/crane.h`, and `lib/pkgconfig/crane.pc`, which the installer writes from `crane-link.txt` |
+| library (`lib`) | `libcrane-<tag>-<target>.tar.gz` (the `libcrane-<tag>` release, its own `SHA256SUMS.txt`) | `lib/libcrane.a` (its snapshot inside), `lib/crane-link.txt`, `include/crane.h`, and `lib/pkgconfig/crane.pc`, which the installer writes from `crane-link.txt` |
 
 A change to these asset names or layouts is a change to the installer too. On a terminal the installer's menu chooses the parts; `--components=cli,lib,symbols` (or `--cli`, `--lib`, `--symbols`) chooses them for CI and Docker; with neither, and no terminal for the menu, it installs nothing and prints the flags.
 

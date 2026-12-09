@@ -34,9 +34,12 @@
 //! commit (one console dir twice, or two builds of it), so the pair measures
 //! its own noise; without it a pair of one commit or one binary is refused.
 //!
-//! A console dir is a frozen release console: repl, repl.modes,
-//! whatwg_snapshot.bin (and gc_bench, perf_bench), SHA256SUMS over them,
-//! and BUILD_INFO naming the commit it was built from and `v8=<version>`.
+//! A console dir is a frozen release console: repl and repl.modes (and
+//! gc_bench, perf_bench; and the snapshot file a console from before GitHub
+//! #211 read beside itself - a later one carries its snapshot inside),
+//! SHA256SUMS over them, and BUILD_INFO naming the commit it was built from
+//! and `v8=<version>`. That each console started from its snapshot is
+//! `perf_bench check`'s to say, from the console's own output.
 //! Steps: D the default pass (time, CPU, instructions), M the memory pass
 //! (MallocLargeCache=0 MallocMaxMagazines=1, --collected), C the verdict
 //! (`perf_bench cost`). P, the pressure pass ([ruling mempress1-3]: the
@@ -237,8 +240,9 @@ pub fn modesProblem(modes: []const u8) ?[]const u8 {
     return null;
 }
 
-/// The files a console's SHA256SUMS must cover.
-pub const console_files = [_][]const u8{ "repl", "repl.modes", "whatwg_snapshot.bin" };
+/// The files a console's SHA256SUMS must cover. Every other file it lists is
+/// checked too - a snapshot file beside a console from before GitHub #211.
+pub const console_files = [_][]const u8{ "repl", "repl.modes" };
 
 /// What a checked console dir is.
 pub const Console = struct {
@@ -257,7 +261,7 @@ pub fn Checked(comptime T: type) type {
 }
 
 /// `dir` as a window's side: its SHA256SUMS hold (every file listed matches,
-/// and repl, repl.modes and whatwg_snapshot.bin are listed), its modes are
+/// and repl and repl.modes are listed), its modes are
 /// the release build's for apple_m1, its BUILD_INFO names `commit` and a
 /// V8 whose version the console's bytes hold.
 pub fn checkConsole(arena: Allocator, io: Io, dir: []const u8, commit: []const u8) !Checked(Console) {
@@ -1757,11 +1761,13 @@ test "a console dir: its sums, its modes and its BUILD_INFO are checked, and the
     const safe = "optimize=root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap, libc malloc\ntarget_cpu=apple_m1-fuse_aes\n";
     try tmp.dir.writeFile(io, .{ .sub_path = "repl", .data = "\x7fELF...V8 15.7.112.43..." });
     try tmp.dir.writeFile(io, .{ .sub_path = "repl.modes", .data = safe });
-    try tmp.dir.writeFile(io, .{ .sub_path = "whatwg_snapshot.bin", .data = "snapshot" });
+    // A console from before GitHub #211 kept its snapshot beside it; its
+    // sums cover the file, and the file is checked like the rest.
+    try tmp.dir.writeFile(io, .{ .sub_path = "old_snapshot.bin", .data = "snapshot" });
     try tmp.dir.writeFile(io, .{ .sub_path = "BUILD_INFO", .data = "host=chat zig=0.17.1 v8=15.7.112.43 tree=lane/tool1 635d7dfd6\n" });
     const dir = try tmp.dir.realPathFileAlloc(io, ".", a);
     var sums: Io.Writer.Allocating = .init(a);
-    for (console_files) |f| {
+    for (console_files ++ [_][]const u8{"old_snapshot.bin"}) |f| {
         var hex: [64]u8 = undefined;
         try engines.sha256File(io, try std.fs.path.join(a, &.{ dir, f }), &hex);
         try sums.writer.print("{s}  {s}\n", .{ &hex, f });
@@ -1782,11 +1788,11 @@ test "a console dir: its sums, its modes and its BUILD_INFO are checked, and the
     // A relative path.
     try testing.expect(std.mem.indexOf(u8, (try checkConsole(a, io, "rel/dir", "635d7dfd6")).problem, "absolute path") != null);
     // A file changed after it was frozen.
-    try tmp.dir.writeFile(io, .{ .sub_path = "whatwg_snapshot.bin", .data = "another snapshot" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "old_snapshot.bin", .data = "another snapshot" });
     try testing.expect(std.mem.indexOf(u8, (try checkConsole(a, io, dir, "635d7dfd6")).problem, "does not match its SHA256SUMS") != null);
-    // Sums that leave out the snapshot.
-    try tmp.dir.writeFile(io, .{ .sub_path = "SHA256SUMS", .data = sums.written()[0 .. 2 * (64 + 2) + "repl".len + "repl.modes".len + 2] });
-    try testing.expect(std.mem.indexOf(u8, (try checkConsole(a, io, dir, "635d7dfd6")).problem, "does not cover whatwg_snapshot.bin") != null);
+    // Sums that leave out repl.modes.
+    try tmp.dir.writeFile(io, .{ .sub_path = "SHA256SUMS", .data = sums.written()[0 .. 64 + 2 + "repl".len + 1] });
+    try testing.expect(std.mem.indexOf(u8, (try checkConsole(a, io, dir, "635d7dfd6")).problem, "does not cover repl.modes") != null);
 }
 
 test "a pair: two commits and two binaries; --same-commit is a base-vs-base pair, of one commit only (main, 2026-11-29, lane gatefix2)" {
@@ -2177,7 +2183,6 @@ fn makeConsole(a: Allocator, tmp: *testing.TmpDir, sub: []const u8, commit: []co
     }.f;
     try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "repl"), .data = repl });
     try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "repl.modes"), .data = safe });
-    try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "whatwg_snapshot.bin"), .data = "snapshot" });
     try tmp.dir.writeFile(io, .{ .sub_path = try j(a, sub, "BUILD_INFO"), .data = try std.fmt.allocPrint(a, "host=chat zig=0.17.1 v8=15.7.112.43 tree=lane/x {s}\n", .{commit}) });
     const dir = try tmp.dir.realPathFileAlloc(io, sub, a);
     var sums: Io.Writer.Allocating = .init(a);

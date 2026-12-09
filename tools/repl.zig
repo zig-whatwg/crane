@@ -10,7 +10,7 @@
 //!                        [--accept-insecure-certs] [--ca-bundle=<pem>]
 //!                        [--timeout=<ms>] [--wait-for-navigation]
 //!
-//! (`zig build repl-exe` builds this binary and its snapshot, nothing else;
+//! (`zig build repl-exe` builds this binary, the engine's snapshot inside it, nothing else;
 //! `zig build repl -- <args>` builds it and runs it.) The first tab opens
 //! `<url>` (about:blank by default) and the first prompt waits for its load
 //! event - the active document's readiness "complete", which HTML's "the end"
@@ -2173,27 +2173,12 @@ pub fn main(init: std.process.Init) !u8 {
     };
 
     // The process first (crane.Process), as the WPT runner starts it: the
-    // engine, its snapshot - the one beside this binary - and every hook.
-    const exe_dir = std.process.executableDirPathAlloc(io, allocator) catch null;
-    defer if (exe_dir) |dir| allocator.free(dir);
-    const snapshot = if (exe_dir) |dir| try std.fs.path.join(allocator, &.{ dir, "whatwg_snapshot.bin" }) else null;
-    defer if (snapshot) |path| allocator.free(path);
-    const has_snapshot = if (snapshot) |path| blk: {
-        std.Io.Dir.cwd().access(io, path, .{}) catch break :blk false;
-        break :blk true;
-    } else false;
-    // Only the snapshot beside this executable, never one in the current
-    // directory, which may be any build's (Chrome's rule: gin/v8_initializer.cc
-    // GetV8FilePath, DIR_ASSETS). "" is none.
-    var process = try browser_mod.Process.init(.{ .snapshot_path = if (has_snapshot) snapshot else "" });
+    // engine, the snapshot built into this binary (browser process.zig
+    // `own_snapshot`, GitHub #211: a copied or moved console starts with it,
+    // never with a file found beside it or in the current directory) and
+    // every hook. A build that carries none says why when it starts.
+    var process = try browser_mod.Process.init(.{});
     defer process.deinit();
-    if (!browser_mod.Process.hasSnapshot()) {
-        if (has_snapshot) {
-            std.log.warn("{s} was not used; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{snapshot.?});
-        } else {
-            std.log.warn("no whatwg_snapshot.bin beside this executable; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{});
-        }
-    }
 
     // --mcp-port's bearer token: CRANE_MCP_TOKEN, --mcp-token-file, or a
     // fresh one per start (GitHub #110), as the CLI resolves it.

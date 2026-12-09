@@ -1,4 +1,4 @@
-//! V8 Snapshot Generator: Crane's startup snapshot (whatwg_snapshot.bin).
+//! V8 Snapshot Generator: Crane's startup snapshot (crane_snapshot.bin).
 //!
 //! A build-time tool. The blob holds V8's builtins, a PLAIN default context,
 //! and one Window context (index 0) made from Window's instance template -
@@ -50,7 +50,7 @@ const context_manager = v8.context_manager;
 const interface_bindings = v8.interface_bindings;
 
 /// Default output file for the snapshot blob
-const DEFAULT_OUTPUT_PATH = "whatwg_snapshot.bin";
+const DEFAULT_OUTPUT_PATH = "crane_snapshot.bin";
 
 /// The generator's progress log: kept while it works, then written to stdout
 /// when it succeeded and to stderr when it failed (snapshot_generator_log.zig
