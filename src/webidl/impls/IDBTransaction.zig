@@ -469,9 +469,9 @@ fn enqueueRequest(instance: *runtime.Instance, source: *runtime.Instance, operat
     // operation's targetRealm is the request's realm: a new one's source's,
     // or for an iteration the realm openCursor made the reused request in.
     // Pinned by crane/idb-result-realm.html and its siblings. Known
-    // remaining difference, tracked separately: when a getter of another
-    // realm reads a value first, the browsers make it in that getter's realm
-    // (cursor.value in all three, request.result in Chrome and Safari).
+    // remaining difference (GH #279): when a getter of another realm reads a
+    // value first, the browsers make it in that getter's realm (cursor.value
+    // in all three, request.result in Chrome and Safari).
     const request = reused orelse try interfaces.IDBRequest.init(source.ctx.allocator, source.ctx);
     errdefer if (reused == null and !engine.hasWrapper(request)) runtime.Instance.deinit(request);
     var captured = operation;
