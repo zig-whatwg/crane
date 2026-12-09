@@ -77,6 +77,9 @@ const Stub = struct {
     inside: std.atomic.Value(u32) = .init(0),
     /// Held lookups the cap let go - the test never did.
     capped: std.atomic.Value(u32) = .init(0),
+    /// Lookups of the IP literal 127.0.0.1 that came to the stub (forwarded
+    /// unchanged): curl's, not the stub's own answers.
+    literals: std.atomic.Value(u32) = .init(0),
     /// How long a held lookup waits for the test at most.
     cap_ms: std.atomic.Value(u32) = .init(default_cap_ms),
     /// libc's getaddrinfo (dlsym RTLD_NEXT), found on first use.
@@ -185,6 +188,7 @@ export fn getaddrinfo(
         return next("127.0.0.1", service, hints, res);
     }
     if (std.ascii.eqlIgnoreCase(host, quick_name)) return next("127.0.0.1", service, hints, res);
+    if (std.mem.eql(u8, host, "127.0.0.1")) _ = stub.literals.fetchAdd(1, .acq_rel);
     return next(node, service, hints, res);
 }
 
@@ -308,6 +312,41 @@ fn quickTransferCompletesWhileHeld(scheduler: *NetworkScheduler, context: *netwo
     // Answered while the other lookup was still in the stub.
     try testing.expectEqual(@as(u32, 1), outcome.held_inside);
     try testing.expectEqual(@as(u32, 0), stub.capped.load(.acquire));
+}
+
+test "a loopback transfer looks its IP literal up on macOS, and only there" {
+    // curl resolves an IP literal through getaddrinfo on Apple systems
+    // (lib/curl_setup.h USE_RESOLVE_ON_IPS: on an IPv6-only network with
+    // NAT64, getaddrinfo synthesizes the IPv6 address of an IPv4 literal);
+    // elsewhere Curl_resolv turns the literal into an address itself
+    // (Curl_str2addr). So on macOS every connection to 127.0.0.1 - every
+    // WPT and perf page - starts a lookup, on a resolver thread since GH
+    // #231, once per Browser and literal while curl's DNS cache keeps it.
+    try network.globalInit();
+    defer network.globalCleanup();
+    var server: Server = undefined;
+    try server.start();
+    defer server.stop();
+    var context = network.NetworkContext.init(testing.allocator);
+    defer context.deinit();
+    var scheduler = NetworkScheduler.init(testing.allocator);
+    defer scheduler.deinit();
+    try stub.begin(Stub.default_cap_ms);
+    defer stub.end();
+
+    const before = stub.literals.load(.acquire);
+    var buf: [96]u8 = undefined;
+    const request = get(try server.url(&buf, "127.0.0.1"), &context);
+    var outcome: Outcome = .{};
+    _ = try scheduler.start(testing.allocator, &request, Outcome.record, &outcome);
+    if (!waitForEnd(&scheduler, &outcome, 10_000)) return error.LoopbackTransferNeverEnded;
+    try testing.expect(outcome.body_ok);
+    const looked_up = stub.literals.load(.acquire) - before;
+    if (builtin.os.tag.isDarwin()) {
+        try testing.expect(looked_up >= 1);
+    } else {
+        try testing.expectEqual(@as(u32, 0), looked_up);
+    }
 }
 
 test "libcurl as Crane builds it resolves names off the thread that drives its transfers (AsynchDNS)" {
