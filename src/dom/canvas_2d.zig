@@ -14,15 +14,21 @@
 //! transformation matrix and the clipping region too. The current default
 //! path (4.12.5.1.13) is the context's, outside the drawing state.
 //!
-//! Painting reads the fill and stroke styles, global alpha, line width and
-//! line cap. Crane 0.1 has no rasterizer (the user's ruling on GitHub #221:
+//! Painting: Crane 0.1 has no rasterizer (the user's rulings on GitHub #221:
 //! the 2D context's state and steps are the spec's, the rasterization a
-//! renderer's): the rectangle painter below predates that ruling and is
-//! kept as it was - it reads neither the matrix nor the clipping region,
-//! and paints nothing for a gradient or a pattern - while paths and text
-//! paint nothing. Shadows, filters, the compositing operator other than
-//! source-over, dashes and round or bevel joins are kept in the state and
-//! read back, as the attributes require, but not painted.
+//! renderer's - and [ruling user-canvas-a], 2026-12-09, "paint where the
+//! answer is exact"). Rectangles (fillRect, strokeRect, clearRect) and
+//! images (drawImage) are painted only while the current transformation
+//! matrix is axis-aligned and no clipping region is set, and only in a
+//! solid color (a rectangle) or with alpha 1, no shadow, source-over and no
+//! filter (an image) - `exactTransform`, `exactImageTransform`; otherwise
+//! nothing is painted. putImageData always writes: it is no drawing, "not
+//! affected by the current transformation matrix, the current clipping
+//! region, global alpha, shadows, or the current compositing operator"
+//! (4.12.5.1.16; [ruling canvas1-5]). Paths and text paint nothing.
+//! Shadows, filters, the compositing operator other than source-over,
+//! dashes and round or bevel joins are kept in the state and read back, as
+//! the attributes require, but not painted.
 //!
 //! A fill or stroke style can be a CanvasGradient or a CanvasPattern, which
 //! the getters must return as the very object they were given for as long
@@ -473,9 +479,15 @@ pub const Context2D = struct {
     }
 
     /// Step 1 of resetting to the default state: "Clear canvas's bitmap to
-    /// transparent black."
+    /// transparent black." A context whose alpha is false keeps every
+    /// pixel's alpha at 1.0 - "attempts to change the alpha component of any
+    /// pixel must be silently ignored", so its bitmap "starts off as opaque
+    /// black" and clears to it (4.12.5.1.2).
     pub fn clearBitmap(self: *Context2D) void {
         @memset(self.bitmap.pixels, 0);
+        if (self.settings.alpha) return;
+        var i: usize = 3;
+        while (i < self.bitmap.pixels.len) : (i += 4) self.bitmap.pixels[i] = 255;
     }
 
     pub fn deinit(self: *Context2D) void {
@@ -765,12 +777,37 @@ fn withGlobalAlpha(color: Color, global_alpha: f64) Color {
     return out;
 }
 
+/// The current transformation matrix when painting a shape now has an
+/// exact answer without a rasterizer, else null - the user's ruling on
+/// GitHub #221 ([ruling user-canvas-a], 2026-12-09): rectangles and images
+/// are painted only while the matrix is axis-aligned (a scale and a
+/// translation, applied to their corners) and no clipping region is set;
+/// with a rotating or skewing matrix, or a clip, nothing is painted - the
+/// renderer's job, and Crane 0.1 has none. (The style's part of the rule is
+/// each painter's: a solid color for a rectangle; for an image, a global
+/// alpha of 1, no shadow, source-over and no filter.)
+pub fn exactTransform(state: *const Context2D) ?canvas_path.Transform {
+    const t = state.drawing.transform;
+    if (t.b != 0 or t.c != 0) return null;
+    if (state.drawing.clip != null) return null;
+    return t;
+}
+
+/// The rectangle (x, y, w, h) mapped by the axis-aligned matrix `t`.
+fn mapped(t: canvas_path.Transform, x: f64, y: f64, w: f64, h: f64) Rect {
+    return Rect.of(t.a * x + t.e, t.d * y + t.f, t.a * w, t.d * h);
+}
+
 /// fillRect(x, y, w, h) steps 2-3 (step 1, the non-finite check, is the
-/// caller's): paint the rectangle with `style`. A gradient or a pattern
-/// paints nothing (no rasterizer: the module's header).
+/// caller's): paint the rectangle, through the current transformation
+/// matrix, with the fill style - only where that is exact
+/// (`exactTransform`) and the style is a solid color.
 pub fn fillRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
+    // 2. If either w or h are zero, then return.
+    if (w == 0 or h == 0) return;
+    const t = exactTransform(state) orelse return;
     switch (state.drawing.fill_style) {
-        .color => |color| paint(&state.bitmap, Rect.of(x, y, w, h), null, withGlobalAlpha(color, state.drawing.global_alpha)),
+        .color => |color| paint(&state.bitmap, mapped(t, x, y, w, h), null, withGlobalAlpha(color, state.drawing.global_alpha)),
         .gradient, .pattern => {},
     }
 }
@@ -778,10 +815,13 @@ pub fn fillRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
 /// clearRect(x, y, w, h) step 2: "Let pixels be the set of pixels in the
 /// specified rectangle that also intersect the current clipping region",
 /// cleared to transparent black - a pixel the rectangle only partly covers
-/// keeps the uncovered part.
+/// keeps the uncovered part. The rectangle passes through the current
+/// transformation matrix; cleared only where that is exact
+/// (`exactTransform`: no clip either).
 pub fn clearRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
+    const t = exactTransform(state) orelse return;
     const bitmap = &state.bitmap;
-    const rect = Rect.of(x, y, w, h);
+    const rect = mapped(t, x, y, w, h);
     if (rect.isEmpty()) return;
     const span = Span.of(bitmap, rect) orelse return;
     const stride = @as(usize, bitmap.width) * 4;
@@ -794,42 +834,75 @@ pub fn clearRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
             const keep: u8 = @intFromFloat(@round((1 - std.math.clamp(covered, 0, 1)) * 255));
             const pixel: *[4]u8 = bitmap.pixels[row * stride + column * 4 ..][0..4];
             for (pixel) |*channel| channel.* = image_sources.premultiply(channel.*, keep);
+            // alpha false: "clearRect() always results in opaque black
+            // pixels" (4.12.5.1.2).
+            if (!state.settings.alpha) pixel[3] = 255;
         }
     }
 }
 
 /// strokeRect(x, y, w, h) step 2: the path of the rectangle traced with the
-/// line styles and filled with `style`. Both w and h zero: an empty path,
-/// nothing drawn. One zero: a single line from (x, y) to (x + w, y + h),
-/// capped: a butt cap ends it at its points, a square cap half the line
-/// width past them. Otherwise a closed path of four lines whose
-/// right-angled corners are mitred, so the trace is the rectangle grown by
-/// half the line width less the rectangle shrunk by it. TODO: round caps,
-/// round and bevel joins, a miter limit under sqrt 2 (which bevels the
-/// corners) and the dash list are not traced yet: those shapes paint as
-/// butt caps and miter joins.
+/// line styles and filled with the stroke style, through the current
+/// transformation matrix - only where that is exact (`exactTransform`) and
+/// the style is a solid color. The line is traced in the rectangle's own
+/// space, so an axis-aligned matrix scales its width per axis: half the
+/// width times |a| across the vertical sides, times |d| across the
+/// horizontal ones. Both w and h zero: an empty path, nothing drawn. One
+/// zero: a single line from (x, y) to (x + w, y + h), capped: a butt cap
+/// ends it at its points, a square cap half the line width past them.
+/// Otherwise a closed path of four lines whose right-angled corners are
+/// mitred, so the trace is the rectangle grown by half the line width less
+/// the rectangle shrunk by it. TODO: round caps, round and bevel joins, a
+/// miter limit under sqrt 2 (which bevels the corners) and the dash list are
+/// not traced yet: those shapes paint as butt caps and miter joins.
 pub fn strokeRect(state: *Context2D, x: f64, y: f64, w: f64, h: f64) void {
-    const half = state.drawing.line_width / 2;
+    const t = exactTransform(state) orelse return;
     const color = withGlobalAlpha(switch (state.drawing.stroke_style) {
         .color => |color| color,
         // A gradient or a pattern paints nothing (the module's header).
         .gradient, .pattern => return,
     }, state.drawing.global_alpha);
     if (w == 0 and h == 0) return;
-    const rect = Rect.of(x, y, w, h);
+    const half_x = @abs(t.a) * state.drawing.line_width / 2;
+    const half_y = @abs(t.d) * state.drawing.line_width / 2;
+    const rect = mapped(t, x, y, w, h);
     if (w == 0 or h == 0) {
         // One line: its caps end it at its points (butt) or half the line
         // width past them (square).
-        const cap: f64 = if (state.drawing.line_cap == ._square_) half else 0;
-        const line: Rect = if (w == 0)
-            .{ .left = x - half, .right = x + half, .top = rect.top - cap, .bottom = rect.bottom + cap }
-        else
-            .{ .left = rect.left - cap, .right = rect.right + cap, .top = y - half, .bottom = y + half };
+        const square = state.drawing.line_cap == ._square_;
+        const line: Rect = if (w == 0) blk: {
+            const cap: f64 = if (square) half_y else 0;
+            const at = t.a * x + t.e;
+            break :blk .{ .left = at - half_x, .right = at + half_x, .top = rect.top - cap, .bottom = rect.bottom + cap };
+        } else blk: {
+            const cap: f64 = if (square) half_x else 0;
+            const at = t.d * y + t.f;
+            break :blk .{ .left = rect.left - cap, .right = rect.right + cap, .top = at - half_y, .bottom = at + half_y };
+        };
         return paint(&state.bitmap, line, null, color);
     }
-    const outer: Rect = .{ .left = rect.left - half, .top = rect.top - half, .right = rect.right + half, .bottom = rect.bottom + half };
-    const inner: Rect = .{ .left = rect.left + half, .top = rect.top + half, .right = rect.right - half, .bottom = rect.bottom - half };
+    const outer: Rect = .{ .left = rect.left - half_x, .top = rect.top - half_y, .right = rect.right + half_x, .bottom = rect.bottom + half_y };
+    const inner: Rect = .{ .left = rect.left + half_x, .top = rect.top + half_y, .right = rect.right - half_x, .bottom = rect.bottom - half_y };
     paint(&state.bitmap, outer, inner, color);
+}
+
+/// Whether drawing an image now has an exact answer without a rasterizer:
+/// `exactTransform`'s, with a positive scale (a negative one mirrors the
+/// image, which the copy does not), a global alpha of 1, no shadow,
+/// source-over and no filter - drawImage() is subject to each, and the
+/// image painter copies pixels source-over and nothing more ([ruling
+/// user-canvas-a], [ruling canvas1-5]).
+pub fn exactImageTransform(state: *const Context2D) ?canvas_path.Transform {
+    const t = exactTransform(state) orelse return null;
+    if (!(t.a > 0 and t.d > 0)) return null;
+    const drawing = &state.drawing;
+    if (drawing.global_alpha != 1) return null;
+    if (drawing.composite_operator != source_over) return null;
+    if (drawing.filter != null) return null;
+    // 4.12.5.1.19: shadows are drawn only when the shadow color is not
+    // fully transparent and the blur or an offset is non-zero.
+    if (drawing.shadow_color.a != 0 and (drawing.shadow_blur != 0 or drawing.shadow_offset_x != 0 or drawing.shadow_offset_y != 0)) return null;
+    return t;
 }
 
 // ---------------------------------------------------------------------------

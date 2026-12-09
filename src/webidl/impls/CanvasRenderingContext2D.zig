@@ -106,8 +106,10 @@ fn attachContext(instance: *runtime.Instance, canvas: *runtime.Instance, width: 
     //    height content attributes."
     try setBitmapDimensions(instance, width, height);
     // 6. "Run the canvas settings output bitmap initialization algorithm,
-    //    given context and settings."
+    //    given context and settings." A bitmap whose alpha is false is
+    //    opaque black from now on (4.12.5.1.2).
     internal.context.settings = settings;
+    if (!settings.alpha) internal.context.clearBitmap();
 }
 
 /// "Set bitmap dimensions", steps 1 and 2 (steps 4 and 5 set the canvas's
@@ -121,6 +123,8 @@ fn setBitmapDimensions(instance: *runtime.Instance, width: u32, height: u32) any
     //    black).
     if (@as(u64, width) * height > dom.canvas_2d.max_bitmap_pixels) return internal.context.bitmap.resize(0, 0);
     try internal.context.bitmap.resize(width, height);
+    // Transparent black - opaque black when the context's alpha is false.
+    internal.context.clearBitmap();
 }
 
 /// Getter for canvas: "the value it was initialized to when the object was
