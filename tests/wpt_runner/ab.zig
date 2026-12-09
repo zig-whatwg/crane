@@ -423,21 +423,28 @@ pub fn writeSides(w: *Io.Writer, base: Side, tip: Side) !void {
     try w.print("  passed subtests: base {d} tip {d} ({s}{d}); blocking files: base {d} tip {d} ({s}{d})\n", .{ base.passed, tip.passed, sign(tp - bp), tp - bp, base.blocking, tip.blocking, sign(tb - bb), tb - bb });
 }
 
-/// The A/B's list against the base's worklist - a frozen dir's or a
-/// generation's (GH #240): the files the base also lists, compared with its
-/// run, and the ones it does not - files the tip's worklist ADDED since (a
-/// suite joining the worklist, Crane's own tests in 2026-12). The base never
-/// ran an added file, so its run cannot be complete over the whole list; the tip
-/// runs every listed file, added ones among the rest as the next generation
-/// will, and the added ones are reported on their own, never as losses or
-/// gains.
+/// The A/B's list against the two worklists - the base's (a frozen dir's or
+/// a generation's) and the tip's (GH #240): a listed file the tip's worklist
+/// holds and the base's does not was ADDED since (a suite joining the
+/// worklist, Crane's own tests in 2026-12). The base never ran an added
+/// file, so its run cannot be complete over the whole list; the tip runs
+/// every listed file, added ones among the rest as the next generation will,
+/// and the added ones are reported on their own, never as losses or gains.
+/// Every other listed file is compared: the base's worklist's, and a file
+/// neither worklist holds - an --extra-dirs, --files or --crane-tests file
+/// both sides run as before (GH #280: cwl1 made those ADDED, so a targeted
+/// A/B of extra-dirs files compared nothing).
 pub fn splitAdded(arena: Allocator, list: []const []const u8, base_worklist: []const []const u8, tip_worklist: []const []const u8) !struct { compared: []const []const u8, added: []const []const u8 } {
-    _ = tip_worklist;
     var in_base: std.StringHashMapUnmanaged(void) = .empty;
     for (base_worklist) |p| try in_base.put(arena, p, {});
+    var in_tip: std.StringHashMapUnmanaged(void) = .empty;
+    for (tip_worklist) |p| try in_tip.put(arena, p, {});
     var compared: std.ArrayList([]const u8) = .empty;
     var added: std.ArrayList([]const u8) = .empty;
-    for (list) |p| try (if (in_base.contains(p)) &compared else &added).append(arena, p);
+    for (list) |p| {
+        const is_added = in_tip.contains(p) and !in_base.contains(p);
+        try (if (is_added) &added else &compared).append(arena, p);
+    }
     return .{ .compared = compared.items, .added = added.items };
 }
 
@@ -748,7 +755,7 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
         const split = try splitAdded(arena, list, try worklistPaths(arena, bw_text), worklist);
         compared = split.compared;
         added = split.added;
-        if (added.len > 0) w.say("check: {d} listed files are not in the base's worklist ({s}): ADDED - the tip runs them with the rest, the base is compared over the other {d}", .{ added.len, bw, compared.len });
+        if (added.len > 0) w.say("check: {d} listed files are in the tip's worklist and not the base's ({s}): ADDED - the tip runs them with the rest, the two sides are compared over the other {d}", .{ added.len, bw, compared.len });
         if (try emptyListProblem(arena, "the base", compared, "the base's worklist holds none of the listed files")) |p| return input(&w, "{s}", .{p});
     }
 
