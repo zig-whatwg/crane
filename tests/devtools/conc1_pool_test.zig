@@ -430,3 +430,43 @@ test "a default Browser with no Profile of its own keeps the context on one rend
 
     try testing.expect(!try pool.together(&a, &b, "solo", apart_cap_ms));
 }
+
+/// Until `expression` answers `want` in `tab` (its renderer's loop runs on
+/// its own thread meanwhile).
+fn waitFor(pool: *Pool, tab: *const Tab, expression: []const u8, want: []const u8) !void {
+    var tries: u32 = 0;
+    while (tries < 500) : (tries += 1) {
+        const got = try pool.evaluate(tab, expression);
+        defer pool.allocator.free(got);
+        if (std.mem.eql(u8, got, want)) return;
+        platform.sleepThread(20 * std.time.ns_per_ms);
+    }
+    return error.TimedOut;
+}
+
+test "two tabs on two renderers share the context's localStorage, and each hears the other's storage events (lane conc1 B3)" {
+    var gpa: replay.LeakChecked = .init;
+    defer testing.expect(gpa.deinit() == .ok) catch @panic("leak");
+    const allocator = gpa.allocator();
+    const pool = try Pool.start(allocator, 2, true);
+    defer pool.stop();
+    var a = try pool.firstTab("/frame.html");
+    defer a.deinit(allocator);
+    var b = try pool.newTab(null, "/frame.html");
+    defer b.deinit(allocator);
+    try testing.expectEqual(@as(u32, 2), pool.renderers());
+
+    const listen = "globalThis.heard = []; addEventListener('storage', e => heard.push(e.key + '=' + e.newValue)); 'ok'";
+    const ok_a = try pool.evaluate(&a, listen);
+    allocator.free(ok_a);
+    const ok_b = try pool.evaluate(&b, listen);
+    allocator.free(ok_b);
+    const set = try pool.evaluate(&a, "localStorage.setItem('pool', 'from a'); 'set'");
+    allocator.free(set);
+    try waitFor(pool, &b, "heard.join()", "pool=from a");
+    try waitFor(pool, &b, "localStorage.getItem('pool')", "from a");
+    const back = try pool.evaluate(&b, "localStorage.setItem('pool', 'from b'); 'set'");
+    allocator.free(back);
+    try waitFor(pool, &a, "heard.join()", "pool=from b");
+    try waitFor(pool, &a, "localStorage.getItem('pool')", "from b");
+}

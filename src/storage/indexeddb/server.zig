@@ -302,6 +302,12 @@ const Deliveries = struct {
 };
 
 pub const IDBServer = struct {
+    /// A Browser's databases are its Profile's when the Browser shares one
+    /// (runtime.BrowserScope.ScopeOwner; lane conc1 B3): every renderer of
+    /// a browser context opens the same databases, kept in the Profile's
+    /// store platform (Profile.create attaches it).
+    pub const scope_owner = .profile;
+
     /// Thread-safe (a BrowserScope supplement's).
     allocator: Allocator,
     mutex: std.Io.Mutex = .init,

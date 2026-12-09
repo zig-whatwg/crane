@@ -349,6 +349,15 @@ pub const StorageProxyMap = struct {
     /// map is all there is.
     area: ?*profile_mod.Area = null,
 
+    /// The UserAgentStorage whose area this is, when several Browsers -
+    /// each its own thread - share it (a Profile's, lane conc1 B3): every
+    /// read and write of the map is made under its `lock`, and what is read
+    /// is copied before the lock is let go (another Browser's write would
+    /// free it). Null - every map of a Browser with no Profile, and every
+    /// session storage map - is read and written on its Browser's window
+    /// thread alone, without a lock, and hands out borrowed slices.
+    shared: ?*UserAgentStorage = null,
+
     const Self = @This();
 
     /// Get a value from the map
@@ -756,8 +765,27 @@ pub const StorageShed = struct {
 /// takes `lock`/`unlock` around it (StorageManager's persist, persisted and
 /// estimate).
 pub const UserAgentStorage = struct {
+    /// A Browser's local storage is its Profile's when the Browser shares
+    /// one (runtime.BrowserScope.ScopeOwner; lane conc1 B3): every renderer
+    /// of a browser context reads and writes one storage shed, as Chrome's
+    /// renderers of one BrowserContext share its StoragePartition.
+    pub const scope_owner = .profile;
+
     allocator: std.mem.Allocator,
     mutex: std.Io.Mutex = .init,
+    /// Several Browsers reach it (its Profile's: Profile.create sets it):
+    /// its localStorage maps are read and written under `mutex`, and their
+    /// changes are told to every other Browser's `Hearer` (StorageProxyMap
+    /// `shared`). False - every Browser's own - keeps the window thread's
+    /// unlocked maps.
+    shared: bool = false,
+    /// The Browsers told of a change one of them made to a shared area
+    /// (`hear`, `stopHearing`, `tell`): one Hearer each, for the storage
+    /// event (HTML 12.2.1 broadcast, whose Storage objects are every
+    /// Browser's of the Profile). Guarded by `hearers_mutex`, never held
+    /// across a hook.
+    hearers: ?*Hearer = null,
+    hearers_mutex: std.Io.Mutex = .init,
     /// The user agent's storage shed: local storage, a shelf per storage
     /// key. (Session storage is not the user agent's: each traversable
     /// navigable holds a shed of its own - `initTraversableStorageShed`.)
@@ -810,6 +838,86 @@ pub const UserAgentStorage = struct {
 
     pub fn lock(self: *UserAgentStorage) void {
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
+    }
+
+    /// A Browser told of the changes the others make to a shared area: its
+    /// hook runs on the changing thread, outside every lock of the storage,
+    /// and may copy and post, never run script.
+    pub const Hearer = struct {
+        context: *anyopaque,
+        changed: *const fn (context: *anyopaque, change: *const Change) void,
+        next: ?*Hearer = null,
+        /// Calls of `changed` under way, which `stopHearing` waits out.
+        calls: std.atomic.Value(u32) = .init(0),
+    };
+
+    /// A change to a shared local storage area, BORROWED for a hook's call:
+    /// HTML 12.2.1 "broadcast"'s key, oldValue and newValue (null for a
+    /// clear's), the serialization of the changing document's URL, and the
+    /// area's storage key.
+    pub const Change = struct {
+        key: ?[]const u8,
+        old_value: ?[]const u8,
+        new_value: ?[]const u8,
+        url: []const u8,
+        storage_key: StorageKey,
+    };
+
+    /// `hearer` is told of every change another Browser makes from now
+    /// until `stopHearing`.
+    pub fn hear(self: *UserAgentStorage, hearer: *Hearer) void {
+        std.Io.Threaded.mutexLockUncancelable(&self.hearers_mutex);
+        defer std.Io.Threaded.mutexUnlock(&self.hearers_mutex);
+        hearer.next = self.hearers;
+        self.hearers = hearer;
+    }
+
+    /// `hearer` hears nothing more: once this returns, no call to its hook
+    /// is under way or will start. Never from inside its own hook.
+    pub fn stopHearing(self: *UserAgentStorage, hearer: *Hearer) void {
+        {
+            std.Io.Threaded.mutexLockUncancelable(&self.hearers_mutex);
+            defer std.Io.Threaded.mutexUnlock(&self.hearers_mutex);
+            var link = &self.hearers;
+            while (link.*) |current| : (link = &current.next) {
+                if (current == hearer) {
+                    link.* = current.next;
+                    break;
+                }
+            }
+            hearer.next = null;
+        }
+        while (hearer.calls.load(.acquire) != 0) std.Thread.yield() catch {};
+    }
+
+    /// The most hearers told of one change: one per Browser of a Profile,
+    /// which its renderer pool caps far below this.
+    const max_hearers = 64;
+
+    /// Tell every hearer but `except` (the changing Browser's) of `change`,
+    /// outside every lock of the storage.
+    pub fn tell(self: *UserAgentStorage, except: ?*const Hearer, change: *const Change) void {
+        var told: [max_hearers]*Hearer = undefined;
+        var told_count: usize = 0;
+        {
+            std.Io.Threaded.mutexLockUncancelable(&self.hearers_mutex);
+            defer std.Io.Threaded.mutexUnlock(&self.hearers_mutex);
+            var next = self.hearers;
+            while (next) |hearer| : (next = hearer.next) {
+                if (hearer == except) continue;
+                if (told_count == told.len) {
+                    std.log.scoped(.storage).warn("a storage change reaches only the first {d} hearers", .{told.len});
+                    break;
+                }
+                _ = hearer.calls.fetchAdd(1, .acq_rel);
+                told[told_count] = hearer;
+                told_count += 1;
+            }
+        }
+        for (told[0..told_count]) |hearer| {
+            hearer.changed(hearer.context, change);
+            _ = hearer.calls.fetchSub(1, .acq_rel);
+        }
     }
 
     pub fn unlock(self: *UserAgentStorage) void {
@@ -973,7 +1081,9 @@ pub fn obtainStorageBottleMap(
     user_agent_storage.lock();
     defer user_agent_storage.unlock();
     const shelf = try user_agent_storage.obtainLocalShelfLocked(key) orelse return null;
-    return bottleMapOf(user_agent_storage.allocator, shelf, identifier);
+    var map = (try bottleMapOf(user_agent_storage.allocator, shelf, identifier)) orelse return null;
+    if (user_agent_storage.shared) map.shared = user_agent_storage;
+    return map;
 }
 
 /// Obtain a local storage bottle map

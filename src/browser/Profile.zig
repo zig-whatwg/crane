@@ -32,6 +32,8 @@ const std = @import("std");
 const invariant = @import("invariant");
 const runtime = @import("runtime");
 const platform = @import("platform");
+const html = @import("html");
+const storage = @import("storage");
 
 pub const Profile = struct {
     /// The host's allocator, thread-safe: this record and its scope's.
@@ -61,9 +63,29 @@ pub const Profile = struct {
         if (scope.heap) |reserved| if (platform.general_memory == .crane_pools and reserved.general_pools) {
             scope.useGeneralAllocator(runtime.heap.general.allocatorOf(try scope.heapEngine()));
         };
+        // The store platform (lane conc1 B3): the platform state whose
+        // stores keep the Profile's IndexedDB databases and Cache Storage
+        // entries - in memory, as a shared Profile has no profile directory
+        // until batch B5 - so every Browser of it reads and writes the same
+        // data. Each Browser keeps its own platform state for its clock,
+        // its seed and its platform events.
+        const store_platform = try html.platform_state.createWith(scope, &.{}, no_events);
+        try @import("profile_stores.zig").attachPlatform(scope, store_platform);
+        // Its local storage, shared: every Browser of it reads and writes
+        // the same maps, each under the storage's lock, and hears the
+        // others' changes (storage.UserAgentStorage `shared`).
+        (try scope.of(storage.UserAgentStorage)).shared = true;
         self.* = .{ .allocator = allocator, .scope = scope };
         return self;
     }
+
+    /// The store platform's sink: a Profile has no event loop, and nothing
+    /// it stores observes platform events (memory pressure goes to each
+    /// Browser's own platform state).
+    fn ignoreEvent(context: ?*anyopaque, event: *const platform.PlatformEvent) callconv(.c) void {
+        _ = .{ context, event };
+    }
+    const no_events: platform.EventSink = .{ .context = null, .post = ignoreEvent };
 
     /// One more holder: a Browser made with this Profile (Browser.init).
     pub fn retain(self: *Profile) void {
