@@ -31,14 +31,16 @@ pub const QuotaExceededError = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("QuotaExceededError", implemented, .{
             .{ "quota", "get_quota", null },
             .{ "requested", "get_requested", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -47,15 +49,15 @@ pub const QuotaExceededError = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("QuotaExceededError", implemented, .{
             .{ "quota", "get_quota", null },
             .{ "requested", "get_requested", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("QuotaExceededError", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -69,8 +71,8 @@ pub const QuotaExceededError = struct {
     );
 
     const delegates = .{
-        .get_quota = &get_quota,
-        .get_requested = &get_requested,
+        .get_quota = if (implemented.get_quota) &get_quota else null,
+        .get_requested = if (implemented.get_requested) &get_requested else null,
 
         .deinit = &deinit,
     };
@@ -205,6 +207,7 @@ pub const QuotaExceededError = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, message: webidl.Opt(runtime.DOMString), options: webidl.Opt(QuotaExceededErrorOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("QuotaExceededErrorImpl declares no call_constructor: QuotaExceededError's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(QuotaExceededErrorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -222,10 +225,22 @@ pub const QuotaExceededError = struct {
     }
 
     pub fn get_quota(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_quota) @compileError("QuotaExceededErrorImpl declares no get_quota: QuotaExceededError.quota is not implemented");
         return try QuotaExceededErrorImpl.get_quota(instance);
     }
 
     pub fn get_requested(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_requested) @compileError("QuotaExceededErrorImpl declares no get_requested: QuotaExceededError.requested is not implemented");
         return try QuotaExceededErrorImpl.get_requested(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_quota = @hasDecl(QuotaExceededErrorImpl, "get_quota"),
+        .get_requested = @hasDecl(QuotaExceededErrorImpl, "get_requested"),
+        .call_constructor = @hasDecl(QuotaExceededErrorImpl, "call_constructor"),
+    };
 };

@@ -102,15 +102,16 @@ pub const SVGRectElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGRectElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "rx", "get_rx", null },
             .{ "ry", "get_ry", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -123,8 +124,9 @@ pub const SVGRectElement = struct {
             "ry",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -252,17 +254,17 @@ pub const SVGRectElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGRectElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "rx", "get_rx", null },
             .{ "ry", "get_ry", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGRectElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -282,12 +284,12 @@ pub const SVGRectElement = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_rx = &get_rx,
-        .get_ry = &get_ry,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_rx = if (implemented.get_rx) &get_rx else null,
+        .get_ry = if (implemented.get_ry) &get_ry else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -382,6 +384,7 @@ pub const SVGRectElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x) @compileError("SVGRectElementImpl declares no get_x: SVGRectElement.x is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_x) |cached| {
@@ -395,6 +398,7 @@ pub const SVGRectElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y) @compileError("SVGRectElementImpl declares no get_y: SVGRectElement.y is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_y) |cached| {
@@ -408,6 +412,7 @@ pub const SVGRectElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_width) @compileError("SVGRectElementImpl declares no get_width: SVGRectElement.width is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_width) |cached| {
@@ -421,6 +426,7 @@ pub const SVGRectElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_height) @compileError("SVGRectElementImpl declares no get_height: SVGRectElement.height is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_height) |cached| {
@@ -434,6 +440,7 @@ pub const SVGRectElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_rx(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_rx) @compileError("SVGRectElementImpl declares no get_rx: SVGRectElement.rx is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_rx) |cached| {
@@ -447,6 +454,7 @@ pub const SVGRectElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_ry(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_ry) @compileError("SVGRectElementImpl declares no get_ry: SVGRectElement.ry is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_ry) |cached| {
@@ -457,4 +465,17 @@ pub const SVGRectElement = struct {
         state.own.cached_ry = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(SVGRectElementImpl, "get_x"),
+        .get_y = @hasDecl(SVGRectElementImpl, "get_y"),
+        .get_width = @hasDecl(SVGRectElementImpl, "get_width"),
+        .get_height = @hasDecl(SVGRectElementImpl, "get_height"),
+        .get_rx = @hasDecl(SVGRectElementImpl, "get_rx"),
+        .get_ry = @hasDecl(SVGRectElementImpl, "get_ry"),
+    };
 };

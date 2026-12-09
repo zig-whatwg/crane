@@ -31,8 +31,9 @@ pub const GPUAdapterInfo = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPUAdapterInfo", implemented, .{
             .{ "vendor", "get_vendor", null },
             .{ "architecture", "get_architecture", null },
             .{ "device", "get_device", null },
@@ -40,10 +41,11 @@ pub const GPUAdapterInfo = struct {
             .{ "subgroupMinSize", "get_subgroupMinSize", null },
             .{ "subgroupMaxSize", "get_subgroupMaxSize", null },
             .{ "isFallbackAdapter", "get_isFallbackAdapter", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -52,7 +54,7 @@ pub const GPUAdapterInfo = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPUAdapterInfo", implemented, .{
             .{ "vendor", "get_vendor", null },
             .{ "architecture", "get_architecture", null },
             .{ "device", "get_device", null },
@@ -60,10 +62,10 @@ pub const GPUAdapterInfo = struct {
             .{ "subgroupMinSize", "get_subgroupMinSize", null },
             .{ "subgroupMaxSize", "get_subgroupMaxSize", null },
             .{ "isFallbackAdapter", "get_isFallbackAdapter", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPUAdapterInfo", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -77,13 +79,13 @@ pub const GPUAdapterInfo = struct {
     );
 
     const delegates = .{
-        .get_architecture = &get_architecture,
-        .get_description = &get_description,
-        .get_device = &get_device,
-        .get_isFallbackAdapter = &get_isFallbackAdapter,
-        .get_subgroupMaxSize = &get_subgroupMaxSize,
-        .get_subgroupMinSize = &get_subgroupMinSize,
-        .get_vendor = &get_vendor,
+        .get_architecture = if (implemented.get_architecture) &get_architecture else null,
+        .get_description = if (implemented.get_description) &get_description else null,
+        .get_device = if (implemented.get_device) &get_device else null,
+        .get_isFallbackAdapter = if (implemented.get_isFallbackAdapter) &get_isFallbackAdapter else null,
+        .get_subgroupMaxSize = if (implemented.get_subgroupMaxSize) &get_subgroupMaxSize else null,
+        .get_subgroupMinSize = if (implemented.get_subgroupMinSize) &get_subgroupMinSize else null,
+        .get_vendor = if (implemented.get_vendor) &get_vendor else null,
 
         .deinit = &deinit,
     };
@@ -174,30 +176,51 @@ pub const GPUAdapterInfo = struct {
     }
 
     pub fn get_vendor(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_vendor) @compileError("GPUAdapterInfoImpl declares no get_vendor: GPUAdapterInfo.vendor is not implemented");
         return try GPUAdapterInfoImpl.get_vendor(instance);
     }
 
     pub fn get_architecture(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_architecture) @compileError("GPUAdapterInfoImpl declares no get_architecture: GPUAdapterInfo.architecture is not implemented");
         return try GPUAdapterInfoImpl.get_architecture(instance);
     }
 
     pub fn get_device(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_device) @compileError("GPUAdapterInfoImpl declares no get_device: GPUAdapterInfo.device is not implemented");
         return try GPUAdapterInfoImpl.get_device(instance);
     }
 
     pub fn get_description(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_description) @compileError("GPUAdapterInfoImpl declares no get_description: GPUAdapterInfo.description is not implemented");
         return try GPUAdapterInfoImpl.get_description(instance);
     }
 
     pub fn get_subgroupMinSize(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_subgroupMinSize) @compileError("GPUAdapterInfoImpl declares no get_subgroupMinSize: GPUAdapterInfo.subgroupMinSize is not implemented");
         return try GPUAdapterInfoImpl.get_subgroupMinSize(instance);
     }
 
     pub fn get_subgroupMaxSize(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_subgroupMaxSize) @compileError("GPUAdapterInfoImpl declares no get_subgroupMaxSize: GPUAdapterInfo.subgroupMaxSize is not implemented");
         return try GPUAdapterInfoImpl.get_subgroupMaxSize(instance);
     }
 
     pub fn get_isFallbackAdapter(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isFallbackAdapter) @compileError("GPUAdapterInfoImpl declares no get_isFallbackAdapter: GPUAdapterInfo.isFallbackAdapter is not implemented");
         return try GPUAdapterInfoImpl.get_isFallbackAdapter(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_vendor = @hasDecl(GPUAdapterInfoImpl, "get_vendor"),
+        .get_architecture = @hasDecl(GPUAdapterInfoImpl, "get_architecture"),
+        .get_device = @hasDecl(GPUAdapterInfoImpl, "get_device"),
+        .get_description = @hasDecl(GPUAdapterInfoImpl, "get_description"),
+        .get_subgroupMinSize = @hasDecl(GPUAdapterInfoImpl, "get_subgroupMinSize"),
+        .get_subgroupMaxSize = @hasDecl(GPUAdapterInfoImpl, "get_subgroupMaxSize"),
+        .get_isFallbackAdapter = @hasDecl(GPUAdapterInfoImpl, "get_isFallbackAdapter"),
+    };
 };

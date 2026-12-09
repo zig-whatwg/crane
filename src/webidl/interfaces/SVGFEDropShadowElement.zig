@@ -98,8 +98,9 @@ pub const SVGFEDropShadowElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFEDropShadowElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "dx", "get_dx", null },
             .{ "dy", "get_dy", null },
@@ -110,7 +111,7 @@ pub const SVGFEDropShadowElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -127,10 +128,11 @@ pub const SVGFEDropShadowElement = struct {
             "result",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setStdDeviation", "call_setStdDeviation", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -253,7 +255,7 @@ pub const SVGFEDropShadowElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFEDropShadowElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "dx", "get_dx", null },
             .{ "dy", "get_dy", null },
@@ -264,10 +266,10 @@ pub const SVGFEDropShadowElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFEDropShadowElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -291,18 +293,18 @@ pub const SVGFEDropShadowElement = struct {
     );
 
     const delegates = .{
-        .get_dx = &get_dx,
-        .get_dy = &get_dy,
-        .get_height = &get_height,
-        .get_in1 = &get_in1,
-        .get_result = &get_result,
-        .get_stdDeviationX = &get_stdDeviationX,
-        .get_stdDeviationY = &get_stdDeviationY,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_dx = if (implemented.get_dx) &get_dx else null,
+        .get_dy = if (implemented.get_dy) &get_dy else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_in1 = if (implemented.get_in1) &get_in1 else null,
+        .get_result = if (implemented.get_result) &get_result else null,
+        .get_stdDeviationX = if (implemented.get_stdDeviationX) &get_stdDeviationX else null,
+        .get_stdDeviationY = if (implemented.get_stdDeviationY) &get_stdDeviationY else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
-        .call_setStdDeviation = &call_setStdDeviation,
+        .call_setStdDeviation = if (implemented.call_setStdDeviation) &call_setStdDeviation else null,
 
         .deinit = &deinit,
     };
@@ -397,6 +399,7 @@ pub const SVGFEDropShadowElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in1) @compileError("SVGFEDropShadowElementImpl declares no get_in1: SVGFEDropShadowElement.in1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in1) |cached| {
@@ -410,6 +413,7 @@ pub const SVGFEDropShadowElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_dx(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_dx) @compileError("SVGFEDropShadowElementImpl declares no get_dx: SVGFEDropShadowElement.dx is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_dx) |cached| {
@@ -423,6 +427,7 @@ pub const SVGFEDropShadowElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_dy(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_dy) @compileError("SVGFEDropShadowElementImpl declares no get_dy: SVGFEDropShadowElement.dy is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_dy) |cached| {
@@ -436,6 +441,7 @@ pub const SVGFEDropShadowElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_stdDeviationX(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_stdDeviationX) @compileError("SVGFEDropShadowElementImpl declares no get_stdDeviationX: SVGFEDropShadowElement.stdDeviationX is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_stdDeviationX) |cached| {
@@ -449,6 +455,7 @@ pub const SVGFEDropShadowElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_stdDeviationY(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_stdDeviationY) @compileError("SVGFEDropShadowElementImpl declares no get_stdDeviationY: SVGFEDropShadowElement.stdDeviationY is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_stdDeviationY) |cached| {
@@ -526,6 +533,8 @@ pub const SVGFEDropShadowElement = struct {
     }
 
     pub fn call_setStdDeviation(instance: *runtime.Instance, stdDeviationX: f32, stdDeviationY: f32) anyerror!void {
+        if (comptime !implemented.call_setStdDeviation) @compileError("SVGFEDropShadowElementImpl declares no call_setStdDeviation: SVGFEDropShadowElement.setStdDeviation is not implemented");
+
         return try SVGFEDropShadowElementImpl.call_setStdDeviation(instance, stdDeviationX, stdDeviationY);
     }
 
@@ -534,5 +543,23 @@ pub const SVGFEDropShadowElement = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "call_setStdDeviation", 0b11 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_in1 = @hasDecl(SVGFEDropShadowElementImpl, "get_in1"),
+        .get_dx = @hasDecl(SVGFEDropShadowElementImpl, "get_dx"),
+        .get_dy = @hasDecl(SVGFEDropShadowElementImpl, "get_dy"),
+        .get_stdDeviationX = @hasDecl(SVGFEDropShadowElementImpl, "get_stdDeviationX"),
+        .get_stdDeviationY = @hasDecl(SVGFEDropShadowElementImpl, "get_stdDeviationY"),
+        .get_x = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_x,
+        .get_y = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_y,
+        .get_width = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_width,
+        .get_height = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_height,
+        .get_result = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_result,
+        .call_setStdDeviation = @hasDecl(SVGFEDropShadowElementImpl, "call_setStdDeviation"),
     };
 };

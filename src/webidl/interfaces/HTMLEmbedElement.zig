@@ -96,20 +96,22 @@ pub const HTMLEmbedElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLEmbedElement", implemented, .{
             .{ "src", "get_src", "set_src" },
             .{ "type", "get_type", "set_type" },
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
             .{ "align", "get_align", "set_align" },
             .{ "name", "get_name", "set_name" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getSVGDocument", "call_getSVGDocument", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -237,19 +239,19 @@ pub const HTMLEmbedElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLEmbedElement", implemented, .{
             .{ "src", "get_src", "set_src" },
             .{ "type", "get_type", "set_type" },
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
             .{ "align", "get_align", "set_align" },
             .{ "name", "get_name", "set_name" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLEmbedElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -266,21 +268,21 @@ pub const HTMLEmbedElement = struct {
     );
 
     const delegates = .{
-        .get_align = &get_align,
-        .get_height = &get_height,
-        .get_name = &get_name,
-        .get_src = &get_src,
-        .get_type = &get_type,
-        .get_width = &get_width,
+        .get_align = if (implemented.get_align) &get_align else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_src = if (implemented.get_src) &get_src else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_align = &set_align,
-        .set_height = &set_height,
-        .set_name = &set_name,
-        .set_src = &set_src,
-        .set_type = &set_type,
-        .set_width = &set_width,
+        .set_align = if (implemented.set_align) &set_align else null,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_src = if (implemented.set_src) &set_src else null,
+        .set_type = if (implemented.set_type) &set_type else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
-        .call_getSVGDocument = &call_getSVGDocument,
+        .call_getSVGDocument = if (implemented.call_getSVGDocument) &call_getSVGDocument else null,
 
         .deinit = &deinit,
     };
@@ -378,6 +380,7 @@ pub const HTMLEmbedElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLEmbedElementImpl declares no call_constructor: HTMLEmbedElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLEmbedElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -493,6 +496,7 @@ pub const HTMLEmbedElement = struct {
     }
 
     pub fn call_getSVGDocument(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getSVGDocument) @compileError("HTMLEmbedElementImpl declares no call_getSVGDocument: HTMLEmbedElement.getSVGDocument is not implemented");
         return try HTMLEmbedElementImpl.call_getSVGDocument(instance);
     }
 
@@ -507,5 +511,26 @@ pub const HTMLEmbedElement = struct {
         "set_height",
         "set_align",
         "set_name",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_src = true,
+        .set_src = true,
+        .get_type = true,
+        .set_type = true,
+        .get_width = true,
+        .set_width = true,
+        .get_height = true,
+        .set_height = true,
+        .get_align = true,
+        .set_align = true,
+        .get_name = true,
+        .set_name = true,
+        .call_getSVGDocument = @hasDecl(HTMLEmbedElementImpl, "call_getSVGDocument"),
+        .call_constructor = @hasDecl(HTMLEmbedElementImpl, "call_constructor"),
     };
 };

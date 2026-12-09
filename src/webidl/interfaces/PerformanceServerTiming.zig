@@ -31,17 +31,19 @@ pub const PerformanceServerTiming = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceServerTiming", implemented, .{
             .{ "name", "get_name", null },
             .{ "duration", "get_duration", null },
             .{ "description", "get_description", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,14 +54,14 @@ pub const PerformanceServerTiming = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PerformanceServerTiming", implemented, .{
             .{ "name", "get_name", null },
             .{ "duration", "get_duration", null },
             .{ "description", "get_description", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceServerTiming", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -74,16 +76,16 @@ pub const PerformanceServerTiming = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "name", @import("interfaces").PerformanceServerTiming, "get_name" },
-        .{ "duration", @import("interfaces").PerformanceServerTiming, "get_duration" },
-        .{ "description", @import("interfaces").PerformanceServerTiming, "get_description" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceServerTiming.implemented.get_name, .{ "name", @import("interfaces").PerformanceServerTiming, "get_name" } },
+        .{ @import("interfaces").PerformanceServerTiming.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceServerTiming, "get_duration" } },
+        .{ @import("interfaces").PerformanceServerTiming.implemented.get_description, .{ "description", @import("interfaces").PerformanceServerTiming, "get_description" } },
+    });
 
     const delegates = .{
-        .get_description = &get_description,
-        .get_duration = &get_duration,
-        .get_name = &get_name,
+        .get_description = if (implemented.get_description) &get_description else null,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
         .deinit = &deinit,
     };
@@ -174,14 +176,28 @@ pub const PerformanceServerTiming = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("PerformanceServerTimingImpl declares no get_name: PerformanceServerTiming.name is not implemented");
         return try PerformanceServerTimingImpl.get_name(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_duration) @compileError("PerformanceServerTimingImpl declares no get_duration: PerformanceServerTiming.duration is not implemented");
         return try PerformanceServerTimingImpl.get_duration(instance);
     }
 
     pub fn get_description(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_description) @compileError("PerformanceServerTimingImpl declares no get_description: PerformanceServerTiming.description is not implemented");
         return try PerformanceServerTimingImpl.get_description(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(PerformanceServerTimingImpl, "get_name"),
+        .get_duration = @hasDecl(PerformanceServerTimingImpl, "get_duration"),
+        .get_description = @hasDecl(PerformanceServerTimingImpl, "get_description"),
+        .call_toJSON = true,
+    };
 };

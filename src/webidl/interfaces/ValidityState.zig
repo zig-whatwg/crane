@@ -26,8 +26,9 @@ pub const ValidityState = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ValidityState", implemented, .{
             .{ "valueMissing", "get_valueMissing", null },
             .{ "typeMismatch", "get_typeMismatch", null },
             .{ "patternMismatch", "get_patternMismatch", null },
@@ -39,10 +40,11 @@ pub const ValidityState = struct {
             .{ "badInput", "get_badInput", null },
             .{ "customError", "get_customError", null },
             .{ "valid", "get_valid", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -51,7 +53,7 @@ pub const ValidityState = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ValidityState", implemented, .{
             .{ "valueMissing", "get_valueMissing", null },
             .{ "typeMismatch", "get_typeMismatch", null },
             .{ "patternMismatch", "get_patternMismatch", null },
@@ -63,10 +65,10 @@ pub const ValidityState = struct {
             .{ "badInput", "get_badInput", null },
             .{ "customError", "get_customError", null },
             .{ "valid", "get_valid", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ValidityState", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -80,17 +82,17 @@ pub const ValidityState = struct {
     );
 
     const delegates = .{
-        .get_badInput = &get_badInput,
-        .get_customError = &get_customError,
-        .get_patternMismatch = &get_patternMismatch,
-        .get_rangeOverflow = &get_rangeOverflow,
-        .get_rangeUnderflow = &get_rangeUnderflow,
-        .get_stepMismatch = &get_stepMismatch,
-        .get_tooLong = &get_tooLong,
-        .get_tooShort = &get_tooShort,
-        .get_typeMismatch = &get_typeMismatch,
-        .get_valid = &get_valid,
-        .get_valueMissing = &get_valueMissing,
+        .get_badInput = if (implemented.get_badInput) &get_badInput else null,
+        .get_customError = if (implemented.get_customError) &get_customError else null,
+        .get_patternMismatch = if (implemented.get_patternMismatch) &get_patternMismatch else null,
+        .get_rangeOverflow = if (implemented.get_rangeOverflow) &get_rangeOverflow else null,
+        .get_rangeUnderflow = if (implemented.get_rangeUnderflow) &get_rangeUnderflow else null,
+        .get_stepMismatch = if (implemented.get_stepMismatch) &get_stepMismatch else null,
+        .get_tooLong = if (implemented.get_tooLong) &get_tooLong else null,
+        .get_tooShort = if (implemented.get_tooShort) &get_tooShort else null,
+        .get_typeMismatch = if (implemented.get_typeMismatch) &get_typeMismatch else null,
+        .get_valid = if (implemented.get_valid) &get_valid else null,
+        .get_valueMissing = if (implemented.get_valueMissing) &get_valueMissing else null,
 
         .deinit = &deinit,
     };
@@ -181,46 +183,75 @@ pub const ValidityState = struct {
     }
 
     pub fn get_valueMissing(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_valueMissing) @compileError("ValidityStateImpl declares no get_valueMissing: ValidityState.valueMissing is not implemented");
         return try ValidityStateImpl.get_valueMissing(instance);
     }
 
     pub fn get_typeMismatch(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_typeMismatch) @compileError("ValidityStateImpl declares no get_typeMismatch: ValidityState.typeMismatch is not implemented");
         return try ValidityStateImpl.get_typeMismatch(instance);
     }
 
     pub fn get_patternMismatch(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_patternMismatch) @compileError("ValidityStateImpl declares no get_patternMismatch: ValidityState.patternMismatch is not implemented");
         return try ValidityStateImpl.get_patternMismatch(instance);
     }
 
     pub fn get_tooLong(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_tooLong) @compileError("ValidityStateImpl declares no get_tooLong: ValidityState.tooLong is not implemented");
         return try ValidityStateImpl.get_tooLong(instance);
     }
 
     pub fn get_tooShort(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_tooShort) @compileError("ValidityStateImpl declares no get_tooShort: ValidityState.tooShort is not implemented");
         return try ValidityStateImpl.get_tooShort(instance);
     }
 
     pub fn get_rangeUnderflow(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_rangeUnderflow) @compileError("ValidityStateImpl declares no get_rangeUnderflow: ValidityState.rangeUnderflow is not implemented");
         return try ValidityStateImpl.get_rangeUnderflow(instance);
     }
 
     pub fn get_rangeOverflow(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_rangeOverflow) @compileError("ValidityStateImpl declares no get_rangeOverflow: ValidityState.rangeOverflow is not implemented");
         return try ValidityStateImpl.get_rangeOverflow(instance);
     }
 
     pub fn get_stepMismatch(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_stepMismatch) @compileError("ValidityStateImpl declares no get_stepMismatch: ValidityState.stepMismatch is not implemented");
         return try ValidityStateImpl.get_stepMismatch(instance);
     }
 
     pub fn get_badInput(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_badInput) @compileError("ValidityStateImpl declares no get_badInput: ValidityState.badInput is not implemented");
         return try ValidityStateImpl.get_badInput(instance);
     }
 
     pub fn get_customError(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_customError) @compileError("ValidityStateImpl declares no get_customError: ValidityState.customError is not implemented");
         return try ValidityStateImpl.get_customError(instance);
     }
 
     pub fn get_valid(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_valid) @compileError("ValidityStateImpl declares no get_valid: ValidityState.valid is not implemented");
         return try ValidityStateImpl.get_valid(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_valueMissing = @hasDecl(ValidityStateImpl, "get_valueMissing"),
+        .get_typeMismatch = @hasDecl(ValidityStateImpl, "get_typeMismatch"),
+        .get_patternMismatch = @hasDecl(ValidityStateImpl, "get_patternMismatch"),
+        .get_tooLong = @hasDecl(ValidityStateImpl, "get_tooLong"),
+        .get_tooShort = @hasDecl(ValidityStateImpl, "get_tooShort"),
+        .get_rangeUnderflow = @hasDecl(ValidityStateImpl, "get_rangeUnderflow"),
+        .get_rangeOverflow = @hasDecl(ValidityStateImpl, "get_rangeOverflow"),
+        .get_stepMismatch = @hasDecl(ValidityStateImpl, "get_stepMismatch"),
+        .get_badInput = @hasDecl(ValidityStateImpl, "get_badInput"),
+        .get_customError = @hasDecl(ValidityStateImpl, "get_customError"),
+        .get_valid = @hasDecl(ValidityStateImpl, "get_valid"),
+    };
 };

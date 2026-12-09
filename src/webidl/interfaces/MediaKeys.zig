@@ -32,15 +32,17 @@ pub const MediaKeys = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaKeys", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createSession", "call_createSession", 0 },
             .{ "getStatusForPolicy", "call_getStatusForPolicy", 0 },
             .{ "setServerCertificate", "call_setServerCertificate", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,10 +55,10 @@ pub const MediaKeys = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("MediaKeys", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaKeys", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,9 +72,9 @@ pub const MediaKeys = struct {
     );
 
     const delegates = .{
-        .call_createSession = &call_createSession,
-        .call_getStatusForPolicy = &call_getStatusForPolicy,
-        .call_setServerCertificate = &call_setServerCertificate,
+        .call_createSession = if (implemented.call_createSession) &call_createSession else null,
+        .call_getStatusForPolicy = if (implemented.call_getStatusForPolicy) &call_getStatusForPolicy else null,
+        .call_setServerCertificate = if (implemented.call_setServerCertificate) &call_setServerCertificate else null,
 
         .deinit = &deinit,
     };
@@ -163,14 +165,20 @@ pub const MediaKeys = struct {
     }
 
     pub fn call_setServerCertificate(instance: *runtime.Instance, serverCertificate: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_setServerCertificate) @compileError("MediaKeysImpl declares no call_setServerCertificate: MediaKeys.setServerCertificate is not implemented");
+
         return try MediaKeysImpl.call_setServerCertificate(instance, serverCertificate);
     }
 
     pub fn call_createSession(instance: *runtime.Instance, sessionType: webidl.Opt(MediaKeySessionType)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createSession) @compileError("MediaKeysImpl declares no call_createSession: MediaKeys.createSession is not implemented");
+
         return try MediaKeysImpl.call_createSession(instance, sessionType);
     }
 
     pub fn call_getStatusForPolicy(instance: *runtime.Instance, policy: webidl.Opt(MediaKeysPolicy)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getStatusForPolicy) @compileError("MediaKeysImpl declares no call_getStatusForPolicy: MediaKeys.getStatusForPolicy is not implemented");
+
         return try MediaKeysImpl.call_getStatusForPolicy(instance, policy);
     }
 
@@ -179,5 +187,15 @@ pub const MediaKeys = struct {
     pub const promise_returning = .{
         "call_setServerCertificate",
         "call_getStatusForPolicy",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_setServerCertificate = @hasDecl(MediaKeysImpl, "call_setServerCertificate"),
+        .call_createSession = @hasDecl(MediaKeysImpl, "call_createSession"),
+        .call_getStatusForPolicy = @hasDecl(MediaKeysImpl, "call_getStatusForPolicy"),
     };
 };

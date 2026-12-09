@@ -98,8 +98,9 @@ pub const HTMLOutputElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLOutputElement", implemented, .{
             .{ "htmlFor", "get_htmlFor", "set_htmlFor" },
             .{ "form", "get_form", null },
             .{ "name", "get_name", "set_name" },
@@ -110,7 +111,7 @@ pub const HTMLOutputElement = struct {
             .{ "validity", "get_validity", null },
             .{ "validationMessage", "get_validationMessage", null },
             .{ "labels", "get_labels", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -124,12 +125,13 @@ pub const HTMLOutputElement = struct {
             .{ "htmlFor", "value" },
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "checkValidity", "call_checkValidity", 0 },
             .{ "reportValidity", "call_reportValidity", 0 },
             .{ "setCustomValidity", "call_setCustomValidity", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -259,7 +261,7 @@ pub const HTMLOutputElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLOutputElement", implemented, .{
             .{ "htmlFor", "get_htmlFor", "set_htmlFor" },
             .{ "form", "get_form", null },
             .{ "name", "get_name", "set_name" },
@@ -270,12 +272,12 @@ pub const HTMLOutputElement = struct {
             .{ "validity", "get_validity", null },
             .{ "validationMessage", "get_validationMessage", null },
             .{ "labels", "get_labels", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLOutputElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -293,25 +295,25 @@ pub const HTMLOutputElement = struct {
     );
 
     const delegates = .{
-        .get_defaultValue = &get_defaultValue,
-        .get_form = &get_form,
-        .get_htmlFor = &get_htmlFor,
-        .get_labels = &get_labels,
-        .get_name = &get_name,
-        .get_type = &get_type,
-        .get_validationMessage = &get_validationMessage,
-        .get_validity = &get_validity,
-        .get_value = &get_value,
-        .get_willValidate = &get_willValidate,
+        .get_defaultValue = if (implemented.get_defaultValue) &get_defaultValue else null,
+        .get_form = if (implemented.get_form) &get_form else null,
+        .get_htmlFor = if (implemented.get_htmlFor) &get_htmlFor else null,
+        .get_labels = if (implemented.get_labels) &get_labels else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_validationMessage = if (implemented.get_validationMessage) &get_validationMessage else null,
+        .get_validity = if (implemented.get_validity) &get_validity else null,
+        .get_value = if (implemented.get_value) &get_value else null,
+        .get_willValidate = if (implemented.get_willValidate) &get_willValidate else null,
 
-        .set_defaultValue = &set_defaultValue,
-        .set_htmlFor = &set_htmlFor,
-        .set_name = &set_name,
-        .set_value = &set_value,
+        .set_defaultValue = if (implemented.set_defaultValue) &set_defaultValue else null,
+        .set_htmlFor = if (implemented.set_htmlFor) &set_htmlFor else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_value = if (implemented.set_value) &set_value else null,
 
-        .call_checkValidity = &call_checkValidity,
-        .call_reportValidity = &call_reportValidity,
-        .call_setCustomValidity = &call_setCustomValidity,
+        .call_checkValidity = if (implemented.call_checkValidity) &call_checkValidity else null,
+        .call_reportValidity = if (implemented.call_reportValidity) &call_reportValidity else null,
+        .call_setCustomValidity = if (implemented.call_setCustomValidity) &call_setCustomValidity else null,
 
         .deinit = &deinit,
     };
@@ -410,6 +412,7 @@ pub const HTMLOutputElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLOutputElementImpl declares no call_constructor: HTMLOutputElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLOutputElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -453,6 +456,7 @@ pub const HTMLOutputElement = struct {
     }
 
     pub fn get_form(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_form) @compileError("HTMLOutputElementImpl declares no get_form: HTMLOutputElement.form is not implemented");
         return try HTMLOutputElementImpl.get_form(instance);
     }
 
@@ -473,16 +477,19 @@ pub const HTMLOutputElement = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("HTMLOutputElementImpl declares no get_type: HTMLOutputElement.type is not implemented");
         return try HTMLOutputElementImpl.get_type(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_defaultValue(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_defaultValue) @compileError("HTMLOutputElementImpl declares no get_defaultValue: HTMLOutputElement.defaultValue is not implemented");
         return try HTMLOutputElementImpl.get_defaultValue(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_defaultValue(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_defaultValue) @compileError("HTMLOutputElementImpl declares no set_defaultValue: HTMLOutputElement.defaultValue is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -492,11 +499,13 @@ pub const HTMLOutputElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_value(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_value) @compileError("HTMLOutputElementImpl declares no get_value: HTMLOutputElement.value is not implemented");
         return try HTMLOutputElementImpl.get_value(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_value(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_value) @compileError("HTMLOutputElementImpl declares no set_value: HTMLOutputElement.value is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -505,30 +514,38 @@ pub const HTMLOutputElement = struct {
     }
 
     pub fn get_willValidate(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_willValidate) @compileError("HTMLOutputElementImpl declares no get_willValidate: HTMLOutputElement.willValidate is not implemented");
         return try HTMLOutputElementImpl.get_willValidate(instance);
     }
 
     pub fn get_validity(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_validity) @compileError("HTMLOutputElementImpl declares no get_validity: HTMLOutputElement.validity is not implemented");
         return try HTMLOutputElementImpl.get_validity(instance);
     }
 
     pub fn get_validationMessage(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_validationMessage) @compileError("HTMLOutputElementImpl declares no get_validationMessage: HTMLOutputElement.validationMessage is not implemented");
         return try HTMLOutputElementImpl.get_validationMessage(instance);
     }
 
     pub fn get_labels(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_labels) @compileError("HTMLOutputElementImpl declares no get_labels: HTMLOutputElement.labels is not implemented");
         return try HTMLOutputElementImpl.get_labels(instance);
     }
 
     pub fn call_setCustomValidity(instance: *runtime.Instance, @"error": runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setCustomValidity) @compileError("HTMLOutputElementImpl declares no call_setCustomValidity: HTMLOutputElement.setCustomValidity is not implemented");
+
         return try HTMLOutputElementImpl.call_setCustomValidity(instance, @"error");
     }
 
     pub fn call_reportValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_reportValidity) @compileError("HTMLOutputElementImpl declares no call_reportValidity: HTMLOutputElement.reportValidity is not implemented");
         return try HTMLOutputElementImpl.call_reportValidity(instance);
     }
 
     pub fn call_checkValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_checkValidity) @compileError("HTMLOutputElementImpl declares no call_checkValidity: HTMLOutputElement.checkValidity is not implemented");
         return try HTMLOutputElementImpl.call_checkValidity(instance);
     }
 
@@ -540,5 +557,30 @@ pub const HTMLOutputElement = struct {
         "set_name",
         "set_defaultValue",
         "set_value",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_htmlFor = true,
+        .set_htmlFor = true,
+        .get_form = @hasDecl(HTMLOutputElementImpl, "get_form"),
+        .get_name = true,
+        .set_name = true,
+        .get_type = @hasDecl(HTMLOutputElementImpl, "get_type"),
+        .get_defaultValue = @hasDecl(HTMLOutputElementImpl, "get_defaultValue"),
+        .set_defaultValue = @hasDecl(HTMLOutputElementImpl, "set_defaultValue"),
+        .get_value = @hasDecl(HTMLOutputElementImpl, "get_value"),
+        .set_value = @hasDecl(HTMLOutputElementImpl, "set_value"),
+        .get_willValidate = @hasDecl(HTMLOutputElementImpl, "get_willValidate"),
+        .get_validity = @hasDecl(HTMLOutputElementImpl, "get_validity"),
+        .get_validationMessage = @hasDecl(HTMLOutputElementImpl, "get_validationMessage"),
+        .get_labels = @hasDecl(HTMLOutputElementImpl, "get_labels"),
+        .call_setCustomValidity = @hasDecl(HTMLOutputElementImpl, "call_setCustomValidity"),
+        .call_reportValidity = @hasDecl(HTMLOutputElementImpl, "call_reportValidity"),
+        .call_checkValidity = @hasDecl(HTMLOutputElementImpl, "call_checkValidity"),
+        .call_constructor = @hasDecl(HTMLOutputElementImpl, "call_constructor"),
     };
 };

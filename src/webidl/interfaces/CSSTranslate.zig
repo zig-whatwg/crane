@@ -36,15 +36,17 @@ pub const CSSTranslate = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSTranslate", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "z", "get_z", "set_z" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -55,16 +57,16 @@ pub const CSSTranslate = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSTranslate", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "z", "get_z", "set_z" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSTranslate", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -76,13 +78,13 @@ pub const CSSTranslate = struct {
     );
 
     const delegates = .{
-        .get_x = &get_x,
-        .get_y = &get_y,
-        .get_z = &get_z,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
+        .get_z = if (implemented.get_z) &get_z else null,
 
-        .set_x = &set_x,
-        .set_y = &set_y,
-        .set_z = &set_z,
+        .set_x = if (implemented.set_x) &set_x else null,
+        .set_y = if (implemented.set_y) &set_y else null,
+        .set_z = if (implemented.set_z) &set_z else null,
 
         .deinit = &deinit,
     };
@@ -180,6 +182,7 @@ pub const CSSTranslate = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, x: *runtime.Instance, y: *runtime.Instance, z: webidl.Opt(*runtime.Instance)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSTranslateImpl declares no call_constructor: CSSTranslate's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSTranslateImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -206,26 +209,32 @@ pub const CSSTranslate = struct {
     };
 
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x) @compileError("CSSTranslateImpl declares no get_x: CSSTranslate.x is not implemented");
         return try CSSTranslateImpl.get_x(instance);
     }
 
     pub fn set_x(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_x) @compileError("CSSTranslateImpl declares no set_x: CSSTranslate.x is not implemented");
         try CSSTranslateImpl.set_x(instance, value);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y) @compileError("CSSTranslateImpl declares no get_y: CSSTranslate.y is not implemented");
         return try CSSTranslateImpl.get_y(instance);
     }
 
     pub fn set_y(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_y) @compileError("CSSTranslateImpl declares no set_y: CSSTranslate.y is not implemented");
         try CSSTranslateImpl.set_y(instance, value);
     }
 
     pub fn get_z(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_z) @compileError("CSSTranslateImpl declares no get_z: CSSTranslate.z is not implemented");
         return try CSSTranslateImpl.get_z(instance);
     }
 
     pub fn set_z(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_z) @compileError("CSSTranslateImpl declares no set_z: CSSTranslate.z is not implemented");
         try CSSTranslateImpl.set_z(instance, value);
     }
 
@@ -237,5 +246,19 @@ pub const CSSTranslate = struct {
         .{ "set_x", 0, "CSSNumericValue" },
         .{ "set_y", 0, "CSSNumericValue" },
         .{ "set_z", 0, "CSSNumericValue" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(CSSTranslateImpl, "get_x"),
+        .set_x = @hasDecl(CSSTranslateImpl, "set_x"),
+        .get_y = @hasDecl(CSSTranslateImpl, "get_y"),
+        .set_y = @hasDecl(CSSTranslateImpl, "set_y"),
+        .get_z = @hasDecl(CSSTranslateImpl, "get_z"),
+        .set_z = @hasDecl(CSSTranslateImpl, "set_z"),
+        .call_constructor = @hasDecl(CSSTranslateImpl, "call_constructor"),
     };
 };

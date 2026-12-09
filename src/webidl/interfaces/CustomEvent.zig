@@ -33,15 +33,17 @@ pub const CustomEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CustomEvent", implemented, .{
             .{ "detail", "get_detail", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "initCustomEvent", "call_initCustomEvent", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,14 +60,14 @@ pub const CustomEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CustomEvent", implemented, .{
             .{ "detail", "get_detail", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CustomEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -77,9 +79,9 @@ pub const CustomEvent = struct {
     );
 
     const delegates = .{
-        .get_detail = &get_detail,
+        .get_detail = if (implemented.get_detail) &get_detail else null,
 
-        .call_initCustomEvent = &call_initCustomEvent,
+        .call_initCustomEvent = if (implemented.call_initCustomEvent) &call_initCustomEvent else null,
 
         .deinit = &deinit,
     };
@@ -177,6 +179,7 @@ pub const CustomEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(CustomEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CustomEventImpl declares no call_constructor: CustomEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CustomEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -194,10 +197,23 @@ pub const CustomEvent = struct {
     }
 
     pub fn get_detail(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_detail) @compileError("CustomEventImpl declares no get_detail: CustomEvent.detail is not implemented");
         return try CustomEventImpl.get_detail(instance);
     }
 
     pub fn call_initCustomEvent(instance: *runtime.Instance, @"type": runtime.DOMString, bubbles: webidl.Opt(bool), cancelable: webidl.Opt(bool), detail: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_initCustomEvent) @compileError("CustomEventImpl declares no call_initCustomEvent: CustomEvent.initCustomEvent is not implemented");
+
         return try CustomEventImpl.call_initCustomEvent(instance, @"type", bubbles, cancelable, detail);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_detail = @hasDecl(CustomEventImpl, "get_detail"),
+        .call_initCustomEvent = @hasDecl(CustomEventImpl, "call_initCustomEvent"),
+        .call_constructor = @hasDecl(CustomEventImpl, "call_constructor"),
+    };
 };

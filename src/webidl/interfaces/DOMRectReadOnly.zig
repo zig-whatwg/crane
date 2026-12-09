@@ -31,8 +31,9 @@ pub const DOMRectReadOnly = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DOMRectReadOnly", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
@@ -41,17 +42,18 @@ pub const DOMRectReadOnly = struct {
             .{ "right", "get_right", null },
             .{ "bottom", "get_bottom", null },
             .{ "left", "get_left", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "fromRect", "call_static_fromRect", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -63,7 +65,7 @@ pub const DOMRectReadOnly = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DOMRectReadOnly", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
@@ -72,12 +74,12 @@ pub const DOMRectReadOnly = struct {
             .{ "right", "get_right", null },
             .{ "bottom", "get_bottom", null },
             .{ "left", "get_left", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DOMRectReadOnly", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -94,26 +96,26 @@ pub const DOMRectReadOnly = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "x", @import("interfaces").DOMRectReadOnly, "get_x" },
-        .{ "y", @import("interfaces").DOMRectReadOnly, "get_y" },
-        .{ "width", @import("interfaces").DOMRectReadOnly, "get_width" },
-        .{ "height", @import("interfaces").DOMRectReadOnly, "get_height" },
-        .{ "top", @import("interfaces").DOMRectReadOnly, "get_top" },
-        .{ "right", @import("interfaces").DOMRectReadOnly, "get_right" },
-        .{ "bottom", @import("interfaces").DOMRectReadOnly, "get_bottom" },
-        .{ "left", @import("interfaces").DOMRectReadOnly, "get_left" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").DOMRectReadOnly.implemented.get_x, .{ "x", @import("interfaces").DOMRectReadOnly, "get_x" } },
+        .{ @import("interfaces").DOMRectReadOnly.implemented.get_y, .{ "y", @import("interfaces").DOMRectReadOnly, "get_y" } },
+        .{ @import("interfaces").DOMRectReadOnly.implemented.get_width, .{ "width", @import("interfaces").DOMRectReadOnly, "get_width" } },
+        .{ @import("interfaces").DOMRectReadOnly.implemented.get_height, .{ "height", @import("interfaces").DOMRectReadOnly, "get_height" } },
+        .{ @import("interfaces").DOMRectReadOnly.implemented.get_top, .{ "top", @import("interfaces").DOMRectReadOnly, "get_top" } },
+        .{ @import("interfaces").DOMRectReadOnly.implemented.get_right, .{ "right", @import("interfaces").DOMRectReadOnly, "get_right" } },
+        .{ @import("interfaces").DOMRectReadOnly.implemented.get_bottom, .{ "bottom", @import("interfaces").DOMRectReadOnly, "get_bottom" } },
+        .{ @import("interfaces").DOMRectReadOnly.implemented.get_left, .{ "left", @import("interfaces").DOMRectReadOnly, "get_left" } },
+    });
 
     const delegates = .{
-        .get_bottom = &get_bottom,
-        .get_height = &get_height,
-        .get_left = &get_left,
-        .get_right = &get_right,
-        .get_top = &get_top,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_bottom = if (implemented.get_bottom) &get_bottom else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_left = if (implemented.get_left) &get_left else null,
+        .get_right = if (implemented.get_right) &get_right else null,
+        .get_top = if (implemented.get_top) &get_top else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -246,6 +248,7 @@ pub const DOMRectReadOnly = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, x: webidl.Opt(f64), y: webidl.Opt(f64), width: webidl.Opt(f64), height: webidl.Opt(f64)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DOMRectReadOnlyImpl declares no call_constructor: DOMRectReadOnly's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DOMRectReadOnlyImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -263,39 +266,48 @@ pub const DOMRectReadOnly = struct {
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_x) @compileError("DOMRectReadOnlyImpl declares no get_x: DOMRectReadOnly.x is not implemented");
         return try DOMRectReadOnlyImpl.get_x(instance);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_y) @compileError("DOMRectReadOnlyImpl declares no get_y: DOMRectReadOnly.y is not implemented");
         return try DOMRectReadOnlyImpl.get_y(instance);
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_width) @compileError("DOMRectReadOnlyImpl declares no get_width: DOMRectReadOnly.width is not implemented");
         return try DOMRectReadOnlyImpl.get_width(instance);
     }
 
     pub fn get_height(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_height) @compileError("DOMRectReadOnlyImpl declares no get_height: DOMRectReadOnly.height is not implemented");
         return try DOMRectReadOnlyImpl.get_height(instance);
     }
 
     pub fn get_top(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_top) @compileError("DOMRectReadOnlyImpl declares no get_top: DOMRectReadOnly.top is not implemented");
         return try DOMRectReadOnlyImpl.get_top(instance);
     }
 
     pub fn get_right(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_right) @compileError("DOMRectReadOnlyImpl declares no get_right: DOMRectReadOnly.right is not implemented");
         return try DOMRectReadOnlyImpl.get_right(instance);
     }
 
     pub fn get_bottom(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_bottom) @compileError("DOMRectReadOnlyImpl declares no get_bottom: DOMRectReadOnly.bottom is not implemented");
         return try DOMRectReadOnlyImpl.get_bottom(instance);
     }
 
     pub fn get_left(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_left) @compileError("DOMRectReadOnlyImpl declares no get_left: DOMRectReadOnly.left is not implemented");
         return try DOMRectReadOnlyImpl.get_left(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_static_fromRect(instance: *runtime.Instance, other: webidl.Opt(DOMRectInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_fromRect) @compileError("DOMRectReadOnlyImpl declares no call_static_fromRect: DOMRectReadOnly.fromRect is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DOMRectReadOnlyImpl.call_static_fromRect(instance, other);
@@ -305,5 +317,23 @@ pub const DOMRectReadOnly = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_static_fromRect",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(DOMRectReadOnlyImpl, "get_x"),
+        .get_y = @hasDecl(DOMRectReadOnlyImpl, "get_y"),
+        .get_width = @hasDecl(DOMRectReadOnlyImpl, "get_width"),
+        .get_height = @hasDecl(DOMRectReadOnlyImpl, "get_height"),
+        .get_top = @hasDecl(DOMRectReadOnlyImpl, "get_top"),
+        .get_right = @hasDecl(DOMRectReadOnlyImpl, "get_right"),
+        .get_bottom = @hasDecl(DOMRectReadOnlyImpl, "get_bottom"),
+        .get_left = @hasDecl(DOMRectReadOnlyImpl, "get_left"),
+        .call_toJSON = true,
+        .call_static_fromRect = @hasDecl(DOMRectReadOnlyImpl, "call_static_fromRect"),
+        .call_constructor = @hasDecl(DOMRectReadOnlyImpl, "call_constructor"),
     };
 };

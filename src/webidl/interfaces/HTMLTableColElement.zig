@@ -96,18 +96,20 @@ pub const HTMLTableColElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLTableColElement", implemented, .{
             .{ "span", "get_span", "set_span" },
             .{ "align", "get_align", "set_align" },
             .{ "ch", "get_ch", "set_ch" },
             .{ "chOff", "get_chOff", "set_chOff" },
             .{ "vAlign", "get_vAlign", "set_vAlign" },
             .{ "width", "get_width", "set_width" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -233,19 +235,19 @@ pub const HTMLTableColElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLTableColElement", implemented, .{
             .{ "span", "get_span", "set_span" },
             .{ "align", "get_align", "set_align" },
             .{ "ch", "get_ch", "set_ch" },
             .{ "chOff", "get_chOff", "set_chOff" },
             .{ "vAlign", "get_vAlign", "set_vAlign" },
             .{ "width", "get_width", "set_width" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLTableColElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -262,19 +264,19 @@ pub const HTMLTableColElement = struct {
     );
 
     const delegates = .{
-        .get_align = &get_align,
-        .get_ch = &get_ch,
-        .get_chOff = &get_chOff,
-        .get_span = &get_span,
-        .get_vAlign = &get_vAlign,
-        .get_width = &get_width,
+        .get_align = if (implemented.get_align) &get_align else null,
+        .get_ch = if (implemented.get_ch) &get_ch else null,
+        .get_chOff = if (implemented.get_chOff) &get_chOff else null,
+        .get_span = if (implemented.get_span) &get_span else null,
+        .get_vAlign = if (implemented.get_vAlign) &get_vAlign else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_align = &set_align,
-        .set_ch = &set_ch,
-        .set_chOff = &set_chOff,
-        .set_span = &set_span,
-        .set_vAlign = &set_vAlign,
-        .set_width = &set_width,
+        .set_align = if (implemented.set_align) &set_align else null,
+        .set_ch = if (implemented.set_ch) &set_ch else null,
+        .set_chOff = if (implemented.set_chOff) &set_chOff else null,
+        .set_span = if (implemented.set_span) &set_span else null,
+        .set_vAlign = if (implemented.set_vAlign) &set_vAlign else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
         .deinit = &deinit,
     };
@@ -372,6 +374,7 @@ pub const HTMLTableColElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLTableColElementImpl declares no call_constructor: HTMLTableColElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLTableColElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -497,5 +500,25 @@ pub const HTMLTableColElement = struct {
         "set_chOff",
         "set_vAlign",
         "set_width",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_span = true,
+        .set_span = true,
+        .get_align = true,
+        .set_align = true,
+        .get_ch = true,
+        .set_ch = true,
+        .get_chOff = true,
+        .set_chOff = true,
+        .get_vAlign = true,
+        .set_vAlign = true,
+        .get_width = true,
+        .set_width = true,
+        .call_constructor = @hasDecl(HTMLTableColElementImpl, "call_constructor"),
     };
 };

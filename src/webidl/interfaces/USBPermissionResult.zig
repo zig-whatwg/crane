@@ -45,10 +45,11 @@ pub const USBPermissionResult = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("USBPermissionResult", implemented, .{
             .{ "devices", "get_devices", "set_devices" },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -56,8 +57,9 @@ pub const USBPermissionResult = struct {
             "devices",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -71,12 +73,12 @@ pub const USBPermissionResult = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("USBPermissionResult", implemented, .{
             .{ "devices", "get_devices", "set_devices" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("USBPermissionResult", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -90,9 +92,9 @@ pub const USBPermissionResult = struct {
     );
 
     const delegates = .{
-        .get_devices = &get_devices,
+        .get_devices = if (implemented.get_devices) &get_devices else null,
 
-        .set_devices = &set_devices,
+        .set_devices = if (implemented.set_devices) &set_devices else null,
 
         .deinit = &deinit,
     };
@@ -185,10 +187,12 @@ pub const USBPermissionResult = struct {
     }
 
     pub fn get_devices(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_devices) @compileError("USBPermissionResultImpl declares no get_devices: USBPermissionResult.devices is not implemented");
         return try USBPermissionResultImpl.get_devices(instance);
     }
 
     pub fn set_devices(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_devices) @compileError("USBPermissionResultImpl declares no set_devices: USBPermissionResult.devices is not implemented");
         try USBPermissionResultImpl.set_devices(instance, value);
     }
 
@@ -198,5 +202,14 @@ pub const USBPermissionResult = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_devices", 0, "USBDevice" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_devices = @hasDecl(USBPermissionResultImpl, "get_devices"),
+        .set_devices = @hasDecl(USBPermissionResultImpl, "set_devices"),
     };
 };

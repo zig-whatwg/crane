@@ -36,15 +36,17 @@ pub const CSSApplyBlockRule = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSApplyBlockRule", implemented, .{
             .{ "name", "get_name", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getArguments", "call_getArguments", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,12 +60,12 @@ pub const CSSApplyBlockRule = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSApplyBlockRule", implemented, .{
             .{ "name", "get_name", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSApplyBlockRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -77,9 +79,9 @@ pub const CSSApplyBlockRule = struct {
     );
 
     const delegates = .{
-        .get_name = &get_name,
+        .get_name = if (implemented.get_name) &get_name else null,
 
-        .call_getArguments = &call_getArguments,
+        .call_getArguments = if (implemented.call_getArguments) &call_getArguments else null,
 
         .deinit = &deinit,
     };
@@ -172,10 +174,21 @@ pub const CSSApplyBlockRule = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_name) @compileError("CSSApplyBlockRuleImpl declares no get_name: CSSApplyBlockRule.name is not implemented");
         return try CSSApplyBlockRuleImpl.get_name(instance);
     }
 
     pub fn call_getArguments(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getArguments) @compileError("CSSApplyBlockRuleImpl declares no call_getArguments: CSSApplyBlockRule.getArguments is not implemented");
         return try CSSApplyBlockRuleImpl.call_getArguments(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(CSSApplyBlockRuleImpl, "get_name"),
+        .call_getArguments = @hasDecl(CSSApplyBlockRuleImpl, "call_getArguments"),
+    };
 };

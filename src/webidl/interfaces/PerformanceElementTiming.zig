@@ -36,8 +36,9 @@ pub const PerformanceElementTiming = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceElementTiming", implemented, .{
             .{ "renderTime", "get_renderTime", null },
             .{ "loadTime", "get_loadTime", null },
             .{ "intersectionRect", "get_intersectionRect", null },
@@ -49,12 +50,13 @@ pub const PerformanceElementTiming = struct {
             .{ "url", "get_url", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -65,7 +67,7 @@ pub const PerformanceElementTiming = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PerformanceElementTiming", implemented, .{
             .{ "renderTime", "get_renderTime", null },
             .{ "loadTime", "get_loadTime", null },
             .{ "intersectionRect", "get_intersectionRect", null },
@@ -77,10 +79,10 @@ pub const PerformanceElementTiming = struct {
             .{ "url", "get_url", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceElementTiming", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -100,37 +102,37 @@ pub const PerformanceElementTiming = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-        .{ "renderTime", @import("interfaces").PerformanceElementTiming, "get_renderTime" },
-        .{ "loadTime", @import("interfaces").PerformanceElementTiming, "get_loadTime" },
-        .{ "intersectionRect", @import("interfaces").PerformanceElementTiming, "get_intersectionRect" },
-        .{ "identifier", @import("interfaces").PerformanceElementTiming, "get_identifier" },
-        .{ "naturalWidth", @import("interfaces").PerformanceElementTiming, "get_naturalWidth" },
-        .{ "naturalHeight", @import("interfaces").PerformanceElementTiming, "get_naturalHeight" },
-        .{ "id", @import("interfaces").PerformanceElementTiming, "get_id" },
-        .{ "url", @import("interfaces").PerformanceElementTiming, "get_url" },
-        .{ "paintTime", @import("interfaces").PerformanceElementTiming, "get_paintTime" },
-        .{ "presentationTime", @import("interfaces").PerformanceElementTiming, "get_presentationTime" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+        .{ @import("interfaces").PerformanceElementTiming.implemented.get_renderTime, .{ "renderTime", @import("interfaces").PerformanceElementTiming, "get_renderTime" } },
+        .{ @import("interfaces").PerformanceElementTiming.implemented.get_loadTime, .{ "loadTime", @import("interfaces").PerformanceElementTiming, "get_loadTime" } },
+        .{ @import("interfaces").PerformanceElementTiming.implemented.get_intersectionRect, .{ "intersectionRect", @import("interfaces").PerformanceElementTiming, "get_intersectionRect" } },
+        .{ @import("interfaces").PerformanceElementTiming.implemented.get_identifier, .{ "identifier", @import("interfaces").PerformanceElementTiming, "get_identifier" } },
+        .{ @import("interfaces").PerformanceElementTiming.implemented.get_naturalWidth, .{ "naturalWidth", @import("interfaces").PerformanceElementTiming, "get_naturalWidth" } },
+        .{ @import("interfaces").PerformanceElementTiming.implemented.get_naturalHeight, .{ "naturalHeight", @import("interfaces").PerformanceElementTiming, "get_naturalHeight" } },
+        .{ @import("interfaces").PerformanceElementTiming.implemented.get_id, .{ "id", @import("interfaces").PerformanceElementTiming, "get_id" } },
+        .{ @import("interfaces").PerformanceElementTiming.implemented.get_url, .{ "url", @import("interfaces").PerformanceElementTiming, "get_url" } },
+        .{ @import("interfaces").PerformanceElementTiming.implemented.get_paintTime, .{ "paintTime", @import("interfaces").PerformanceElementTiming, "get_paintTime" } },
+        .{ @import("interfaces").PerformanceElementTiming.implemented.get_presentationTime, .{ "presentationTime", @import("interfaces").PerformanceElementTiming, "get_presentationTime" } },
+    });
 
     const delegates = .{
-        .get_element = &get_element,
-        .get_id = &get_id,
-        .get_identifier = &get_identifier,
-        .get_intersectionRect = &get_intersectionRect,
-        .get_loadTime = &get_loadTime,
-        .get_naturalHeight = &get_naturalHeight,
-        .get_naturalWidth = &get_naturalWidth,
-        .get_paintTime = &get_paintTime,
-        .get_presentationTime = &get_presentationTime,
-        .get_renderTime = &get_renderTime,
-        .get_url = &get_url,
+        .get_element = if (implemented.get_element) &get_element else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_identifier = if (implemented.get_identifier) &get_identifier else null,
+        .get_intersectionRect = if (implemented.get_intersectionRect) &get_intersectionRect else null,
+        .get_loadTime = if (implemented.get_loadTime) &get_loadTime else null,
+        .get_naturalHeight = if (implemented.get_naturalHeight) &get_naturalHeight else null,
+        .get_naturalWidth = if (implemented.get_naturalWidth) &get_naturalWidth else null,
+        .get_paintTime = if (implemented.get_paintTime) &get_paintTime else null,
+        .get_presentationTime = if (implemented.get_presentationTime) &get_presentationTime else null,
+        .get_renderTime = if (implemented.get_renderTime) &get_renderTime else null,
+        .get_url = if (implemented.get_url) &get_url else null,
 
         .deinit = &deinit,
     };
@@ -223,38 +225,47 @@ pub const PerformanceElementTiming = struct {
     }
 
     pub fn get_renderTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_renderTime) @compileError("PerformanceElementTimingImpl declares no get_renderTime: PerformanceElementTiming.renderTime is not implemented");
         return try PerformanceElementTimingImpl.get_renderTime(instance);
     }
 
     pub fn get_loadTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_loadTime) @compileError("PerformanceElementTimingImpl declares no get_loadTime: PerformanceElementTiming.loadTime is not implemented");
         return try PerformanceElementTimingImpl.get_loadTime(instance);
     }
 
     pub fn get_intersectionRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_intersectionRect) @compileError("PerformanceElementTimingImpl declares no get_intersectionRect: PerformanceElementTiming.intersectionRect is not implemented");
         return try PerformanceElementTimingImpl.get_intersectionRect(instance);
     }
 
     pub fn get_identifier(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_identifier) @compileError("PerformanceElementTimingImpl declares no get_identifier: PerformanceElementTiming.identifier is not implemented");
         return try PerformanceElementTimingImpl.get_identifier(instance);
     }
 
     pub fn get_naturalWidth(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_naturalWidth) @compileError("PerformanceElementTimingImpl declares no get_naturalWidth: PerformanceElementTiming.naturalWidth is not implemented");
         return try PerformanceElementTimingImpl.get_naturalWidth(instance);
     }
 
     pub fn get_naturalHeight(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_naturalHeight) @compileError("PerformanceElementTimingImpl declares no get_naturalHeight: PerformanceElementTiming.naturalHeight is not implemented");
         return try PerformanceElementTimingImpl.get_naturalHeight(instance);
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("PerformanceElementTimingImpl declares no get_id: PerformanceElementTiming.id is not implemented");
         return try PerformanceElementTimingImpl.get_id(instance);
     }
 
     pub fn get_element(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_element) @compileError("PerformanceElementTimingImpl declares no get_element: PerformanceElementTiming.element is not implemented");
         return try PerformanceElementTimingImpl.get_element(instance);
     }
 
     pub fn get_url(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_url) @compileError("PerformanceElementTimingImpl declares no get_url: PerformanceElementTiming.url is not implemented");
         return try PerformanceElementTimingImpl.get_url(instance);
     }
 
@@ -263,4 +274,23 @@ pub const PerformanceElementTiming = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub const get_presentationTime = mixins.PaintTimingMixin.get_presentationTime;
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_renderTime = @hasDecl(PerformanceElementTimingImpl, "get_renderTime"),
+        .get_loadTime = @hasDecl(PerformanceElementTimingImpl, "get_loadTime"),
+        .get_intersectionRect = @hasDecl(PerformanceElementTimingImpl, "get_intersectionRect"),
+        .get_identifier = @hasDecl(PerformanceElementTimingImpl, "get_identifier"),
+        .get_naturalWidth = @hasDecl(PerformanceElementTimingImpl, "get_naturalWidth"),
+        .get_naturalHeight = @hasDecl(PerformanceElementTimingImpl, "get_naturalHeight"),
+        .get_id = @hasDecl(PerformanceElementTimingImpl, "get_id"),
+        .get_element = @hasDecl(PerformanceElementTimingImpl, "get_element"),
+        .get_url = @hasDecl(PerformanceElementTimingImpl, "get_url"),
+        .get_paintTime = mixins.PaintTimingMixin.implemented.get_paintTime,
+        .get_presentationTime = mixins.PaintTimingMixin.implemented.get_presentationTime,
+        .call_toJSON = true,
+    };
 };

@@ -38,18 +38,20 @@ pub const VirtualKeyboard = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("VirtualKeyboard", implemented, .{
             .{ "boundingRect", "get_boundingRect", null },
             .{ "overlaysContent", "get_overlaysContent", "set_overlaysContent" },
             .{ "ongeometrychange", "get_ongeometrychange", "set_ongeometrychange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "show", "call_show", 0 },
             .{ "hide", "call_hide", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -66,14 +68,14 @@ pub const VirtualKeyboard = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("VirtualKeyboard", implemented, .{
             .{ "boundingRect", "get_boundingRect", null },
             .{ "overlaysContent", "get_overlaysContent", "set_overlaysContent" },
             .{ "ongeometrychange", "get_ongeometrychange", "set_ongeometrychange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("VirtualKeyboard", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -87,15 +89,15 @@ pub const VirtualKeyboard = struct {
     );
 
     const delegates = .{
-        .get_boundingRect = &get_boundingRect,
-        .get_ongeometrychange = &get_ongeometrychange,
-        .get_overlaysContent = &get_overlaysContent,
+        .get_boundingRect = if (implemented.get_boundingRect) &get_boundingRect else null,
+        .get_ongeometrychange = if (implemented.get_ongeometrychange) &get_ongeometrychange else null,
+        .get_overlaysContent = if (implemented.get_overlaysContent) &get_overlaysContent else null,
 
-        .set_ongeometrychange = &set_ongeometrychange,
-        .set_overlaysContent = &set_overlaysContent,
+        .set_ongeometrychange = if (implemented.set_ongeometrychange) &set_ongeometrychange else null,
+        .set_overlaysContent = if (implemented.set_overlaysContent) &set_overlaysContent else null,
 
-        .call_hide = &call_hide,
-        .call_show = &call_show,
+        .call_hide = if (implemented.call_hide) &call_hide else null,
+        .call_show = if (implemented.call_show) &call_show else null,
 
         .deinit = &deinit,
     };
@@ -188,14 +190,17 @@ pub const VirtualKeyboard = struct {
     }
 
     pub fn get_boundingRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_boundingRect) @compileError("VirtualKeyboardImpl declares no get_boundingRect: VirtualKeyboard.boundingRect is not implemented");
         return try VirtualKeyboardImpl.get_boundingRect(instance);
     }
 
     pub fn get_overlaysContent(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_overlaysContent) @compileError("VirtualKeyboardImpl declares no get_overlaysContent: VirtualKeyboard.overlaysContent is not implemented");
         return try VirtualKeyboardImpl.get_overlaysContent(instance);
     }
 
     pub fn set_overlaysContent(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_overlaysContent) @compileError("VirtualKeyboardImpl declares no set_overlaysContent: VirtualKeyboard.overlaysContent is not implemented");
         try VirtualKeyboardImpl.set_overlaysContent(instance, value);
     }
 
@@ -212,13 +217,29 @@ pub const VirtualKeyboard = struct {
     }
 
     pub fn call_show(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_show) @compileError("VirtualKeyboardImpl declares no call_show: VirtualKeyboard.show is not implemented");
         return try VirtualKeyboardImpl.call_show(instance);
     }
 
     pub fn call_hide(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_hide) @compileError("VirtualKeyboardImpl declares no call_hide: VirtualKeyboard.hide is not implemented");
         return try VirtualKeyboardImpl.call_hide(instance);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_ongeometrychange"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_boundingRect = @hasDecl(VirtualKeyboardImpl, "get_boundingRect"),
+        .get_overlaysContent = @hasDecl(VirtualKeyboardImpl, "get_overlaysContent"),
+        .set_overlaysContent = @hasDecl(VirtualKeyboardImpl, "set_overlaysContent"),
+        .get_ongeometrychange = true,
+        .set_ongeometrychange = true,
+        .call_show = @hasDecl(VirtualKeyboardImpl, "call_show"),
+        .call_hide = @hasDecl(VirtualKeyboardImpl, "call_hide"),
+    };
 };

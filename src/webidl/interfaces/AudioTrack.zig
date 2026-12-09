@@ -28,18 +28,20 @@ pub const AudioTrack = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioTrack", implemented, .{
             .{ "id", "get_id", null },
             .{ "kind", "get_kind", null },
             .{ "label", "get_label", null },
             .{ "language", "get_language", null },
             .{ "enabled", "get_enabled", "set_enabled" },
             .{ "sourceBuffer", "get_sourceBuffer", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -48,17 +50,17 @@ pub const AudioTrack = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioTrack", implemented, .{
             .{ "id", "get_id", null },
             .{ "kind", "get_kind", null },
             .{ "label", "get_label", null },
             .{ "language", "get_language", null },
             .{ "enabled", "get_enabled", "set_enabled" },
             .{ "sourceBuffer", "get_sourceBuffer", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioTrack", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -76,14 +78,14 @@ pub const AudioTrack = struct {
     );
 
     const delegates = .{
-        .get_enabled = &get_enabled,
-        .get_id = &get_id,
-        .get_kind = &get_kind,
-        .get_label = &get_label,
-        .get_language = &get_language,
-        .get_sourceBuffer = &get_sourceBuffer,
+        .get_enabled = if (implemented.get_enabled) &get_enabled else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_kind = if (implemented.get_kind) &get_kind else null,
+        .get_label = if (implemented.get_label) &get_label else null,
+        .get_language = if (implemented.get_language) &get_language else null,
+        .get_sourceBuffer = if (implemented.get_sourceBuffer) &get_sourceBuffer else null,
 
-        .set_enabled = &set_enabled,
+        .set_enabled = if (implemented.set_enabled) &set_enabled else null,
 
         .deinit = &deinit,
     };
@@ -174,31 +176,52 @@ pub const AudioTrack = struct {
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("AudioTrackImpl declares no get_id: AudioTrack.id is not implemented");
         return try AudioTrackImpl.get_id(instance);
     }
 
     pub fn get_kind(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_kind) @compileError("AudioTrackImpl declares no get_kind: AudioTrack.kind is not implemented");
         return try AudioTrackImpl.get_kind(instance);
     }
 
     pub fn get_label(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_label) @compileError("AudioTrackImpl declares no get_label: AudioTrack.label is not implemented");
         return try AudioTrackImpl.get_label(instance);
     }
 
     pub fn get_language(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_language) @compileError("AudioTrackImpl declares no get_language: AudioTrack.language is not implemented");
         return try AudioTrackImpl.get_language(instance);
     }
 
     pub fn get_enabled(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_enabled) @compileError("AudioTrackImpl declares no get_enabled: AudioTrack.enabled is not implemented");
         return try AudioTrackImpl.get_enabled(instance);
     }
 
     pub fn set_enabled(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_enabled) @compileError("AudioTrackImpl declares no set_enabled: AudioTrack.enabled is not implemented");
         try AudioTrackImpl.set_enabled(instance, value);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_sourceBuffer(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_sourceBuffer) @compileError("AudioTrackImpl declares no get_sourceBuffer: AudioTrack.sourceBuffer is not implemented");
         return try AudioTrackImpl.get_sourceBuffer(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_id = @hasDecl(AudioTrackImpl, "get_id"),
+        .get_kind = @hasDecl(AudioTrackImpl, "get_kind"),
+        .get_label = @hasDecl(AudioTrackImpl, "get_label"),
+        .get_language = @hasDecl(AudioTrackImpl, "get_language"),
+        .get_enabled = @hasDecl(AudioTrackImpl, "get_enabled"),
+        .set_enabled = @hasDecl(AudioTrackImpl, "set_enabled"),
+        .get_sourceBuffer = @hasDecl(AudioTrackImpl, "get_sourceBuffer"),
+    };
 };

@@ -37,16 +37,18 @@ pub const MediaStream = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaStream", implemented, .{
             .{ "id", "get_id", null },
             .{ "active", "get_active", null },
             .{ "onaddtrack", "get_onaddtrack", "set_onaddtrack" },
             .{ "onremovetrack", "get_onremovetrack", "set_onremovetrack" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getAudioTracks", "call_getAudioTracks", 0 },
             .{ "getVideoTracks", "call_getVideoTracks", 0 },
             .{ "getTracks", "call_getTracks", 0 },
@@ -54,7 +56,7 @@ pub const MediaStream = struct {
             .{ "addTrack", "call_addTrack", 1 },
             .{ "removeTrack", "call_removeTrack", 1 },
             .{ "clone", "call_clone", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -76,17 +78,17 @@ pub const MediaStream = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaStream", implemented, .{
             .{ "id", "get_id", null },
             .{ "active", "get_active", null },
             .{ "onaddtrack", "get_onaddtrack", "set_onaddtrack" },
             .{ "onremovetrack", "get_onremovetrack", "set_onremovetrack" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaStream", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -98,21 +100,21 @@ pub const MediaStream = struct {
     );
 
     const delegates = .{
-        .get_active = &get_active,
-        .get_id = &get_id,
-        .get_onaddtrack = &get_onaddtrack,
-        .get_onremovetrack = &get_onremovetrack,
+        .get_active = if (implemented.get_active) &get_active else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_onaddtrack = if (implemented.get_onaddtrack) &get_onaddtrack else null,
+        .get_onremovetrack = if (implemented.get_onremovetrack) &get_onremovetrack else null,
 
-        .set_onaddtrack = &set_onaddtrack,
-        .set_onremovetrack = &set_onremovetrack,
+        .set_onaddtrack = if (implemented.set_onaddtrack) &set_onaddtrack else null,
+        .set_onremovetrack = if (implemented.set_onremovetrack) &set_onremovetrack else null,
 
-        .call_addTrack = &call_addTrack,
-        .call_clone = &call_clone,
-        .call_getAudioTracks = &call_getAudioTracks,
-        .call_getTrackById = &call_getTrackById,
-        .call_getTracks = &call_getTracks,
-        .call_getVideoTracks = &call_getVideoTracks,
-        .call_removeTrack = &call_removeTrack,
+        .call_addTrack = if (implemented.call_addTrack) &call_addTrack else null,
+        .call_clone = if (implemented.call_clone) &call_clone else null,
+        .call_getAudioTracks = if (implemented.call_getAudioTracks) &call_getAudioTracks else null,
+        .call_getTrackById = if (implemented.call_getTrackById) &call_getTrackById else null,
+        .call_getTracks = if (implemented.call_getTracks) &call_getTracks else null,
+        .call_getVideoTracks = if (implemented.call_getVideoTracks) &call_getVideoTracks else null,
+        .call_removeTrack = if (implemented.call_removeTrack) &call_removeTrack else null,
 
         .deinit = &deinit,
     };
@@ -229,6 +231,7 @@ pub const MediaStream = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, args: ConstructorArgs) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MediaStreamImpl declares no call_constructor: MediaStream's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MediaStreamImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -254,10 +257,12 @@ pub const MediaStream = struct {
     };
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("MediaStreamImpl declares no get_id: MediaStream.id is not implemented");
         return try MediaStreamImpl.get_id(instance);
     }
 
     pub fn get_active(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_active) @compileError("MediaStreamImpl declares no get_active: MediaStream.active is not implemented");
         return try MediaStreamImpl.get_active(instance);
     }
 
@@ -284,30 +289,40 @@ pub const MediaStream = struct {
     }
 
     pub fn call_getTracks(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getTracks) @compileError("MediaStreamImpl declares no call_getTracks: MediaStream.getTracks is not implemented");
         return try MediaStreamImpl.call_getTracks(instance);
     }
 
     pub fn call_getVideoTracks(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getVideoTracks) @compileError("MediaStreamImpl declares no call_getVideoTracks: MediaStream.getVideoTracks is not implemented");
         return try MediaStreamImpl.call_getVideoTracks(instance);
     }
 
     pub fn call_addTrack(instance: *runtime.Instance, track: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_addTrack) @compileError("MediaStreamImpl declares no call_addTrack: MediaStream.addTrack is not implemented");
+
         return try MediaStreamImpl.call_addTrack(instance, track);
     }
 
     pub fn call_removeTrack(instance: *runtime.Instance, track: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_removeTrack) @compileError("MediaStreamImpl declares no call_removeTrack: MediaStream.removeTrack is not implemented");
+
         return try MediaStreamImpl.call_removeTrack(instance, track);
     }
 
     pub fn call_getTrackById(instance: *runtime.Instance, trackId: runtime.DOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getTrackById) @compileError("MediaStreamImpl declares no call_getTrackById: MediaStream.getTrackById is not implemented");
+
         return try MediaStreamImpl.call_getTrackById(instance, trackId);
     }
 
     pub fn call_getAudioTracks(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAudioTracks) @compileError("MediaStreamImpl declares no call_getAudioTracks: MediaStream.getAudioTracks is not implemented");
         return try MediaStreamImpl.call_getAudioTracks(instance);
     }
 
     pub fn call_clone(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_clone) @compileError("MediaStreamImpl declares no call_clone: MediaStream.clone is not implemented");
         return try MediaStreamImpl.call_clone(instance);
     }
 
@@ -321,5 +336,26 @@ pub const MediaStream = struct {
     pub const interface_arguments = .{
         .{ "call_addTrack", 0, "MediaStreamTrack" },
         .{ "call_removeTrack", 0, "MediaStreamTrack" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_id = @hasDecl(MediaStreamImpl, "get_id"),
+        .get_active = @hasDecl(MediaStreamImpl, "get_active"),
+        .get_onaddtrack = true,
+        .set_onaddtrack = true,
+        .get_onremovetrack = true,
+        .set_onremovetrack = true,
+        .call_getTracks = @hasDecl(MediaStreamImpl, "call_getTracks"),
+        .call_getVideoTracks = @hasDecl(MediaStreamImpl, "call_getVideoTracks"),
+        .call_addTrack = @hasDecl(MediaStreamImpl, "call_addTrack"),
+        .call_removeTrack = @hasDecl(MediaStreamImpl, "call_removeTrack"),
+        .call_getTrackById = @hasDecl(MediaStreamImpl, "call_getTrackById"),
+        .call_getAudioTracks = @hasDecl(MediaStreamImpl, "call_getAudioTracks"),
+        .call_clone = @hasDecl(MediaStreamImpl, "call_clone"),
+        .call_constructor = @hasDecl(MediaStreamImpl, "call_constructor"),
     };
 };

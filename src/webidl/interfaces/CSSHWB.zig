@@ -43,16 +43,18 @@ pub const CSSHWB = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSHWB", implemented, .{
             .{ "h", "get_h", "set_h" },
             .{ "w", "get_w", "set_w" },
             .{ "b", "get_b", "set_b" },
             .{ "alpha", "get_alpha", "set_alpha" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -65,17 +67,17 @@ pub const CSSHWB = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSHWB", implemented, .{
             .{ "h", "get_h", "set_h" },
             .{ "w", "get_w", "set_w" },
             .{ "b", "get_b", "set_b" },
             .{ "alpha", "get_alpha", "set_alpha" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSHWB", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -87,15 +89,15 @@ pub const CSSHWB = struct {
     );
 
     const delegates = .{
-        .get_alpha = &get_alpha,
-        .get_b = &get_b,
-        .get_h = &get_h,
-        .get_w = &get_w,
+        .get_alpha = if (implemented.get_alpha) &get_alpha else null,
+        .get_b = if (implemented.get_b) &get_b else null,
+        .get_h = if (implemented.get_h) &get_h else null,
+        .get_w = if (implemented.get_w) &get_w else null,
 
-        .set_alpha = &set_alpha,
-        .set_b = &set_b,
-        .set_h = &set_h,
-        .set_w = &set_w,
+        .set_alpha = if (implemented.set_alpha) &set_alpha else null,
+        .set_b = if (implemented.set_b) &set_b else null,
+        .set_h = if (implemented.set_h) &set_h else null,
+        .set_w = if (implemented.set_w) &set_w else null,
 
         .deinit = &deinit,
     };
@@ -193,6 +195,7 @@ pub const CSSHWB = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, h: *runtime.Instance, w: CSSNumberish, b: CSSNumberish, alpha: webidl.Opt(CSSNumberish)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSHWBImpl declares no call_constructor: CSSHWB's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSHWBImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -217,34 +220,42 @@ pub const CSSHWB = struct {
     };
 
     pub fn get_h(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_h) @compileError("CSSHWBImpl declares no get_h: CSSHWB.h is not implemented");
         return try CSSHWBImpl.get_h(instance);
     }
 
     pub fn set_h(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_h) @compileError("CSSHWBImpl declares no set_h: CSSHWB.h is not implemented");
         try CSSHWBImpl.set_h(instance, value);
     }
 
     pub fn get_w(instance: *runtime.Instance) anyerror!CSSNumberish {
+        if (comptime !implemented.get_w) @compileError("CSSHWBImpl declares no get_w: CSSHWB.w is not implemented");
         return try CSSHWBImpl.get_w(instance);
     }
 
     pub fn set_w(instance: *runtime.Instance, value: CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_w) @compileError("CSSHWBImpl declares no set_w: CSSHWB.w is not implemented");
         try CSSHWBImpl.set_w(instance, value);
     }
 
     pub fn get_b(instance: *runtime.Instance) anyerror!CSSNumberish {
+        if (comptime !implemented.get_b) @compileError("CSSHWBImpl declares no get_b: CSSHWB.b is not implemented");
         return try CSSHWBImpl.get_b(instance);
     }
 
     pub fn set_b(instance: *runtime.Instance, value: CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_b) @compileError("CSSHWBImpl declares no set_b: CSSHWB.b is not implemented");
         try CSSHWBImpl.set_b(instance, value);
     }
 
     pub fn get_alpha(instance: *runtime.Instance) anyerror!CSSNumberish {
+        if (comptime !implemented.get_alpha) @compileError("CSSHWBImpl declares no get_alpha: CSSHWB.alpha is not implemented");
         return try CSSHWBImpl.get_alpha(instance);
     }
 
     pub fn set_alpha(instance: *runtime.Instance, value: CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_alpha) @compileError("CSSHWBImpl declares no set_alpha: CSSHWB.alpha is not implemented");
         try CSSHWBImpl.set_alpha(instance, value);
     }
 
@@ -254,5 +265,21 @@ pub const CSSHWB = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_h", 0, "CSSNumericValue" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_h = @hasDecl(CSSHWBImpl, "get_h"),
+        .set_h = @hasDecl(CSSHWBImpl, "set_h"),
+        .get_w = @hasDecl(CSSHWBImpl, "get_w"),
+        .set_w = @hasDecl(CSSHWBImpl, "set_w"),
+        .get_b = @hasDecl(CSSHWBImpl, "get_b"),
+        .set_b = @hasDecl(CSSHWBImpl, "set_b"),
+        .get_alpha = @hasDecl(CSSHWBImpl, "get_alpha"),
+        .set_alpha = @hasDecl(CSSHWBImpl, "set_alpha"),
+        .call_constructor = @hasDecl(CSSHWBImpl, "call_constructor"),
     };
 };

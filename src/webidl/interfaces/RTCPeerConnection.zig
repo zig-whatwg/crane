@@ -67,8 +67,9 @@ pub const RTCPeerConnection = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCPeerConnection", implemented, .{
             .{ "localDescription", "get_localDescription", null },
             .{ "currentLocalDescription", "get_currentLocalDescription", null },
             .{ "pendingLocalDescription", "get_pendingLocalDescription", null },
@@ -93,10 +94,11 @@ pub const RTCPeerConnection = struct {
             .{ "ontrack", "get_ontrack", "set_ontrack" },
             .{ "sctp", "get_sctp", null },
             .{ "ondatachannel", "get_ondatachannel", "set_ondatachannel" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createOffer", "call_createOffer", 0 },
             .{ "createAnswer", "call_createAnswer", 0 },
             .{ "setLocalDescription", "call_setLocalDescription", 0 },
@@ -116,15 +118,15 @@ pub const RTCPeerConnection = struct {
             .{ "addTransceiver", "call_addTransceiver", 1 },
             .{ "createDataChannel", "call_createDataChannel", 1 },
             .{ "getStats", "call_getStats", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "startDiagnosticLogging", "call_static_startDiagnosticLogging", 0 },
             .{ "stopDiagnosticLogging", "call_static_stopDiagnosticLogging", 0 },
             .{ "cancelDiagnosticLogging", "call_static_cancelDiagnosticLogging", 0 },
             .{ "generateCertificate", "call_static_generateCertificate", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -162,7 +164,7 @@ pub const RTCPeerConnection = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCPeerConnection", implemented, .{
             .{ "localDescription", "get_localDescription", null },
             .{ "currentLocalDescription", "get_currentLocalDescription", null },
             .{ "pendingLocalDescription", "get_pendingLocalDescription", null },
@@ -187,12 +189,12 @@ pub const RTCPeerConnection = struct {
             .{ "ontrack", "get_ontrack", "set_ontrack" },
             .{ "sctp", "get_sctp", null },
             .{ "ondatachannel", "get_ondatachannel", "set_ondatachannel" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCPeerConnection", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
         pub const exposed_static_members = .{
             .{ "startDiagnosticLogging", .{"Window"} },
@@ -210,60 +212,60 @@ pub const RTCPeerConnection = struct {
     );
 
     const delegates = .{
-        .get_canTrickleIceCandidates = &get_canTrickleIceCandidates,
-        .get_connectionState = &get_connectionState,
-        .get_currentLocalDescription = &get_currentLocalDescription,
-        .get_currentRemoteDescription = &get_currentRemoteDescription,
-        .get_iceConnectionState = &get_iceConnectionState,
-        .get_iceGatheringState = &get_iceGatheringState,
-        .get_idpErrorInfo = &get_idpErrorInfo,
-        .get_idpLoginUrl = &get_idpLoginUrl,
-        .get_localDescription = &get_localDescription,
-        .get_onconnectionstatechange = &get_onconnectionstatechange,
-        .get_ondatachannel = &get_ondatachannel,
-        .get_onicecandidate = &get_onicecandidate,
-        .get_onicecandidateerror = &get_onicecandidateerror,
-        .get_oniceconnectionstatechange = &get_oniceconnectionstatechange,
-        .get_onicegatheringstatechange = &get_onicegatheringstatechange,
-        .get_onnegotiationneeded = &get_onnegotiationneeded,
-        .get_onsignalingstatechange = &get_onsignalingstatechange,
-        .get_ontrack = &get_ontrack,
-        .get_peerIdentity = &get_peerIdentity,
-        .get_pendingLocalDescription = &get_pendingLocalDescription,
-        .get_pendingRemoteDescription = &get_pendingRemoteDescription,
-        .get_remoteDescription = &get_remoteDescription,
-        .get_sctp = &get_sctp,
-        .get_signalingState = &get_signalingState,
+        .get_canTrickleIceCandidates = if (implemented.get_canTrickleIceCandidates) &get_canTrickleIceCandidates else null,
+        .get_connectionState = if (implemented.get_connectionState) &get_connectionState else null,
+        .get_currentLocalDescription = if (implemented.get_currentLocalDescription) &get_currentLocalDescription else null,
+        .get_currentRemoteDescription = if (implemented.get_currentRemoteDescription) &get_currentRemoteDescription else null,
+        .get_iceConnectionState = if (implemented.get_iceConnectionState) &get_iceConnectionState else null,
+        .get_iceGatheringState = if (implemented.get_iceGatheringState) &get_iceGatheringState else null,
+        .get_idpErrorInfo = if (implemented.get_idpErrorInfo) &get_idpErrorInfo else null,
+        .get_idpLoginUrl = if (implemented.get_idpLoginUrl) &get_idpLoginUrl else null,
+        .get_localDescription = if (implemented.get_localDescription) &get_localDescription else null,
+        .get_onconnectionstatechange = if (implemented.get_onconnectionstatechange) &get_onconnectionstatechange else null,
+        .get_ondatachannel = if (implemented.get_ondatachannel) &get_ondatachannel else null,
+        .get_onicecandidate = if (implemented.get_onicecandidate) &get_onicecandidate else null,
+        .get_onicecandidateerror = if (implemented.get_onicecandidateerror) &get_onicecandidateerror else null,
+        .get_oniceconnectionstatechange = if (implemented.get_oniceconnectionstatechange) &get_oniceconnectionstatechange else null,
+        .get_onicegatheringstatechange = if (implemented.get_onicegatheringstatechange) &get_onicegatheringstatechange else null,
+        .get_onnegotiationneeded = if (implemented.get_onnegotiationneeded) &get_onnegotiationneeded else null,
+        .get_onsignalingstatechange = if (implemented.get_onsignalingstatechange) &get_onsignalingstatechange else null,
+        .get_ontrack = if (implemented.get_ontrack) &get_ontrack else null,
+        .get_peerIdentity = if (implemented.get_peerIdentity) &get_peerIdentity else null,
+        .get_pendingLocalDescription = if (implemented.get_pendingLocalDescription) &get_pendingLocalDescription else null,
+        .get_pendingRemoteDescription = if (implemented.get_pendingRemoteDescription) &get_pendingRemoteDescription else null,
+        .get_remoteDescription = if (implemented.get_remoteDescription) &get_remoteDescription else null,
+        .get_sctp = if (implemented.get_sctp) &get_sctp else null,
+        .get_signalingState = if (implemented.get_signalingState) &get_signalingState else null,
 
-        .set_onconnectionstatechange = &set_onconnectionstatechange,
-        .set_ondatachannel = &set_ondatachannel,
-        .set_onicecandidate = &set_onicecandidate,
-        .set_onicecandidateerror = &set_onicecandidateerror,
-        .set_oniceconnectionstatechange = &set_oniceconnectionstatechange,
-        .set_onicegatheringstatechange = &set_onicegatheringstatechange,
-        .set_onnegotiationneeded = &set_onnegotiationneeded,
-        .set_onsignalingstatechange = &set_onsignalingstatechange,
-        .set_ontrack = &set_ontrack,
+        .set_onconnectionstatechange = if (implemented.set_onconnectionstatechange) &set_onconnectionstatechange else null,
+        .set_ondatachannel = if (implemented.set_ondatachannel) &set_ondatachannel else null,
+        .set_onicecandidate = if (implemented.set_onicecandidate) &set_onicecandidate else null,
+        .set_onicecandidateerror = if (implemented.set_onicecandidateerror) &set_onicecandidateerror else null,
+        .set_oniceconnectionstatechange = if (implemented.set_oniceconnectionstatechange) &set_oniceconnectionstatechange else null,
+        .set_onicegatheringstatechange = if (implemented.set_onicegatheringstatechange) &set_onicegatheringstatechange else null,
+        .set_onnegotiationneeded = if (implemented.set_onnegotiationneeded) &set_onnegotiationneeded else null,
+        .set_onsignalingstatechange = if (implemented.set_onsignalingstatechange) &set_onsignalingstatechange else null,
+        .set_ontrack = if (implemented.set_ontrack) &set_ontrack else null,
 
-        .call_addIceCandidate = &call_addIceCandidate,
-        .call_addTrack = &call_addTrack,
-        .call_addTransceiver = &call_addTransceiver,
-        .call_close = &call_close,
-        .call_createAnswer = &call_createAnswer,
-        .call_createDataChannel = &call_createDataChannel,
-        .call_createOffer = &call_createOffer,
-        .call_getConfiguration = &call_getConfiguration,
-        .call_getIdentityAssertion = &call_getIdentityAssertion,
-        .call_getReceivers = &call_getReceivers,
-        .call_getSenders = &call_getSenders,
-        .call_getStats = &call_getStats,
-        .call_getTransceivers = &call_getTransceivers,
-        .call_removeTrack = &call_removeTrack,
-        .call_restartIce = &call_restartIce,
-        .call_setConfiguration = &call_setConfiguration,
-        .call_setIdentityProvider = &call_setIdentityProvider,
-        .call_setLocalDescription = &call_setLocalDescription,
-        .call_setRemoteDescription = &call_setRemoteDescription,
+        .call_addIceCandidate = if (implemented.call_addIceCandidate) &call_addIceCandidate else null,
+        .call_addTrack = if (implemented.call_addTrack) &call_addTrack else null,
+        .call_addTransceiver = if (implemented.call_addTransceiver) &call_addTransceiver else null,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_createAnswer = if (implemented.call_createAnswer) &call_createAnswer else null,
+        .call_createDataChannel = if (implemented.call_createDataChannel) &call_createDataChannel else null,
+        .call_createOffer = if (implemented.call_createOffer) &call_createOffer else null,
+        .call_getConfiguration = if (implemented.call_getConfiguration) &call_getConfiguration else null,
+        .call_getIdentityAssertion = if (implemented.call_getIdentityAssertion) &call_getIdentityAssertion else null,
+        .call_getReceivers = if (implemented.call_getReceivers) &call_getReceivers else null,
+        .call_getSenders = if (implemented.call_getSenders) &call_getSenders else null,
+        .call_getStats = if (implemented.call_getStats) &call_getStats else null,
+        .call_getTransceivers = if (implemented.call_getTransceivers) &call_getTransceivers else null,
+        .call_removeTrack = if (implemented.call_removeTrack) &call_removeTrack else null,
+        .call_restartIce = if (implemented.call_restartIce) &call_restartIce else null,
+        .call_setConfiguration = if (implemented.call_setConfiguration) &call_setConfiguration else null,
+        .call_setIdentityProvider = if (implemented.call_setIdentityProvider) &call_setIdentityProvider else null,
+        .call_setLocalDescription = if (implemented.call_setLocalDescription) &call_setLocalDescription else null,
+        .call_setRemoteDescription = if (implemented.call_setRemoteDescription) &call_setRemoteDescription else null,
 
         .deinit = &deinit,
     };
@@ -361,6 +363,7 @@ pub const RTCPeerConnection = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, configuration: webidl.Opt(RTCConfiguration)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RTCPeerConnectionImpl declares no call_constructor: RTCPeerConnection's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RTCPeerConnectionImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -378,46 +381,57 @@ pub const RTCPeerConnection = struct {
     }
 
     pub fn get_localDescription(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_localDescription) @compileError("RTCPeerConnectionImpl declares no get_localDescription: RTCPeerConnection.localDescription is not implemented");
         return try RTCPeerConnectionImpl.get_localDescription(instance);
     }
 
     pub fn get_currentLocalDescription(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_currentLocalDescription) @compileError("RTCPeerConnectionImpl declares no get_currentLocalDescription: RTCPeerConnection.currentLocalDescription is not implemented");
         return try RTCPeerConnectionImpl.get_currentLocalDescription(instance);
     }
 
     pub fn get_pendingLocalDescription(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_pendingLocalDescription) @compileError("RTCPeerConnectionImpl declares no get_pendingLocalDescription: RTCPeerConnection.pendingLocalDescription is not implemented");
         return try RTCPeerConnectionImpl.get_pendingLocalDescription(instance);
     }
 
     pub fn get_remoteDescription(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_remoteDescription) @compileError("RTCPeerConnectionImpl declares no get_remoteDescription: RTCPeerConnection.remoteDescription is not implemented");
         return try RTCPeerConnectionImpl.get_remoteDescription(instance);
     }
 
     pub fn get_currentRemoteDescription(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_currentRemoteDescription) @compileError("RTCPeerConnectionImpl declares no get_currentRemoteDescription: RTCPeerConnection.currentRemoteDescription is not implemented");
         return try RTCPeerConnectionImpl.get_currentRemoteDescription(instance);
     }
 
     pub fn get_pendingRemoteDescription(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_pendingRemoteDescription) @compileError("RTCPeerConnectionImpl declares no get_pendingRemoteDescription: RTCPeerConnection.pendingRemoteDescription is not implemented");
         return try RTCPeerConnectionImpl.get_pendingRemoteDescription(instance);
     }
 
     pub fn get_signalingState(instance: *runtime.Instance) anyerror!RTCSignalingState {
+        if (comptime !implemented.get_signalingState) @compileError("RTCPeerConnectionImpl declares no get_signalingState: RTCPeerConnection.signalingState is not implemented");
         return try RTCPeerConnectionImpl.get_signalingState(instance);
     }
 
     pub fn get_iceGatheringState(instance: *runtime.Instance) anyerror!RTCIceGatheringState {
+        if (comptime !implemented.get_iceGatheringState) @compileError("RTCPeerConnectionImpl declares no get_iceGatheringState: RTCPeerConnection.iceGatheringState is not implemented");
         return try RTCPeerConnectionImpl.get_iceGatheringState(instance);
     }
 
     pub fn get_iceConnectionState(instance: *runtime.Instance) anyerror!RTCIceConnectionState {
+        if (comptime !implemented.get_iceConnectionState) @compileError("RTCPeerConnectionImpl declares no get_iceConnectionState: RTCPeerConnection.iceConnectionState is not implemented");
         return try RTCPeerConnectionImpl.get_iceConnectionState(instance);
     }
 
     pub fn get_connectionState(instance: *runtime.Instance) anyerror!RTCPeerConnectionState {
+        if (comptime !implemented.get_connectionState) @compileError("RTCPeerConnectionImpl declares no get_connectionState: RTCPeerConnection.connectionState is not implemented");
         return try RTCPeerConnectionImpl.get_connectionState(instance);
     }
 
     pub fn get_canTrickleIceCandidates(instance: *runtime.Instance) anyerror!?bool {
+        if (comptime !implemented.get_canTrickleIceCandidates) @compileError("RTCPeerConnectionImpl declares no get_canTrickleIceCandidates: RTCPeerConnection.canTrickleIceCandidates is not implemented");
         return try RTCPeerConnectionImpl.get_canTrickleIceCandidates(instance);
     }
 
@@ -494,14 +508,17 @@ pub const RTCPeerConnection = struct {
     }
 
     pub fn get_peerIdentity(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_peerIdentity) @compileError("RTCPeerConnectionImpl declares no get_peerIdentity: RTCPeerConnection.peerIdentity is not implemented");
         return try RTCPeerConnectionImpl.get_peerIdentity(instance);
     }
 
     pub fn get_idpLoginUrl(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_idpLoginUrl) @compileError("RTCPeerConnectionImpl declares no get_idpLoginUrl: RTCPeerConnection.idpLoginUrl is not implemented");
         return try RTCPeerConnectionImpl.get_idpLoginUrl(instance);
     }
 
     pub fn get_idpErrorInfo(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_idpErrorInfo) @compileError("RTCPeerConnectionImpl declares no get_idpErrorInfo: RTCPeerConnection.idpErrorInfo is not implemented");
         return try RTCPeerConnectionImpl.get_idpErrorInfo(instance);
     }
 
@@ -516,6 +533,7 @@ pub const RTCPeerConnection = struct {
     }
 
     pub fn get_sctp(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_sctp) @compileError("RTCPeerConnectionImpl declares no get_sctp: RTCPeerConnection.sctp is not implemented");
         return try RTCPeerConnectionImpl.get_sctp(instance);
     }
 
@@ -530,97 +548,134 @@ pub const RTCPeerConnection = struct {
     }
 
     pub fn call_getConfiguration(instance: *runtime.Instance) anyerror!RTCConfiguration {
+        if (comptime !implemented.call_getConfiguration) @compileError("RTCPeerConnectionImpl declares no call_getConfiguration: RTCPeerConnection.getConfiguration is not implemented");
         return try RTCPeerConnectionImpl.call_getConfiguration(instance);
     }
 
     pub fn call_static_generateCertificate(instance: *runtime.Instance, keygenAlgorithm: AlgorithmIdentifier) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_generateCertificate) @compileError("RTCPeerConnectionImpl declares no call_static_generateCertificate: RTCPeerConnection.generateCertificate is not implemented");
+
         return try RTCPeerConnectionImpl.call_static_generateCertificate(instance, keygenAlgorithm);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_static_stopDiagnosticLogging(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_static_stopDiagnosticLogging) @compileError("RTCPeerConnectionImpl declares no call_static_stopDiagnosticLogging: RTCPeerConnection.stopDiagnosticLogging is not implemented");
         return try RTCPeerConnectionImpl.call_static_stopDiagnosticLogging(instance);
     }
 
     pub fn call_getStats(instance: *runtime.Instance, selector: webidl.Opt(?*runtime.Instance)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getStats) @compileError("RTCPeerConnectionImpl declares no call_getStats: RTCPeerConnection.getStats is not implemented");
+
         return try RTCPeerConnectionImpl.call_getStats(instance, selector);
     }
 
     pub fn call_addTrack(instance: *runtime.Instance, track: *runtime.Instance, streams: []const *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_addTrack) @compileError("RTCPeerConnectionImpl declares no call_addTrack: RTCPeerConnection.addTrack is not implemented");
+
         return try RTCPeerConnectionImpl.call_addTrack(instance, track, streams);
     }
 
     pub fn call_setRemoteDescription(instance: *runtime.Instance, description: RTCSessionDescriptionInit) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_setRemoteDescription) @compileError("RTCPeerConnectionImpl declares no call_setRemoteDescription: RTCPeerConnection.setRemoteDescription is not implemented");
+
         return try RTCPeerConnectionImpl.call_setRemoteDescription(instance, description);
     }
 
     pub fn call_addIceCandidate(instance: *runtime.Instance, candidate: webidl.Opt(RTCIceCandidateInit)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_addIceCandidate) @compileError("RTCPeerConnectionImpl declares no call_addIceCandidate: RTCPeerConnection.addIceCandidate is not implemented");
+
         return try RTCPeerConnectionImpl.call_addIceCandidate(instance, candidate);
     }
 
     pub fn call_setConfiguration(instance: *runtime.Instance, configuration: webidl.Opt(RTCConfiguration)) anyerror!void {
+        if (comptime !implemented.call_setConfiguration) @compileError("RTCPeerConnectionImpl declares no call_setConfiguration: RTCPeerConnection.setConfiguration is not implemented");
+
         return try RTCPeerConnectionImpl.call_setConfiguration(instance, configuration);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_static_startDiagnosticLogging(instance: *runtime.Instance, options: webidl.Opt(RTCDiagnosticLoggingOptions)) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_static_startDiagnosticLogging) @compileError("RTCPeerConnectionImpl declares no call_static_startDiagnosticLogging: RTCPeerConnection.startDiagnosticLogging is not implemented");
+
         return try RTCPeerConnectionImpl.call_static_startDiagnosticLogging(instance, options);
     }
 
     pub fn call_setIdentityProvider(instance: *runtime.Instance, provider: runtime.DOMString, options: webidl.Opt(RTCIdentityProviderOptions)) anyerror!void {
+        if (comptime !implemented.call_setIdentityProvider) @compileError("RTCPeerConnectionImpl declares no call_setIdentityProvider: RTCPeerConnection.setIdentityProvider is not implemented");
+
         return try RTCPeerConnectionImpl.call_setIdentityProvider(instance, provider, options);
     }
 
     pub fn call_createAnswer(instance: *runtime.Instance, options: webidl.Opt(RTCAnswerOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_createAnswer) @compileError("RTCPeerConnectionImpl declares no call_createAnswer: RTCPeerConnection.createAnswer is not implemented");
+
         return try RTCPeerConnectionImpl.call_createAnswer(instance, options);
     }
 
     pub fn call_getIdentityAssertion(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getIdentityAssertion) @compileError("RTCPeerConnectionImpl declares no call_getIdentityAssertion: RTCPeerConnection.getIdentityAssertion is not implemented");
         return try RTCPeerConnectionImpl.call_getIdentityAssertion(instance);
     }
 
     pub fn call_createDataChannel(instance: *runtime.Instance, label: runtime.USVString, dataChannelDict: webidl.Opt(RTCDataChannelInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createDataChannel) @compileError("RTCPeerConnectionImpl declares no call_createDataChannel: RTCPeerConnection.createDataChannel is not implemented");
+
         return try RTCPeerConnectionImpl.call_createDataChannel(instance, label, dataChannelDict);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_static_cancelDiagnosticLogging(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_static_cancelDiagnosticLogging) @compileError("RTCPeerConnectionImpl declares no call_static_cancelDiagnosticLogging: RTCPeerConnection.cancelDiagnosticLogging is not implemented");
         return try RTCPeerConnectionImpl.call_static_cancelDiagnosticLogging(instance);
     }
 
     pub fn call_createOffer(instance: *runtime.Instance, options: webidl.Opt(RTCOfferOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_createOffer) @compileError("RTCPeerConnectionImpl declares no call_createOffer: RTCPeerConnection.createOffer is not implemented");
+
         return try RTCPeerConnectionImpl.call_createOffer(instance, options);
     }
 
     pub fn call_getReceivers(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getReceivers) @compileError("RTCPeerConnectionImpl declares no call_getReceivers: RTCPeerConnection.getReceivers is not implemented");
         return try RTCPeerConnectionImpl.call_getReceivers(instance);
     }
 
     pub fn call_restartIce(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_restartIce) @compileError("RTCPeerConnectionImpl declares no call_restartIce: RTCPeerConnection.restartIce is not implemented");
         return try RTCPeerConnectionImpl.call_restartIce(instance);
     }
 
     pub fn call_getTransceivers(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getTransceivers) @compileError("RTCPeerConnectionImpl declares no call_getTransceivers: RTCPeerConnection.getTransceivers is not implemented");
         return try RTCPeerConnectionImpl.call_getTransceivers(instance);
     }
 
     pub fn call_removeTrack(instance: *runtime.Instance, sender: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_removeTrack) @compileError("RTCPeerConnectionImpl declares no call_removeTrack: RTCPeerConnection.removeTrack is not implemented");
+
         return try RTCPeerConnectionImpl.call_removeTrack(instance, sender);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("RTCPeerConnectionImpl declares no call_close: RTCPeerConnection.close is not implemented");
         return try RTCPeerConnectionImpl.call_close(instance);
     }
 
     pub fn call_setLocalDescription(instance: *runtime.Instance, description: webidl.Opt(RTCLocalSessionDescriptionInit)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_setLocalDescription) @compileError("RTCPeerConnectionImpl declares no call_setLocalDescription: RTCPeerConnection.setLocalDescription is not implemented");
+
         return try RTCPeerConnectionImpl.call_setLocalDescription(instance, description);
     }
 
     pub fn call_getSenders(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getSenders) @compileError("RTCPeerConnectionImpl declares no call_getSenders: RTCPeerConnection.getSenders is not implemented");
         return try RTCPeerConnectionImpl.call_getSenders(instance);
     }
 
     pub fn call_addTransceiver(instance: *runtime.Instance, trackOrKind: MediaStreamTrackOrDOMString, init_data: webidl.Opt(RTCRtpTransceiverInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_addTransceiver) @compileError("RTCPeerConnectionImpl declares no call_addTransceiver: RTCPeerConnection.addTransceiver is not implemented");
+
         return try RTCPeerConnectionImpl.call_addTransceiver(instance, trackOrKind, init_data);
     }
 
@@ -723,5 +778,69 @@ pub const RTCPeerConnection = struct {
         "call_createOffer__1",
         "call_setLocalDescription",
         "call_setLocalDescription__1",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_localDescription = @hasDecl(RTCPeerConnectionImpl, "get_localDescription"),
+        .get_currentLocalDescription = @hasDecl(RTCPeerConnectionImpl, "get_currentLocalDescription"),
+        .get_pendingLocalDescription = @hasDecl(RTCPeerConnectionImpl, "get_pendingLocalDescription"),
+        .get_remoteDescription = @hasDecl(RTCPeerConnectionImpl, "get_remoteDescription"),
+        .get_currentRemoteDescription = @hasDecl(RTCPeerConnectionImpl, "get_currentRemoteDescription"),
+        .get_pendingRemoteDescription = @hasDecl(RTCPeerConnectionImpl, "get_pendingRemoteDescription"),
+        .get_signalingState = @hasDecl(RTCPeerConnectionImpl, "get_signalingState"),
+        .get_iceGatheringState = @hasDecl(RTCPeerConnectionImpl, "get_iceGatheringState"),
+        .get_iceConnectionState = @hasDecl(RTCPeerConnectionImpl, "get_iceConnectionState"),
+        .get_connectionState = @hasDecl(RTCPeerConnectionImpl, "get_connectionState"),
+        .get_canTrickleIceCandidates = @hasDecl(RTCPeerConnectionImpl, "get_canTrickleIceCandidates"),
+        .get_onnegotiationneeded = true,
+        .set_onnegotiationneeded = true,
+        .get_onicecandidate = true,
+        .set_onicecandidate = true,
+        .get_onicecandidateerror = true,
+        .set_onicecandidateerror = true,
+        .get_onsignalingstatechange = true,
+        .set_onsignalingstatechange = true,
+        .get_oniceconnectionstatechange = true,
+        .set_oniceconnectionstatechange = true,
+        .get_onicegatheringstatechange = true,
+        .set_onicegatheringstatechange = true,
+        .get_onconnectionstatechange = true,
+        .set_onconnectionstatechange = true,
+        .get_peerIdentity = @hasDecl(RTCPeerConnectionImpl, "get_peerIdentity"),
+        .get_idpLoginUrl = @hasDecl(RTCPeerConnectionImpl, "get_idpLoginUrl"),
+        .get_idpErrorInfo = @hasDecl(RTCPeerConnectionImpl, "get_idpErrorInfo"),
+        .get_ontrack = true,
+        .set_ontrack = true,
+        .get_sctp = @hasDecl(RTCPeerConnectionImpl, "get_sctp"),
+        .get_ondatachannel = true,
+        .set_ondatachannel = true,
+        .call_getConfiguration = @hasDecl(RTCPeerConnectionImpl, "call_getConfiguration"),
+        .call_static_generateCertificate = @hasDecl(RTCPeerConnectionImpl, "call_static_generateCertificate"),
+        .call_static_stopDiagnosticLogging = @hasDecl(RTCPeerConnectionImpl, "call_static_stopDiagnosticLogging"),
+        .call_getStats = @hasDecl(RTCPeerConnectionImpl, "call_getStats"),
+        .call_addTrack = @hasDecl(RTCPeerConnectionImpl, "call_addTrack"),
+        .call_setRemoteDescription = webidl.exposure.overloadSet("RTCPeerConnection", "setRemoteDescription", .{ @hasDecl(RTCPeerConnectionImpl, "call_setRemoteDescription"), @hasDecl(RTCPeerConnectionImpl, "call_setRemoteDescription__1") }),
+        .call_addIceCandidate = webidl.exposure.overloadSet("RTCPeerConnection", "addIceCandidate", .{ @hasDecl(RTCPeerConnectionImpl, "call_addIceCandidate"), @hasDecl(RTCPeerConnectionImpl, "call_addIceCandidate__1") }),
+        .call_setConfiguration = @hasDecl(RTCPeerConnectionImpl, "call_setConfiguration"),
+        .call_static_startDiagnosticLogging = @hasDecl(RTCPeerConnectionImpl, "call_static_startDiagnosticLogging"),
+        .call_setIdentityProvider = @hasDecl(RTCPeerConnectionImpl, "call_setIdentityProvider"),
+        .call_createAnswer = webidl.exposure.overloadSet("RTCPeerConnection", "createAnswer", .{ @hasDecl(RTCPeerConnectionImpl, "call_createAnswer"), @hasDecl(RTCPeerConnectionImpl, "call_createAnswer__1") }),
+        .call_getIdentityAssertion = @hasDecl(RTCPeerConnectionImpl, "call_getIdentityAssertion"),
+        .call_createDataChannel = @hasDecl(RTCPeerConnectionImpl, "call_createDataChannel"),
+        .call_static_cancelDiagnosticLogging = @hasDecl(RTCPeerConnectionImpl, "call_static_cancelDiagnosticLogging"),
+        .call_createOffer = webidl.exposure.overloadSet("RTCPeerConnection", "createOffer", .{ @hasDecl(RTCPeerConnectionImpl, "call_createOffer"), @hasDecl(RTCPeerConnectionImpl, "call_createOffer__1") }),
+        .call_getReceivers = @hasDecl(RTCPeerConnectionImpl, "call_getReceivers"),
+        .call_restartIce = @hasDecl(RTCPeerConnectionImpl, "call_restartIce"),
+        .call_getTransceivers = @hasDecl(RTCPeerConnectionImpl, "call_getTransceivers"),
+        .call_removeTrack = @hasDecl(RTCPeerConnectionImpl, "call_removeTrack"),
+        .call_close = @hasDecl(RTCPeerConnectionImpl, "call_close"),
+        .call_setLocalDescription = webidl.exposure.overloadSet("RTCPeerConnection", "setLocalDescription", .{ @hasDecl(RTCPeerConnectionImpl, "call_setLocalDescription"), @hasDecl(RTCPeerConnectionImpl, "call_setLocalDescription__1") }),
+        .call_getSenders = @hasDecl(RTCPeerConnectionImpl, "call_getSenders"),
+        .call_addTransceiver = @hasDecl(RTCPeerConnectionImpl, "call_addTransceiver"),
+        .call_constructor = @hasDecl(RTCPeerConnectionImpl, "call_constructor"),
     };
 };

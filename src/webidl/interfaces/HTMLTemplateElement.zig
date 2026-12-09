@@ -97,8 +97,9 @@ pub const HTMLTemplateElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLTemplateElement", implemented, .{
             .{ "content", "get_content", null },
             .{ "htmlFor", "get_htmlFor", "set_htmlFor" },
             .{ "shadowRootMode", "get_shadowRootMode", "set_shadowRootMode" },
@@ -107,10 +108,11 @@ pub const HTMLTemplateElement = struct {
             .{ "shadowRootSlotAssignment", "get_shadowRootSlotAssignment", "set_shadowRootSlotAssignment" },
             .{ "shadowRootClonable", "get_shadowRootClonable", "set_shadowRootClonable" },
             .{ "shadowRootCustomElementRegistry", "get_shadowRootCustomElementRegistry", "set_shadowRootCustomElementRegistry" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -236,7 +238,7 @@ pub const HTMLTemplateElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLTemplateElement", implemented, .{
             .{ "content", "get_content", null },
             .{ "htmlFor", "get_htmlFor", "set_htmlFor" },
             .{ "shadowRootMode", "get_shadowRootMode", "set_shadowRootMode" },
@@ -245,12 +247,12 @@ pub const HTMLTemplateElement = struct {
             .{ "shadowRootSlotAssignment", "get_shadowRootSlotAssignment", "set_shadowRootSlotAssignment" },
             .{ "shadowRootClonable", "get_shadowRootClonable", "set_shadowRootClonable" },
             .{ "shadowRootCustomElementRegistry", "get_shadowRootCustomElementRegistry", "set_shadowRootCustomElementRegistry" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLTemplateElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -267,22 +269,22 @@ pub const HTMLTemplateElement = struct {
     );
 
     const delegates = .{
-        .get_content = &get_content,
-        .get_htmlFor = &get_htmlFor,
-        .get_shadowRootClonable = &get_shadowRootClonable,
-        .get_shadowRootCustomElementRegistry = &get_shadowRootCustomElementRegistry,
-        .get_shadowRootDelegatesFocus = &get_shadowRootDelegatesFocus,
-        .get_shadowRootMode = &get_shadowRootMode,
-        .get_shadowRootSerializable = &get_shadowRootSerializable,
-        .get_shadowRootSlotAssignment = &get_shadowRootSlotAssignment,
+        .get_content = if (implemented.get_content) &get_content else null,
+        .get_htmlFor = if (implemented.get_htmlFor) &get_htmlFor else null,
+        .get_shadowRootClonable = if (implemented.get_shadowRootClonable) &get_shadowRootClonable else null,
+        .get_shadowRootCustomElementRegistry = if (implemented.get_shadowRootCustomElementRegistry) &get_shadowRootCustomElementRegistry else null,
+        .get_shadowRootDelegatesFocus = if (implemented.get_shadowRootDelegatesFocus) &get_shadowRootDelegatesFocus else null,
+        .get_shadowRootMode = if (implemented.get_shadowRootMode) &get_shadowRootMode else null,
+        .get_shadowRootSerializable = if (implemented.get_shadowRootSerializable) &get_shadowRootSerializable else null,
+        .get_shadowRootSlotAssignment = if (implemented.get_shadowRootSlotAssignment) &get_shadowRootSlotAssignment else null,
 
-        .set_htmlFor = &set_htmlFor,
-        .set_shadowRootClonable = &set_shadowRootClonable,
-        .set_shadowRootCustomElementRegistry = &set_shadowRootCustomElementRegistry,
-        .set_shadowRootDelegatesFocus = &set_shadowRootDelegatesFocus,
-        .set_shadowRootMode = &set_shadowRootMode,
-        .set_shadowRootSerializable = &set_shadowRootSerializable,
-        .set_shadowRootSlotAssignment = &set_shadowRootSlotAssignment,
+        .set_htmlFor = if (implemented.set_htmlFor) &set_htmlFor else null,
+        .set_shadowRootClonable = if (implemented.set_shadowRootClonable) &set_shadowRootClonable else null,
+        .set_shadowRootCustomElementRegistry = if (implemented.set_shadowRootCustomElementRegistry) &set_shadowRootCustomElementRegistry else null,
+        .set_shadowRootDelegatesFocus = if (implemented.set_shadowRootDelegatesFocus) &set_shadowRootDelegatesFocus else null,
+        .set_shadowRootMode = if (implemented.set_shadowRootMode) &set_shadowRootMode else null,
+        .set_shadowRootSerializable = if (implemented.set_shadowRootSerializable) &set_shadowRootSerializable else null,
+        .set_shadowRootSlotAssignment = if (implemented.set_shadowRootSlotAssignment) &set_shadowRootSlotAssignment else null,
 
         .deinit = &deinit,
     };
@@ -380,6 +382,7 @@ pub const HTMLTemplateElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLTemplateElementImpl declares no call_constructor: HTMLTemplateElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLTemplateElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -397,6 +400,7 @@ pub const HTMLTemplateElement = struct {
     }
 
     pub fn get_content(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_content) @compileError("HTMLTemplateElementImpl declares no get_content: HTMLTemplateElement.content is not implemented");
         return try HTMLTemplateElementImpl.get_content(instance);
     }
 
@@ -420,11 +424,13 @@ pub const HTMLTemplateElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_shadowRootMode(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_shadowRootMode) @compileError("HTMLTemplateElementImpl declares no get_shadowRootMode: HTMLTemplateElement.shadowRootMode is not implemented");
         return try HTMLTemplateElementImpl.get_shadowRootMode(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_shadowRootMode(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_shadowRootMode) @compileError("HTMLTemplateElementImpl declares no set_shadowRootMode: HTMLTemplateElement.shadowRootMode is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -466,11 +472,13 @@ pub const HTMLTemplateElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_shadowRootSlotAssignment(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_shadowRootSlotAssignment) @compileError("HTMLTemplateElementImpl declares no get_shadowRootSlotAssignment: HTMLTemplateElement.shadowRootSlotAssignment is not implemented");
         return try HTMLTemplateElementImpl.get_shadowRootSlotAssignment(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_shadowRootSlotAssignment(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_shadowRootSlotAssignment) @compileError("HTMLTemplateElementImpl declares no set_shadowRootSlotAssignment: HTMLTemplateElement.shadowRootSlotAssignment is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -522,5 +530,28 @@ pub const HTMLTemplateElement = struct {
         "set_shadowRootSlotAssignment",
         "set_shadowRootClonable",
         "set_shadowRootCustomElementRegistry",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_content = @hasDecl(HTMLTemplateElementImpl, "get_content"),
+        .get_htmlFor = true,
+        .set_htmlFor = true,
+        .get_shadowRootMode = @hasDecl(HTMLTemplateElementImpl, "get_shadowRootMode"),
+        .set_shadowRootMode = @hasDecl(HTMLTemplateElementImpl, "set_shadowRootMode"),
+        .get_shadowRootDelegatesFocus = true,
+        .set_shadowRootDelegatesFocus = true,
+        .get_shadowRootSerializable = true,
+        .set_shadowRootSerializable = true,
+        .get_shadowRootSlotAssignment = @hasDecl(HTMLTemplateElementImpl, "get_shadowRootSlotAssignment"),
+        .set_shadowRootSlotAssignment = @hasDecl(HTMLTemplateElementImpl, "set_shadowRootSlotAssignment"),
+        .get_shadowRootClonable = true,
+        .set_shadowRootClonable = true,
+        .get_shadowRootCustomElementRegistry = true,
+        .set_shadowRootCustomElementRegistry = true,
+        .call_constructor = @hasDecl(HTMLTemplateElementImpl, "call_constructor"),
     };
 };

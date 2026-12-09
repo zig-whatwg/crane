@@ -37,19 +37,21 @@ pub const KeyframeEffect = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("KeyframeEffect", implemented, .{
             .{ "target", "get_target", "set_target" },
             .{ "pseudoElement", "get_pseudoElement", "set_pseudoElement" },
             .{ "composite", "get_composite", "set_composite" },
             .{ "iterationComposite", "get_iterationComposite", "set_iterationComposite" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getKeyframes", "call_getKeyframes", 0 },
             .{ "setKeyframes", "call_setKeyframes", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -69,17 +71,17 @@ pub const KeyframeEffect = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("KeyframeEffect", implemented, .{
             .{ "target", "get_target", "set_target" },
             .{ "pseudoElement", "get_pseudoElement", "set_pseudoElement" },
             .{ "composite", "get_composite", "set_composite" },
             .{ "iterationComposite", "get_iterationComposite", "set_iterationComposite" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("KeyframeEffect", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -91,18 +93,18 @@ pub const KeyframeEffect = struct {
     );
 
     const delegates = .{
-        .get_composite = &get_composite,
-        .get_iterationComposite = &get_iterationComposite,
-        .get_pseudoElement = &get_pseudoElement,
-        .get_target = &get_target,
+        .get_composite = if (implemented.get_composite) &get_composite else null,
+        .get_iterationComposite = if (implemented.get_iterationComposite) &get_iterationComposite else null,
+        .get_pseudoElement = if (implemented.get_pseudoElement) &get_pseudoElement else null,
+        .get_target = if (implemented.get_target) &get_target else null,
 
-        .set_composite = &set_composite,
-        .set_iterationComposite = &set_iterationComposite,
-        .set_pseudoElement = &set_pseudoElement,
-        .set_target = &set_target,
+        .set_composite = if (implemented.set_composite) &set_composite else null,
+        .set_iterationComposite = if (implemented.set_iterationComposite) &set_iterationComposite else null,
+        .set_pseudoElement = if (implemented.set_pseudoElement) &set_pseudoElement else null,
+        .set_target = if (implemented.set_target) &set_target else null,
 
-        .call_getKeyframes = &call_getKeyframes,
-        .call_setKeyframes = &call_setKeyframes,
+        .call_getKeyframes = if (implemented.call_getKeyframes) &call_getKeyframes else null,
+        .call_setKeyframes = if (implemented.call_setKeyframes) &call_setKeyframes else null,
 
         .deinit = &deinit,
     };
@@ -221,6 +223,7 @@ pub const KeyframeEffect = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, args: ConstructorArgs) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("KeyframeEffectImpl declares no call_constructor: KeyframeEffect's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(KeyframeEffectImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -246,42 +249,53 @@ pub const KeyframeEffect = struct {
     };
 
     pub fn get_target(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_target) @compileError("KeyframeEffectImpl declares no get_target: KeyframeEffect.target is not implemented");
         return try KeyframeEffectImpl.get_target(instance);
     }
 
     pub fn set_target(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_target) @compileError("KeyframeEffectImpl declares no set_target: KeyframeEffect.target is not implemented");
         try KeyframeEffectImpl.set_target(instance, value);
     }
 
     pub fn get_pseudoElement(instance: *runtime.Instance) anyerror!?CSSOMString {
+        if (comptime !implemented.get_pseudoElement) @compileError("KeyframeEffectImpl declares no get_pseudoElement: KeyframeEffect.pseudoElement is not implemented");
         return try KeyframeEffectImpl.get_pseudoElement(instance);
     }
 
     pub fn set_pseudoElement(instance: *runtime.Instance, value: ?CSSOMString) anyerror!void {
+        if (comptime !implemented.set_pseudoElement) @compileError("KeyframeEffectImpl declares no set_pseudoElement: KeyframeEffect.pseudoElement is not implemented");
         try KeyframeEffectImpl.set_pseudoElement(instance, value);
     }
 
     pub fn get_composite(instance: *runtime.Instance) anyerror!CompositeOperation {
+        if (comptime !implemented.get_composite) @compileError("KeyframeEffectImpl declares no get_composite: KeyframeEffect.composite is not implemented");
         return try KeyframeEffectImpl.get_composite(instance);
     }
 
     pub fn set_composite(instance: *runtime.Instance, value: CompositeOperation) anyerror!void {
+        if (comptime !implemented.set_composite) @compileError("KeyframeEffectImpl declares no set_composite: KeyframeEffect.composite is not implemented");
         try KeyframeEffectImpl.set_composite(instance, value);
     }
 
     pub fn get_iterationComposite(instance: *runtime.Instance) anyerror!IterationCompositeOperation {
+        if (comptime !implemented.get_iterationComposite) @compileError("KeyframeEffectImpl declares no get_iterationComposite: KeyframeEffect.iterationComposite is not implemented");
         return try KeyframeEffectImpl.get_iterationComposite(instance);
     }
 
     pub fn set_iterationComposite(instance: *runtime.Instance, value: IterationCompositeOperation) anyerror!void {
+        if (comptime !implemented.set_iterationComposite) @compileError("KeyframeEffectImpl declares no set_iterationComposite: KeyframeEffect.iterationComposite is not implemented");
         try KeyframeEffectImpl.set_iterationComposite(instance, value);
     }
 
     pub fn call_setKeyframes(instance: *runtime.Instance, keyframes: ?runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_setKeyframes) @compileError("KeyframeEffectImpl declares no call_setKeyframes: KeyframeEffect.setKeyframes is not implemented");
+
         return try KeyframeEffectImpl.call_setKeyframes(instance, keyframes);
     }
 
     pub fn call_getKeyframes(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getKeyframes) @compileError("KeyframeEffectImpl declares no call_getKeyframes: KeyframeEffect.getKeyframes is not implemented");
         return try KeyframeEffectImpl.call_getKeyframes(instance);
     }
 
@@ -297,5 +311,23 @@ pub const KeyframeEffect = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_target", 0, "Element" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_target = @hasDecl(KeyframeEffectImpl, "get_target"),
+        .set_target = @hasDecl(KeyframeEffectImpl, "set_target"),
+        .get_pseudoElement = @hasDecl(KeyframeEffectImpl, "get_pseudoElement"),
+        .set_pseudoElement = @hasDecl(KeyframeEffectImpl, "set_pseudoElement"),
+        .get_composite = @hasDecl(KeyframeEffectImpl, "get_composite"),
+        .set_composite = @hasDecl(KeyframeEffectImpl, "set_composite"),
+        .get_iterationComposite = @hasDecl(KeyframeEffectImpl, "get_iterationComposite"),
+        .set_iterationComposite = @hasDecl(KeyframeEffectImpl, "set_iterationComposite"),
+        .call_setKeyframes = @hasDecl(KeyframeEffectImpl, "call_setKeyframes"),
+        .call_getKeyframes = @hasDecl(KeyframeEffectImpl, "call_getKeyframes"),
+        .call_constructor = @hasDecl(KeyframeEffectImpl, "call_constructor"),
     };
 };

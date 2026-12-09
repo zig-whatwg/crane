@@ -27,20 +27,22 @@ pub const AudioBuffer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioBuffer", implemented, .{
             .{ "sampleRate", "get_sampleRate", null },
             .{ "length", "get_length", null },
             .{ "duration", "get_duration", null },
             .{ "numberOfChannels", "get_numberOfChannels", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getChannelData", "call_getChannelData", 1 },
             .{ "copyFromChannel", "call_copyFromChannel", 2 },
             .{ "copyToChannel", "call_copyToChannel", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,17 +55,17 @@ pub const AudioBuffer = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioBuffer", implemented, .{
             .{ "sampleRate", "get_sampleRate", null },
             .{ "length", "get_length", null },
             .{ "duration", "get_duration", null },
             .{ "numberOfChannels", "get_numberOfChannels", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioBuffer", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -75,14 +77,14 @@ pub const AudioBuffer = struct {
     );
 
     const delegates = .{
-        .get_duration = &get_duration,
-        .get_length = &get_length,
-        .get_numberOfChannels = &get_numberOfChannels,
-        .get_sampleRate = &get_sampleRate,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_numberOfChannels = if (implemented.get_numberOfChannels) &get_numberOfChannels else null,
+        .get_sampleRate = if (implemented.get_sampleRate) &get_sampleRate else null,
 
-        .call_copyFromChannel = &call_copyFromChannel,
-        .call_copyToChannel = &call_copyToChannel,
-        .call_getChannelData = &call_getChannelData,
+        .call_copyFromChannel = if (implemented.call_copyFromChannel) &call_copyFromChannel else null,
+        .call_copyToChannel = if (implemented.call_copyToChannel) &call_copyToChannel else null,
+        .call_getChannelData = if (implemented.call_getChannelData) &call_getChannelData else null,
 
         .deinit = &deinit,
     };
@@ -178,6 +180,7 @@ pub const AudioBuffer = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, options: AudioBufferOptions) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AudioBufferImpl declares no call_constructor: AudioBuffer's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AudioBufferImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -195,30 +198,55 @@ pub const AudioBuffer = struct {
     }
 
     pub fn get_sampleRate(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_sampleRate) @compileError("AudioBufferImpl declares no get_sampleRate: AudioBuffer.sampleRate is not implemented");
         return try AudioBufferImpl.get_sampleRate(instance);
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("AudioBufferImpl declares no get_length: AudioBuffer.length is not implemented");
         return try AudioBufferImpl.get_length(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_duration) @compileError("AudioBufferImpl declares no get_duration: AudioBuffer.duration is not implemented");
         return try AudioBufferImpl.get_duration(instance);
     }
 
     pub fn get_numberOfChannels(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_numberOfChannels) @compileError("AudioBufferImpl declares no get_numberOfChannels: AudioBuffer.numberOfChannels is not implemented");
         return try AudioBufferImpl.get_numberOfChannels(instance);
     }
 
     pub fn call_getChannelData(instance: *runtime.Instance, channel: u32) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getChannelData) @compileError("AudioBufferImpl declares no call_getChannelData: AudioBuffer.getChannelData is not implemented");
+
         return try AudioBufferImpl.call_getChannelData(instance, channel);
     }
 
     pub fn call_copyToChannel(instance: *runtime.Instance, source: runtime.JSValue, channelNumber: u32, bufferOffset: webidl.Opt(u32)) anyerror!void {
+        if (comptime !implemented.call_copyToChannel) @compileError("AudioBufferImpl declares no call_copyToChannel: AudioBuffer.copyToChannel is not implemented");
+
         return try AudioBufferImpl.call_copyToChannel(instance, source, channelNumber, bufferOffset);
     }
 
     pub fn call_copyFromChannel(instance: *runtime.Instance, destination: runtime.JSValue, channelNumber: u32, bufferOffset: webidl.Opt(u32)) anyerror!void {
+        if (comptime !implemented.call_copyFromChannel) @compileError("AudioBufferImpl declares no call_copyFromChannel: AudioBuffer.copyFromChannel is not implemented");
+
         return try AudioBufferImpl.call_copyFromChannel(instance, destination, channelNumber, bufferOffset);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_sampleRate = @hasDecl(AudioBufferImpl, "get_sampleRate"),
+        .get_length = @hasDecl(AudioBufferImpl, "get_length"),
+        .get_duration = @hasDecl(AudioBufferImpl, "get_duration"),
+        .get_numberOfChannels = @hasDecl(AudioBufferImpl, "get_numberOfChannels"),
+        .call_getChannelData = @hasDecl(AudioBufferImpl, "call_getChannelData"),
+        .call_copyToChannel = @hasDecl(AudioBufferImpl, "call_copyToChannel"),
+        .call_copyFromChannel = @hasDecl(AudioBufferImpl, "call_copyFromChannel"),
+        .call_constructor = @hasDecl(AudioBufferImpl, "call_constructor"),
+    };
 };

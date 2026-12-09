@@ -72,8 +72,9 @@ pub const WorkerNavigator = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Worker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WorkerNavigator", implemented, .{
             .{ "hid", "get_hid", null },
             .{ "mediaCapabilities", "get_mediaCapabilities", null },
             .{ "permissions", "get_permissions", null },
@@ -104,7 +105,7 @@ pub const WorkerNavigator = struct {
             .{ "locks", "get_locks", null },
             .{ "gpu", "get_gpu", null },
             .{ "ml", "get_ml", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -129,12 +130,13 @@ pub const WorkerNavigator = struct {
             "languages",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setAppBadge", "call_setAppBadge", 0 },
             .{ "clearAppBadge", "call_clearAppBadge", 0 },
             .{ "taintEnabled", "call_taintEnabled", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -147,7 +149,7 @@ pub const WorkerNavigator = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WorkerNavigator", implemented, .{
             .{ "hid", "get_hid", null },
             .{ "mediaCapabilities", "get_mediaCapabilities", null },
             .{ "permissions", "get_permissions", null },
@@ -178,10 +180,10 @@ pub const WorkerNavigator = struct {
             .{ "locks", "get_locks", null },
             .{ "gpu", "get_gpu", null },
             .{ "ml", "get_ml", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WorkerNavigator", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -241,40 +243,40 @@ pub const WorkerNavigator = struct {
     );
 
     const delegates = .{
-        .get_appCodeName = &get_appCodeName,
-        .get_appName = &get_appName,
-        .get_appVersion = &get_appVersion,
-        .get_connection = &get_connection,
-        .get_crossOriginStorage = &get_crossOriginStorage,
-        .get_deviceMemory = &get_deviceMemory,
-        .get_globalPrivacyControl = &get_globalPrivacyControl,
-        .get_gpu = &get_gpu,
-        .get_hardwareConcurrency = &get_hardwareConcurrency,
-        .get_hid = &get_hid,
-        .get_language = &get_language,
-        .get_languages = &get_languages,
-        .get_locks = &get_locks,
-        .get_mediaCapabilities = &get_mediaCapabilities,
-        .get_ml = &get_ml,
-        .get_onLine = &get_onLine,
-        .get_oscpu = &get_oscpu,
-        .get_permissions = &get_permissions,
-        .get_platform = &get_platform,
-        .get_product = &get_product,
-        .get_productSub = &get_productSub,
-        .get_serial = &get_serial,
-        .get_serviceWorker = &get_serviceWorker,
-        .get_storage = &get_storage,
-        .get_storageBuckets = &get_storageBuckets,
-        .get_usb = &get_usb,
-        .get_userAgent = &get_userAgent,
-        .get_userAgentData = &get_userAgentData,
-        .get_vendor = &get_vendor,
-        .get_vendorSub = &get_vendorSub,
+        .get_appCodeName = if (implemented.get_appCodeName) &get_appCodeName else null,
+        .get_appName = if (implemented.get_appName) &get_appName else null,
+        .get_appVersion = if (implemented.get_appVersion) &get_appVersion else null,
+        .get_connection = if (implemented.get_connection) &get_connection else null,
+        .get_crossOriginStorage = if (implemented.get_crossOriginStorage) &get_crossOriginStorage else null,
+        .get_deviceMemory = if (implemented.get_deviceMemory) &get_deviceMemory else null,
+        .get_globalPrivacyControl = if (implemented.get_globalPrivacyControl) &get_globalPrivacyControl else null,
+        .get_gpu = if (implemented.get_gpu) &get_gpu else null,
+        .get_hardwareConcurrency = if (implemented.get_hardwareConcurrency) &get_hardwareConcurrency else null,
+        .get_hid = if (implemented.get_hid) &get_hid else null,
+        .get_language = if (implemented.get_language) &get_language else null,
+        .get_languages = if (implemented.get_languages) &get_languages else null,
+        .get_locks = if (implemented.get_locks) &get_locks else null,
+        .get_mediaCapabilities = if (implemented.get_mediaCapabilities) &get_mediaCapabilities else null,
+        .get_ml = if (implemented.get_ml) &get_ml else null,
+        .get_onLine = if (implemented.get_onLine) &get_onLine else null,
+        .get_oscpu = if (implemented.get_oscpu) &get_oscpu else null,
+        .get_permissions = if (implemented.get_permissions) &get_permissions else null,
+        .get_platform = if (implemented.get_platform) &get_platform else null,
+        .get_product = if (implemented.get_product) &get_product else null,
+        .get_productSub = if (implemented.get_productSub) &get_productSub else null,
+        .get_serial = if (implemented.get_serial) &get_serial else null,
+        .get_serviceWorker = if (implemented.get_serviceWorker) &get_serviceWorker else null,
+        .get_storage = if (implemented.get_storage) &get_storage else null,
+        .get_storageBuckets = if (implemented.get_storageBuckets) &get_storageBuckets else null,
+        .get_usb = if (implemented.get_usb) &get_usb else null,
+        .get_userAgent = if (implemented.get_userAgent) &get_userAgent else null,
+        .get_userAgentData = if (implemented.get_userAgentData) &get_userAgentData else null,
+        .get_vendor = if (implemented.get_vendor) &get_vendor else null,
+        .get_vendorSub = if (implemented.get_vendorSub) &get_vendorSub else null,
 
-        .call_clearAppBadge = &call_clearAppBadge,
-        .call_setAppBadge = &call_setAppBadge,
-        .call_taintEnabled = &call_taintEnabled,
+        .call_clearAppBadge = if (implemented.call_clearAppBadge) &call_clearAppBadge else null,
+        .call_setAppBadge = if (implemented.call_setAppBadge) &call_setAppBadge else null,
+        .call_taintEnabled = if (implemented.call_taintEnabled) &call_taintEnabled else null,
 
         .deinit = &deinit,
     };
@@ -367,6 +369,7 @@ pub const WorkerNavigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=(DedicatedWorker,ServiceWorker)], [SecureContext]
     pub fn get_hid(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_hid) @compileError("WorkerNavigatorImpl declares no get_hid: WorkerNavigator.hid is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_hid) |cached| {
@@ -380,6 +383,7 @@ pub const WorkerNavigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=Worker]
     pub fn get_mediaCapabilities(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_mediaCapabilities) @compileError("WorkerNavigatorImpl declares no get_mediaCapabilities: WorkerNavigator.mediaCapabilities is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_mediaCapabilities) |cached| {
@@ -393,6 +397,7 @@ pub const WorkerNavigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=(Worker)]
     pub fn get_permissions(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_permissions) @compileError("WorkerNavigatorImpl declares no get_permissions: WorkerNavigator.permissions is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_permissions) |cached| {
@@ -406,6 +411,7 @@ pub const WorkerNavigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=DedicatedWorker], [SecureContext]
     pub fn get_serial(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_serial) @compileError("WorkerNavigatorImpl declares no get_serial: WorkerNavigator.serial is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_serial) |cached| {
@@ -419,6 +425,7 @@ pub const WorkerNavigator = struct {
 
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_serviceWorker(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_serviceWorker) @compileError("WorkerNavigatorImpl declares no get_serviceWorker: WorkerNavigator.serviceWorker is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_serviceWorker) |cached| {
@@ -432,6 +439,7 @@ pub const WorkerNavigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=Worker], [SecureContext]
     pub fn get_usb(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_usb) @compileError("WorkerNavigatorImpl declares no get_usb: WorkerNavigator.usb is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_usb) |cached| {
@@ -582,5 +590,45 @@ pub const WorkerNavigator = struct {
     pub const promise_returning = .{
         "call_clearAppBadge",
         "call_setAppBadge",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_hid = @hasDecl(WorkerNavigatorImpl, "get_hid"),
+        .get_mediaCapabilities = @hasDecl(WorkerNavigatorImpl, "get_mediaCapabilities"),
+        .get_permissions = @hasDecl(WorkerNavigatorImpl, "get_permissions"),
+        .get_serial = @hasDecl(WorkerNavigatorImpl, "get_serial"),
+        .get_serviceWorker = @hasDecl(WorkerNavigatorImpl, "get_serviceWorker"),
+        .get_usb = @hasDecl(WorkerNavigatorImpl, "get_usb"),
+        .get_crossOriginStorage = mixins.NavigatorCrossOriginStorage.implemented.get_crossOriginStorage,
+        .get_deviceMemory = mixins.NavigatorDeviceMemory.implemented.get_deviceMemory,
+        .get_globalPrivacyControl = mixins.GlobalPrivacyControl.implemented.get_globalPrivacyControl,
+        .get_appCodeName = mixins.NavigatorID.implemented.get_appCodeName,
+        .get_appName = mixins.NavigatorID.implemented.get_appName,
+        .get_appVersion = mixins.NavigatorID.implemented.get_appVersion,
+        .get_platform = mixins.NavigatorID.implemented.get_platform,
+        .get_product = mixins.NavigatorID.implemented.get_product,
+        .get_productSub = mixins.NavigatorID.implemented.get_productSub,
+        .get_userAgent = mixins.NavigatorID.implemented.get_userAgent,
+        .get_vendor = mixins.NavigatorID.implemented.get_vendor,
+        .get_vendorSub = mixins.NavigatorID.implemented.get_vendorSub,
+        .get_oscpu = mixins.NavigatorID.implemented.get_oscpu,
+        .get_language = mixins.NavigatorLanguage.implemented.get_language,
+        .get_languages = mixins.NavigatorLanguage.implemented.get_languages,
+        .get_onLine = mixins.NavigatorOnLine.implemented.get_onLine,
+        .get_hardwareConcurrency = mixins.NavigatorConcurrentHardware.implemented.get_hardwareConcurrency,
+        .get_connection = mixins.NavigatorNetworkInformation.implemented.get_connection,
+        .get_storageBuckets = mixins.NavigatorStorageBuckets.implemented.get_storageBuckets,
+        .get_storage = mixins.NavigatorStorage.implemented.get_storage,
+        .get_userAgentData = mixins.NavigatorUA.implemented.get_userAgentData,
+        .get_locks = mixins.NavigatorLocks.implemented.get_locks,
+        .get_gpu = mixins.NavigatorGPU.implemented.get_gpu,
+        .get_ml = mixins.NavigatorML.implemented.get_ml,
+        .call_clearAppBadge = mixins.NavigatorBadge.implemented.call_clearAppBadge,
+        .call_setAppBadge = mixins.NavigatorBadge.implemented.call_setAppBadge,
+        .call_taintEnabled = mixins.NavigatorID.implemented.call_taintEnabled,
     };
 };

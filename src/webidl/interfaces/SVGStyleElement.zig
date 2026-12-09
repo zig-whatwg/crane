@@ -97,17 +97,19 @@ pub const SVGStyleElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGStyleElement", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "media", "get_media", "set_media" },
             .{ "title", "get_title", "set_title" },
             .{ "disabled", "get_disabled", "set_disabled" },
             .{ "sheet", "get_sheet", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -228,16 +230,16 @@ pub const SVGStyleElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGStyleElement", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "media", "get_media", "set_media" },
             .{ "title", "get_title", "set_title" },
             .{ "disabled", "get_disabled", "set_disabled" },
             .{ "sheet", "get_sheet", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGStyleElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -251,16 +253,16 @@ pub const SVGStyleElement = struct {
     );
 
     const delegates = .{
-        .get_disabled = &get_disabled,
-        .get_media = &get_media,
-        .get_sheet = &get_sheet,
-        .get_title = &get_title,
-        .get_type = &get_type,
+        .get_disabled = if (implemented.get_disabled) &get_disabled else null,
+        .get_media = if (implemented.get_media) &get_media else null,
+        .get_sheet = if (implemented.get_sheet) &get_sheet else null,
+        .get_title = if (implemented.get_title) &get_title else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_disabled = &set_disabled,
-        .set_media = &set_media,
-        .set_title = &set_title,
-        .set_type = &set_type,
+        .set_disabled = if (implemented.set_disabled) &set_disabled else null,
+        .set_media = if (implemented.set_media) &set_media else null,
+        .set_title = if (implemented.set_title) &set_title else null,
+        .set_type = if (implemented.set_type) &set_type else null,
 
         .deinit = &deinit,
     };
@@ -391,12 +393,30 @@ pub const SVGStyleElement = struct {
     }
 
     pub fn get_disabled(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_disabled) @compileError("SVGStyleElementImpl declares no get_disabled: SVGStyleElement.disabled is not implemented");
         return try SVGStyleElementImpl.get_disabled(instance);
     }
 
     pub fn set_disabled(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_disabled) @compileError("SVGStyleElementImpl declares no set_disabled: SVGStyleElement.disabled is not implemented");
         try SVGStyleElementImpl.set_disabled(instance, value);
     }
 
     pub const get_sheet = mixins.LinkStyle.get_sheet;
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = true,
+        .set_type = true,
+        .get_media = true,
+        .set_media = true,
+        .get_title = true,
+        .set_title = true,
+        .get_disabled = @hasDecl(SVGStyleElementImpl, "get_disabled"),
+        .set_disabled = @hasDecl(SVGStyleElementImpl, "set_disabled"),
+        .get_sheet = mixins.LinkStyle.implemented.get_sheet,
+    };
 };

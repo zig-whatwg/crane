@@ -34,15 +34,17 @@ pub const AudioProcessingEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AudioProcessingEvent", implemented, .{
             .{ "playbackTime", "get_playbackTime", null },
             .{ "inputBuffer", "get_inputBuffer", null },
             .{ "outputBuffer", "get_outputBuffer", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -57,16 +59,16 @@ pub const AudioProcessingEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AudioProcessingEvent", implemented, .{
             .{ "playbackTime", "get_playbackTime", null },
             .{ "inputBuffer", "get_inputBuffer", null },
             .{ "outputBuffer", "get_outputBuffer", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AudioProcessingEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -78,9 +80,9 @@ pub const AudioProcessingEvent = struct {
     );
 
     const delegates = .{
-        .get_inputBuffer = &get_inputBuffer,
-        .get_outputBuffer = &get_outputBuffer,
-        .get_playbackTime = &get_playbackTime,
+        .get_inputBuffer = if (implemented.get_inputBuffer) &get_inputBuffer else null,
+        .get_outputBuffer = if (implemented.get_outputBuffer) &get_outputBuffer else null,
+        .get_playbackTime = if (implemented.get_playbackTime) &get_playbackTime else null,
 
         .deinit = &deinit,
     };
@@ -178,6 +180,7 @@ pub const AudioProcessingEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: AudioProcessingEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AudioProcessingEventImpl declares no call_constructor: AudioProcessingEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AudioProcessingEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -195,14 +198,28 @@ pub const AudioProcessingEvent = struct {
     }
 
     pub fn get_playbackTime(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_playbackTime) @compileError("AudioProcessingEventImpl declares no get_playbackTime: AudioProcessingEvent.playbackTime is not implemented");
         return try AudioProcessingEventImpl.get_playbackTime(instance);
     }
 
     pub fn get_inputBuffer(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_inputBuffer) @compileError("AudioProcessingEventImpl declares no get_inputBuffer: AudioProcessingEvent.inputBuffer is not implemented");
         return try AudioProcessingEventImpl.get_inputBuffer(instance);
     }
 
     pub fn get_outputBuffer(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_outputBuffer) @compileError("AudioProcessingEventImpl declares no get_outputBuffer: AudioProcessingEvent.outputBuffer is not implemented");
         return try AudioProcessingEventImpl.get_outputBuffer(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_playbackTime = @hasDecl(AudioProcessingEventImpl, "get_playbackTime"),
+        .get_inputBuffer = @hasDecl(AudioProcessingEventImpl, "get_inputBuffer"),
+        .get_outputBuffer = @hasDecl(AudioProcessingEventImpl, "get_outputBuffer"),
+        .call_constructor = @hasDecl(AudioProcessingEventImpl, "call_constructor"),
+    };
 };

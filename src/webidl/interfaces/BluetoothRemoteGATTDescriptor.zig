@@ -30,12 +30,13 @@ pub const BluetoothRemoteGATTDescriptor = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BluetoothRemoteGATTDescriptor", implemented, .{
             .{ "characteristic", "get_characteristic", null },
             .{ "uuid", "get_uuid", null },
             .{ "value", "get_value", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -43,11 +44,12 @@ pub const BluetoothRemoteGATTDescriptor = struct {
             "characteristic",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "readValue", "call_readValue", 0 },
             .{ "writeValue", "call_writeValue", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -59,14 +61,14 @@ pub const BluetoothRemoteGATTDescriptor = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BluetoothRemoteGATTDescriptor", implemented, .{
             .{ "characteristic", "get_characteristic", null },
             .{ "uuid", "get_uuid", null },
             .{ "value", "get_value", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BluetoothRemoteGATTDescriptor", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -81,12 +83,12 @@ pub const BluetoothRemoteGATTDescriptor = struct {
     );
 
     const delegates = .{
-        .get_characteristic = &get_characteristic,
-        .get_uuid = &get_uuid,
-        .get_value = &get_value,
+        .get_characteristic = if (implemented.get_characteristic) &get_characteristic else null,
+        .get_uuid = if (implemented.get_uuid) &get_uuid else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
-        .call_readValue = &call_readValue,
-        .call_writeValue = &call_writeValue,
+        .call_readValue = if (implemented.call_readValue) &call_readValue else null,
+        .call_writeValue = if (implemented.call_writeValue) &call_writeValue else null,
 
         .deinit = &deinit,
     };
@@ -179,6 +181,7 @@ pub const BluetoothRemoteGATTDescriptor = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_characteristic(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_characteristic) @compileError("BluetoothRemoteGATTDescriptorImpl declares no get_characteristic: BluetoothRemoteGATTDescriptor.characteristic is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_characteristic) |cached| {
@@ -191,18 +194,23 @@ pub const BluetoothRemoteGATTDescriptor = struct {
     }
 
     pub fn get_uuid(instance: *runtime.Instance) anyerror!UUID {
+        if (comptime !implemented.get_uuid) @compileError("BluetoothRemoteGATTDescriptorImpl declares no get_uuid: BluetoothRemoteGATTDescriptor.uuid is not implemented");
         return try BluetoothRemoteGATTDescriptorImpl.get_uuid(instance);
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_value) @compileError("BluetoothRemoteGATTDescriptorImpl declares no get_value: BluetoothRemoteGATTDescriptor.value is not implemented");
         return try BluetoothRemoteGATTDescriptorImpl.get_value(instance);
     }
 
     pub fn call_writeValue(instance: *runtime.Instance, value: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_writeValue) @compileError("BluetoothRemoteGATTDescriptorImpl declares no call_writeValue: BluetoothRemoteGATTDescriptor.writeValue is not implemented");
+
         return try BluetoothRemoteGATTDescriptorImpl.call_writeValue(instance, value);
     }
 
     pub fn call_readValue(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_readValue) @compileError("BluetoothRemoteGATTDescriptorImpl declares no call_readValue: BluetoothRemoteGATTDescriptor.readValue is not implemented");
         return try BluetoothRemoteGATTDescriptorImpl.call_readValue(instance);
     }
 
@@ -211,5 +219,17 @@ pub const BluetoothRemoteGATTDescriptor = struct {
     pub const promise_returning = .{
         "call_writeValue",
         "call_readValue",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_characteristic = @hasDecl(BluetoothRemoteGATTDescriptorImpl, "get_characteristic"),
+        .get_uuid = @hasDecl(BluetoothRemoteGATTDescriptorImpl, "get_uuid"),
+        .get_value = @hasDecl(BluetoothRemoteGATTDescriptorImpl, "get_value"),
+        .call_writeValue = @hasDecl(BluetoothRemoteGATTDescriptorImpl, "call_writeValue"),
+        .call_readValue = @hasDecl(BluetoothRemoteGATTDescriptorImpl, "call_readValue"),
     };
 };

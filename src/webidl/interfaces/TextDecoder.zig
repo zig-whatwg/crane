@@ -34,17 +34,19 @@ pub const TextDecoder = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TextDecoder", implemented, .{
             .{ "encoding", "get_encoding", null },
             .{ "fatal", "get_fatal", null },
             .{ "ignoreBOM", "get_ignoreBOM", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "decode", "call_decode", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,16 +57,16 @@ pub const TextDecoder = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TextDecoder", implemented, .{
             .{ "encoding", "get_encoding", null },
             .{ "fatal", "get_fatal", null },
             .{ "ignoreBOM", "get_ignoreBOM", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TextDecoder", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -79,11 +81,11 @@ pub const TextDecoder = struct {
     );
 
     const delegates = .{
-        .get_encoding = &get_encoding,
-        .get_fatal = &get_fatal,
-        .get_ignoreBOM = &get_ignoreBOM,
+        .get_encoding = if (implemented.get_encoding) &get_encoding else null,
+        .get_fatal = if (implemented.get_fatal) &get_fatal else null,
+        .get_ignoreBOM = if (implemented.get_ignoreBOM) &get_ignoreBOM else null,
 
-        .call_decode = &call_decode,
+        .call_decode = if (implemented.call_decode) &call_decode else null,
 
         .deinit = &deinit,
     };
@@ -179,6 +181,7 @@ pub const TextDecoder = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, label: webidl.Opt(runtime.DOMString), options: webidl.Opt(TextDecoderOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TextDecoderImpl declares no call_constructor: TextDecoder's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TextDecoderImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -202,6 +205,20 @@ pub const TextDecoder = struct {
     pub const get_ignoreBOM = mixins.TextDecoderCommon.get_ignoreBOM;
 
     pub fn call_decode(instance: *runtime.Instance, input: webidl.Opt(AllowSharedBufferSource), options: webidl.Opt(TextDecodeOptions)) anyerror!runtime.USVString {
+        if (comptime !implemented.call_decode) @compileError("TextDecoderImpl declares no call_decode: TextDecoder.decode is not implemented");
+
         return try TextDecoderImpl.call_decode(instance, input, options);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_encoding = mixins.TextDecoderCommon.implemented.get_encoding,
+        .get_fatal = mixins.TextDecoderCommon.implemented.get_fatal,
+        .get_ignoreBOM = mixins.TextDecoderCommon.implemented.get_ignoreBOM,
+        .call_decode = @hasDecl(TextDecoderImpl, "call_decode"),
+        .call_constructor = @hasDecl(TextDecoderImpl, "call_constructor"),
+    };
 };

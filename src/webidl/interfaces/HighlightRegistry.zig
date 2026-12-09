@@ -28,13 +28,15 @@ pub const HighlightRegistry = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HighlightRegistry", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "highlightsFromPoint", "call_highlightsFromPoint", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -45,10 +47,10 @@ pub const HighlightRegistry = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("HighlightRegistry", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HighlightRegistry", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -66,7 +68,7 @@ pub const HighlightRegistry = struct {
     );
 
     const delegates = .{
-        .call_highlightsFromPoint = &call_highlightsFromPoint,
+        .call_highlightsFromPoint = if (implemented.call_highlightsFromPoint) &call_highlightsFromPoint else null,
 
         .deinit = &deinit,
     };
@@ -157,6 +159,8 @@ pub const HighlightRegistry = struct {
     }
 
     pub fn call_highlightsFromPoint(instance: *runtime.Instance, x: f32, y: f32, options: webidl.Opt(HighlightsFromPointOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_highlightsFromPoint) @compileError("HighlightRegistryImpl declares no call_highlightsFromPoint: HighlightRegistry.highlightsFromPoint is not implemented");
+
         return try HighlightRegistryImpl.call_highlightsFromPoint(instance, x, y, options);
     }
 
@@ -165,6 +169,14 @@ pub const HighlightRegistry = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "call_highlightsFromPoint", 0b11 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_highlightsFromPoint = @hasDecl(HighlightRegistryImpl, "call_highlightsFromPoint"),
     };
 
     /// The map entries of this maplike object (WebIDL 2.5.11), for the

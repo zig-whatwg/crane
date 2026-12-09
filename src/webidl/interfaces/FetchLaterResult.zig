@@ -26,13 +26,15 @@ pub const FetchLaterResult = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FetchLaterResult", implemented, .{
             .{ "activated", "get_activated", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -41,12 +43,12 @@ pub const FetchLaterResult = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("FetchLaterResult", implemented, .{
             .{ "activated", "get_activated", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FetchLaterResult", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -61,7 +63,7 @@ pub const FetchLaterResult = struct {
     );
 
     const delegates = .{
-        .get_activated = &get_activated,
+        .get_activated = if (implemented.get_activated) &get_activated else null,
 
         .deinit = &deinit,
     };
@@ -152,6 +154,15 @@ pub const FetchLaterResult = struct {
     }
 
     pub fn get_activated(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_activated) @compileError("FetchLaterResultImpl declares no get_activated: FetchLaterResult.activated is not implemented");
         return try FetchLaterResultImpl.get_activated(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_activated = @hasDecl(FetchLaterResultImpl, "get_activated"),
+    };
 };

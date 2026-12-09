@@ -36,15 +36,17 @@ pub const CSSScale = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSScale", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "z", "get_z", "set_z" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -55,16 +57,16 @@ pub const CSSScale = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSScale", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "z", "get_z", "set_z" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSScale", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -76,13 +78,13 @@ pub const CSSScale = struct {
     );
 
     const delegates = .{
-        .get_x = &get_x,
-        .get_y = &get_y,
-        .get_z = &get_z,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
+        .get_z = if (implemented.get_z) &get_z else null,
 
-        .set_x = &set_x,
-        .set_y = &set_y,
-        .set_z = &set_z,
+        .set_x = if (implemented.set_x) &set_x else null,
+        .set_y = if (implemented.set_y) &set_y else null,
+        .set_z = if (implemented.set_z) &set_z else null,
 
         .deinit = &deinit,
     };
@@ -180,6 +182,7 @@ pub const CSSScale = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, x: CSSNumberish, y: CSSNumberish, z: webidl.Opt(CSSNumberish)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSScaleImpl declares no call_constructor: CSSScale's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSScaleImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -197,26 +200,46 @@ pub const CSSScale = struct {
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!CSSNumberish {
+        if (comptime !implemented.get_x) @compileError("CSSScaleImpl declares no get_x: CSSScale.x is not implemented");
         return try CSSScaleImpl.get_x(instance);
     }
 
     pub fn set_x(instance: *runtime.Instance, value: CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_x) @compileError("CSSScaleImpl declares no set_x: CSSScale.x is not implemented");
         try CSSScaleImpl.set_x(instance, value);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!CSSNumberish {
+        if (comptime !implemented.get_y) @compileError("CSSScaleImpl declares no get_y: CSSScale.y is not implemented");
         return try CSSScaleImpl.get_y(instance);
     }
 
     pub fn set_y(instance: *runtime.Instance, value: CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_y) @compileError("CSSScaleImpl declares no set_y: CSSScale.y is not implemented");
         try CSSScaleImpl.set_y(instance, value);
     }
 
     pub fn get_z(instance: *runtime.Instance) anyerror!CSSNumberish {
+        if (comptime !implemented.get_z) @compileError("CSSScaleImpl declares no get_z: CSSScale.z is not implemented");
         return try CSSScaleImpl.get_z(instance);
     }
 
     pub fn set_z(instance: *runtime.Instance, value: CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_z) @compileError("CSSScaleImpl declares no set_z: CSSScale.z is not implemented");
         try CSSScaleImpl.set_z(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(CSSScaleImpl, "get_x"),
+        .set_x = @hasDecl(CSSScaleImpl, "set_x"),
+        .get_y = @hasDecl(CSSScaleImpl, "get_y"),
+        .set_y = @hasDecl(CSSScaleImpl, "set_y"),
+        .get_z = @hasDecl(CSSScaleImpl, "get_z"),
+        .set_z = @hasDecl(CSSScaleImpl, "set_z"),
+        .call_constructor = @hasDecl(CSSScaleImpl, "call_constructor"),
+    };
 };

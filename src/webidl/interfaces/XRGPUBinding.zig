@@ -52,14 +52,16 @@ pub const XRGPUBinding = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRGPUBinding", implemented, .{
             .{ "nativeProjectionScaleFactor", "get_nativeProjectionScaleFactor", null },
             .{ "usesDepthValues", "get_usesDepthValues", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createProjectionLayer", "call_createProjectionLayer", 0 },
             .{ "createQuadLayer", "call_createQuadLayer", 0 },
             .{ "createCylinderLayer", "call_createCylinderLayer", 0 },
@@ -69,7 +71,7 @@ pub const XRGPUBinding = struct {
             .{ "getViewSubImage", "call_getViewSubImage", 2 },
             .{ "getPreferredColorFormat", "call_getPreferredColorFormat", 0 },
             .{ "getDepthInformation", "call_getDepthInformation", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -88,15 +90,15 @@ pub const XRGPUBinding = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRGPUBinding", implemented, .{
             .{ "nativeProjectionScaleFactor", "get_nativeProjectionScaleFactor", null },
             .{ "usesDepthValues", "get_usesDepthValues", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRGPUBinding", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -108,18 +110,18 @@ pub const XRGPUBinding = struct {
     );
 
     const delegates = .{
-        .get_nativeProjectionScaleFactor = &get_nativeProjectionScaleFactor,
-        .get_usesDepthValues = &get_usesDepthValues,
+        .get_nativeProjectionScaleFactor = if (implemented.get_nativeProjectionScaleFactor) &get_nativeProjectionScaleFactor else null,
+        .get_usesDepthValues = if (implemented.get_usesDepthValues) &get_usesDepthValues else null,
 
-        .call_createCubeLayer = &call_createCubeLayer,
-        .call_createCylinderLayer = &call_createCylinderLayer,
-        .call_createEquirectLayer = &call_createEquirectLayer,
-        .call_createProjectionLayer = &call_createProjectionLayer,
-        .call_createQuadLayer = &call_createQuadLayer,
-        .call_getDepthInformation = &call_getDepthInformation,
-        .call_getPreferredColorFormat = &call_getPreferredColorFormat,
-        .call_getSubImage = &call_getSubImage,
-        .call_getViewSubImage = &call_getViewSubImage,
+        .call_createCubeLayer = if (implemented.call_createCubeLayer) &call_createCubeLayer else null,
+        .call_createCylinderLayer = if (implemented.call_createCylinderLayer) &call_createCylinderLayer else null,
+        .call_createEquirectLayer = if (implemented.call_createEquirectLayer) &call_createEquirectLayer else null,
+        .call_createProjectionLayer = if (implemented.call_createProjectionLayer) &call_createProjectionLayer else null,
+        .call_createQuadLayer = if (implemented.call_createQuadLayer) &call_createQuadLayer else null,
+        .call_getDepthInformation = if (implemented.call_getDepthInformation) &call_getDepthInformation else null,
+        .call_getPreferredColorFormat = if (implemented.call_getPreferredColorFormat) &call_getPreferredColorFormat else null,
+        .call_getSubImage = if (implemented.call_getSubImage) &call_getSubImage else null,
+        .call_getViewSubImage = if (implemented.call_getViewSubImage) &call_getViewSubImage else null,
 
         .deinit = &deinit,
     };
@@ -215,6 +217,7 @@ pub const XRGPUBinding = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, session: *runtime.Instance, device: *runtime.Instance) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("XRGPUBindingImpl declares no call_constructor: XRGPUBinding's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(XRGPUBindingImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -240,46 +243,65 @@ pub const XRGPUBinding = struct {
     };
 
     pub fn get_nativeProjectionScaleFactor(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_nativeProjectionScaleFactor) @compileError("XRGPUBindingImpl declares no get_nativeProjectionScaleFactor: XRGPUBinding.nativeProjectionScaleFactor is not implemented");
         return try XRGPUBindingImpl.get_nativeProjectionScaleFactor(instance);
     }
 
     pub fn get_usesDepthValues(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_usesDepthValues) @compileError("XRGPUBindingImpl declares no get_usesDepthValues: XRGPUBinding.usesDepthValues is not implemented");
         return try XRGPUBindingImpl.get_usesDepthValues(instance);
     }
 
     pub fn call_createCylinderLayer(instance: *runtime.Instance, init_data: webidl.Opt(XRGPUCylinderLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createCylinderLayer) @compileError("XRGPUBindingImpl declares no call_createCylinderLayer: XRGPUBinding.createCylinderLayer is not implemented");
+
         return try XRGPUBindingImpl.call_createCylinderLayer(instance, init_data);
     }
 
     pub fn call_createCubeLayer(instance: *runtime.Instance, init_data: webidl.Opt(XRGPUCubeLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createCubeLayer) @compileError("XRGPUBindingImpl declares no call_createCubeLayer: XRGPUBinding.createCubeLayer is not implemented");
+
         return try XRGPUBindingImpl.call_createCubeLayer(instance, init_data);
     }
 
     pub fn call_getSubImage(instance: *runtime.Instance, layer: *runtime.Instance, frame: *runtime.Instance, eye: webidl.Opt(XREye)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getSubImage) @compileError("XRGPUBindingImpl declares no call_getSubImage: XRGPUBinding.getSubImage is not implemented");
+
         return try XRGPUBindingImpl.call_getSubImage(instance, layer, frame, eye);
     }
 
     pub fn call_getViewSubImage(instance: *runtime.Instance, layer: *runtime.Instance, view: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getViewSubImage) @compileError("XRGPUBindingImpl declares no call_getViewSubImage: XRGPUBinding.getViewSubImage is not implemented");
+
         return try XRGPUBindingImpl.call_getViewSubImage(instance, layer, view);
     }
 
     pub fn call_getPreferredColorFormat(instance: *runtime.Instance) anyerror!GPUTextureFormat {
+        if (comptime !implemented.call_getPreferredColorFormat) @compileError("XRGPUBindingImpl declares no call_getPreferredColorFormat: XRGPUBinding.getPreferredColorFormat is not implemented");
         return try XRGPUBindingImpl.call_getPreferredColorFormat(instance);
     }
 
     pub fn call_createQuadLayer(instance: *runtime.Instance, init_data: webidl.Opt(XRGPUQuadLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createQuadLayer) @compileError("XRGPUBindingImpl declares no call_createQuadLayer: XRGPUBinding.createQuadLayer is not implemented");
+
         return try XRGPUBindingImpl.call_createQuadLayer(instance, init_data);
     }
 
     pub fn call_getDepthInformation(instance: *runtime.Instance, view: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getDepthInformation) @compileError("XRGPUBindingImpl declares no call_getDepthInformation: XRGPUBinding.getDepthInformation is not implemented");
+
         return try XRGPUBindingImpl.call_getDepthInformation(instance, view);
     }
 
     pub fn call_createProjectionLayer(instance: *runtime.Instance, init_data: webidl.Opt(XRGPUProjectionLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createProjectionLayer) @compileError("XRGPUBindingImpl declares no call_createProjectionLayer: XRGPUBinding.createProjectionLayer is not implemented");
+
         return try XRGPUBindingImpl.call_createProjectionLayer(instance, init_data);
     }
 
     pub fn call_createEquirectLayer(instance: *runtime.Instance, init_data: webidl.Opt(XRGPUEquirectLayerInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createEquirectLayer) @compileError("XRGPUBindingImpl declares no call_createEquirectLayer: XRGPUBinding.createEquirectLayer is not implemented");
+
         return try XRGPUBindingImpl.call_createEquirectLayer(instance, init_data);
     }
 
@@ -293,5 +315,24 @@ pub const XRGPUBinding = struct {
         .{ "call_getViewSubImage", 0, "XRProjectionLayer" },
         .{ "call_getViewSubImage", 1, "XRView" },
         .{ "call_getDepthInformation", 0, "XRView" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_nativeProjectionScaleFactor = @hasDecl(XRGPUBindingImpl, "get_nativeProjectionScaleFactor"),
+        .get_usesDepthValues = @hasDecl(XRGPUBindingImpl, "get_usesDepthValues"),
+        .call_createCylinderLayer = @hasDecl(XRGPUBindingImpl, "call_createCylinderLayer"),
+        .call_createCubeLayer = @hasDecl(XRGPUBindingImpl, "call_createCubeLayer"),
+        .call_getSubImage = @hasDecl(XRGPUBindingImpl, "call_getSubImage"),
+        .call_getViewSubImage = @hasDecl(XRGPUBindingImpl, "call_getViewSubImage"),
+        .call_getPreferredColorFormat = @hasDecl(XRGPUBindingImpl, "call_getPreferredColorFormat"),
+        .call_createQuadLayer = @hasDecl(XRGPUBindingImpl, "call_createQuadLayer"),
+        .call_getDepthInformation = @hasDecl(XRGPUBindingImpl, "call_getDepthInformation"),
+        .call_createProjectionLayer = @hasDecl(XRGPUBindingImpl, "call_createProjectionLayer"),
+        .call_createEquirectLayer = @hasDecl(XRGPUBindingImpl, "call_createEquirectLayer"),
+        .call_constructor = @hasDecl(XRGPUBindingImpl, "call_constructor"),
     };
 };

@@ -45,21 +45,23 @@ pub const Sensor = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"DedicatedWorker"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Sensor", implemented, .{
             .{ "activated", "get_activated", null },
             .{ "hasReading", "get_hasReading", null },
             .{ "timestamp", "get_timestamp", null },
             .{ "onreading", "get_onreading", "set_onreading" },
             .{ "onactivate", "get_onactivate", "set_onactivate" },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "start", "call_start", 0 },
             .{ "stop", "call_stop", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -76,17 +78,17 @@ pub const Sensor = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Sensor", implemented, .{
             .{ "activated", "get_activated", null },
             .{ "hasReading", "get_hasReading", null },
             .{ "timestamp", "get_timestamp", null },
             .{ "onreading", "get_onreading", "set_onreading" },
             .{ "onactivate", "get_onactivate", "set_onactivate" },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Sensor", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -100,19 +102,19 @@ pub const Sensor = struct {
     );
 
     const delegates = .{
-        .get_activated = &get_activated,
-        .get_hasReading = &get_hasReading,
-        .get_onactivate = &get_onactivate,
-        .get_onerror = &get_onerror,
-        .get_onreading = &get_onreading,
-        .get_timestamp = &get_timestamp,
+        .get_activated = if (implemented.get_activated) &get_activated else null,
+        .get_hasReading = if (implemented.get_hasReading) &get_hasReading else null,
+        .get_onactivate = if (implemented.get_onactivate) &get_onactivate else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onreading = if (implemented.get_onreading) &get_onreading else null,
+        .get_timestamp = if (implemented.get_timestamp) &get_timestamp else null,
 
-        .set_onactivate = &set_onactivate,
-        .set_onerror = &set_onerror,
-        .set_onreading = &set_onreading,
+        .set_onactivate = if (implemented.set_onactivate) &set_onactivate else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onreading = if (implemented.set_onreading) &set_onreading else null,
 
-        .call_start = &call_start,
-        .call_stop = &call_stop,
+        .call_start = if (implemented.call_start) &call_start else null,
+        .call_stop = if (implemented.call_stop) &call_stop else null,
 
         .deinit = &deinit,
     };
@@ -205,14 +207,17 @@ pub const Sensor = struct {
     }
 
     pub fn get_activated(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_activated) @compileError("SensorImpl declares no get_activated: Sensor.activated is not implemented");
         return try SensorImpl.get_activated(instance);
     }
 
     pub fn get_hasReading(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_hasReading) @compileError("SensorImpl declares no get_hasReading: Sensor.hasReading is not implemented");
         return try SensorImpl.get_hasReading(instance);
     }
 
     pub fn get_timestamp(instance: *runtime.Instance) anyerror!?DOMHighResTimeStamp {
+        if (comptime !implemented.get_timestamp) @compileError("SensorImpl declares no get_timestamp: Sensor.timestamp is not implemented");
         return try SensorImpl.get_timestamp(instance);
     }
 
@@ -249,13 +254,33 @@ pub const Sensor = struct {
     }
 
     pub fn call_start(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_start) @compileError("SensorImpl declares no call_start: Sensor.start is not implemented");
         return try SensorImpl.call_start(instance);
     }
 
     pub fn call_stop(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_stop) @compileError("SensorImpl declares no call_stop: Sensor.stop is not implemented");
         return try SensorImpl.call_stop(instance);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onreading", "set_onactivate", "set_onerror" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_activated = @hasDecl(SensorImpl, "get_activated"),
+        .get_hasReading = @hasDecl(SensorImpl, "get_hasReading"),
+        .get_timestamp = @hasDecl(SensorImpl, "get_timestamp"),
+        .get_onreading = true,
+        .set_onreading = true,
+        .get_onactivate = true,
+        .set_onactivate = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .call_start = @hasDecl(SensorImpl, "call_start"),
+        .call_stop = @hasDecl(SensorImpl, "call_stop"),
+    };
 };

@@ -29,13 +29,15 @@ pub const NamedNodeMap = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NamedNodeMap", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "item", "call_item", 1 },
             .{ "getNamedItem", "call_getNamedItem", 1 },
             .{ "getNamedItemNS", "call_getNamedItemNS", 2 },
@@ -43,7 +45,7 @@ pub const NamedNodeMap = struct {
             .{ "setNamedItemNS", "call_setNamedItemNS", 1 },
             .{ "removeNamedItem", "call_removeNamedItem", 1 },
             .{ "removeNamedItemNS", "call_removeNamedItemNS", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,12 +62,12 @@ pub const NamedNodeMap = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NamedNodeMap", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NamedNodeMap", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -90,15 +92,15 @@ pub const NamedNodeMap = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
-        .call_getNamedItem = &call_getNamedItem,
-        .call_getNamedItemNS = &call_getNamedItemNS,
-        .call_item = &call_item,
-        .call_removeNamedItem = &call_removeNamedItem,
-        .call_removeNamedItemNS = &call_removeNamedItemNS,
-        .call_setNamedItem = &call_setNamedItem,
-        .call_setNamedItemNS = &call_setNamedItemNS,
+        .call_getNamedItem = if (implemented.call_getNamedItem) &call_getNamedItem else null,
+        .call_getNamedItemNS = if (implemented.call_getNamedItemNS) &call_getNamedItemNS else null,
+        .call_item = if (implemented.call_item) &call_item else null,
+        .call_removeNamedItem = if (implemented.call_removeNamedItem) &call_removeNamedItem else null,
+        .call_removeNamedItemNS = if (implemented.call_removeNamedItemNS) &call_removeNamedItemNS else null,
+        .call_setNamedItem = if (implemented.call_setNamedItem) &call_setNamedItem else null,
+        .call_setNamedItemNS = if (implemented.call_setNamedItemNS) &call_setNamedItemNS else null,
 
         .deinit = &deinit,
     };
@@ -189,15 +191,19 @@ pub const NamedNodeMap = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("NamedNodeMapImpl declares no get_length: NamedNodeMap.length is not implemented");
         return try NamedNodeMapImpl.get_length(instance);
     }
 
     pub fn call_getNamedItem(instance: *runtime.Instance, qualifiedName: runtime.DOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getNamedItem) @compileError("NamedNodeMapImpl declares no call_getNamedItem: NamedNodeMap.getNamedItem is not implemented");
+
         return try NamedNodeMapImpl.call_getNamedItem(instance, qualifiedName);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_removeNamedItem(instance: *runtime.Instance, qualifiedName: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_removeNamedItem) @compileError("NamedNodeMapImpl declares no call_removeNamedItem: NamedNodeMap.removeNamedItem is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -214,6 +220,7 @@ pub const NamedNodeMap = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_setNamedItem(instance: *runtime.Instance, attr: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_setNamedItem) @compileError("NamedNodeMapImpl declares no call_setNamedItem: NamedNodeMap.setNamedItem is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -230,6 +237,7 @@ pub const NamedNodeMap = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_setNamedItemNS(instance: *runtime.Instance, attr: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_setNamedItemNS) @compileError("NamedNodeMapImpl declares no call_setNamedItemNS: NamedNodeMap.setNamedItemNS is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -246,6 +254,7 @@ pub const NamedNodeMap = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_removeNamedItemNS(instance: *runtime.Instance, namespace: ?runtime.DOMString, localName: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_removeNamedItemNS) @compileError("NamedNodeMapImpl declares no call_removeNamedItemNS: NamedNodeMap.removeNamedItemNS is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -261,10 +270,14 @@ pub const NamedNodeMap = struct {
     }
 
     pub fn call_getNamedItemNS(instance: *runtime.Instance, namespace: ?runtime.DOMString, localName: runtime.DOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getNamedItemNS) @compileError("NamedNodeMapImpl declares no call_getNamedItemNS: NamedNodeMap.getNamedItemNS is not implemented");
+
         return try NamedNodeMapImpl.call_getNamedItemNS(instance, namespace, localName);
     }
 
     pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_item) @compileError("NamedNodeMapImpl declares no call_item: NamedNodeMap.item is not implemented");
+
         return try NamedNodeMapImpl.call_item(instance, index);
     }
 
@@ -286,6 +299,21 @@ pub const NamedNodeMap = struct {
         "call_setNamedItem",
         "call_setNamedItemNS",
         "call_removeNamedItemNS",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(NamedNodeMapImpl, "get_length"),
+        .call_getNamedItem = @hasDecl(NamedNodeMapImpl, "call_getNamedItem"),
+        .call_removeNamedItem = @hasDecl(NamedNodeMapImpl, "call_removeNamedItem"),
+        .call_setNamedItem = @hasDecl(NamedNodeMapImpl, "call_setNamedItem"),
+        .call_setNamedItemNS = @hasDecl(NamedNodeMapImpl, "call_setNamedItemNS"),
+        .call_removeNamedItemNS = @hasDecl(NamedNodeMapImpl, "call_removeNamedItemNS"),
+        .call_getNamedItemNS = @hasDecl(NamedNodeMapImpl, "call_getNamedItemNS"),
+        .call_item = @hasDecl(NamedNodeMapImpl, "call_item"),
     };
 
     /// Get supported property names for named property enumeration (Reflect.ownKeys, etc.)

@@ -29,17 +29,19 @@ pub const Table = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Table", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "grow", "call_grow", 1 },
             .{ "get", "call_get", 1 },
             .{ "set", "call_set", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,14 +54,14 @@ pub const Table = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Table", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Table", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -71,11 +73,11 @@ pub const Table = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
-        .call_get = &call_get,
-        .call_grow = &call_grow,
-        .call_set = &call_set,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_grow = if (implemented.call_grow) &call_grow else null,
+        .call_set = if (implemented.call_set) &call_set else null,
 
         .deinit = &deinit,
     };
@@ -171,6 +173,7 @@ pub const Table = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, descriptor: TableDescriptor, value: webidl.Opt(runtime.JSValue)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TableImpl declares no call_constructor: Table's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TableImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -188,18 +191,37 @@ pub const Table = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!AddressValue {
+        if (comptime !implemented.get_length) @compileError("TableImpl declares no get_length: Table.length is not implemented");
         return try TableImpl.get_length(instance);
     }
 
     pub fn call_set(instance: *runtime.Instance, index: AddressValue, value: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_set) @compileError("TableImpl declares no call_set: Table.set is not implemented");
+
         return try TableImpl.call_set(instance, index, value);
     }
 
     pub fn call_get(instance: *runtime.Instance, index: AddressValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_get) @compileError("TableImpl declares no call_get: Table.get is not implemented");
+
         return try TableImpl.call_get(instance, index);
     }
 
     pub fn call_grow(instance: *runtime.Instance, delta: AddressValue, value: webidl.Opt(runtime.JSValue)) anyerror!AddressValue {
+        if (comptime !implemented.call_grow) @compileError("TableImpl declares no call_grow: Table.grow is not implemented");
+
         return try TableImpl.call_grow(instance, delta, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(TableImpl, "get_length"),
+        .call_set = @hasDecl(TableImpl, "call_set"),
+        .call_get = @hasDecl(TableImpl, "call_get"),
+        .call_grow = @hasDecl(TableImpl, "call_grow"),
+        .call_constructor = @hasDecl(TableImpl, "call_constructor"),
+    };
 };

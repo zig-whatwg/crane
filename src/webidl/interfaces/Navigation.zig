@@ -45,8 +45,9 @@ pub const Navigation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Navigation", implemented, .{
             .{ "currentEntry", "get_currentEntry", null },
             .{ "transition", "get_transition", null },
             .{ "activation", "get_activation", null },
@@ -56,10 +57,11 @@ pub const Navigation = struct {
             .{ "onnavigatesuccess", "get_onnavigatesuccess", "set_onnavigatesuccess" },
             .{ "onnavigateerror", "get_onnavigateerror", "set_onnavigateerror" },
             .{ "oncurrententrychange", "get_oncurrententrychange", "set_oncurrententrychange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "entries", "call_entries", 0 },
             .{ "updateCurrentEntry", "call_updateCurrentEntry", 1 },
             .{ "navigate", "call_navigate", 1 },
@@ -67,7 +69,7 @@ pub const Navigation = struct {
             .{ "traverseTo", "call_traverseTo", 1 },
             .{ "back", "call_back", 0 },
             .{ "forward", "call_forward", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -89,7 +91,7 @@ pub const Navigation = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Navigation", implemented, .{
             .{ "currentEntry", "get_currentEntry", null },
             .{ "transition", "get_transition", null },
             .{ "activation", "get_activation", null },
@@ -99,10 +101,10 @@ pub const Navigation = struct {
             .{ "onnavigatesuccess", "get_onnavigatesuccess", "set_onnavigatesuccess" },
             .{ "onnavigateerror", "get_onnavigateerror", "set_onnavigateerror" },
             .{ "oncurrententrychange", "get_oncurrententrychange", "set_oncurrententrychange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Navigation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -116,28 +118,28 @@ pub const Navigation = struct {
     );
 
     const delegates = .{
-        .get_activation = &get_activation,
-        .get_canGoBack = &get_canGoBack,
-        .get_canGoForward = &get_canGoForward,
-        .get_currentEntry = &get_currentEntry,
-        .get_oncurrententrychange = &get_oncurrententrychange,
-        .get_onnavigate = &get_onnavigate,
-        .get_onnavigateerror = &get_onnavigateerror,
-        .get_onnavigatesuccess = &get_onnavigatesuccess,
-        .get_transition = &get_transition,
+        .get_activation = if (implemented.get_activation) &get_activation else null,
+        .get_canGoBack = if (implemented.get_canGoBack) &get_canGoBack else null,
+        .get_canGoForward = if (implemented.get_canGoForward) &get_canGoForward else null,
+        .get_currentEntry = if (implemented.get_currentEntry) &get_currentEntry else null,
+        .get_oncurrententrychange = if (implemented.get_oncurrententrychange) &get_oncurrententrychange else null,
+        .get_onnavigate = if (implemented.get_onnavigate) &get_onnavigate else null,
+        .get_onnavigateerror = if (implemented.get_onnavigateerror) &get_onnavigateerror else null,
+        .get_onnavigatesuccess = if (implemented.get_onnavigatesuccess) &get_onnavigatesuccess else null,
+        .get_transition = if (implemented.get_transition) &get_transition else null,
 
-        .set_oncurrententrychange = &set_oncurrententrychange,
-        .set_onnavigate = &set_onnavigate,
-        .set_onnavigateerror = &set_onnavigateerror,
-        .set_onnavigatesuccess = &set_onnavigatesuccess,
+        .set_oncurrententrychange = if (implemented.set_oncurrententrychange) &set_oncurrententrychange else null,
+        .set_onnavigate = if (implemented.set_onnavigate) &set_onnavigate else null,
+        .set_onnavigateerror = if (implemented.set_onnavigateerror) &set_onnavigateerror else null,
+        .set_onnavigatesuccess = if (implemented.set_onnavigatesuccess) &set_onnavigatesuccess else null,
 
-        .call_back = &call_back,
-        .call_entries = &call_entries,
-        .call_forward = &call_forward,
-        .call_navigate = &call_navigate,
-        .call_reload = &call_reload,
-        .call_traverseTo = &call_traverseTo,
-        .call_updateCurrentEntry = &call_updateCurrentEntry,
+        .call_back = if (implemented.call_back) &call_back else null,
+        .call_entries = if (implemented.call_entries) &call_entries else null,
+        .call_forward = if (implemented.call_forward) &call_forward else null,
+        .call_navigate = if (implemented.call_navigate) &call_navigate else null,
+        .call_reload = if (implemented.call_reload) &call_reload else null,
+        .call_traverseTo = if (implemented.call_traverseTo) &call_traverseTo else null,
+        .call_updateCurrentEntry = if (implemented.call_updateCurrentEntry) &call_updateCurrentEntry else null,
 
         .deinit = &deinit,
     };
@@ -230,22 +232,27 @@ pub const Navigation = struct {
     }
 
     pub fn get_currentEntry(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_currentEntry) @compileError("NavigationImpl declares no get_currentEntry: Navigation.currentEntry is not implemented");
         return try NavigationImpl.get_currentEntry(instance);
     }
 
     pub fn get_transition(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_transition) @compileError("NavigationImpl declares no get_transition: Navigation.transition is not implemented");
         return try NavigationImpl.get_transition(instance);
     }
 
     pub fn get_activation(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_activation) @compileError("NavigationImpl declares no get_activation: Navigation.activation is not implemented");
         return try NavigationImpl.get_activation(instance);
     }
 
     pub fn get_canGoBack(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_canGoBack) @compileError("NavigationImpl declares no get_canGoBack: Navigation.canGoBack is not implemented");
         return try NavigationImpl.get_canGoBack(instance);
     }
 
     pub fn get_canGoForward(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_canGoForward) @compileError("NavigationImpl declares no get_canGoForward: Navigation.canGoForward is not implemented");
         return try NavigationImpl.get_canGoForward(instance);
     }
 
@@ -292,33 +299,73 @@ pub const Navigation = struct {
     }
 
     pub fn call_reload(instance: *runtime.Instance, options: webidl.Opt(NavigationReloadOptions)) anyerror!NavigationResult {
+        if (comptime !implemented.call_reload) @compileError("NavigationImpl declares no call_reload: Navigation.reload is not implemented");
+
         return try NavigationImpl.call_reload(instance, options);
     }
 
     pub fn call_entries(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_entries) @compileError("NavigationImpl declares no call_entries: Navigation.entries is not implemented");
         return try NavigationImpl.call_entries(instance);
     }
 
     pub fn call_back(instance: *runtime.Instance, options: webidl.Opt(NavigationOptions)) anyerror!NavigationResult {
+        if (comptime !implemented.call_back) @compileError("NavigationImpl declares no call_back: Navigation.back is not implemented");
+
         return try NavigationImpl.call_back(instance, options);
     }
 
     pub fn call_updateCurrentEntry(instance: *runtime.Instance, options: NavigationUpdateCurrentEntryOptions) anyerror!void {
+        if (comptime !implemented.call_updateCurrentEntry) @compileError("NavigationImpl declares no call_updateCurrentEntry: Navigation.updateCurrentEntry is not implemented");
+
         return try NavigationImpl.call_updateCurrentEntry(instance, options);
     }
 
     pub fn call_navigate(instance: *runtime.Instance, url: runtime.USVString, options: webidl.Opt(NavigationNavigateOptions)) anyerror!NavigationResult {
+        if (comptime !implemented.call_navigate) @compileError("NavigationImpl declares no call_navigate: Navigation.navigate is not implemented");
+
         return try NavigationImpl.call_navigate(instance, url, options);
     }
 
     pub fn call_traverseTo(instance: *runtime.Instance, key: runtime.DOMString, options: webidl.Opt(NavigationOptions)) anyerror!NavigationResult {
+        if (comptime !implemented.call_traverseTo) @compileError("NavigationImpl declares no call_traverseTo: Navigation.traverseTo is not implemented");
+
         return try NavigationImpl.call_traverseTo(instance, key, options);
     }
 
     pub fn call_forward(instance: *runtime.Instance, options: webidl.Opt(NavigationOptions)) anyerror!NavigationResult {
+        if (comptime !implemented.call_forward) @compileError("NavigationImpl declares no call_forward: Navigation.forward is not implemented");
+
         return try NavigationImpl.call_forward(instance, options);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onnavigate", "set_onnavigatesuccess", "set_onnavigateerror", "set_oncurrententrychange" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_currentEntry = @hasDecl(NavigationImpl, "get_currentEntry"),
+        .get_transition = @hasDecl(NavigationImpl, "get_transition"),
+        .get_activation = @hasDecl(NavigationImpl, "get_activation"),
+        .get_canGoBack = @hasDecl(NavigationImpl, "get_canGoBack"),
+        .get_canGoForward = @hasDecl(NavigationImpl, "get_canGoForward"),
+        .get_onnavigate = true,
+        .set_onnavigate = true,
+        .get_onnavigatesuccess = true,
+        .set_onnavigatesuccess = true,
+        .get_onnavigateerror = true,
+        .set_onnavigateerror = true,
+        .get_oncurrententrychange = true,
+        .set_oncurrententrychange = true,
+        .call_reload = @hasDecl(NavigationImpl, "call_reload"),
+        .call_entries = @hasDecl(NavigationImpl, "call_entries"),
+        .call_back = @hasDecl(NavigationImpl, "call_back"),
+        .call_updateCurrentEntry = @hasDecl(NavigationImpl, "call_updateCurrentEntry"),
+        .call_navigate = @hasDecl(NavigationImpl, "call_navigate"),
+        .call_traverseTo = @hasDecl(NavigationImpl, "call_traverseTo"),
+        .call_forward = @hasDecl(NavigationImpl, "call_forward"),
+    };
 };

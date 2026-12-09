@@ -35,15 +35,17 @@ pub const TextEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TextEvent", implemented, .{
             .{ "data", "get_data", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "initTextEvent", "call_initTextEvent", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -61,12 +63,12 @@ pub const TextEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TextEvent", implemented, .{
             .{ "data", "get_data", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TextEvent", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -80,9 +82,9 @@ pub const TextEvent = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
+        .get_data = if (implemented.get_data) &get_data else null,
 
-        .call_initTextEvent = &call_initTextEvent,
+        .call_initTextEvent = if (implemented.call_initTextEvent) &call_initTextEvent else null,
 
         .deinit = &deinit,
     };
@@ -175,10 +177,13 @@ pub const TextEvent = struct {
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_data) @compileError("TextEventImpl declares no get_data: TextEvent.data is not implemented");
         return try TextEventImpl.get_data(instance);
     }
 
     pub fn call_initTextEvent(instance: *runtime.Instance, @"type": runtime.DOMString, bubbles: webidl.Opt(bool), cancelable: webidl.Opt(bool), view: webidl.Opt(?*runtime.Instance), data: webidl.Opt(runtime.DOMString)) anyerror!void {
+        if (comptime !implemented.call_initTextEvent) @compileError("TextEventImpl declares no call_initTextEvent: TextEvent.initTextEvent is not implemented");
+
         return try TextEventImpl.call_initTextEvent(instance, @"type", bubbles, cancelable, view, data);
     }
 
@@ -188,5 +193,14 @@ pub const TextEvent = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_initTextEvent", 3, "Window" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_data = @hasDecl(TextEventImpl, "get_data"),
+        .call_initTextEvent = @hasDecl(TextEventImpl, "call_initTextEvent"),
     };
 };

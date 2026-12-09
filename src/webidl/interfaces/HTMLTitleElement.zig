@@ -96,13 +96,15 @@ pub const HTMLTitleElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLTitleElement", implemented, .{
             .{ "text", "get_text", "set_text" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -228,14 +230,14 @@ pub const HTMLTitleElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLTitleElement", implemented, .{
             .{ "text", "get_text", "set_text" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLTitleElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -252,9 +254,9 @@ pub const HTMLTitleElement = struct {
     );
 
     const delegates = .{
-        .get_text = &get_text,
+        .get_text = if (implemented.get_text) &get_text else null,
 
-        .set_text = &set_text,
+        .set_text = if (implemented.set_text) &set_text else null,
 
         .deinit = &deinit,
     };
@@ -352,6 +354,7 @@ pub const HTMLTitleElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLTitleElementImpl declares no call_constructor: HTMLTitleElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLTitleElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -370,11 +373,13 @@ pub const HTMLTitleElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_text(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_text) @compileError("HTMLTitleElementImpl declares no get_text: HTMLTitleElement.text is not implemented");
         return try HTMLTitleElementImpl.get_text(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_text(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_text) @compileError("HTMLTitleElementImpl declares no set_text: HTMLTitleElement.text is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -388,5 +393,15 @@ pub const HTMLTitleElement = struct {
     /// pending.
     pub const ce_reactions = .{
         "set_text",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_text = @hasDecl(HTMLTitleElementImpl, "get_text"),
+        .set_text = @hasDecl(HTMLTitleElementImpl, "set_text"),
+        .call_constructor = @hasDecl(HTMLTitleElementImpl, "call_constructor"),
     };
 };

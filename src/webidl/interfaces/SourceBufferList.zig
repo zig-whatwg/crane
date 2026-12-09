@@ -40,15 +40,17 @@ pub const SourceBufferList = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SourceBufferList", implemented, .{
             .{ "length", "get_length", null },
             .{ "onaddsourcebuffer", "get_onaddsourcebuffer", "set_onaddsourcebuffer" },
             .{ "onremovesourcebuffer", "get_onremovesourcebuffer", "set_onremovesourcebuffer" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -62,14 +64,14 @@ pub const SourceBufferList = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SourceBufferList", implemented, .{
             .{ "length", "get_length", null },
             .{ "onaddsourcebuffer", "get_onaddsourcebuffer", "set_onaddsourcebuffer" },
             .{ "onremovesourcebuffer", "get_onremovesourcebuffer", "set_onremovesourcebuffer" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SourceBufferList", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -90,12 +92,12 @@ pub const SourceBufferList = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
-        .get_onaddsourcebuffer = &get_onaddsourcebuffer,
-        .get_onremovesourcebuffer = &get_onremovesourcebuffer,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_onaddsourcebuffer = if (implemented.get_onaddsourcebuffer) &get_onaddsourcebuffer else null,
+        .get_onremovesourcebuffer = if (implemented.get_onremovesourcebuffer) &get_onremovesourcebuffer else null,
 
-        .set_onaddsourcebuffer = &set_onaddsourcebuffer,
-        .set_onremovesourcebuffer = &set_onremovesourcebuffer,
+        .set_onaddsourcebuffer = if (implemented.set_onaddsourcebuffer) &set_onaddsourcebuffer else null,
+        .set_onremovesourcebuffer = if (implemented.set_onremovesourcebuffer) &set_onremovesourcebuffer else null,
 
         .deinit = &deinit,
     };
@@ -188,6 +190,7 @@ pub const SourceBufferList = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("SourceBufferListImpl declares no get_length: SourceBufferList.length is not implemented");
         return try SourceBufferListImpl.get_length(instance);
     }
 
@@ -223,4 +226,16 @@ pub const SourceBufferList = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onaddsourcebuffer", "set_onremovesourcebuffer" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(SourceBufferListImpl, "get_length"),
+        .get_onaddsourcebuffer = true,
+        .set_onaddsourcebuffer = true,
+        .get_onremovesourcebuffer = true,
+        .set_onremovesourcebuffer = true,
+    };
 };

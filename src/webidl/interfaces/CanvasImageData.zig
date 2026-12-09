@@ -23,15 +23,17 @@ pub const CanvasImageData = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CanvasImageData", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createImageData", "call_createImageData", 1 },
             .{ "getImageData", "call_getImageData", 4 },
             .{ "putImageData", "call_putImageData", 3 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -44,10 +46,10 @@ pub const CanvasImageData = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("CanvasImageData", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CanvasImageData", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,14 +72,20 @@ pub const CanvasImageData = struct {
     }
 
     pub fn call_putImageData(instance: *runtime.Instance, imageData: *runtime.Instance, dx: i32, dy: i32) anyerror!void {
+        if (comptime !implemented.call_putImageData) @compileError("CanvasImageDataImpl declares no call_putImageData: CanvasImageData.putImageData is not implemented");
+
         return try CanvasImageDataImpl.call_putImageData(instance, imageData, dx, dy);
     }
 
     pub fn call_createImageData(instance: *runtime.Instance, sw: i32, sh: i32, settings: webidl.Opt(ImageDataSettings)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createImageData) @compileError("CanvasImageDataImpl declares no call_createImageData: CanvasImageData.createImageData is not implemented");
+
         return try CanvasImageDataImpl.call_createImageData(instance, sw, sh, settings);
     }
 
     pub fn call_getImageData(instance: *runtime.Instance, sx: i32, sy: i32, sw: i32, sh: i32, settings: webidl.Opt(ImageDataSettings)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getImageData) @compileError("CanvasImageDataImpl declares no call_getImageData: CanvasImageData.getImageData is not implemented");
+
         return try CanvasImageDataImpl.call_getImageData(instance, sx, sy, sw, sh, settings);
     }
 
@@ -130,5 +138,15 @@ pub const CanvasImageData = struct {
         .{ "call_putImageData__1", 0b1111110 },
         .{ "call_createImageData", 0b11 },
         .{ "call_getImageData", 0b1111 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_putImageData = webidl.exposure.overloadSet("CanvasImageData", "putImageData", .{ @hasDecl(CanvasImageDataImpl, "call_putImageData"), @hasDecl(CanvasImageDataImpl, "call_putImageData__1") }),
+        .call_createImageData = webidl.exposure.overloadSet("CanvasImageData", "createImageData", .{ @hasDecl(CanvasImageDataImpl, "call_createImageData"), @hasDecl(CanvasImageDataImpl, "call_createImageData__1") }),
+        .call_getImageData = @hasDecl(CanvasImageDataImpl, "call_getImageData"),
     };
 };

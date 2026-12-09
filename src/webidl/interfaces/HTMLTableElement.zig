@@ -99,8 +99,9 @@ pub const HTMLTableElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLTableElement", implemented, .{
             .{ "caption", "get_caption", "set_caption" },
             .{ "tHead", "get_tHead", "set_tHead" },
             .{ "tFoot", "get_tFoot", "set_tFoot" },
@@ -115,7 +116,7 @@ pub const HTMLTableElement = struct {
             .{ "bgColor", "get_bgColor", "set_bgColor" },
             .{ "cellPadding", "get_cellPadding", "set_cellPadding" },
             .{ "cellSpacing", "get_cellSpacing", "set_cellSpacing" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -124,8 +125,9 @@ pub const HTMLTableElement = struct {
             "rows",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createCaption", "call_createCaption", 0 },
             .{ "deleteCaption", "call_deleteCaption", 0 },
             .{ "createTHead", "call_createTHead", 0 },
@@ -135,7 +137,7 @@ pub const HTMLTableElement = struct {
             .{ "createTBody", "call_createTBody", 0 },
             .{ "insertRow", "call_insertRow", 0 },
             .{ "deleteRow", "call_deleteRow", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -271,7 +273,7 @@ pub const HTMLTableElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLTableElement", implemented, .{
             .{ "caption", "get_caption", "set_caption" },
             .{ "tHead", "get_tHead", "set_tHead" },
             .{ "tFoot", "get_tFoot", "set_tFoot" },
@@ -286,12 +288,12 @@ pub const HTMLTableElement = struct {
             .{ "bgColor", "get_bgColor", "set_bgColor" },
             .{ "cellPadding", "get_cellPadding", "set_cellPadding" },
             .{ "cellSpacing", "get_cellSpacing", "set_cellSpacing" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLTableElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -308,43 +310,43 @@ pub const HTMLTableElement = struct {
     );
 
     const delegates = .{
-        .get_align = &get_align,
-        .get_bgColor = &get_bgColor,
-        .get_border = &get_border,
-        .get_caption = &get_caption,
-        .get_cellPadding = &get_cellPadding,
-        .get_cellSpacing = &get_cellSpacing,
-        .get_frame = &get_frame,
-        .get_rows = &get_rows,
-        .get_rules = &get_rules,
-        .get_summary = &get_summary,
-        .get_tBodies = &get_tBodies,
-        .get_tFoot = &get_tFoot,
-        .get_tHead = &get_tHead,
-        .get_width = &get_width,
+        .get_align = if (implemented.get_align) &get_align else null,
+        .get_bgColor = if (implemented.get_bgColor) &get_bgColor else null,
+        .get_border = if (implemented.get_border) &get_border else null,
+        .get_caption = if (implemented.get_caption) &get_caption else null,
+        .get_cellPadding = if (implemented.get_cellPadding) &get_cellPadding else null,
+        .get_cellSpacing = if (implemented.get_cellSpacing) &get_cellSpacing else null,
+        .get_frame = if (implemented.get_frame) &get_frame else null,
+        .get_rows = if (implemented.get_rows) &get_rows else null,
+        .get_rules = if (implemented.get_rules) &get_rules else null,
+        .get_summary = if (implemented.get_summary) &get_summary else null,
+        .get_tBodies = if (implemented.get_tBodies) &get_tBodies else null,
+        .get_tFoot = if (implemented.get_tFoot) &get_tFoot else null,
+        .get_tHead = if (implemented.get_tHead) &get_tHead else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_align = &set_align,
-        .set_bgColor = &set_bgColor,
-        .set_border = &set_border,
-        .set_caption = &set_caption,
-        .set_cellPadding = &set_cellPadding,
-        .set_cellSpacing = &set_cellSpacing,
-        .set_frame = &set_frame,
-        .set_rules = &set_rules,
-        .set_summary = &set_summary,
-        .set_tFoot = &set_tFoot,
-        .set_tHead = &set_tHead,
-        .set_width = &set_width,
+        .set_align = if (implemented.set_align) &set_align else null,
+        .set_bgColor = if (implemented.set_bgColor) &set_bgColor else null,
+        .set_border = if (implemented.set_border) &set_border else null,
+        .set_caption = if (implemented.set_caption) &set_caption else null,
+        .set_cellPadding = if (implemented.set_cellPadding) &set_cellPadding else null,
+        .set_cellSpacing = if (implemented.set_cellSpacing) &set_cellSpacing else null,
+        .set_frame = if (implemented.set_frame) &set_frame else null,
+        .set_rules = if (implemented.set_rules) &set_rules else null,
+        .set_summary = if (implemented.set_summary) &set_summary else null,
+        .set_tFoot = if (implemented.set_tFoot) &set_tFoot else null,
+        .set_tHead = if (implemented.set_tHead) &set_tHead else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
-        .call_createCaption = &call_createCaption,
-        .call_createTBody = &call_createTBody,
-        .call_createTFoot = &call_createTFoot,
-        .call_createTHead = &call_createTHead,
-        .call_deleteCaption = &call_deleteCaption,
-        .call_deleteRow = &call_deleteRow,
-        .call_deleteTFoot = &call_deleteTFoot,
-        .call_deleteTHead = &call_deleteTHead,
-        .call_insertRow = &call_insertRow,
+        .call_createCaption = if (implemented.call_createCaption) &call_createCaption else null,
+        .call_createTBody = if (implemented.call_createTBody) &call_createTBody else null,
+        .call_createTFoot = if (implemented.call_createTFoot) &call_createTFoot else null,
+        .call_createTHead = if (implemented.call_createTHead) &call_createTHead else null,
+        .call_deleteCaption = if (implemented.call_deleteCaption) &call_deleteCaption else null,
+        .call_deleteRow = if (implemented.call_deleteRow) &call_deleteRow else null,
+        .call_deleteTFoot = if (implemented.call_deleteTFoot) &call_deleteTFoot else null,
+        .call_deleteTHead = if (implemented.call_deleteTHead) &call_deleteTHead else null,
+        .call_insertRow = if (implemented.call_insertRow) &call_insertRow else null,
 
         .deinit = &deinit,
     };
@@ -442,6 +444,7 @@ pub const HTMLTableElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLTableElementImpl declares no call_constructor: HTMLTableElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLTableElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -460,11 +463,13 @@ pub const HTMLTableElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_caption(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_caption) @compileError("HTMLTableElementImpl declares no get_caption: HTMLTableElement.caption is not implemented");
         return try HTMLTableElementImpl.get_caption(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_caption(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_caption) @compileError("HTMLTableElementImpl declares no set_caption: HTMLTableElement.caption is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -474,11 +479,13 @@ pub const HTMLTableElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_tHead(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_tHead) @compileError("HTMLTableElementImpl declares no get_tHead: HTMLTableElement.tHead is not implemented");
         return try HTMLTableElementImpl.get_tHead(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_tHead(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_tHead) @compileError("HTMLTableElementImpl declares no set_tHead: HTMLTableElement.tHead is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -488,11 +495,13 @@ pub const HTMLTableElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_tFoot(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_tFoot) @compileError("HTMLTableElementImpl declares no get_tFoot: HTMLTableElement.tFoot is not implemented");
         return try HTMLTableElementImpl.get_tFoot(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_tFoot(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_tFoot) @compileError("HTMLTableElementImpl declares no set_tFoot: HTMLTableElement.tFoot is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -502,11 +511,13 @@ pub const HTMLTableElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_tBodies(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_tBodies) @compileError("HTMLTableElementImpl declares no get_tBodies: HTMLTableElement.tBodies is not implemented");
         return try HTMLTableElementImpl.get_tBodies(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_rows(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_rows) @compileError("HTMLTableElementImpl declares no get_rows: HTMLTableElement.rows is not implemented");
         return try HTMLTableElementImpl.get_rows(instance);
     }
 
@@ -657,15 +668,18 @@ pub const HTMLTableElement = struct {
     }
 
     pub fn call_createTFoot(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createTFoot) @compileError("HTMLTableElementImpl declares no call_createTFoot: HTMLTableElement.createTFoot is not implemented");
         return try HTMLTableElementImpl.call_createTFoot(instance);
     }
 
     pub fn call_createCaption(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createCaption) @compileError("HTMLTableElementImpl declares no call_createCaption: HTMLTableElement.createCaption is not implemented");
         return try HTMLTableElementImpl.call_createCaption(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_deleteCaption(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteCaption) @compileError("HTMLTableElementImpl declares no call_deleteCaption: HTMLTableElement.deleteCaption is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -674,19 +688,24 @@ pub const HTMLTableElement = struct {
     }
 
     pub fn call_insertRow(instance: *runtime.Instance, index: webidl.Opt(i32)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_insertRow) @compileError("HTMLTableElementImpl declares no call_insertRow: HTMLTableElement.insertRow is not implemented");
+
         return try HTMLTableElementImpl.call_insertRow(instance, index);
     }
 
     pub fn call_createTBody(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createTBody) @compileError("HTMLTableElementImpl declares no call_createTBody: HTMLTableElement.createTBody is not implemented");
         return try HTMLTableElementImpl.call_createTBody(instance);
     }
 
     pub fn call_createTHead(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createTHead) @compileError("HTMLTableElementImpl declares no call_createTHead: HTMLTableElement.createTHead is not implemented");
         return try HTMLTableElementImpl.call_createTHead(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_deleteRow(instance: *runtime.Instance, index: i32) anyerror!void {
+        if (comptime !implemented.call_deleteRow) @compileError("HTMLTableElementImpl declares no call_deleteRow: HTMLTableElement.deleteRow is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -696,6 +715,7 @@ pub const HTMLTableElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_deleteTFoot(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteTFoot) @compileError("HTMLTableElementImpl declares no call_deleteTFoot: HTMLTableElement.deleteTFoot is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -705,6 +725,7 @@ pub const HTMLTableElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_deleteTHead(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deleteTHead) @compileError("HTMLTableElementImpl declares no call_deleteTHead: HTMLTableElement.deleteTHead is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -751,5 +772,48 @@ pub const HTMLTableElement = struct {
         "call_deleteRow",
         "call_deleteTFoot",
         "call_deleteTHead",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_caption = @hasDecl(HTMLTableElementImpl, "get_caption"),
+        .set_caption = @hasDecl(HTMLTableElementImpl, "set_caption"),
+        .get_tHead = @hasDecl(HTMLTableElementImpl, "get_tHead"),
+        .set_tHead = @hasDecl(HTMLTableElementImpl, "set_tHead"),
+        .get_tFoot = @hasDecl(HTMLTableElementImpl, "get_tFoot"),
+        .set_tFoot = @hasDecl(HTMLTableElementImpl, "set_tFoot"),
+        .get_tBodies = @hasDecl(HTMLTableElementImpl, "get_tBodies"),
+        .get_rows = @hasDecl(HTMLTableElementImpl, "get_rows"),
+        .get_align = true,
+        .set_align = true,
+        .get_border = true,
+        .set_border = true,
+        .get_frame = true,
+        .set_frame = true,
+        .get_rules = true,
+        .set_rules = true,
+        .get_summary = true,
+        .set_summary = true,
+        .get_width = true,
+        .set_width = true,
+        .get_bgColor = true,
+        .set_bgColor = true,
+        .get_cellPadding = true,
+        .set_cellPadding = true,
+        .get_cellSpacing = true,
+        .set_cellSpacing = true,
+        .call_createTFoot = @hasDecl(HTMLTableElementImpl, "call_createTFoot"),
+        .call_createCaption = @hasDecl(HTMLTableElementImpl, "call_createCaption"),
+        .call_deleteCaption = @hasDecl(HTMLTableElementImpl, "call_deleteCaption"),
+        .call_insertRow = @hasDecl(HTMLTableElementImpl, "call_insertRow"),
+        .call_createTBody = @hasDecl(HTMLTableElementImpl, "call_createTBody"),
+        .call_createTHead = @hasDecl(HTMLTableElementImpl, "call_createTHead"),
+        .call_deleteRow = @hasDecl(HTMLTableElementImpl, "call_deleteRow"),
+        .call_deleteTFoot = @hasDecl(HTMLTableElementImpl, "call_deleteTFoot"),
+        .call_deleteTHead = @hasDecl(HTMLTableElementImpl, "call_deleteTHead"),
+        .call_constructor = @hasDecl(HTMLTableElementImpl, "call_constructor"),
     };
 };

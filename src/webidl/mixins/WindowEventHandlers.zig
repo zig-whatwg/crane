@@ -238,3 +238,52 @@ pub fn set_onportalactivate(instance: *runtime.Instance, value: EventHandler) an
 
 /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
 pub const legacy_treat_non_object_as_null = .{ "set_onafterprint", "set_onbeforeprint", "set_onbeforeunload", "set_onhashchange", "set_onlanguagechange", "set_onmessage", "set_onmessageerror", "set_onoffline", "set_ononline", "set_onpagehide", "set_onpagereveal", "set_onpageshow", "set_onpageswap", "set_onpopstate", "set_onrejectionhandled", "set_onstorage", "set_onunhandledrejection", "set_onunload", "set_ongamepadconnected", "set_ongamepaddisconnected", "set_onportalactivate" };
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_onafterprint = true,
+    .set_onafterprint = true,
+    .get_onbeforeprint = true,
+    .set_onbeforeprint = true,
+    .get_onbeforeunload = true,
+    .set_onbeforeunload = true,
+    .get_onhashchange = true,
+    .set_onhashchange = true,
+    .get_onlanguagechange = true,
+    .set_onlanguagechange = true,
+    .get_onmessage = true,
+    .set_onmessage = true,
+    .get_onmessageerror = true,
+    .set_onmessageerror = true,
+    .get_onoffline = true,
+    .set_onoffline = true,
+    .get_ononline = true,
+    .set_ononline = true,
+    .get_onpagehide = true,
+    .set_onpagehide = true,
+    .get_onpagereveal = true,
+    .set_onpagereveal = true,
+    .get_onpageshow = true,
+    .set_onpageshow = true,
+    .get_onpageswap = true,
+    .set_onpageswap = true,
+    .get_onpopstate = true,
+    .set_onpopstate = true,
+    .get_onrejectionhandled = true,
+    .set_onrejectionhandled = true,
+    .get_onstorage = true,
+    .set_onstorage = true,
+    .get_onunhandledrejection = true,
+    .set_onunhandledrejection = true,
+    .get_onunload = true,
+    .set_onunload = true,
+    .get_ongamepadconnected = true,
+    .set_ongamepadconnected = true,
+    .get_ongamepaddisconnected = true,
+    .set_ongamepaddisconnected = true,
+    .get_onportalactivate = true,
+    .set_onportalactivate = true,
+};

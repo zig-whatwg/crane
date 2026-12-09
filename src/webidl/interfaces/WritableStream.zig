@@ -29,17 +29,19 @@ pub const WritableStream = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WritableStream", implemented, .{
             .{ "locked", "get_locked", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "abort", "call_abort", 0 },
             .{ "close", "call_close", 0 },
             .{ "getWriter", "call_getWriter", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,14 +54,14 @@ pub const WritableStream = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WritableStream", implemented, .{
             .{ "locked", "get_locked", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WritableStream", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -71,11 +73,11 @@ pub const WritableStream = struct {
     );
 
     const delegates = .{
-        .get_locked = &get_locked,
+        .get_locked = if (implemented.get_locked) &get_locked else null,
 
-        .call_abort = &call_abort,
-        .call_close = &call_close,
-        .call_getWriter = &call_getWriter,
+        .call_abort = if (implemented.call_abort) &call_abort else null,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_getWriter = if (implemented.call_getWriter) &call_getWriter else null,
 
         .deinit = &deinit,
     };
@@ -171,6 +173,7 @@ pub const WritableStream = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, underlyingSink: webidl.Opt(runtime.JSValue), strategy: webidl.Opt(QueuingStrategy)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("WritableStreamImpl declares no call_constructor: WritableStream's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(WritableStreamImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -188,18 +191,23 @@ pub const WritableStream = struct {
     }
 
     pub fn get_locked(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_locked) @compileError("WritableStreamImpl declares no get_locked: WritableStream.locked is not implemented");
         return try WritableStreamImpl.get_locked(instance);
     }
 
     pub fn call_abort(instance: *runtime.Instance, reason: webidl.Opt(runtime.JSValue)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_abort) @compileError("WritableStreamImpl declares no call_abort: WritableStream.abort is not implemented");
+
         return try WritableStreamImpl.call_abort(instance, reason);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_close) @compileError("WritableStreamImpl declares no call_close: WritableStream.close is not implemented");
         return try WritableStreamImpl.call_close(instance);
     }
 
     pub fn call_getWriter(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getWriter) @compileError("WritableStreamImpl declares no call_getWriter: WritableStream.getWriter is not implemented");
         return try WritableStreamImpl.call_getWriter(instance);
     }
 
@@ -208,5 +216,17 @@ pub const WritableStream = struct {
     pub const promise_returning = .{
         "call_abort",
         "call_close",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_locked = @hasDecl(WritableStreamImpl, "get_locked"),
+        .call_abort = @hasDecl(WritableStreamImpl, "call_abort"),
+        .call_close = @hasDecl(WritableStreamImpl, "call_close"),
+        .call_getWriter = @hasDecl(WritableStreamImpl, "call_getWriter"),
+        .call_constructor = @hasDecl(WritableStreamImpl, "call_constructor"),
     };
 };

@@ -35,14 +35,16 @@ pub const CSSCustomMediaRule = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSCustomMediaRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "query", "get_query", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -51,13 +53,13 @@ pub const CSSCustomMediaRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSCustomMediaRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "query", "get_query", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSCustomMediaRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,8 +73,8 @@ pub const CSSCustomMediaRule = struct {
     );
 
     const delegates = .{
-        .get_name = &get_name,
-        .get_query = &get_query,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_query = if (implemented.get_query) &get_query else null,
 
         .deinit = &deinit,
     };
@@ -165,10 +167,21 @@ pub const CSSCustomMediaRule = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_name) @compileError("CSSCustomMediaRuleImpl declares no get_name: CSSCustomMediaRule.name is not implemented");
         return try CSSCustomMediaRuleImpl.get_name(instance);
     }
 
     pub fn get_query(instance: *runtime.Instance) anyerror!CustomMediaQuery {
+        if (comptime !implemented.get_query) @compileError("CSSCustomMediaRuleImpl declares no get_query: CSSCustomMediaRule.query is not implemented");
         return try CSSCustomMediaRuleImpl.get_query(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(CSSCustomMediaRuleImpl, "get_name"),
+        .get_query = @hasDecl(CSSCustomMediaRuleImpl, "get_query"),
+    };
 };

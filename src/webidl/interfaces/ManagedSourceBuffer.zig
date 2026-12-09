@@ -45,13 +45,15 @@ pub const ManagedSourceBuffer = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ManagedSourceBuffer", implemented, .{
             .{ "onbufferedchange", "get_onbufferedchange", "set_onbufferedchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -69,12 +71,12 @@ pub const ManagedSourceBuffer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ManagedSourceBuffer", implemented, .{
             .{ "onbufferedchange", "get_onbufferedchange", "set_onbufferedchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ManagedSourceBuffer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -88,9 +90,9 @@ pub const ManagedSourceBuffer = struct {
     );
 
     const delegates = .{
-        .get_onbufferedchange = &get_onbufferedchange,
+        .get_onbufferedchange = if (implemented.get_onbufferedchange) &get_onbufferedchange else null,
 
-        .set_onbufferedchange = &set_onbufferedchange,
+        .set_onbufferedchange = if (implemented.set_onbufferedchange) &set_onbufferedchange else null,
 
         .deinit = &deinit,
     };
@@ -196,4 +198,13 @@ pub const ManagedSourceBuffer = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onbufferedchange"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onbufferedchange = true,
+        .set_onbufferedchange = true,
+    };
 };

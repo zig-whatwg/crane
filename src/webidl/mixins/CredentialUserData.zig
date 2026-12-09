@@ -24,9 +24,20 @@ pub fn installHooks() void {
 }
 
 pub fn get_name(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_name) @compileError("CredentialUserDataImpl declares no get_name: CredentialUserData.name is not implemented");
     return try CredentialUserDataImpl.get_name(instance);
 }
 
 pub fn get_iconURL(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_iconURL) @compileError("CredentialUserDataImpl declares no get_iconURL: CredentialUserData.iconURL is not implemented");
     return try CredentialUserDataImpl.get_iconURL(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_name = @hasDecl(CredentialUserDataImpl, "get_name"),
+    .get_iconURL = @hasDecl(CredentialUserDataImpl, "get_iconURL"),
+};

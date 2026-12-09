@@ -31,20 +31,22 @@ pub const PerformanceEventTiming = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceEventTiming", implemented, .{
             .{ "processingStart", "get_processingStart", null },
             .{ "processingEnd", "get_processingEnd", null },
             .{ "cancelable", "get_cancelable", null },
             .{ "target", "get_target", null },
             .{ "targetSelector", "get_targetSelector", null },
             .{ "interactionId", "get_interactionId", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,17 +57,17 @@ pub const PerformanceEventTiming = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PerformanceEventTiming", implemented, .{
             .{ "processingStart", "get_processingStart", null },
             .{ "processingEnd", "get_processingEnd", null },
             .{ "cancelable", "get_cancelable", null },
             .{ "target", "get_target", null },
             .{ "targetSelector", "get_targetSelector", null },
             .{ "interactionId", "get_interactionId", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceEventTiming", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -80,27 +82,27 @@ pub const PerformanceEventTiming = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-        .{ "processingStart", @import("interfaces").PerformanceEventTiming, "get_processingStart" },
-        .{ "processingEnd", @import("interfaces").PerformanceEventTiming, "get_processingEnd" },
-        .{ "cancelable", @import("interfaces").PerformanceEventTiming, "get_cancelable" },
-        .{ "targetSelector", @import("interfaces").PerformanceEventTiming, "get_targetSelector" },
-        .{ "interactionId", @import("interfaces").PerformanceEventTiming, "get_interactionId" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+        .{ @import("interfaces").PerformanceEventTiming.implemented.get_processingStart, .{ "processingStart", @import("interfaces").PerformanceEventTiming, "get_processingStart" } },
+        .{ @import("interfaces").PerformanceEventTiming.implemented.get_processingEnd, .{ "processingEnd", @import("interfaces").PerformanceEventTiming, "get_processingEnd" } },
+        .{ @import("interfaces").PerformanceEventTiming.implemented.get_cancelable, .{ "cancelable", @import("interfaces").PerformanceEventTiming, "get_cancelable" } },
+        .{ @import("interfaces").PerformanceEventTiming.implemented.get_targetSelector, .{ "targetSelector", @import("interfaces").PerformanceEventTiming, "get_targetSelector" } },
+        .{ @import("interfaces").PerformanceEventTiming.implemented.get_interactionId, .{ "interactionId", @import("interfaces").PerformanceEventTiming, "get_interactionId" } },
+    });
 
     const delegates = .{
-        .get_cancelable = &get_cancelable,
-        .get_interactionId = &get_interactionId,
-        .get_processingEnd = &get_processingEnd,
-        .get_processingStart = &get_processingStart,
-        .get_target = &get_target,
-        .get_targetSelector = &get_targetSelector,
+        .get_cancelable = if (implemented.get_cancelable) &get_cancelable else null,
+        .get_interactionId = if (implemented.get_interactionId) &get_interactionId else null,
+        .get_processingEnd = if (implemented.get_processingEnd) &get_processingEnd else null,
+        .get_processingStart = if (implemented.get_processingStart) &get_processingStart else null,
+        .get_target = if (implemented.get_target) &get_target else null,
+        .get_targetSelector = if (implemented.get_targetSelector) &get_targetSelector else null,
 
         .deinit = &deinit,
     };
@@ -193,26 +195,46 @@ pub const PerformanceEventTiming = struct {
     }
 
     pub fn get_processingStart(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_processingStart) @compileError("PerformanceEventTimingImpl declares no get_processingStart: PerformanceEventTiming.processingStart is not implemented");
         return try PerformanceEventTimingImpl.get_processingStart(instance);
     }
 
     pub fn get_processingEnd(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_processingEnd) @compileError("PerformanceEventTimingImpl declares no get_processingEnd: PerformanceEventTiming.processingEnd is not implemented");
         return try PerformanceEventTimingImpl.get_processingEnd(instance);
     }
 
     pub fn get_cancelable(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_cancelable) @compileError("PerformanceEventTimingImpl declares no get_cancelable: PerformanceEventTiming.cancelable is not implemented");
         return try PerformanceEventTimingImpl.get_cancelable(instance);
     }
 
     pub fn get_target(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_target) @compileError("PerformanceEventTimingImpl declares no get_target: PerformanceEventTiming.target is not implemented");
         return try PerformanceEventTimingImpl.get_target(instance);
     }
 
     pub fn get_targetSelector(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_targetSelector) @compileError("PerformanceEventTimingImpl declares no get_targetSelector: PerformanceEventTiming.targetSelector is not implemented");
         return try PerformanceEventTimingImpl.get_targetSelector(instance);
     }
 
     pub fn get_interactionId(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_interactionId) @compileError("PerformanceEventTimingImpl declares no get_interactionId: PerformanceEventTiming.interactionId is not implemented");
         return try PerformanceEventTimingImpl.get_interactionId(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_processingStart = @hasDecl(PerformanceEventTimingImpl, "get_processingStart"),
+        .get_processingEnd = @hasDecl(PerformanceEventTimingImpl, "get_processingEnd"),
+        .get_cancelable = @hasDecl(PerformanceEventTimingImpl, "get_cancelable"),
+        .get_target = @hasDecl(PerformanceEventTimingImpl, "get_target"),
+        .get_targetSelector = @hasDecl(PerformanceEventTimingImpl, "get_targetSelector"),
+        .get_interactionId = @hasDecl(PerformanceEventTimingImpl, "get_interactionId"),
+        .call_toJSON = true,
+    };
 };

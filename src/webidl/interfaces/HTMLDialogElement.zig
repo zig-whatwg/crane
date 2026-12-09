@@ -96,20 +96,22 @@ pub const HTMLDialogElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLDialogElement", implemented, .{
             .{ "open", "get_open", "set_open" },
             .{ "returnValue", "get_returnValue", "set_returnValue" },
             .{ "closedBy", "get_closedBy", "set_closedBy" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "show", "call_show", 0 },
             .{ "showModal", "call_showModal", 0 },
             .{ "close", "call_close", 0 },
             .{ "requestClose", "call_requestClose", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -240,16 +242,16 @@ pub const HTMLDialogElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLDialogElement", implemented, .{
             .{ "open", "get_open", "set_open" },
             .{ "returnValue", "get_returnValue", "set_returnValue" },
             .{ "closedBy", "get_closedBy", "set_closedBy" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLDialogElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -266,18 +268,18 @@ pub const HTMLDialogElement = struct {
     );
 
     const delegates = .{
-        .get_closedBy = &get_closedBy,
-        .get_open = &get_open,
-        .get_returnValue = &get_returnValue,
+        .get_closedBy = if (implemented.get_closedBy) &get_closedBy else null,
+        .get_open = if (implemented.get_open) &get_open else null,
+        .get_returnValue = if (implemented.get_returnValue) &get_returnValue else null,
 
-        .set_closedBy = &set_closedBy,
-        .set_open = &set_open,
-        .set_returnValue = &set_returnValue,
+        .set_closedBy = if (implemented.set_closedBy) &set_closedBy else null,
+        .set_open = if (implemented.set_open) &set_open else null,
+        .set_returnValue = if (implemented.set_returnValue) &set_returnValue else null,
 
-        .call_close = &call_close,
-        .call_requestClose = &call_requestClose,
-        .call_show = &call_show,
-        .call_showModal = &call_showModal,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_requestClose = if (implemented.call_requestClose) &call_requestClose else null,
+        .call_show = if (implemented.call_show) &call_show else null,
+        .call_showModal = if (implemented.call_showModal) &call_showModal else null,
 
         .deinit = &deinit,
     };
@@ -375,6 +377,7 @@ pub const HTMLDialogElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLDialogElementImpl declares no call_constructor: HTMLDialogElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLDialogElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -410,15 +413,18 @@ pub const HTMLDialogElement = struct {
     }
 
     pub fn get_returnValue(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_returnValue) @compileError("HTMLDialogElementImpl declares no get_returnValue: HTMLDialogElement.returnValue is not implemented");
         return try HTMLDialogElementImpl.get_returnValue(instance);
     }
 
     pub fn set_returnValue(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_returnValue) @compileError("HTMLDialogElementImpl declares no set_returnValue: HTMLDialogElement.returnValue is not implemented");
         try HTMLDialogElementImpl.set_returnValue(instance, value);
     }
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_closedBy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_closedBy) @compileError("HTMLDialogElementImpl declares no get_closedBy: HTMLDialogElement.closedBy is not implemented");
         return try HTMLDialogElementImpl.get_closedBy(instance);
     }
 
@@ -434,6 +440,7 @@ pub const HTMLDialogElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_showModal(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_showModal) @compileError("HTMLDialogElementImpl declares no call_showModal: HTMLDialogElement.showModal is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -443,6 +450,7 @@ pub const HTMLDialogElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_close(instance: *runtime.Instance, returnValue: webidl.Opt(runtime.DOMString)) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("HTMLDialogElementImpl declares no call_close: HTMLDialogElement.close is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -452,6 +460,7 @@ pub const HTMLDialogElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_requestClose(instance: *runtime.Instance, returnValue: webidl.Opt(runtime.DOMString)) anyerror!void {
+        if (comptime !implemented.call_requestClose) @compileError("HTMLDialogElementImpl declares no call_requestClose: HTMLDialogElement.requestClose is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -461,6 +470,7 @@ pub const HTMLDialogElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_show(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_show) @compileError("HTMLDialogElementImpl declares no call_show: HTMLDialogElement.show is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -479,5 +489,23 @@ pub const HTMLDialogElement = struct {
         "call_close",
         "call_requestClose",
         "call_show",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_open = true,
+        .set_open = true,
+        .get_returnValue = @hasDecl(HTMLDialogElementImpl, "get_returnValue"),
+        .set_returnValue = @hasDecl(HTMLDialogElementImpl, "set_returnValue"),
+        .get_closedBy = @hasDecl(HTMLDialogElementImpl, "get_closedBy"),
+        .set_closedBy = true,
+        .call_showModal = @hasDecl(HTMLDialogElementImpl, "call_showModal"),
+        .call_close = @hasDecl(HTMLDialogElementImpl, "call_close"),
+        .call_requestClose = @hasDecl(HTMLDialogElementImpl, "call_requestClose"),
+        .call_show = @hasDecl(HTMLDialogElementImpl, "call_show"),
+        .call_constructor = @hasDecl(HTMLDialogElementImpl, "call_constructor"),
     };
 };

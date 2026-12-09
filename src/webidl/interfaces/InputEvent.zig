@@ -39,18 +39,20 @@ pub const InputEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("InputEvent", implemented, .{
             .{ "data", "get_data", null },
             .{ "isComposing", "get_isComposing", null },
             .{ "inputType", "get_inputType", null },
             .{ "dataTransfer", "get_dataTransfer", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getTargetRanges", "call_getTargetRanges", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -68,17 +70,17 @@ pub const InputEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("InputEvent", implemented, .{
             .{ "data", "get_data", null },
             .{ "isComposing", "get_isComposing", null },
             .{ "inputType", "get_inputType", null },
             .{ "dataTransfer", "get_dataTransfer", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("InputEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -90,12 +92,12 @@ pub const InputEvent = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
-        .get_dataTransfer = &get_dataTransfer,
-        .get_inputType = &get_inputType,
-        .get_isComposing = &get_isComposing,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_dataTransfer = if (implemented.get_dataTransfer) &get_dataTransfer else null,
+        .get_inputType = if (implemented.get_inputType) &get_inputType else null,
+        .get_isComposing = if (implemented.get_isComposing) &get_isComposing else null,
 
-        .call_getTargetRanges = &call_getTargetRanges,
+        .call_getTargetRanges = if (implemented.call_getTargetRanges) &call_getTargetRanges else null,
 
         .deinit = &deinit,
     };
@@ -193,6 +195,7 @@ pub const InputEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(InputEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("InputEventImpl declares no call_constructor: InputEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(InputEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -210,22 +213,40 @@ pub const InputEvent = struct {
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!?runtime.USVString {
+        if (comptime !implemented.get_data) @compileError("InputEventImpl declares no get_data: InputEvent.data is not implemented");
         return try InputEventImpl.get_data(instance);
     }
 
     pub fn get_isComposing(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isComposing) @compileError("InputEventImpl declares no get_isComposing: InputEvent.isComposing is not implemented");
         return try InputEventImpl.get_isComposing(instance);
     }
 
     pub fn get_inputType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_inputType) @compileError("InputEventImpl declares no get_inputType: InputEvent.inputType is not implemented");
         return try InputEventImpl.get_inputType(instance);
     }
 
     pub fn get_dataTransfer(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_dataTransfer) @compileError("InputEventImpl declares no get_dataTransfer: InputEvent.dataTransfer is not implemented");
         return try InputEventImpl.get_dataTransfer(instance);
     }
 
     pub fn call_getTargetRanges(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getTargetRanges) @compileError("InputEventImpl declares no call_getTargetRanges: InputEvent.getTargetRanges is not implemented");
         return try InputEventImpl.call_getTargetRanges(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_data = @hasDecl(InputEventImpl, "get_data"),
+        .get_isComposing = @hasDecl(InputEventImpl, "get_isComposing"),
+        .get_inputType = @hasDecl(InputEventImpl, "get_inputType"),
+        .get_dataTransfer = @hasDecl(InputEventImpl, "get_dataTransfer"),
+        .call_getTargetRanges = @hasDecl(InputEventImpl, "call_getTargetRanges"),
+        .call_constructor = @hasDecl(InputEventImpl, "call_constructor"),
+    };
 };

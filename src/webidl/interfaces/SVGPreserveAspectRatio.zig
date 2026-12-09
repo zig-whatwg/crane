@@ -26,14 +26,16 @@ pub const SVGPreserveAspectRatio = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGPreserveAspectRatio", implemented, .{
             .{ "align", "get_align", "set_align" },
             .{ "meetOrSlice", "get_meetOrSlice", "set_meetOrSlice" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -60,13 +62,13 @@ pub const SVGPreserveAspectRatio = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGPreserveAspectRatio", implemented, .{
             .{ "align", "get_align", "set_align" },
             .{ "meetOrSlice", "get_meetOrSlice", "set_meetOrSlice" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGPreserveAspectRatio", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -168,11 +170,11 @@ pub const SVGPreserveAspectRatio = struct {
         .get_SVG_PRESERVEASPECTRATIO_XMINYMAX = &get_SVG_PRESERVEASPECTRATIO_XMINYMAX,
         .get_SVG_PRESERVEASPECTRATIO_XMINYMID = &get_SVG_PRESERVEASPECTRATIO_XMINYMID,
         .get_SVG_PRESERVEASPECTRATIO_XMINYMIN = &get_SVG_PRESERVEASPECTRATIO_XMINYMIN,
-        .get_align = &get_align,
-        .get_meetOrSlice = &get_meetOrSlice,
+        .get_align = if (implemented.get_align) &get_align else null,
+        .get_meetOrSlice = if (implemented.get_meetOrSlice) &get_meetOrSlice else null,
 
-        .set_align = &set_align,
-        .set_meetOrSlice = &set_meetOrSlice,
+        .set_align = if (implemented.set_align) &set_align else null,
+        .set_meetOrSlice = if (implemented.set_meetOrSlice) &set_meetOrSlice else null,
 
         .deinit = &deinit,
     };
@@ -263,18 +265,33 @@ pub const SVGPreserveAspectRatio = struct {
     }
 
     pub fn get_align(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_align) @compileError("SVGPreserveAspectRatioImpl declares no get_align: SVGPreserveAspectRatio.align is not implemented");
         return try SVGPreserveAspectRatioImpl.get_align(instance);
     }
 
     pub fn set_align(instance: *runtime.Instance, value: u16) anyerror!void {
+        if (comptime !implemented.set_align) @compileError("SVGPreserveAspectRatioImpl declares no set_align: SVGPreserveAspectRatio.align is not implemented");
         try SVGPreserveAspectRatioImpl.set_align(instance, value);
     }
 
     pub fn get_meetOrSlice(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_meetOrSlice) @compileError("SVGPreserveAspectRatioImpl declares no get_meetOrSlice: SVGPreserveAspectRatio.meetOrSlice is not implemented");
         return try SVGPreserveAspectRatioImpl.get_meetOrSlice(instance);
     }
 
     pub fn set_meetOrSlice(instance: *runtime.Instance, value: u16) anyerror!void {
+        if (comptime !implemented.set_meetOrSlice) @compileError("SVGPreserveAspectRatioImpl declares no set_meetOrSlice: SVGPreserveAspectRatio.meetOrSlice is not implemented");
         try SVGPreserveAspectRatioImpl.set_meetOrSlice(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_align = @hasDecl(SVGPreserveAspectRatioImpl, "get_align"),
+        .set_align = @hasDecl(SVGPreserveAspectRatioImpl, "set_align"),
+        .get_meetOrSlice = @hasDecl(SVGPreserveAspectRatioImpl, "get_meetOrSlice"),
+        .set_meetOrSlice = @hasDecl(SVGPreserveAspectRatioImpl, "set_meetOrSlice"),
+    };
 };

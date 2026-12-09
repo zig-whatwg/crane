@@ -32,18 +32,20 @@ pub const BarcodeDetector = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BarcodeDetector", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "detect", "call_detect", 1 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "getSupportedFormats", "call_static_getSupportedFormats", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,12 +57,12 @@ pub const BarcodeDetector = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("BarcodeDetector", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BarcodeDetector", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -72,7 +74,7 @@ pub const BarcodeDetector = struct {
     );
 
     const delegates = .{
-        .call_detect = &call_detect,
+        .call_detect = if (implemented.call_detect) &call_detect else null,
 
         .deinit = &deinit,
     };
@@ -168,6 +170,7 @@ pub const BarcodeDetector = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, barcodeDetectorOptions: webidl.Opt(BarcodeDetectorOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("BarcodeDetectorImpl declares no call_constructor: BarcodeDetector's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(BarcodeDetectorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -185,10 +188,13 @@ pub const BarcodeDetector = struct {
     }
 
     pub fn call_static_getSupportedFormats(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_getSupportedFormats) @compileError("BarcodeDetectorImpl declares no call_static_getSupportedFormats: BarcodeDetector.getSupportedFormats is not implemented");
         return try BarcodeDetectorImpl.call_static_getSupportedFormats(instance);
     }
 
     pub fn call_detect(instance: *runtime.Instance, image: ImageBitmapSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_detect) @compileError("BarcodeDetectorImpl declares no call_detect: BarcodeDetector.detect is not implemented");
+
         return try BarcodeDetectorImpl.call_detect(instance, image);
     }
 
@@ -197,5 +203,15 @@ pub const BarcodeDetector = struct {
     pub const promise_returning = .{
         "call_static_getSupportedFormats",
         "call_detect",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_static_getSupportedFormats = @hasDecl(BarcodeDetectorImpl, "call_static_getSupportedFormats"),
+        .call_detect = @hasDecl(BarcodeDetectorImpl, "call_detect"),
+        .call_constructor = @hasDecl(BarcodeDetectorImpl, "call_constructor"),
     };
 };

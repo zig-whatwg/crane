@@ -35,11 +35,12 @@ pub const CookieChangeEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CookieChangeEvent", implemented, .{
             .{ "changed", "get_changed", null },
             .{ "deleted", "get_deleted", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -48,8 +49,9 @@ pub const CookieChangeEvent = struct {
             "deleted",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -64,15 +66,15 @@ pub const CookieChangeEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CookieChangeEvent", implemented, .{
             .{ "changed", "get_changed", null },
             .{ "deleted", "get_deleted", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CookieChangeEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -86,8 +88,8 @@ pub const CookieChangeEvent = struct {
     );
 
     const delegates = .{
-        .get_changed = &get_changed,
-        .get_deleted = &get_deleted,
+        .get_changed = if (implemented.get_changed) &get_changed else null,
+        .get_deleted = if (implemented.get_deleted) &get_deleted else null,
 
         .deinit = &deinit,
     };
@@ -186,6 +188,7 @@ pub const CookieChangeEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(CookieChangeEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CookieChangeEventImpl declares no call_constructor: CookieChangeEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CookieChangeEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -204,11 +207,23 @@ pub const CookieChangeEvent = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_changed(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_changed) @compileError("CookieChangeEventImpl declares no get_changed: CookieChangeEvent.changed is not implemented");
         return try CookieChangeEventImpl.get_changed(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_deleted(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_deleted) @compileError("CookieChangeEventImpl declares no get_deleted: CookieChangeEvent.deleted is not implemented");
         return try CookieChangeEventImpl.get_deleted(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_changed = @hasDecl(CookieChangeEventImpl, "get_changed"),
+        .get_deleted = @hasDecl(CookieChangeEventImpl, "get_deleted"),
+        .call_constructor = @hasDecl(CookieChangeEventImpl, "call_constructor"),
+    };
 };

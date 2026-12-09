@@ -24,5 +24,14 @@ pub fn installHooks() void {
 }
 
 pub fn get_encoding(instance: *runtime.Instance) anyerror!runtime.DOMString {
+    if (comptime !implemented.get_encoding) @compileError("TextEncoderCommonImpl declares no get_encoding: TextEncoderCommon.encoding is not implemented");
     return try TextEncoderCommonImpl.get_encoding(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_encoding = @hasDecl(TextEncoderCommonImpl, "get_encoding"),
+};

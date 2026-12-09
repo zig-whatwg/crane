@@ -26,14 +26,16 @@ pub const External = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("External", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "AddSearchProvider", "call_AddSearchProvider", 0 },
             .{ "IsSearchProviderInstalled", "call_IsSearchProviderInstalled", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -45,10 +47,10 @@ pub const External = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("External", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("External", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -62,8 +64,8 @@ pub const External = struct {
     );
 
     const delegates = .{
-        .call_AddSearchProvider = &call_AddSearchProvider,
-        .call_IsSearchProviderInstalled = &call_IsSearchProviderInstalled,
+        .call_AddSearchProvider = if (implemented.call_AddSearchProvider) &call_AddSearchProvider else null,
+        .call_IsSearchProviderInstalled = if (implemented.call_IsSearchProviderInstalled) &call_IsSearchProviderInstalled else null,
 
         .deinit = &deinit,
     };
@@ -154,10 +156,21 @@ pub const External = struct {
     }
 
     pub fn call_AddSearchProvider(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_AddSearchProvider) @compileError("ExternalImpl declares no call_AddSearchProvider: External.AddSearchProvider is not implemented");
         return try ExternalImpl.call_AddSearchProvider(instance);
     }
 
     pub fn call_IsSearchProviderInstalled(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_IsSearchProviderInstalled) @compileError("ExternalImpl declares no call_IsSearchProviderInstalled: External.IsSearchProviderInstalled is not implemented");
         return try ExternalImpl.call_IsSearchProviderInstalled(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_AddSearchProvider = @hasDecl(ExternalImpl, "call_AddSearchProvider"),
+        .call_IsSearchProviderInstalled = @hasDecl(ExternalImpl, "call_IsSearchProviderInstalled"),
+    };
 };

@@ -38,11 +38,12 @@ pub const PresentationConnectionList = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PresentationConnectionList", implemented, .{
             .{ "connections", "get_connections", null },
             .{ "onconnectionavailable", "get_onconnectionavailable", "set_onconnectionavailable" },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -50,8 +51,9 @@ pub const PresentationConnectionList = struct {
             "connections",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -65,13 +67,13 @@ pub const PresentationConnectionList = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PresentationConnectionList", implemented, .{
             .{ "connections", "get_connections", null },
             .{ "onconnectionavailable", "get_onconnectionavailable", "set_onconnectionavailable" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PresentationConnectionList", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -85,10 +87,10 @@ pub const PresentationConnectionList = struct {
     );
 
     const delegates = .{
-        .get_connections = &get_connections,
-        .get_onconnectionavailable = &get_onconnectionavailable,
+        .get_connections = if (implemented.get_connections) &get_connections else null,
+        .get_onconnectionavailable = if (implemented.get_onconnectionavailable) &get_onconnectionavailable else null,
 
-        .set_onconnectionavailable = &set_onconnectionavailable,
+        .set_onconnectionavailable = if (implemented.set_onconnectionavailable) &set_onconnectionavailable else null,
 
         .deinit = &deinit,
     };
@@ -181,6 +183,7 @@ pub const PresentationConnectionList = struct {
     }
 
     pub fn get_connections(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_connections) @compileError("PresentationConnectionListImpl declares no get_connections: PresentationConnectionList.connections is not implemented");
         return try PresentationConnectionListImpl.get_connections(instance);
     }
 
@@ -198,4 +201,14 @@ pub const PresentationConnectionList = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onconnectionavailable"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_connections = @hasDecl(PresentationConnectionListImpl, "get_connections"),
+        .get_onconnectionavailable = true,
+        .set_onconnectionavailable = true,
+    };
 };

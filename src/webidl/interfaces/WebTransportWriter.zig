@@ -34,14 +34,16 @@ pub const WebTransportWriter = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WebTransportWriter", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "atomicWrite", "call_atomicWrite", 0 },
             .{ "commit", "call_commit", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,10 +60,10 @@ pub const WebTransportWriter = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("WebTransportWriter", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WebTransportWriter", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -75,8 +77,8 @@ pub const WebTransportWriter = struct {
     );
 
     const delegates = .{
-        .call_atomicWrite = &call_atomicWrite,
-        .call_commit = &call_commit,
+        .call_atomicWrite = if (implemented.call_atomicWrite) &call_atomicWrite else null,
+        .call_commit = if (implemented.call_commit) &call_commit else null,
 
         .deinit = &deinit,
     };
@@ -169,10 +171,13 @@ pub const WebTransportWriter = struct {
     }
 
     pub fn call_commit(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_commit) @compileError("WebTransportWriterImpl declares no call_commit: WebTransportWriter.commit is not implemented");
         return try WebTransportWriterImpl.call_commit(instance);
     }
 
     pub fn call_atomicWrite(instance: *runtime.Instance, chunk: webidl.Opt(runtime.JSValue)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_atomicWrite) @compileError("WebTransportWriterImpl declares no call_atomicWrite: WebTransportWriter.atomicWrite is not implemented");
+
         return try WebTransportWriterImpl.call_atomicWrite(instance, chunk);
     }
 
@@ -180,5 +185,14 @@ pub const WebTransportWriter = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_atomicWrite",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_commit = @hasDecl(WebTransportWriterImpl, "call_commit"),
+        .call_atomicWrite = @hasDecl(WebTransportWriterImpl, "call_atomicWrite"),
     };
 };

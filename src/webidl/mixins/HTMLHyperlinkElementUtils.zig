@@ -28,6 +28,7 @@ const reflection = @import("dom").reflection;
 
 /// Extended attributes: [CEReactions], [ReflectSetter], [Stringifier]
 pub fn get_href(instance: *runtime.Instance) anyerror!runtime.USVString {
+    if (comptime !implemented.get_href) @compileError("HTMLHyperlinkElementUtilsImpl declares no get_href: HTMLHyperlinkElementUtils.href is not implemented");
     return try HTMLHyperlinkElementUtilsImpl.get_href(instance);
 }
 
@@ -64,4 +65,15 @@ pub fn set_target(instance: *runtime.Instance, value: runtime.DOMString) anyerro
 pub const ce_reactions = .{
     "set_href",
     "set_target",
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_href = @hasDecl(HTMLHyperlinkElementUtilsImpl, "get_href"),
+    .set_href = true,
+    .get_target = true,
+    .set_target = true,
 };

@@ -31,16 +31,18 @@ pub const Clients = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .ServiceWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Clients", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "get", "call_get", 1 },
             .{ "matchAll", "call_matchAll", 0 },
             .{ "openWindow", "call_openWindow", 1 },
             .{ "claim", "call_claim", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,10 +56,10 @@ pub const Clients = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Clients", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Clients", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,10 +73,10 @@ pub const Clients = struct {
     );
 
     const delegates = .{
-        .call_claim = &call_claim,
-        .call_get = &call_get,
-        .call_matchAll = &call_matchAll,
-        .call_openWindow = &call_openWindow,
+        .call_claim = if (implemented.call_claim) &call_claim else null,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_matchAll = if (implemented.call_matchAll) &call_matchAll else null,
+        .call_openWindow = if (implemented.call_openWindow) &call_openWindow else null,
 
         .deinit = &deinit,
     };
@@ -166,12 +168,14 @@ pub const Clients = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_claim(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_claim) @compileError("ClientsImpl declares no call_claim: Clients.claim is not implemented");
         // [NewObject] - Caller owns the returned object
         return try ClientsImpl.call_claim(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_matchAll(instance: *runtime.Instance, options: webidl.Opt(ClientQueryOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_matchAll) @compileError("ClientsImpl declares no call_matchAll: Clients.matchAll is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try ClientsImpl.call_matchAll(instance, options);
@@ -179,6 +183,7 @@ pub const Clients = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_get(instance: *runtime.Instance, id: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_get) @compileError("ClientsImpl declares no call_get: Clients.get is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try ClientsImpl.call_get(instance, id);
@@ -186,6 +191,7 @@ pub const Clients = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_openWindow(instance: *runtime.Instance, url: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_openWindow) @compileError("ClientsImpl declares no call_openWindow: Clients.openWindow is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try ClientsImpl.call_openWindow(instance, url);
@@ -198,5 +204,16 @@ pub const Clients = struct {
         "call_matchAll",
         "call_get",
         "call_openWindow",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_claim = @hasDecl(ClientsImpl, "call_claim"),
+        .call_matchAll = @hasDecl(ClientsImpl, "call_matchAll"),
+        .call_get = @hasDecl(ClientsImpl, "call_get"),
+        .call_openWindow = @hasDecl(ClientsImpl, "call_openWindow"),
     };
 };

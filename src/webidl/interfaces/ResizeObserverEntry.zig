@@ -29,14 +29,15 @@ pub const ResizeObserverEntry = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ResizeObserverEntry", implemented, .{
             .{ "target", "get_target", null },
             .{ "contentRect", "get_contentRect", null },
             .{ "borderBoxSize", "get_borderBoxSize", null },
             .{ "contentBoxSize", "get_contentBoxSize", null },
             .{ "devicePixelContentBoxSize", "get_devicePixelContentBoxSize", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -46,8 +47,9 @@ pub const ResizeObserverEntry = struct {
             "devicePixelContentBoxSize",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -56,16 +58,16 @@ pub const ResizeObserverEntry = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ResizeObserverEntry", implemented, .{
             .{ "target", "get_target", null },
             .{ "contentRect", "get_contentRect", null },
             .{ "borderBoxSize", "get_borderBoxSize", null },
             .{ "contentBoxSize", "get_contentBoxSize", null },
             .{ "devicePixelContentBoxSize", "get_devicePixelContentBoxSize", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ResizeObserverEntry", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -79,11 +81,11 @@ pub const ResizeObserverEntry = struct {
     );
 
     const delegates = .{
-        .get_borderBoxSize = &get_borderBoxSize,
-        .get_contentBoxSize = &get_contentBoxSize,
-        .get_contentRect = &get_contentRect,
-        .get_devicePixelContentBoxSize = &get_devicePixelContentBoxSize,
-        .get_target = &get_target,
+        .get_borderBoxSize = if (implemented.get_borderBoxSize) &get_borderBoxSize else null,
+        .get_contentBoxSize = if (implemented.get_contentBoxSize) &get_contentBoxSize else null,
+        .get_contentRect = if (implemented.get_contentRect) &get_contentRect else null,
+        .get_devicePixelContentBoxSize = if (implemented.get_devicePixelContentBoxSize) &get_devicePixelContentBoxSize else null,
+        .get_target = if (implemented.get_target) &get_target else null,
 
         .deinit = &deinit,
     };
@@ -174,22 +176,39 @@ pub const ResizeObserverEntry = struct {
     }
 
     pub fn get_target(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_target) @compileError("ResizeObserverEntryImpl declares no get_target: ResizeObserverEntry.target is not implemented");
         return try ResizeObserverEntryImpl.get_target(instance);
     }
 
     pub fn get_contentRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_contentRect) @compileError("ResizeObserverEntryImpl declares no get_contentRect: ResizeObserverEntry.contentRect is not implemented");
         return try ResizeObserverEntryImpl.get_contentRect(instance);
     }
 
     pub fn get_borderBoxSize(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_borderBoxSize) @compileError("ResizeObserverEntryImpl declares no get_borderBoxSize: ResizeObserverEntry.borderBoxSize is not implemented");
         return try ResizeObserverEntryImpl.get_borderBoxSize(instance);
     }
 
     pub fn get_contentBoxSize(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_contentBoxSize) @compileError("ResizeObserverEntryImpl declares no get_contentBoxSize: ResizeObserverEntry.contentBoxSize is not implemented");
         return try ResizeObserverEntryImpl.get_contentBoxSize(instance);
     }
 
     pub fn get_devicePixelContentBoxSize(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_devicePixelContentBoxSize) @compileError("ResizeObserverEntryImpl declares no get_devicePixelContentBoxSize: ResizeObserverEntry.devicePixelContentBoxSize is not implemented");
         return try ResizeObserverEntryImpl.get_devicePixelContentBoxSize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_target = @hasDecl(ResizeObserverEntryImpl, "get_target"),
+        .get_contentRect = @hasDecl(ResizeObserverEntryImpl, "get_contentRect"),
+        .get_borderBoxSize = @hasDecl(ResizeObserverEntryImpl, "get_borderBoxSize"),
+        .get_contentBoxSize = @hasDecl(ResizeObserverEntryImpl, "get_contentBoxSize"),
+        .get_devicePixelContentBoxSize = @hasDecl(ResizeObserverEntryImpl, "get_devicePixelContentBoxSize"),
+    };
 };

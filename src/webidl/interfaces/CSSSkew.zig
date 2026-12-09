@@ -36,14 +36,16 @@ pub const CSSSkew = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSSkew", implemented, .{
             .{ "ax", "get_ax", "set_ax" },
             .{ "ay", "get_ay", "set_ay" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -54,15 +56,15 @@ pub const CSSSkew = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSSkew", implemented, .{
             .{ "ax", "get_ax", "set_ax" },
             .{ "ay", "get_ay", "set_ay" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSSkew", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -74,11 +76,11 @@ pub const CSSSkew = struct {
     );
 
     const delegates = .{
-        .get_ax = &get_ax,
-        .get_ay = &get_ay,
+        .get_ax = if (implemented.get_ax) &get_ax else null,
+        .get_ay = if (implemented.get_ay) &get_ay else null,
 
-        .set_ax = &set_ax,
-        .set_ay = &set_ay,
+        .set_ax = if (implemented.set_ax) &set_ax else null,
+        .set_ay = if (implemented.set_ay) &set_ay else null,
 
         .deinit = &deinit,
     };
@@ -176,6 +178,7 @@ pub const CSSSkew = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, ax: *runtime.Instance, ay: *runtime.Instance) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSSkewImpl declares no call_constructor: CSSSkew's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSSkewImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -201,18 +204,22 @@ pub const CSSSkew = struct {
     };
 
     pub fn get_ax(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_ax) @compileError("CSSSkewImpl declares no get_ax: CSSSkew.ax is not implemented");
         return try CSSSkewImpl.get_ax(instance);
     }
 
     pub fn set_ax(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_ax) @compileError("CSSSkewImpl declares no set_ax: CSSSkew.ax is not implemented");
         try CSSSkewImpl.set_ax(instance, value);
     }
 
     pub fn get_ay(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_ay) @compileError("CSSSkewImpl declares no get_ay: CSSSkew.ay is not implemented");
         return try CSSSkewImpl.get_ay(instance);
     }
 
     pub fn set_ay(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_ay) @compileError("CSSSkewImpl declares no set_ay: CSSSkew.ay is not implemented");
         try CSSSkewImpl.set_ay(instance, value);
     }
 
@@ -223,5 +230,17 @@ pub const CSSSkew = struct {
     pub const interface_arguments = .{
         .{ "set_ax", 0, "CSSNumericValue" },
         .{ "set_ay", 0, "CSSNumericValue" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_ax = @hasDecl(CSSSkewImpl, "get_ax"),
+        .set_ax = @hasDecl(CSSSkewImpl, "set_ax"),
+        .get_ay = @hasDecl(CSSSkewImpl, "get_ay"),
+        .set_ay = @hasDecl(CSSSkewImpl, "set_ay"),
+        .call_constructor = @hasDecl(CSSSkewImpl, "call_constructor"),
     };
 };

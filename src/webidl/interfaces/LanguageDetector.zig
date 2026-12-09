@@ -35,11 +35,12 @@ pub const LanguageDetector = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LanguageDetector", implemented, .{
             .{ "expectedInputLanguages", "get_expectedInputLanguages", null },
             .{ "inputQuota", "get_inputQuota", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -47,18 +48,19 @@ pub const LanguageDetector = struct {
             "expectedInputLanguages",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "detect", "call_detect", 1 },
             .{ "measureInputUsage", "call_measureInputUsage", 1 },
             .{ "destroy", "call_destroy", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "create", "call_static_create", 0 },
             .{ "availability", "call_static_availability", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -73,13 +75,13 @@ pub const LanguageDetector = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("LanguageDetector", implemented, .{
             .{ "expectedInputLanguages", "get_expectedInputLanguages", null },
             .{ "inputQuota", "get_inputQuota", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LanguageDetector", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -93,12 +95,12 @@ pub const LanguageDetector = struct {
     );
 
     const delegates = .{
-        .get_expectedInputLanguages = &get_expectedInputLanguages,
-        .get_inputQuota = &get_inputQuota,
+        .get_expectedInputLanguages = if (implemented.get_expectedInputLanguages) &get_expectedInputLanguages else null,
+        .get_inputQuota = if (implemented.get_inputQuota) &get_inputQuota else null,
 
-        .call_destroy = &call_destroy,
-        .call_detect = &call_detect,
-        .call_measureInputUsage = &call_measureInputUsage,
+        .call_destroy = if (implemented.call_destroy) &call_destroy else null,
+        .call_detect = if (implemented.call_detect) &call_detect else null,
+        .call_measureInputUsage = if (implemented.call_measureInputUsage) &call_measureInputUsage else null,
 
         .deinit = &deinit,
     };
@@ -189,28 +191,38 @@ pub const LanguageDetector = struct {
     }
 
     pub fn get_expectedInputLanguages(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_expectedInputLanguages) @compileError("LanguageDetectorImpl declares no get_expectedInputLanguages: LanguageDetector.expectedInputLanguages is not implemented");
         return try LanguageDetectorImpl.get_expectedInputLanguages(instance);
     }
 
     pub fn get_inputQuota(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inputQuota) @compileError("LanguageDetectorImpl declares no get_inputQuota: LanguageDetector.inputQuota is not implemented");
         return try LanguageDetectorImpl.get_inputQuota(instance);
     }
 
     pub fn call_measureInputUsage(instance: *runtime.Instance, input: runtime.DOMString, options: webidl.Opt(LanguageDetectorDetectOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_measureInputUsage) @compileError("LanguageDetectorImpl declares no call_measureInputUsage: LanguageDetector.measureInputUsage is not implemented");
+
         return try LanguageDetectorImpl.call_measureInputUsage(instance, input, options);
     }
 
     pub const call_destroy = mixins.DestroyableModel.call_destroy;
 
     pub fn call_static_create(instance: *runtime.Instance, options: webidl.Opt(LanguageDetectorCreateOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_create) @compileError("LanguageDetectorImpl declares no call_static_create: LanguageDetector.create is not implemented");
+
         return try LanguageDetectorImpl.call_static_create(instance, options);
     }
 
     pub fn call_static_availability(instance: *runtime.Instance, options: webidl.Opt(LanguageDetectorCreateCoreOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_availability) @compileError("LanguageDetectorImpl declares no call_static_availability: LanguageDetector.availability is not implemented");
+
         return try LanguageDetectorImpl.call_static_availability(instance, options);
     }
 
     pub fn call_detect(instance: *runtime.Instance, input: runtime.DOMString, options: webidl.Opt(LanguageDetectorDetectOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_detect) @compileError("LanguageDetectorImpl declares no call_detect: LanguageDetector.detect is not implemented");
+
         return try LanguageDetectorImpl.call_detect(instance, input, options);
     }
 
@@ -221,5 +233,19 @@ pub const LanguageDetector = struct {
         "call_static_create",
         "call_static_availability",
         "call_detect",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_expectedInputLanguages = @hasDecl(LanguageDetectorImpl, "get_expectedInputLanguages"),
+        .get_inputQuota = @hasDecl(LanguageDetectorImpl, "get_inputQuota"),
+        .call_measureInputUsage = @hasDecl(LanguageDetectorImpl, "call_measureInputUsage"),
+        .call_destroy = mixins.DestroyableModel.implemented.call_destroy,
+        .call_static_create = @hasDecl(LanguageDetectorImpl, "call_static_create"),
+        .call_static_availability = @hasDecl(LanguageDetectorImpl, "call_static_availability"),
+        .call_detect = @hasDecl(LanguageDetectorImpl, "call_detect"),
     };
 };

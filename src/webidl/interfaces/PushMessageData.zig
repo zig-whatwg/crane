@@ -29,17 +29,19 @@ pub const PushMessageData = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .ServiceWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PushMessageData", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "arrayBuffer", "call_arrayBuffer", 0 },
             .{ "blob", "call_blob", 0 },
             .{ "bytes", "call_bytes", 0 },
             .{ "json", "call_json", 0 },
             .{ "text", "call_text", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,10 +56,10 @@ pub const PushMessageData = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("PushMessageData", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PushMessageData", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,11 +73,11 @@ pub const PushMessageData = struct {
     );
 
     const delegates = .{
-        .call_arrayBuffer = &call_arrayBuffer,
-        .call_blob = &call_blob,
-        .call_bytes = &call_bytes,
-        .call_json = &call_json,
-        .call_text = &call_text,
+        .call_arrayBuffer = if (implemented.call_arrayBuffer) &call_arrayBuffer else null,
+        .call_blob = if (implemented.call_blob) &call_blob else null,
+        .call_bytes = if (implemented.call_bytes) &call_bytes else null,
+        .call_json = if (implemented.call_json) &call_json else null,
+        .call_text = if (implemented.call_text) &call_text else null,
 
         .deinit = &deinit,
     };
@@ -166,22 +168,39 @@ pub const PushMessageData = struct {
     }
 
     pub fn call_arrayBuffer(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_arrayBuffer) @compileError("PushMessageDataImpl declares no call_arrayBuffer: PushMessageData.arrayBuffer is not implemented");
         return try PushMessageDataImpl.call_arrayBuffer(instance);
     }
 
     pub fn call_bytes(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_bytes) @compileError("PushMessageDataImpl declares no call_bytes: PushMessageData.bytes is not implemented");
         return try PushMessageDataImpl.call_bytes(instance);
     }
 
     pub fn call_json(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_json) @compileError("PushMessageDataImpl declares no call_json: PushMessageData.json is not implemented");
         return try PushMessageDataImpl.call_json(instance);
     }
 
     pub fn call_text(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.call_text) @compileError("PushMessageDataImpl declares no call_text: PushMessageData.text is not implemented");
         return try PushMessageDataImpl.call_text(instance);
     }
 
     pub fn call_blob(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_blob) @compileError("PushMessageDataImpl declares no call_blob: PushMessageData.blob is not implemented");
         return try PushMessageDataImpl.call_blob(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_arrayBuffer = @hasDecl(PushMessageDataImpl, "call_arrayBuffer"),
+        .call_bytes = @hasDecl(PushMessageDataImpl, "call_bytes"),
+        .call_json = @hasDecl(PushMessageDataImpl, "call_json"),
+        .call_text = @hasDecl(PushMessageDataImpl, "call_text"),
+        .call_blob = @hasDecl(PushMessageDataImpl, "call_blob"),
+    };
 };

@@ -37,16 +37,18 @@ pub const CSSMixinRule = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSMixinRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "contents", "get_contents", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getParameters", "call_getParameters", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,13 +62,13 @@ pub const CSSMixinRule = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSMixinRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "contents", "get_contents", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSMixinRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -80,10 +82,10 @@ pub const CSSMixinRule = struct {
     );
 
     const delegates = .{
-        .get_contents = &get_contents,
-        .get_name = &get_name,
+        .get_contents = if (implemented.get_contents) &get_contents else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
-        .call_getParameters = &call_getParameters,
+        .call_getParameters = if (implemented.call_getParameters) &call_getParameters else null,
 
         .deinit = &deinit,
     };
@@ -176,14 +178,27 @@ pub const CSSMixinRule = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_name) @compileError("CSSMixinRuleImpl declares no get_name: CSSMixinRule.name is not implemented");
         return try CSSMixinRuleImpl.get_name(instance);
     }
 
     pub fn get_contents(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_contents) @compileError("CSSMixinRuleImpl declares no get_contents: CSSMixinRule.contents is not implemented");
         return try CSSMixinRuleImpl.get_contents(instance);
     }
 
     pub fn call_getParameters(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getParameters) @compileError("CSSMixinRuleImpl declares no call_getParameters: CSSMixinRule.getParameters is not implemented");
         return try CSSMixinRuleImpl.call_getParameters(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(CSSMixinRuleImpl, "get_name"),
+        .get_contents = @hasDecl(CSSMixinRuleImpl, "get_contents"),
+        .call_getParameters = @hasDecl(CSSMixinRuleImpl, "call_getParameters"),
+    };
 };

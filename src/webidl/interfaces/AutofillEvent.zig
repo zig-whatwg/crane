@@ -39,11 +39,12 @@ pub const AutofillEvent = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AutofillEvent", implemented, .{
             .{ "autofillValues", "get_autofillValues", null },
             .{ "refill", "get_refill", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -51,8 +52,9 @@ pub const AutofillEvent = struct {
             "autofillValues",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -67,15 +69,15 @@ pub const AutofillEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AutofillEvent", implemented, .{
             .{ "autofillValues", "get_autofillValues", null },
             .{ "refill", "get_refill", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AutofillEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -87,8 +89,8 @@ pub const AutofillEvent = struct {
     );
 
     const delegates = .{
-        .get_autofillValues = &get_autofillValues,
-        .get_refill = &get_refill,
+        .get_autofillValues = if (implemented.get_autofillValues) &get_autofillValues else null,
+        .get_refill = if (implemented.get_refill) &get_refill else null,
 
         .deinit = &deinit,
     };
@@ -186,6 +188,7 @@ pub const AutofillEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(AutofillEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AutofillEventImpl declares no call_constructor: AutofillEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AutofillEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -203,10 +206,22 @@ pub const AutofillEvent = struct {
     }
 
     pub fn get_autofillValues(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_autofillValues) @compileError("AutofillEventImpl declares no get_autofillValues: AutofillEvent.autofillValues is not implemented");
         return try AutofillEventImpl.get_autofillValues(instance);
     }
 
     pub fn get_refill(instance: *runtime.Instance) anyerror!?RefillCallback {
+        if (comptime !implemented.get_refill) @compileError("AutofillEventImpl declares no get_refill: AutofillEvent.refill is not implemented");
         return try AutofillEventImpl.get_refill(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_autofillValues = @hasDecl(AutofillEventImpl, "get_autofillValues"),
+        .get_refill = @hasDecl(AutofillEventImpl, "get_refill"),
+        .call_constructor = @hasDecl(AutofillEventImpl, "call_constructor"),
+    };
 };

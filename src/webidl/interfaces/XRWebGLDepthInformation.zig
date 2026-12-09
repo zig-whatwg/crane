@@ -31,12 +31,13 @@ pub const XRWebGLDepthInformation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRWebGLDepthInformation", implemented, .{
             .{ "texture", "get_texture", null },
             .{ "textureType", "get_textureType", null },
             .{ "imageIndex", "get_imageIndex", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -44,8 +45,9 @@ pub const XRWebGLDepthInformation = struct {
             "texture",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -54,14 +56,14 @@ pub const XRWebGLDepthInformation = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRWebGLDepthInformation", implemented, .{
             .{ "texture", "get_texture", null },
             .{ "textureType", "get_textureType", null },
             .{ "imageIndex", "get_imageIndex", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRWebGLDepthInformation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -76,9 +78,9 @@ pub const XRWebGLDepthInformation = struct {
     );
 
     const delegates = .{
-        .get_imageIndex = &get_imageIndex,
-        .get_texture = &get_texture,
-        .get_textureType = &get_textureType,
+        .get_imageIndex = if (implemented.get_imageIndex) &get_imageIndex else null,
+        .get_texture = if (implemented.get_texture) &get_texture else null,
+        .get_textureType = if (implemented.get_textureType) &get_textureType else null,
 
         .deinit = &deinit,
     };
@@ -173,6 +175,7 @@ pub const XRWebGLDepthInformation = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_texture(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_texture) @compileError("XRWebGLDepthInformationImpl declares no get_texture: XRWebGLDepthInformation.texture is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_texture) |cached| {
@@ -185,10 +188,22 @@ pub const XRWebGLDepthInformation = struct {
     }
 
     pub fn get_textureType(instance: *runtime.Instance) anyerror!XRTextureType {
+        if (comptime !implemented.get_textureType) @compileError("XRWebGLDepthInformationImpl declares no get_textureType: XRWebGLDepthInformation.textureType is not implemented");
         return try XRWebGLDepthInformationImpl.get_textureType(instance);
     }
 
     pub fn get_imageIndex(instance: *runtime.Instance) anyerror!?u32 {
+        if (comptime !implemented.get_imageIndex) @compileError("XRWebGLDepthInformationImpl declares no get_imageIndex: XRWebGLDepthInformation.imageIndex is not implemented");
         return try XRWebGLDepthInformationImpl.get_imageIndex(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_texture = @hasDecl(XRWebGLDepthInformationImpl, "get_texture"),
+        .get_textureType = @hasDecl(XRWebGLDepthInformationImpl, "get_textureType"),
+        .get_imageIndex = @hasDecl(XRWebGLDepthInformationImpl, "get_imageIndex"),
+    };
 };

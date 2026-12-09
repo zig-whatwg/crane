@@ -46,8 +46,9 @@ pub const RTCDataChannel = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCDataChannel", implemented, .{
             .{ "label", "get_label", null },
             .{ "ordered", "get_ordered", null },
             .{ "maxPacketLifeTime", "get_maxPacketLifeTime", null },
@@ -66,13 +67,14 @@ pub const RTCDataChannel = struct {
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "binaryType", "get_binaryType", "set_binaryType" },
             .{ "priority", "get_priority", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "close", "call_close", 0 },
             .{ "send", "call_send", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -89,7 +91,7 @@ pub const RTCDataChannel = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCDataChannel", implemented, .{
             .{ "label", "get_label", null },
             .{ "ordered", "get_ordered", null },
             .{ "maxPacketLifeTime", "get_maxPacketLifeTime", null },
@@ -108,10 +110,10 @@ pub const RTCDataChannel = struct {
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "binaryType", "get_binaryType", "set_binaryType" },
             .{ "priority", "get_priority", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCDataChannel", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -125,36 +127,36 @@ pub const RTCDataChannel = struct {
     );
 
     const delegates = .{
-        .get_binaryType = &get_binaryType,
-        .get_bufferedAmount = &get_bufferedAmount,
-        .get_bufferedAmountLowThreshold = &get_bufferedAmountLowThreshold,
-        .get_id = &get_id,
-        .get_label = &get_label,
-        .get_maxPacketLifeTime = &get_maxPacketLifeTime,
-        .get_maxRetransmits = &get_maxRetransmits,
-        .get_negotiated = &get_negotiated,
-        .get_onbufferedamountlow = &get_onbufferedamountlow,
-        .get_onclose = &get_onclose,
-        .get_onclosing = &get_onclosing,
-        .get_onerror = &get_onerror,
-        .get_onmessage = &get_onmessage,
-        .get_onopen = &get_onopen,
-        .get_ordered = &get_ordered,
-        .get_priority = &get_priority,
-        .get_protocol = &get_protocol,
-        .get_readyState = &get_readyState,
+        .get_binaryType = if (implemented.get_binaryType) &get_binaryType else null,
+        .get_bufferedAmount = if (implemented.get_bufferedAmount) &get_bufferedAmount else null,
+        .get_bufferedAmountLowThreshold = if (implemented.get_bufferedAmountLowThreshold) &get_bufferedAmountLowThreshold else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_label = if (implemented.get_label) &get_label else null,
+        .get_maxPacketLifeTime = if (implemented.get_maxPacketLifeTime) &get_maxPacketLifeTime else null,
+        .get_maxRetransmits = if (implemented.get_maxRetransmits) &get_maxRetransmits else null,
+        .get_negotiated = if (implemented.get_negotiated) &get_negotiated else null,
+        .get_onbufferedamountlow = if (implemented.get_onbufferedamountlow) &get_onbufferedamountlow else null,
+        .get_onclose = if (implemented.get_onclose) &get_onclose else null,
+        .get_onclosing = if (implemented.get_onclosing) &get_onclosing else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onmessage = if (implemented.get_onmessage) &get_onmessage else null,
+        .get_onopen = if (implemented.get_onopen) &get_onopen else null,
+        .get_ordered = if (implemented.get_ordered) &get_ordered else null,
+        .get_priority = if (implemented.get_priority) &get_priority else null,
+        .get_protocol = if (implemented.get_protocol) &get_protocol else null,
+        .get_readyState = if (implemented.get_readyState) &get_readyState else null,
 
-        .set_binaryType = &set_binaryType,
-        .set_bufferedAmountLowThreshold = &set_bufferedAmountLowThreshold,
-        .set_onbufferedamountlow = &set_onbufferedamountlow,
-        .set_onclose = &set_onclose,
-        .set_onclosing = &set_onclosing,
-        .set_onerror = &set_onerror,
-        .set_onmessage = &set_onmessage,
-        .set_onopen = &set_onopen,
+        .set_binaryType = if (implemented.set_binaryType) &set_binaryType else null,
+        .set_bufferedAmountLowThreshold = if (implemented.set_bufferedAmountLowThreshold) &set_bufferedAmountLowThreshold else null,
+        .set_onbufferedamountlow = if (implemented.set_onbufferedamountlow) &set_onbufferedamountlow else null,
+        .set_onclose = if (implemented.set_onclose) &set_onclose else null,
+        .set_onclosing = if (implemented.set_onclosing) &set_onclosing else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onmessage = if (implemented.set_onmessage) &set_onmessage else null,
+        .set_onopen = if (implemented.set_onopen) &set_onopen else null,
 
-        .call_close = &call_close,
-        .call_send = &call_send,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_send = if (implemented.call_send) &call_send else null,
 
         .deinit = &deinit,
     };
@@ -247,48 +249,59 @@ pub const RTCDataChannel = struct {
     }
 
     pub fn get_label(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_label) @compileError("RTCDataChannelImpl declares no get_label: RTCDataChannel.label is not implemented");
         return try RTCDataChannelImpl.get_label(instance);
     }
 
     pub fn get_ordered(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_ordered) @compileError("RTCDataChannelImpl declares no get_ordered: RTCDataChannel.ordered is not implemented");
         return try RTCDataChannelImpl.get_ordered(instance);
     }
 
     pub fn get_maxPacketLifeTime(instance: *runtime.Instance) anyerror!?u16 {
+        if (comptime !implemented.get_maxPacketLifeTime) @compileError("RTCDataChannelImpl declares no get_maxPacketLifeTime: RTCDataChannel.maxPacketLifeTime is not implemented");
         return try RTCDataChannelImpl.get_maxPacketLifeTime(instance);
     }
 
     pub fn get_maxRetransmits(instance: *runtime.Instance) anyerror!?u16 {
+        if (comptime !implemented.get_maxRetransmits) @compileError("RTCDataChannelImpl declares no get_maxRetransmits: RTCDataChannel.maxRetransmits is not implemented");
         return try RTCDataChannelImpl.get_maxRetransmits(instance);
     }
 
     pub fn get_protocol(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_protocol) @compileError("RTCDataChannelImpl declares no get_protocol: RTCDataChannel.protocol is not implemented");
         return try RTCDataChannelImpl.get_protocol(instance);
     }
 
     pub fn get_negotiated(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_negotiated) @compileError("RTCDataChannelImpl declares no get_negotiated: RTCDataChannel.negotiated is not implemented");
         return try RTCDataChannelImpl.get_negotiated(instance);
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!?u16 {
+        if (comptime !implemented.get_id) @compileError("RTCDataChannelImpl declares no get_id: RTCDataChannel.id is not implemented");
         return try RTCDataChannelImpl.get_id(instance);
     }
 
     pub fn get_readyState(instance: *runtime.Instance) anyerror!RTCDataChannelState {
+        if (comptime !implemented.get_readyState) @compileError("RTCDataChannelImpl declares no get_readyState: RTCDataChannel.readyState is not implemented");
         return try RTCDataChannelImpl.get_readyState(instance);
     }
 
     pub fn get_bufferedAmount(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_bufferedAmount) @compileError("RTCDataChannelImpl declares no get_bufferedAmount: RTCDataChannel.bufferedAmount is not implemented");
         return try RTCDataChannelImpl.get_bufferedAmount(instance);
     }
 
     /// Extended attributes: [EnforceRange]
     pub fn get_bufferedAmountLowThreshold(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_bufferedAmountLowThreshold) @compileError("RTCDataChannelImpl declares no get_bufferedAmountLowThreshold: RTCDataChannel.bufferedAmountLowThreshold is not implemented");
         return try RTCDataChannelImpl.get_bufferedAmountLowThreshold(instance);
     }
 
     /// Extended attributes: [EnforceRange]
     pub fn set_bufferedAmountLowThreshold(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_bufferedAmountLowThreshold) @compileError("RTCDataChannelImpl declares no set_bufferedAmountLowThreshold: RTCDataChannel.bufferedAmountLowThreshold is not implemented");
         try RTCDataChannelImpl.set_bufferedAmountLowThreshold(instance, value);
     }
 
@@ -355,22 +368,28 @@ pub const RTCDataChannel = struct {
     }
 
     pub fn get_binaryType(instance: *runtime.Instance) anyerror!BinaryType {
+        if (comptime !implemented.get_binaryType) @compileError("RTCDataChannelImpl declares no get_binaryType: RTCDataChannel.binaryType is not implemented");
         return try RTCDataChannelImpl.get_binaryType(instance);
     }
 
     pub fn set_binaryType(instance: *runtime.Instance, value: BinaryType) anyerror!void {
+        if (comptime !implemented.set_binaryType) @compileError("RTCDataChannelImpl declares no set_binaryType: RTCDataChannel.binaryType is not implemented");
         try RTCDataChannelImpl.set_binaryType(instance, value);
     }
 
     pub fn get_priority(instance: *runtime.Instance) anyerror!RTCPriorityType {
+        if (comptime !implemented.get_priority) @compileError("RTCDataChannelImpl declares no get_priority: RTCDataChannel.priority is not implemented");
         return try RTCDataChannelImpl.get_priority(instance);
     }
 
     pub fn call_send(instance: *runtime.Instance, data: runtime.USVString) anyerror!void {
+        if (comptime !implemented.call_send) @compileError("RTCDataChannelImpl declares no call_send: RTCDataChannel.send is not implemented");
+
         return try RTCDataChannelImpl.call_send(instance, data);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("RTCDataChannelImpl declares no call_close: RTCDataChannel.close is not implemented");
         return try RTCDataChannelImpl.call_close(instance);
     }
 
@@ -427,5 +446,40 @@ pub const RTCDataChannel = struct {
     /// an attribute setter's value is bit 0).
     pub const enforce_range = .{
         .{ "set_bufferedAmountLowThreshold", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_label = @hasDecl(RTCDataChannelImpl, "get_label"),
+        .get_ordered = @hasDecl(RTCDataChannelImpl, "get_ordered"),
+        .get_maxPacketLifeTime = @hasDecl(RTCDataChannelImpl, "get_maxPacketLifeTime"),
+        .get_maxRetransmits = @hasDecl(RTCDataChannelImpl, "get_maxRetransmits"),
+        .get_protocol = @hasDecl(RTCDataChannelImpl, "get_protocol"),
+        .get_negotiated = @hasDecl(RTCDataChannelImpl, "get_negotiated"),
+        .get_id = @hasDecl(RTCDataChannelImpl, "get_id"),
+        .get_readyState = @hasDecl(RTCDataChannelImpl, "get_readyState"),
+        .get_bufferedAmount = @hasDecl(RTCDataChannelImpl, "get_bufferedAmount"),
+        .get_bufferedAmountLowThreshold = @hasDecl(RTCDataChannelImpl, "get_bufferedAmountLowThreshold"),
+        .set_bufferedAmountLowThreshold = @hasDecl(RTCDataChannelImpl, "set_bufferedAmountLowThreshold"),
+        .get_onopen = true,
+        .set_onopen = true,
+        .get_onbufferedamountlow = true,
+        .set_onbufferedamountlow = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_onclosing = true,
+        .set_onclosing = true,
+        .get_onclose = true,
+        .set_onclose = true,
+        .get_onmessage = true,
+        .set_onmessage = true,
+        .get_binaryType = @hasDecl(RTCDataChannelImpl, "get_binaryType"),
+        .set_binaryType = @hasDecl(RTCDataChannelImpl, "set_binaryType"),
+        .get_priority = @hasDecl(RTCDataChannelImpl, "get_priority"),
+        .call_send = webidl.exposure.overloadSet("RTCDataChannel", "send", .{ @hasDecl(RTCDataChannelImpl, "call_send"), @hasDecl(RTCDataChannelImpl, "call_send__1"), @hasDecl(RTCDataChannelImpl, "call_send__2"), @hasDecl(RTCDataChannelImpl, "call_send__3") }),
+        .call_close = @hasDecl(RTCDataChannelImpl, "call_close"),
     };
 };

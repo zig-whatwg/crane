@@ -26,11 +26,13 @@ pub fn installHooks() void {
 
 /// Extended attributes: [CEReactions], [Reflect="popovertarget"]
 pub fn get_popoverTargetElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+    if (comptime !implemented.get_popoverTargetElement) @compileError("PopoverTargetAttributesImpl declares no get_popoverTargetElement: PopoverTargetAttributes.popoverTargetElement is not implemented");
     return try PopoverTargetAttributesImpl.get_popoverTargetElement(instance);
 }
 
 /// Extended attributes: [CEReactions], [Reflect="popovertarget"]
 pub fn set_popoverTargetElement(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+    if (comptime !implemented.set_popoverTargetElement) @compileError("PopoverTargetAttributesImpl declares no set_popoverTargetElement: PopoverTargetAttributes.popoverTargetElement is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -40,11 +42,13 @@ pub fn set_popoverTargetElement(instance: *runtime.Instance, value: ?*runtime.In
 
 /// Extended attributes: [CEReactions]
 pub fn get_popoverTargetAction(instance: *runtime.Instance) anyerror!runtime.DOMString {
+    if (comptime !implemented.get_popoverTargetAction) @compileError("PopoverTargetAttributesImpl declares no get_popoverTargetAction: PopoverTargetAttributes.popoverTargetAction is not implemented");
     return try PopoverTargetAttributesImpl.get_popoverTargetAction(instance);
 }
 
 /// Extended attributes: [CEReactions]
 pub fn set_popoverTargetAction(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+    if (comptime !implemented.set_popoverTargetAction) @compileError("PopoverTargetAttributesImpl declares no set_popoverTargetAction: PopoverTargetAttributes.popoverTargetAction is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -67,4 +71,15 @@ pub const interface_arguments = .{
 pub const ce_reactions = .{
     "set_popoverTargetElement",
     "set_popoverTargetAction",
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_popoverTargetElement = @hasDecl(PopoverTargetAttributesImpl, "get_popoverTargetElement"),
+    .set_popoverTargetElement = @hasDecl(PopoverTargetAttributesImpl, "set_popoverTargetElement"),
+    .get_popoverTargetAction = @hasDecl(PopoverTargetAttributesImpl, "get_popoverTargetAction"),
+    .set_popoverTargetAction = @hasDecl(PopoverTargetAttributesImpl, "set_popoverTargetAction"),
 };

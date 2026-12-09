@@ -40,15 +40,17 @@ pub const XRCubeLayer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRCubeLayer", implemented, .{
             .{ "space", "get_space", "set_space" },
             .{ "orientation", "get_orientation", "set_orientation" },
             .{ "onredraw", "get_onredraw", "set_onredraw" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -63,14 +65,14 @@ pub const XRCubeLayer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRCubeLayer", implemented, .{
             .{ "space", "get_space", "set_space" },
             .{ "orientation", "get_orientation", "set_orientation" },
             .{ "onredraw", "get_onredraw", "set_onredraw" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRCubeLayer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -84,13 +86,13 @@ pub const XRCubeLayer = struct {
     );
 
     const delegates = .{
-        .get_onredraw = &get_onredraw,
-        .get_orientation = &get_orientation,
-        .get_space = &get_space,
+        .get_onredraw = if (implemented.get_onredraw) &get_onredraw else null,
+        .get_orientation = if (implemented.get_orientation) &get_orientation else null,
+        .get_space = if (implemented.get_space) &get_space else null,
 
-        .set_onredraw = &set_onredraw,
-        .set_orientation = &set_orientation,
-        .set_space = &set_space,
+        .set_onredraw = if (implemented.set_onredraw) &set_onredraw else null,
+        .set_orientation = if (implemented.set_orientation) &set_orientation else null,
+        .set_space = if (implemented.set_space) &set_space else null,
 
         .deinit = &deinit,
     };
@@ -183,18 +185,22 @@ pub const XRCubeLayer = struct {
     }
 
     pub fn get_space(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_space) @compileError("XRCubeLayerImpl declares no get_space: XRCubeLayer.space is not implemented");
         return try XRCubeLayerImpl.get_space(instance);
     }
 
     pub fn set_space(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_space) @compileError("XRCubeLayerImpl declares no set_space: XRCubeLayer.space is not implemented");
         try XRCubeLayerImpl.set_space(instance, value);
     }
 
     pub fn get_orientation(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_orientation) @compileError("XRCubeLayerImpl declares no get_orientation: XRCubeLayer.orientation is not implemented");
         return try XRCubeLayerImpl.get_orientation(instance);
     }
 
     pub fn set_orientation(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_orientation) @compileError("XRCubeLayerImpl declares no set_orientation: XRCubeLayer.orientation is not implemented");
         try XRCubeLayerImpl.set_orientation(instance, value);
     }
 
@@ -220,5 +226,18 @@ pub const XRCubeLayer = struct {
     pub const interface_arguments = .{
         .{ "set_space", 0, "XRSpace" },
         .{ "set_orientation", 0, "DOMPointReadOnly" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_space = @hasDecl(XRCubeLayerImpl, "get_space"),
+        .set_space = @hasDecl(XRCubeLayerImpl, "set_space"),
+        .get_orientation = @hasDecl(XRCubeLayerImpl, "get_orientation"),
+        .set_orientation = @hasDecl(XRCubeLayerImpl, "set_orientation"),
+        .get_onredraw = true,
+        .set_onredraw = true,
     };
 };

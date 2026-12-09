@@ -40,15 +40,17 @@ pub const PermissionStatus = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PermissionStatus", implemented, .{
             .{ "state", "get_state", null },
             .{ "name", "get_name", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -62,14 +64,14 @@ pub const PermissionStatus = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PermissionStatus", implemented, .{
             .{ "state", "get_state", null },
             .{ "name", "get_name", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PermissionStatus", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -83,11 +85,11 @@ pub const PermissionStatus = struct {
     );
 
     const delegates = .{
-        .get_name = &get_name,
-        .get_onchange = &get_onchange,
-        .get_state = &get_state,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_onchange = if (implemented.get_onchange) &get_onchange else null,
+        .get_state = if (implemented.get_state) &get_state else null,
 
-        .set_onchange = &set_onchange,
+        .set_onchange = if (implemented.set_onchange) &set_onchange else null,
 
         .deinit = &deinit,
     };
@@ -180,10 +182,12 @@ pub const PermissionStatus = struct {
     }
 
     pub fn get_state(instance: *runtime.Instance) anyerror!PermissionState {
+        if (comptime !implemented.get_state) @compileError("PermissionStatusImpl declares no get_state: PermissionStatus.state is not implemented");
         return try PermissionStatusImpl.get_state(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("PermissionStatusImpl declares no get_name: PermissionStatus.name is not implemented");
         return try PermissionStatusImpl.get_name(instance);
     }
 
@@ -201,4 +205,15 @@ pub const PermissionStatus = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onchange"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_state = @hasDecl(PermissionStatusImpl, "get_state"),
+        .get_name = @hasDecl(PermissionStatusImpl, "get_name"),
+        .get_onchange = true,
+        .set_onchange = true,
+    };
 };

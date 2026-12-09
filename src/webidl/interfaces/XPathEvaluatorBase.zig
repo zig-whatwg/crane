@@ -26,15 +26,17 @@ pub const XPathEvaluatorBase = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XPathEvaluatorBase", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "createExpression", "call_createExpression", 1 },
             .{ "createNSResolver", "call_createNSResolver", 1 },
             .{ "evaluate", "call_evaluate", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -47,10 +49,10 @@ pub const XPathEvaluatorBase = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("XPathEvaluatorBase", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XPathEvaluatorBase", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -73,15 +75,20 @@ pub const XPathEvaluatorBase = struct {
     }
 
     pub fn call_createNSResolver(instance: *runtime.Instance, nodeResolver: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createNSResolver) @compileError("XPathEvaluatorBaseImpl declares no call_createNSResolver: XPathEvaluatorBase.createNSResolver is not implemented");
+
         return try XPathEvaluatorBaseImpl.call_createNSResolver(instance, nodeResolver);
     }
 
     pub fn call_evaluate(instance: *runtime.Instance, expression: runtime.DOMString, contextNode: *runtime.Instance, resolver: webidl.Opt(?runtime.BorrowedCallbackInterface), @"type": webidl.Opt(u16), result: webidl.Opt(?*runtime.Instance)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_evaluate) @compileError("XPathEvaluatorBaseImpl declares no call_evaluate: XPathEvaluatorBase.evaluate is not implemented");
+
         return try XPathEvaluatorBaseImpl.call_evaluate(instance, expression, contextNode, resolver, @"type", result);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createExpression(instance: *runtime.Instance, expression: runtime.DOMString, resolver: webidl.Opt(?runtime.BorrowedCallbackInterface)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createExpression) @compileError("XPathEvaluatorBaseImpl declares no call_createExpression: XPathEvaluatorBase.createExpression is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try XPathEvaluatorBaseImpl.call_createExpression(instance, expression, resolver);
@@ -101,5 +108,15 @@ pub const XPathEvaluatorBase = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_createExpression",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_createNSResolver = @hasDecl(XPathEvaluatorBaseImpl, "call_createNSResolver"),
+        .call_evaluate = @hasDecl(XPathEvaluatorBaseImpl, "call_evaluate"),
+        .call_createExpression = @hasDecl(XPathEvaluatorBaseImpl, "call_createExpression"),
     };
 };

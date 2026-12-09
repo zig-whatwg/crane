@@ -28,12 +28,13 @@ pub const SVGTransform = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGTransform", implemented, .{
             .{ "type", "get_type", null },
             .{ "matrix", "get_matrix", null },
             .{ "angle", "get_angle", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -41,15 +42,16 @@ pub const SVGTransform = struct {
             "matrix",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setMatrix", "call_setMatrix", 0 },
             .{ "setTranslate", "call_setTranslate", 2 },
             .{ "setScale", "call_setScale", 2 },
             .{ "setRotate", "call_setRotate", 3 },
             .{ "setSkewX", "call_setSkewX", 1 },
             .{ "setSkewY", "call_setSkewY", 1 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -76,14 +78,14 @@ pub const SVGTransform = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGTransform", implemented, .{
             .{ "type", "get_type", null },
             .{ "matrix", "get_matrix", null },
             .{ "angle", "get_angle", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGTransform", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -144,16 +146,16 @@ pub const SVGTransform = struct {
         .get_SVG_TRANSFORM_SKEWY = &get_SVG_TRANSFORM_SKEWY,
         .get_SVG_TRANSFORM_TRANSLATE = &get_SVG_TRANSFORM_TRANSLATE,
         .get_SVG_TRANSFORM_UNKNOWN = &get_SVG_TRANSFORM_UNKNOWN,
-        .get_angle = &get_angle,
-        .get_matrix = &get_matrix,
-        .get_type = &get_type,
+        .get_angle = if (implemented.get_angle) &get_angle else null,
+        .get_matrix = if (implemented.get_matrix) &get_matrix else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .call_setMatrix = &call_setMatrix,
-        .call_setRotate = &call_setRotate,
-        .call_setScale = &call_setScale,
-        .call_setSkewX = &call_setSkewX,
-        .call_setSkewY = &call_setSkewY,
-        .call_setTranslate = &call_setTranslate,
+        .call_setMatrix = if (implemented.call_setMatrix) &call_setMatrix else null,
+        .call_setRotate = if (implemented.call_setRotate) &call_setRotate else null,
+        .call_setScale = if (implemented.call_setScale) &call_setScale else null,
+        .call_setSkewX = if (implemented.call_setSkewX) &call_setSkewX else null,
+        .call_setSkewY = if (implemented.call_setSkewY) &call_setSkewY else null,
+        .call_setTranslate = if (implemented.call_setTranslate) &call_setTranslate else null,
 
         .deinit = &deinit,
     };
@@ -245,11 +247,13 @@ pub const SVGTransform = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_type) @compileError("SVGTransformImpl declares no get_type: SVGTransform.type is not implemented");
         return try SVGTransformImpl.get_type(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_matrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_matrix) @compileError("SVGTransformImpl declares no get_matrix: SVGTransform.matrix is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_matrix) |cached| {
@@ -262,30 +266,43 @@ pub const SVGTransform = struct {
     }
 
     pub fn get_angle(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_angle) @compileError("SVGTransformImpl declares no get_angle: SVGTransform.angle is not implemented");
         return try SVGTransformImpl.get_angle(instance);
     }
 
     pub fn call_setMatrix(instance: *runtime.Instance, matrix: webidl.Opt(DOMMatrix2DInit)) anyerror!void {
+        if (comptime !implemented.call_setMatrix) @compileError("SVGTransformImpl declares no call_setMatrix: SVGTransform.setMatrix is not implemented");
+
         return try SVGTransformImpl.call_setMatrix(instance, matrix);
     }
 
     pub fn call_setSkewY(instance: *runtime.Instance, angle: f32) anyerror!void {
+        if (comptime !implemented.call_setSkewY) @compileError("SVGTransformImpl declares no call_setSkewY: SVGTransform.setSkewY is not implemented");
+
         return try SVGTransformImpl.call_setSkewY(instance, angle);
     }
 
     pub fn call_setTranslate(instance: *runtime.Instance, tx: f32, ty: f32) anyerror!void {
+        if (comptime !implemented.call_setTranslate) @compileError("SVGTransformImpl declares no call_setTranslate: SVGTransform.setTranslate is not implemented");
+
         return try SVGTransformImpl.call_setTranslate(instance, tx, ty);
     }
 
     pub fn call_setScale(instance: *runtime.Instance, sx: f32, sy: f32) anyerror!void {
+        if (comptime !implemented.call_setScale) @compileError("SVGTransformImpl declares no call_setScale: SVGTransform.setScale is not implemented");
+
         return try SVGTransformImpl.call_setScale(instance, sx, sy);
     }
 
     pub fn call_setSkewX(instance: *runtime.Instance, angle: f32) anyerror!void {
+        if (comptime !implemented.call_setSkewX) @compileError("SVGTransformImpl declares no call_setSkewX: SVGTransform.setSkewX is not implemented");
+
         return try SVGTransformImpl.call_setSkewX(instance, angle);
     }
 
     pub fn call_setRotate(instance: *runtime.Instance, angle: f32, cx: f32, cy: f32) anyerror!void {
+        if (comptime !implemented.call_setRotate) @compileError("SVGTransformImpl declares no call_setRotate: SVGTransform.setRotate is not implemented");
+
         return try SVGTransformImpl.call_setRotate(instance, angle, cx, cy);
     }
 
@@ -298,5 +315,21 @@ pub const SVGTransform = struct {
         .{ "call_setScale", 0b11 },
         .{ "call_setSkewX", 0b1 },
         .{ "call_setRotate", 0b111 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = @hasDecl(SVGTransformImpl, "get_type"),
+        .get_matrix = @hasDecl(SVGTransformImpl, "get_matrix"),
+        .get_angle = @hasDecl(SVGTransformImpl, "get_angle"),
+        .call_setMatrix = @hasDecl(SVGTransformImpl, "call_setMatrix"),
+        .call_setSkewY = @hasDecl(SVGTransformImpl, "call_setSkewY"),
+        .call_setTranslate = @hasDecl(SVGTransformImpl, "call_setTranslate"),
+        .call_setScale = @hasDecl(SVGTransformImpl, "call_setScale"),
+        .call_setSkewX = @hasDecl(SVGTransformImpl, "call_setSkewX"),
+        .call_setRotate = @hasDecl(SVGTransformImpl, "call_setRotate"),
     };
 };

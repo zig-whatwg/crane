@@ -35,17 +35,19 @@ pub const TextDecoderStream = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TextDecoderStream", implemented, .{
             .{ "encoding", "get_encoding", null },
             .{ "fatal", "get_fatal", null },
             .{ "ignoreBOM", "get_ignoreBOM", null },
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -54,18 +56,18 @@ pub const TextDecoderStream = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TextDecoderStream", implemented, .{
             .{ "encoding", "get_encoding", null },
             .{ "fatal", "get_fatal", null },
             .{ "ignoreBOM", "get_ignoreBOM", null },
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TextDecoderStream", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -77,11 +79,11 @@ pub const TextDecoderStream = struct {
     );
 
     const delegates = .{
-        .get_encoding = &get_encoding,
-        .get_fatal = &get_fatal,
-        .get_ignoreBOM = &get_ignoreBOM,
-        .get_readable = &get_readable,
-        .get_writable = &get_writable,
+        .get_encoding = if (implemented.get_encoding) &get_encoding else null,
+        .get_fatal = if (implemented.get_fatal) &get_fatal else null,
+        .get_ignoreBOM = if (implemented.get_ignoreBOM) &get_ignoreBOM else null,
+        .get_readable = if (implemented.get_readable) &get_readable else null,
+        .get_writable = if (implemented.get_writable) &get_writable else null,
 
         .deinit = &deinit,
     };
@@ -177,6 +179,7 @@ pub const TextDecoderStream = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, label: webidl.Opt(runtime.DOMString), options: webidl.Opt(TextDecoderOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TextDecoderStreamImpl declares no call_constructor: TextDecoderStream's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TextDecoderStreamImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -202,4 +205,17 @@ pub const TextDecoderStream = struct {
     pub const get_readable = mixins.GenericTransformStream.get_readable;
 
     pub const get_writable = mixins.GenericTransformStream.get_writable;
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_encoding = mixins.TextDecoderCommon.implemented.get_encoding,
+        .get_fatal = mixins.TextDecoderCommon.implemented.get_fatal,
+        .get_ignoreBOM = mixins.TextDecoderCommon.implemented.get_ignoreBOM,
+        .get_readable = mixins.GenericTransformStream.implemented.get_readable,
+        .get_writable = mixins.GenericTransformStream.implemented.get_writable,
+        .call_constructor = @hasDecl(TextDecoderStreamImpl, "call_constructor"),
+    };
 };

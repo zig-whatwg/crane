@@ -39,8 +39,9 @@ pub const PerformanceContainerTiming = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PerformanceContainerTiming", implemented, .{
             .{ "identifier", "get_identifier", null },
             .{ "intersectionRect", "get_intersectionRect", null },
             .{ "size", "get_size", null },
@@ -49,12 +50,13 @@ pub const PerformanceContainerTiming = struct {
             .{ "rootElement", "get_rootElement", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -65,7 +67,7 @@ pub const PerformanceContainerTiming = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PerformanceContainerTiming", implemented, .{
             .{ "identifier", "get_identifier", null },
             .{ "intersectionRect", "get_intersectionRect", null },
             .{ "size", "get_size", null },
@@ -74,10 +76,10 @@ pub const PerformanceContainerTiming = struct {
             .{ "rootElement", "get_rootElement", null },
             .{ "paintTime", "get_paintTime", null },
             .{ "presentationTime", "get_presentationTime", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PerformanceContainerTiming", implemented, .{});
 
         pub const has_constructor = false;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
@@ -97,30 +99,30 @@ pub const PerformanceContainerTiming = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" },
-        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" },
-        .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" },
-        .{ "identifier", @import("interfaces").PerformanceContainerTiming, "get_identifier" },
-        .{ "intersectionRect", @import("interfaces").PerformanceContainerTiming, "get_intersectionRect" },
-        .{ "size", @import("interfaces").PerformanceContainerTiming, "get_size" },
-        .{ "firstRenderTime", @import("interfaces").PerformanceContainerTiming, "get_firstRenderTime" },
-        .{ "paintTime", @import("interfaces").PerformanceContainerTiming, "get_paintTime" },
-        .{ "presentationTime", @import("interfaces").PerformanceContainerTiming, "get_presentationTime" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_entryType, .{ "entryType", @import("interfaces").PerformanceEntry, "get_entryType" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_duration, .{ "duration", @import("interfaces").PerformanceEntry, "get_duration" } },
+        .{ @import("interfaces").PerformanceEntry.implemented.get_navigationId, .{ "navigationId", @import("interfaces").PerformanceEntry, "get_navigationId" } },
+        .{ @import("interfaces").PerformanceContainerTiming.implemented.get_identifier, .{ "identifier", @import("interfaces").PerformanceContainerTiming, "get_identifier" } },
+        .{ @import("interfaces").PerformanceContainerTiming.implemented.get_intersectionRect, .{ "intersectionRect", @import("interfaces").PerformanceContainerTiming, "get_intersectionRect" } },
+        .{ @import("interfaces").PerformanceContainerTiming.implemented.get_size, .{ "size", @import("interfaces").PerformanceContainerTiming, "get_size" } },
+        .{ @import("interfaces").PerformanceContainerTiming.implemented.get_firstRenderTime, .{ "firstRenderTime", @import("interfaces").PerformanceContainerTiming, "get_firstRenderTime" } },
+        .{ @import("interfaces").PerformanceContainerTiming.implemented.get_paintTime, .{ "paintTime", @import("interfaces").PerformanceContainerTiming, "get_paintTime" } },
+        .{ @import("interfaces").PerformanceContainerTiming.implemented.get_presentationTime, .{ "presentationTime", @import("interfaces").PerformanceContainerTiming, "get_presentationTime" } },
+    });
 
     const delegates = .{
-        .get_firstRenderTime = &get_firstRenderTime,
-        .get_identifier = &get_identifier,
-        .get_intersectionRect = &get_intersectionRect,
-        .get_lastPaintedElement = &get_lastPaintedElement,
-        .get_paintTime = &get_paintTime,
-        .get_presentationTime = &get_presentationTime,
-        .get_rootElement = &get_rootElement,
-        .get_size = &get_size,
+        .get_firstRenderTime = if (implemented.get_firstRenderTime) &get_firstRenderTime else null,
+        .get_identifier = if (implemented.get_identifier) &get_identifier else null,
+        .get_intersectionRect = if (implemented.get_intersectionRect) &get_intersectionRect else null,
+        .get_lastPaintedElement = if (implemented.get_lastPaintedElement) &get_lastPaintedElement else null,
+        .get_paintTime = if (implemented.get_paintTime) &get_paintTime else null,
+        .get_presentationTime = if (implemented.get_presentationTime) &get_presentationTime else null,
+        .get_rootElement = if (implemented.get_rootElement) &get_rootElement else null,
+        .get_size = if (implemented.get_size) &get_size else null,
 
         .deinit = &deinit,
     };
@@ -213,26 +215,32 @@ pub const PerformanceContainerTiming = struct {
     }
 
     pub fn get_identifier(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_identifier) @compileError("PerformanceContainerTimingImpl declares no get_identifier: PerformanceContainerTiming.identifier is not implemented");
         return try PerformanceContainerTimingImpl.get_identifier(instance);
     }
 
     pub fn get_intersectionRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_intersectionRect) @compileError("PerformanceContainerTimingImpl declares no get_intersectionRect: PerformanceContainerTiming.intersectionRect is not implemented");
         return try PerformanceContainerTimingImpl.get_intersectionRect(instance);
     }
 
     pub fn get_size(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_size) @compileError("PerformanceContainerTimingImpl declares no get_size: PerformanceContainerTiming.size is not implemented");
         return try PerformanceContainerTimingImpl.get_size(instance);
     }
 
     pub fn get_firstRenderTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_firstRenderTime) @compileError("PerformanceContainerTimingImpl declares no get_firstRenderTime: PerformanceContainerTiming.firstRenderTime is not implemented");
         return try PerformanceContainerTimingImpl.get_firstRenderTime(instance);
     }
 
     pub fn get_lastPaintedElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_lastPaintedElement) @compileError("PerformanceContainerTimingImpl declares no get_lastPaintedElement: PerformanceContainerTiming.lastPaintedElement is not implemented");
         return try PerformanceContainerTimingImpl.get_lastPaintedElement(instance);
     }
 
     pub fn get_rootElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_rootElement) @compileError("PerformanceContainerTimingImpl declares no get_rootElement: PerformanceContainerTiming.rootElement is not implemented");
         return try PerformanceContainerTimingImpl.get_rootElement(instance);
     }
 
@@ -241,4 +249,20 @@ pub const PerformanceContainerTiming = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub const get_presentationTime = mixins.PaintTimingMixin.get_presentationTime;
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_identifier = @hasDecl(PerformanceContainerTimingImpl, "get_identifier"),
+        .get_intersectionRect = @hasDecl(PerformanceContainerTimingImpl, "get_intersectionRect"),
+        .get_size = @hasDecl(PerformanceContainerTimingImpl, "get_size"),
+        .get_firstRenderTime = @hasDecl(PerformanceContainerTimingImpl, "get_firstRenderTime"),
+        .get_lastPaintedElement = @hasDecl(PerformanceContainerTimingImpl, "get_lastPaintedElement"),
+        .get_rootElement = @hasDecl(PerformanceContainerTimingImpl, "get_rootElement"),
+        .get_paintTime = mixins.PaintTimingMixin.implemented.get_paintTime,
+        .get_presentationTime = mixins.PaintTimingMixin.implemented.get_presentationTime,
+        .call_toJSON = true,
+    };
 };

@@ -30,11 +30,12 @@ pub const CSSViewTransitionRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSViewTransitionRule", implemented, .{
             .{ "navigation", "get_navigation", null },
             .{ "types", "get_types", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -42,8 +43,9 @@ pub const CSSViewTransitionRule = struct {
             "types",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -52,13 +54,13 @@ pub const CSSViewTransitionRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSViewTransitionRule", implemented, .{
             .{ "navigation", "get_navigation", null },
             .{ "types", "get_types", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSViewTransitionRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -73,8 +75,8 @@ pub const CSSViewTransitionRule = struct {
     );
 
     const delegates = .{
-        .get_navigation = &get_navigation,
-        .get_types = &get_types,
+        .get_navigation = if (implemented.get_navigation) &get_navigation else null,
+        .get_types = if (implemented.get_types) &get_types else null,
 
         .deinit = &deinit,
     };
@@ -168,11 +170,22 @@ pub const CSSViewTransitionRule = struct {
     }
 
     pub fn get_navigation(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_navigation) @compileError("CSSViewTransitionRuleImpl declares no get_navigation: CSSViewTransitionRule.navigation is not implemented");
         return try CSSViewTransitionRuleImpl.get_navigation(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_types(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_types) @compileError("CSSViewTransitionRuleImpl declares no get_types: CSSViewTransitionRule.types is not implemented");
         return try CSSViewTransitionRuleImpl.get_types(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_navigation = @hasDecl(CSSViewTransitionRuleImpl, "get_navigation"),
+        .get_types = @hasDecl(CSSViewTransitionRuleImpl, "get_types"),
+    };
 };

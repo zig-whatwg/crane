@@ -24,5 +24,14 @@ pub fn installHooks() void {
 }
 
 pub fn get_localStorage(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_localStorage) @compileError("WindowLocalStorageImpl declares no get_localStorage: WindowLocalStorage.localStorage is not implemented");
     return try WindowLocalStorageImpl.get_localStorage(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_localStorage = @hasDecl(WindowLocalStorageImpl, "get_localStorage"),
+};

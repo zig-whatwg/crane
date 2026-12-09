@@ -31,11 +31,12 @@ pub const ClipboardItem = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ClipboardItem", implemented, .{
             .{ "presentationStyle", "get_presentationStyle", null },
             .{ "types", "get_types", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -43,15 +44,16 @@ pub const ClipboardItem = struct {
             "types",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getType", "call_getType", 1 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "supports", "call_static_supports", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -63,15 +65,15 @@ pub const ClipboardItem = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ClipboardItem", implemented, .{
             .{ "presentationStyle", "get_presentationStyle", null },
             .{ "types", "get_types", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ClipboardItem", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -83,10 +85,10 @@ pub const ClipboardItem = struct {
     );
 
     const delegates = .{
-        .get_presentationStyle = &get_presentationStyle,
-        .get_types = &get_types,
+        .get_presentationStyle = if (implemented.get_presentationStyle) &get_presentationStyle else null,
+        .get_types = if (implemented.get_types) &get_types else null,
 
-        .call_getType = &call_getType,
+        .call_getType = if (implemented.call_getType) &call_getType else null,
 
         .deinit = &deinit,
     };
@@ -182,6 +184,7 @@ pub const ClipboardItem = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, items: runtime.JSValue, options: webidl.Opt(ClipboardItemOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ClipboardItemImpl declares no call_constructor: ClipboardItem's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ClipboardItemImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -199,18 +202,24 @@ pub const ClipboardItem = struct {
     }
 
     pub fn get_presentationStyle(instance: *runtime.Instance) anyerror!PresentationStyle {
+        if (comptime !implemented.get_presentationStyle) @compileError("ClipboardItemImpl declares no get_presentationStyle: ClipboardItem.presentationStyle is not implemented");
         return try ClipboardItemImpl.get_presentationStyle(instance);
     }
 
     pub fn get_types(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_types) @compileError("ClipboardItemImpl declares no get_types: ClipboardItem.types is not implemented");
         return try ClipboardItemImpl.get_types(instance);
     }
 
     pub fn call_getType(instance: *runtime.Instance, @"type": runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getType) @compileError("ClipboardItemImpl declares no call_getType: ClipboardItem.getType is not implemented");
+
         return try ClipboardItemImpl.call_getType(instance, @"type");
     }
 
     pub fn call_static_supports(instance: *runtime.Instance, @"type": runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_static_supports) @compileError("ClipboardItemImpl declares no call_static_supports: ClipboardItem.supports is not implemented");
+
         return try ClipboardItemImpl.call_static_supports(instance, @"type");
     }
 
@@ -218,5 +227,17 @@ pub const ClipboardItem = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_getType",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_presentationStyle = @hasDecl(ClipboardItemImpl, "get_presentationStyle"),
+        .get_types = @hasDecl(ClipboardItemImpl, "get_types"),
+        .call_getType = @hasDecl(ClipboardItemImpl, "call_getType"),
+        .call_static_supports = @hasDecl(ClipboardItemImpl, "call_static_supports"),
+        .call_constructor = @hasDecl(ClipboardItemImpl, "call_constructor"),
     };
 };

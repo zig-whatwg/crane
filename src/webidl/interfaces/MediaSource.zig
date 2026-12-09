@@ -44,8 +44,9 @@ pub const MediaSource = struct {
             .DedicatedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaSource", implemented, .{
             .{ "handle", "get_handle", null },
             .{ "sourceBuffers", "get_sourceBuffers", null },
             .{ "activeSourceBuffers", "get_activeSourceBuffers", null },
@@ -54,7 +55,7 @@ pub const MediaSource = struct {
             .{ "onsourceopen", "get_onsourceopen", "set_onsourceopen" },
             .{ "onsourceended", "get_onsourceended", "set_onsourceended" },
             .{ "onsourceclose", "get_onsourceclose", "set_onsourceclose" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -62,24 +63,25 @@ pub const MediaSource = struct {
             "handle",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "addSourceBuffer", "call_addSourceBuffer", 1 },
             .{ "removeSourceBuffer", "call_removeSourceBuffer", 1 },
             .{ "endOfStream", "call_endOfStream", 0 },
             .{ "setLiveSeekableRange", "call_setLiveSeekableRange", 2 },
             .{ "clearLiveSeekableRange", "call_clearLiveSeekableRange", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "isTypeSupported", "call_static_isTypeSupported", 1 },
-        };
+        });
 
         /// Static attribute binding hints for V8Interface (JS name, getter fn name, setter fn name or null)
-        pub const static_properties = .{
+        pub const static_properties = webidl.exposure.attributes("MediaSource", implemented, .{
             .{ "canConstructInDedicatedWorker", "get_static_canConstructInDedicatedWorker", null },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -100,7 +102,7 @@ pub const MediaSource = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaSource", implemented, .{
             .{ "handle", "get_handle", null },
             .{ "sourceBuffers", "get_sourceBuffers", null },
             .{ "activeSourceBuffers", "get_activeSourceBuffers", null },
@@ -109,12 +111,12 @@ pub const MediaSource = struct {
             .{ "onsourceopen", "get_onsourceopen", "set_onsourceopen" },
             .{ "onsourceended", "get_onsourceended", "set_onsourceended" },
             .{ "onsourceclose", "get_onsourceclose", "set_onsourceclose" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaSource", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
         /// Member-level [Exposed] overrides; unlisted members inherit the interface.
         pub const exposed_members = .{
             .{ "handle", .{"DedicatedWorker"} },
@@ -131,25 +133,25 @@ pub const MediaSource = struct {
     );
 
     const delegates = .{
-        .get_activeSourceBuffers = &get_activeSourceBuffers,
-        .get_duration = &get_duration,
-        .get_handle = &get_handle,
-        .get_onsourceclose = &get_onsourceclose,
-        .get_onsourceended = &get_onsourceended,
-        .get_onsourceopen = &get_onsourceopen,
-        .get_readyState = &get_readyState,
-        .get_sourceBuffers = &get_sourceBuffers,
+        .get_activeSourceBuffers = if (implemented.get_activeSourceBuffers) &get_activeSourceBuffers else null,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_handle = if (implemented.get_handle) &get_handle else null,
+        .get_onsourceclose = if (implemented.get_onsourceclose) &get_onsourceclose else null,
+        .get_onsourceended = if (implemented.get_onsourceended) &get_onsourceended else null,
+        .get_onsourceopen = if (implemented.get_onsourceopen) &get_onsourceopen else null,
+        .get_readyState = if (implemented.get_readyState) &get_readyState else null,
+        .get_sourceBuffers = if (implemented.get_sourceBuffers) &get_sourceBuffers else null,
 
-        .set_duration = &set_duration,
-        .set_onsourceclose = &set_onsourceclose,
-        .set_onsourceended = &set_onsourceended,
-        .set_onsourceopen = &set_onsourceopen,
+        .set_duration = if (implemented.set_duration) &set_duration else null,
+        .set_onsourceclose = if (implemented.set_onsourceclose) &set_onsourceclose else null,
+        .set_onsourceended = if (implemented.set_onsourceended) &set_onsourceended else null,
+        .set_onsourceopen = if (implemented.set_onsourceopen) &set_onsourceopen else null,
 
-        .call_addSourceBuffer = &call_addSourceBuffer,
-        .call_clearLiveSeekableRange = &call_clearLiveSeekableRange,
-        .call_endOfStream = &call_endOfStream,
-        .call_removeSourceBuffer = &call_removeSourceBuffer,
-        .call_setLiveSeekableRange = &call_setLiveSeekableRange,
+        .call_addSourceBuffer = if (implemented.call_addSourceBuffer) &call_addSourceBuffer else null,
+        .call_clearLiveSeekableRange = if (implemented.call_clearLiveSeekableRange) &call_clearLiveSeekableRange else null,
+        .call_endOfStream = if (implemented.call_endOfStream) &call_endOfStream else null,
+        .call_removeSourceBuffer = if (implemented.call_removeSourceBuffer) &call_removeSourceBuffer else null,
+        .call_setLiveSeekableRange = if (implemented.call_setLiveSeekableRange) &call_setLiveSeekableRange else null,
 
         .deinit = &deinit,
     };
@@ -248,6 +250,7 @@ pub const MediaSource = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MediaSourceImpl declares no call_constructor: MediaSource's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MediaSourceImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -266,6 +269,7 @@ pub const MediaSource = struct {
 
     /// Extended attributes: [SameObject], [Exposed=DedicatedWorker]
     pub fn get_handle(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_handle) @compileError("MediaSourceImpl declares no get_handle: MediaSource.handle is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_handle) |cached| {
@@ -278,22 +282,27 @@ pub const MediaSource = struct {
     }
 
     pub fn get_sourceBuffers(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_sourceBuffers) @compileError("MediaSourceImpl declares no get_sourceBuffers: MediaSource.sourceBuffers is not implemented");
         return try MediaSourceImpl.get_sourceBuffers(instance);
     }
 
     pub fn get_activeSourceBuffers(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_activeSourceBuffers) @compileError("MediaSourceImpl declares no get_activeSourceBuffers: MediaSource.activeSourceBuffers is not implemented");
         return try MediaSourceImpl.get_activeSourceBuffers(instance);
     }
 
     pub fn get_readyState(instance: *runtime.Instance) anyerror!ReadyState {
+        if (comptime !implemented.get_readyState) @compileError("MediaSourceImpl declares no get_readyState: MediaSource.readyState is not implemented");
         return try MediaSourceImpl.get_readyState(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_duration) @compileError("MediaSourceImpl declares no get_duration: MediaSource.duration is not implemented");
         return try MediaSourceImpl.get_duration(instance);
     }
 
     pub fn set_duration(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_duration) @compileError("MediaSourceImpl declares no set_duration: MediaSource.duration is not implemented");
         try MediaSourceImpl.set_duration(instance, value);
     }
 
@@ -330,30 +339,42 @@ pub const MediaSource = struct {
     }
 
     pub fn get_static_canConstructInDedicatedWorker(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_static_canConstructInDedicatedWorker) @compileError("MediaSourceImpl declares no get_static_canConstructInDedicatedWorker: MediaSource.canConstructInDedicatedWorker is not implemented");
         return try MediaSourceImpl.get_static_canConstructInDedicatedWorker(instance);
     }
 
     pub fn call_setLiveSeekableRange(instance: *runtime.Instance, start: f64, end: f64) anyerror!void {
+        if (comptime !implemented.call_setLiveSeekableRange) @compileError("MediaSourceImpl declares no call_setLiveSeekableRange: MediaSource.setLiveSeekableRange is not implemented");
+
         return try MediaSourceImpl.call_setLiveSeekableRange(instance, start, end);
     }
 
     pub fn call_clearLiveSeekableRange(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clearLiveSeekableRange) @compileError("MediaSourceImpl declares no call_clearLiveSeekableRange: MediaSource.clearLiveSeekableRange is not implemented");
         return try MediaSourceImpl.call_clearLiveSeekableRange(instance);
     }
 
     pub fn call_static_isTypeSupported(instance: *runtime.Instance, @"type": runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_static_isTypeSupported) @compileError("MediaSourceImpl declares no call_static_isTypeSupported: MediaSource.isTypeSupported is not implemented");
+
         return try MediaSourceImpl.call_static_isTypeSupported(instance, @"type");
     }
 
     pub fn call_removeSourceBuffer(instance: *runtime.Instance, sourceBuffer: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_removeSourceBuffer) @compileError("MediaSourceImpl declares no call_removeSourceBuffer: MediaSource.removeSourceBuffer is not implemented");
+
         return try MediaSourceImpl.call_removeSourceBuffer(instance, sourceBuffer);
     }
 
     pub fn call_endOfStream(instance: *runtime.Instance, @"error": webidl.Opt(EndOfStreamError)) anyerror!void {
+        if (comptime !implemented.call_endOfStream) @compileError("MediaSourceImpl declares no call_endOfStream: MediaSource.endOfStream is not implemented");
+
         return try MediaSourceImpl.call_endOfStream(instance, @"error");
     }
 
     pub fn call_addSourceBuffer(instance: *runtime.Instance, @"type": runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_addSourceBuffer) @compileError("MediaSourceImpl declares no call_addSourceBuffer: MediaSource.addSourceBuffer is not implemented");
+
         return try MediaSourceImpl.call_addSourceBuffer(instance, @"type");
     }
 
@@ -373,5 +394,32 @@ pub const MediaSource = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_removeSourceBuffer", 0, "SourceBuffer" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_handle = @hasDecl(MediaSourceImpl, "get_handle"),
+        .get_sourceBuffers = @hasDecl(MediaSourceImpl, "get_sourceBuffers"),
+        .get_activeSourceBuffers = @hasDecl(MediaSourceImpl, "get_activeSourceBuffers"),
+        .get_readyState = @hasDecl(MediaSourceImpl, "get_readyState"),
+        .get_duration = @hasDecl(MediaSourceImpl, "get_duration"),
+        .set_duration = @hasDecl(MediaSourceImpl, "set_duration"),
+        .get_onsourceopen = true,
+        .set_onsourceopen = true,
+        .get_onsourceended = true,
+        .set_onsourceended = true,
+        .get_onsourceclose = true,
+        .set_onsourceclose = true,
+        .get_static_canConstructInDedicatedWorker = @hasDecl(MediaSourceImpl, "get_static_canConstructInDedicatedWorker"),
+        .call_setLiveSeekableRange = @hasDecl(MediaSourceImpl, "call_setLiveSeekableRange"),
+        .call_clearLiveSeekableRange = @hasDecl(MediaSourceImpl, "call_clearLiveSeekableRange"),
+        .call_static_isTypeSupported = @hasDecl(MediaSourceImpl, "call_static_isTypeSupported"),
+        .call_removeSourceBuffer = @hasDecl(MediaSourceImpl, "call_removeSourceBuffer"),
+        .call_endOfStream = @hasDecl(MediaSourceImpl, "call_endOfStream"),
+        .call_addSourceBuffer = @hasDecl(MediaSourceImpl, "call_addSourceBuffer"),
+        .call_constructor = @hasDecl(MediaSourceImpl, "call_constructor"),
     };
 };

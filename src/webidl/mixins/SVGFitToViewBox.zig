@@ -26,10 +26,21 @@ pub fn installHooks() void {
 
 /// Extended attributes: [SameObject]
 pub fn get_viewBox(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_viewBox) @compileError("SVGFitToViewBoxImpl declares no get_viewBox: SVGFitToViewBox.viewBox is not implemented");
     return try SVGFitToViewBoxImpl.get_viewBox(instance);
 }
 
 /// Extended attributes: [SameObject]
 pub fn get_preserveAspectRatio(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_preserveAspectRatio) @compileError("SVGFitToViewBoxImpl declares no get_preserveAspectRatio: SVGFitToViewBox.preserveAspectRatio is not implemented");
     return try SVGFitToViewBoxImpl.get_preserveAspectRatio(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_viewBox = @hasDecl(SVGFitToViewBoxImpl, "get_viewBox"),
+    .get_preserveAspectRatio = @hasDecl(SVGFitToViewBoxImpl, "get_preserveAspectRatio"),
+};

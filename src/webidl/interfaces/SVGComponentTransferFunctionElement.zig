@@ -96,8 +96,9 @@ pub const SVGComponentTransferFunctionElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGComponentTransferFunctionElement", implemented, .{
             .{ "type", "get_type", null },
             .{ "tableValues", "get_tableValues", null },
             .{ "slope", "get_slope", null },
@@ -105,7 +106,7 @@ pub const SVGComponentTransferFunctionElement = struct {
             .{ "amplitude", "get_amplitude", null },
             .{ "exponent", "get_exponent", null },
             .{ "offset", "get_offset", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -119,8 +120,9 @@ pub const SVGComponentTransferFunctionElement = struct {
             "offset",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -251,7 +253,7 @@ pub const SVGComponentTransferFunctionElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGComponentTransferFunctionElement", implemented, .{
             .{ "type", "get_type", null },
             .{ "tableValues", "get_tableValues", null },
             .{ "slope", "get_slope", null },
@@ -259,10 +261,10 @@ pub const SVGComponentTransferFunctionElement = struct {
             .{ "amplitude", "get_amplitude", null },
             .{ "exponent", "get_exponent", null },
             .{ "offset", "get_offset", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGComponentTransferFunctionElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -323,13 +325,13 @@ pub const SVGComponentTransferFunctionElement = struct {
         .get_SVG_FECOMPONENTTRANSFER_TYPE_LINEAR = &get_SVG_FECOMPONENTTRANSFER_TYPE_LINEAR,
         .get_SVG_FECOMPONENTTRANSFER_TYPE_TABLE = &get_SVG_FECOMPONENTTRANSFER_TYPE_TABLE,
         .get_SVG_FECOMPONENTTRANSFER_TYPE_UNKNOWN = &get_SVG_FECOMPONENTTRANSFER_TYPE_UNKNOWN,
-        .get_amplitude = &get_amplitude,
-        .get_exponent = &get_exponent,
-        .get_intercept = &get_intercept,
-        .get_offset = &get_offset,
-        .get_slope = &get_slope,
-        .get_tableValues = &get_tableValues,
-        .get_type = &get_type,
+        .get_amplitude = if (implemented.get_amplitude) &get_amplitude else null,
+        .get_exponent = if (implemented.get_exponent) &get_exponent else null,
+        .get_intercept = if (implemented.get_intercept) &get_intercept else null,
+        .get_offset = if (implemented.get_offset) &get_offset else null,
+        .get_slope = if (implemented.get_slope) &get_slope else null,
+        .get_tableValues = if (implemented.get_tableValues) &get_tableValues else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
         .deinit = &deinit,
     };
@@ -424,6 +426,7 @@ pub const SVGComponentTransferFunctionElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_type(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_type) @compileError("SVGComponentTransferFunctionElementImpl declares no get_type: SVGComponentTransferFunctionElement.type is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_type) |cached| {
@@ -437,6 +440,7 @@ pub const SVGComponentTransferFunctionElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_tableValues(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_tableValues) @compileError("SVGComponentTransferFunctionElementImpl declares no get_tableValues: SVGComponentTransferFunctionElement.tableValues is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_tableValues) |cached| {
@@ -450,6 +454,7 @@ pub const SVGComponentTransferFunctionElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_slope(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_slope) @compileError("SVGComponentTransferFunctionElementImpl declares no get_slope: SVGComponentTransferFunctionElement.slope is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_slope) |cached| {
@@ -463,6 +468,7 @@ pub const SVGComponentTransferFunctionElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_intercept(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_intercept) @compileError("SVGComponentTransferFunctionElementImpl declares no get_intercept: SVGComponentTransferFunctionElement.intercept is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_intercept) |cached| {
@@ -476,6 +482,7 @@ pub const SVGComponentTransferFunctionElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_amplitude(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_amplitude) @compileError("SVGComponentTransferFunctionElementImpl declares no get_amplitude: SVGComponentTransferFunctionElement.amplitude is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_amplitude) |cached| {
@@ -489,6 +496,7 @@ pub const SVGComponentTransferFunctionElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_exponent(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_exponent) @compileError("SVGComponentTransferFunctionElementImpl declares no get_exponent: SVGComponentTransferFunctionElement.exponent is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_exponent) |cached| {
@@ -502,6 +510,7 @@ pub const SVGComponentTransferFunctionElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_offset(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_offset) @compileError("SVGComponentTransferFunctionElementImpl declares no get_offset: SVGComponentTransferFunctionElement.offset is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_offset) |cached| {
@@ -512,4 +521,18 @@ pub const SVGComponentTransferFunctionElement = struct {
         state.own.cached_offset = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = @hasDecl(SVGComponentTransferFunctionElementImpl, "get_type"),
+        .get_tableValues = @hasDecl(SVGComponentTransferFunctionElementImpl, "get_tableValues"),
+        .get_slope = @hasDecl(SVGComponentTransferFunctionElementImpl, "get_slope"),
+        .get_intercept = @hasDecl(SVGComponentTransferFunctionElementImpl, "get_intercept"),
+        .get_amplitude = @hasDecl(SVGComponentTransferFunctionElementImpl, "get_amplitude"),
+        .get_exponent = @hasDecl(SVGComponentTransferFunctionElementImpl, "get_exponent"),
+        .get_offset = @hasDecl(SVGComponentTransferFunctionElementImpl, "get_offset"),
+    };
 };

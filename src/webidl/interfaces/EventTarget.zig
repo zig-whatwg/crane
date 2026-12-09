@@ -33,16 +33,18 @@ pub const EventTarget = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("EventTarget", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "addEventListener", "call_addEventListener", 2 },
             .{ "removeEventListener", "call_removeEventListener", 2 },
             .{ "dispatchEvent", "call_dispatchEvent", 1 },
             .{ "when", "call_when", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -56,12 +58,12 @@ pub const EventTarget = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("EventTarget", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("EventTarget", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -73,10 +75,10 @@ pub const EventTarget = struct {
     );
 
     const delegates = .{
-        .call_addEventListener = &call_addEventListener,
-        .call_dispatchEvent = &call_dispatchEvent,
-        .call_removeEventListener = &call_removeEventListener,
-        .call_when = &call_when,
+        .call_addEventListener = if (implemented.call_addEventListener) &call_addEventListener else null,
+        .call_dispatchEvent = if (implemented.call_dispatchEvent) &call_dispatchEvent else null,
+        .call_removeEventListener = if (implemented.call_removeEventListener) &call_removeEventListener else null,
+        .call_when = if (implemented.call_when) &call_when else null,
 
         .deinit = &deinit,
     };
@@ -172,6 +174,7 @@ pub const EventTarget = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("EventTargetImpl declares no call_constructor: EventTarget's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(EventTargetImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -189,18 +192,26 @@ pub const EventTarget = struct {
     }
 
     pub fn call_dispatchEvent(instance: *runtime.Instance, event: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_dispatchEvent) @compileError("EventTargetImpl declares no call_dispatchEvent: EventTarget.dispatchEvent is not implemented");
+
         return try EventTargetImpl.call_dispatchEvent(instance, event);
     }
 
     pub fn call_removeEventListener(instance: *runtime.Instance, @"type": runtime.DOMString, callback: ?runtime.BorrowedCallbackInterface, options: webidl.Opt(EventListenerOptionsOrBoolean)) anyerror!void {
+        if (comptime !implemented.call_removeEventListener) @compileError("EventTargetImpl declares no call_removeEventListener: EventTarget.removeEventListener is not implemented");
+
         return try EventTargetImpl.call_removeEventListener(instance, @"type", callback, options);
     }
 
     pub fn call_when(instance: *runtime.Instance, @"type": runtime.DOMString, options: webidl.Opt(ObservableEventListenerOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_when) @compileError("EventTargetImpl declares no call_when: EventTarget.when is not implemented");
+
         return try EventTargetImpl.call_when(instance, @"type", options);
     }
 
     pub fn call_addEventListener(instance: *runtime.Instance, @"type": runtime.DOMString, callback: ?runtime.BorrowedCallbackInterface, options: webidl.Opt(AddEventListenerOptionsOrBoolean)) anyerror!void {
+        if (comptime !implemented.call_addEventListener) @compileError("EventTargetImpl declares no call_addEventListener: EventTarget.addEventListener is not implemented");
+
         return try EventTargetImpl.call_addEventListener(instance, @"type", callback, options);
     }
 
@@ -210,5 +221,17 @@ pub const EventTarget = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_dispatchEvent", 0, "Event" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_dispatchEvent = @hasDecl(EventTargetImpl, "call_dispatchEvent"),
+        .call_removeEventListener = @hasDecl(EventTargetImpl, "call_removeEventListener"),
+        .call_when = @hasDecl(EventTargetImpl, "call_when"),
+        .call_addEventListener = @hasDecl(EventTargetImpl, "call_addEventListener"),
+        .call_constructor = @hasDecl(EventTargetImpl, "call_constructor"),
     };
 };
