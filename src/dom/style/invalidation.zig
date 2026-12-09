@@ -164,34 +164,57 @@ pub const Subjects = struct {
     keys: std.StringHashMapUnmanaged(void) = .empty,
     /// The kinds of the keys (`Probe`).
     kinds: Kinds = .{},
-    /// The roots whose descendants this set walked since the document's
-    /// last style update or child-list change (`Features.walk_epoch`), as
-    /// addresses that are compared, never followed: a change of the same name
-    /// on the same root then walks once between two updates, as Blink
-    /// schedules its invalidation sets and walks them once at the next update
-    /// (core/css/invalidation/pending_invalidations.cc,
-    /// PendingInvalidations::ScheduleInvalidationSetsForNode, applied by
-    /// StyleInvalidator::Invalidate). Bounded: past it, every change walks.
-    walked_epoch: u64 = 0,
+    /// The roots whose descendants this set walked since any style was
+    /// last resolved, and no walked root left the tree since (`WalkMemo`),
+    /// as addresses that are compared, never followed: a change of the same
+    /// name on the same root then walks once while nothing consumes what the
+    /// walk marked, as Blink schedules its invalidation sets and walks them
+    /// once at the next update (core/css/invalidation/
+    /// pending_invalidations.cc, PendingInvalidations::
+    /// ScheduleInvalidationSetsForNode, applied by StyleInvalidator::
+    /// Invalidate). Bounded: past it, every change walks.
+    walked_memo: WalkMemo = .{},
     walked_len: u8 = 0,
     walked: [walked_capacity]usize = undefined,
 
     const walked_capacity = 8;
 
-    fn hasWalked(self: *const Subjects, epoch: u64, root: usize) bool {
-        if (self.walked_epoch != epoch) return false;
+    fn hasWalked(self: *const Subjects, memo: WalkMemo, root: usize) bool {
+        if (!memo.usable() or !self.walked_memo.eql(memo)) return false;
         for (self.walked[0..self.walked_len]) |known| if (known == root) return true;
         return false;
     }
 
-    fn noteWalked(self: *Subjects, epoch: u64, root: usize) void {
-        if (self.walked_epoch != epoch) {
-            self.walked_epoch = epoch;
+    fn noteWalked(self: *Subjects, memo: WalkMemo, root: usize) void {
+        if (!memo.usable()) return;
+        if (!self.walked_memo.eql(memo)) {
+            self.walked_memo = memo;
             self.walked_len = 0;
         }
         if (self.walked_len == walked_capacity) return;
         self.walked[self.walked_len] = root;
         self.walked_len += 1;
+    }
+};
+
+/// When a walk memo stands (`Subjects.walked`): the last serial a style of
+/// the document's event loop took (effect_stack.nextStyleSerial, a u64
+/// counter every resolution moves and none reuses), so a memo dies with the
+/// first style resolved after its walk - an update, or a read of anything
+/// under its root, resolves its root first and may consume what the walk
+/// marked; and the removal epoch (`Features.walk_epoch`), so it dies before
+/// a walked root can be freed and its address reused. A serial of 0 (no
+/// event loop) makes no memo.
+const WalkMemo = struct {
+    epoch: u64 = 0,
+    serial: u64 = 0,
+
+    fn eql(a: WalkMemo, b: WalkMemo) bool {
+        return a.epoch == b.epoch and a.serial == b.serial;
+    }
+
+    fn usable(self: WalkMemo) bool {
+        return self.serial != 0;
     }
 };
 
@@ -304,23 +327,20 @@ pub const Features = struct {
     /// How many descendant walks (`invalidateDescendants`) changes of this
     /// document have made: a count tests read.
     descendant_walks: u64 = 0,
-    /// The walk memos' epoch (`Subjects.walked`): it moves at every style
-    /// update that consumed this document's handled changes and at every
-    /// removal that takes a walked root out of the tree (`noteRemoved`), so
-    /// no memo outlives either. A memo never compares a serial: an element
-    /// is removed from the tree (a child-list change) before it can be freed
-    /// and its address reused by another, so a memo naming an address names
-    /// the element it was made for.
+    /// The walk memos' removal epoch (`WalkMemo`): it moves at every removal
+    /// that takes a walked root out of the tree (`noteRemoved`). An element
+    /// is removed from the tree (a child-list change) before it can be
+    /// freed and its address reused by another, so a memo naming an address
+    /// names the element it was made for.
     walk_epoch: u64 = 1,
-    /// The engine's handled-change count when the epoch last moved for a
-    /// style update (`noteStyleUpdate`), so one change moves it once.
-    walk_epoch_handled: u64 = std.math.maxInt(u64),
-    /// The roots every set's memo holds in `memo_roots_epoch`, for
+    /// The style serial when the change being handled began (`noteSerial`).
+    style_serial: u64 = 0,
+    /// The roots every set's memo holds under `memo_roots_memo`, for
     /// `noteRemoved`; past its capacity, any removal moves the epoch.
     memo_roots: [memo_roots_capacity]usize = undefined,
     memo_roots_len: u8 = 0,
     memo_roots_overflow: bool = false,
-    memo_roots_epoch: u64 = 0,
+    memo_roots_memo: WalkMemo = .{},
 
     /// How the compounds that read each part of the tree's structure
     /// (ElementStyle.Structure) relate to their selector's subject: empty
@@ -342,9 +362,21 @@ pub const Features = struct {
 
     const memo_roots_capacity = 16;
 
+    /// The memo a walk made now stands under.
+    fn memo(self: *const Features) WalkMemo {
+        return .{ .epoch = self.walk_epoch, .serial = self.style_serial };
+    }
+
+    /// A change begins: the serial its walks' memos stand under.
+    fn noteSerial(self: *Features, node: *NodeBase) void {
+        self.style_serial = styleSerialOf(node);
+    }
+
     fn noteMemoRoot(self: *Features, root: usize) void {
-        if (self.memo_roots_epoch != self.walk_epoch) {
-            self.memo_roots_epoch = self.walk_epoch;
+        const now = self.memo();
+        if (!now.usable()) return;
+        if (!self.memo_roots_memo.eql(now)) {
+            self.memo_roots_memo = now;
             self.memo_roots_len = 0;
             self.memo_roots_overflow = false;
         }
@@ -358,16 +390,16 @@ pub const Features = struct {
     }
 
     /// `removed` has just left the tree, still held (refcount.
-    /// unlinkChildHeld): when it or a node under it is a root a memo of
-    /// this epoch names, move the epoch, before that root can be freed and
-    /// its address reused. Any other removal keeps the memos - a script
+    /// unlinkChildHeld): when it or a node under it is a root a standing
+    /// memo names, move the epoch, before that root can be freed and its
+    /// address reused. Any other removal keeps the memos - a script
     /// removing children one by one under a walked root (WPT's
     /// css/selectors/invalidation/has-complexity.html) walks it once per
     /// update. The check walks the removed subtree, which the removal's own
     /// steps visit anyway (DOM "remove": each shadow-including descendant's
     /// removing steps).
     fn noteRemoved(self: *Features, removed: *NodeBase) void {
-        if (self.memo_roots_epoch != self.walk_epoch) return;
+        if (!self.memo_roots_memo.eql(self.memo())) return;
         if (self.memo_roots_len == 0 and !self.memo_roots_overflow) return;
         if (self.memo_roots_overflow or self.holdsMemoRootIn(removed)) self.walk_epoch +%= 1;
     }
@@ -380,17 +412,6 @@ pub const Features = struct {
             for (self.memo_roots[0..self.memo_roots_len]) |root| if (root == address) return true;
         }
         return false;
-    }
-
-    /// Move the walk memos' epoch when a style update consumed the handled
-    /// changes since the last one (StyleEngine.Rare.invalidation.pending
-    /// clear): that update resolved what the memos' walks marked. Once per
-    /// change, before its first memo use and before it is handled.
-    fn noteStyleUpdate(self: *Features, engine: *engine_mod.StyleEngine) void {
-        const rare = engine.rare orelse return;
-        if (rare.invalidation.pending or self.walk_epoch_handled == rare.invalidation.handled) return;
-        self.walk_epoch +%= 1;
-        self.walk_epoch_handled = rare.invalidation.handled;
     }
 
     pub fn deinit(self: *Features) void {
@@ -1003,9 +1024,8 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     if (inUseShadowTree(node)) return;
     const features = featuresOf(engine) orelse return;
     if (features.opaque_selector) return;
-    // A style update since the last handled change makes every walk memo
-    // stale (`invalidateDescendantsOnce`).
-    features.noteStyleUpdate(engine);
+    // The serial this change's walk memos stand under (WalkMemo).
+    features.noteSerial(node);
     var change = changeOf(features, which, local_name, old, new);
     const relation = change.relation;
     if (relation.document) return;
@@ -1069,11 +1089,8 @@ const SetList = struct {
     }
 };
 
-/// A change handled (StyleEngine.domChangeHandled). The first one after a
-/// style update consumed the last ones moves the walk memos' epoch: that
-/// update resolved what the memos' walks marked (Features.walk_epoch).
+/// A change handled (StyleEngine.domChangeHandled).
 fn handled(engine: *engine_mod.StyleEngine) void {
-    if (engine.rare) |rare| if (rare.invalidation.features) |features| features.noteStyleUpdate(engine);
     engine.domChangeHandled();
 }
 
@@ -1085,29 +1102,36 @@ fn keepsSubtree(relation: Relation) bool {
     return !relation.ancestor and !relation.document;
 }
 
-/// `invalidateDescendants` for the sets in `sets` that have not walked
-/// `root` since the last style update or the removal of a walked root (the
-/// caller noted the update first: `Features.noteStyleUpdate`). A set's memo
-/// stands only while `root` is still invalidated and no read resolved it
-/// since (Walk.resolved): a read of anything under it resolves it first, and
-/// may have resolved a descendant the walk marked.
+/// `invalidateDescendants` for the sets in `sets` whose memo does not
+/// already name `root` (`WalkMemo`: no style resolved and no walked root
+/// removed since that walk; the caller noted the change's serial first,
+/// `Features.noteSerial`). While no style was resolved, nothing consumed
+/// what that walk marked; what entered the subtree since was marked by its
+/// insertion (markInserted), and a descendant whose own names changed was
+/// invalidated by that change.
 fn invalidateDescendantsOnce(features: *Features, root: *NodeBase, sets: *SetList) bool {
-    const element = root.registeredInstance() orelse return invalidateDescendants(features, root, sets.items[0..sets.len]);
-    const state = element_style.existingOf(element);
-    const memo_holds = if (state) |s| (if (s.cached) |c| c.invalidated and !s.walk.resolved else false) else false;
+    const memo = features.memo();
     const address = @intFromPtr(root);
     var todo: SetList = .{};
     for (sets.items[0..sets.len]) |set| {
-        if (memo_holds and set.hasWalked(features.walk_epoch, address)) continue;
+        if (set.hasWalked(memo, address)) continue;
         _ = todo.add(set);
     }
     if (todo.len == 0) return true;
     if (!invalidateDescendants(features, root, todo.items[0..todo.len])) return false;
-    if (memo_holds) {
-        for (todo.items[0..todo.len]) |set| set.noteWalked(features.walk_epoch, address);
-        features.noteMemoRoot(address);
-    }
+    for (todo.items[0..todo.len]) |set| set.noteWalked(memo, address);
+    features.noteMemoRoot(address);
     return true;
+}
+
+/// The last serial a style of `node`'s event loop took (effect_stack.
+/// nextStyleSerial; the registry `readEngine` and attributeChanged require),
+/// or 0 where no loop runs.
+fn styleSerialOf(node: *NodeBase) u64 {
+    const document_base = node.getNodeDocument() orelse return 0;
+    const document = document_base.registeredInstance() orelse return 0;
+    const registry = @import("../animations/registry.zig").of(document.ctx) orelse return 0;
+    return registry.style_serial;
 }
 
 /// Invalidate the shadow-including descendants of `root` that carry a
@@ -1648,10 +1672,9 @@ pub fn childListChanged(parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase
     // subtree, a template's contents in this document).
     if (!parent.is_connected) return detachedChangeHandled(parent);
     const styled = styledDocument(parent) orelse return;
-    // A style update since the last handled change makes every walk memo
-    // stale, and a removed walked root forgets them all before it can be
-    // freed (Features.walk_epoch).
-    styled.features.noteStyleUpdate(styled.engine);
+    // The serial this change's walk memos stand under, and a removed walked
+    // root forgets them all before it can be freed (WalkMemo).
+    styled.features.noteSerial(parent);
     if (!inserted) styled.features.noteRemoved(node);
     if (childListInvalidation(styled.features, parent, node, previous, next, inserted)) handled(styled.engine);
 }
