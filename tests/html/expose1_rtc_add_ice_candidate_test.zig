@@ -9,7 +9,7 @@
 //!   sdpMLineIndex both null, gives a promise rejected with a TypeError.
 //! - Step 4, chaining to the operations chain: a closed connection gives a
 //!   promise rejected with an InvalidStateError ("chain an operation" step
-//!   1), and so does a null remoteDescription (step 4.1). This engine has no
+//!   2), and so does a null remoteDescription (step 4.1). This engine has no
 //!   setRemoteDescription yet, so remoteDescription is always null and step
 //!   4.1 always applies.
 //! - The result is a promise, never a synchronous throw.
@@ -37,7 +37,7 @@ fn addIceCandidateRejections() !void {
         \\  // The default candidate is the empty string: step 3 passes it on.
         \\  record('c', pc.addIceCandidate());
         \\  record('d', pc.addIceCandidate({ candidate: '', sdpMid: '0' }));
-        \\  // "Chain an operation" step 1: a closed connection.
+        \\  // "Chain an operation" step 2: a closed connection.
         \\  record('e', closedPc.addIceCandidate({ candidate: 'test', sdpMLineIndex: 0 }));
         \\  // Even step 3's TypeError is a rejection, not a throw.
         \\  const p = pc.addIceCandidate({ candidate: 'x' });

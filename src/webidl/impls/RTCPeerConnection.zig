@@ -426,11 +426,50 @@ pub fn call_setRemoteDescription(instance: *runtime.Instance, description: dicti
     return error.NotImplemented;
 }
 
-/// Operation: addIceCandidate
-pub fn call_addIceCandidate(instance: *runtime.Instance, candidate: webidl.Opt(dictionaries.RTCIceCandidateInit)) anyerror!runtime.JSValue {
-    _ = instance;
-    _ = candidate;
-    return error.NotImplemented;
+/// Operation: addIceCandidate (webrtc-pc 4.4.2, "addIceCandidate"). The
+/// promise-returning binding turns the error returned here into the promise
+/// it rejects (WebIDL: an exception from an operation returning a promise
+/// type).
+///
+/// This engine runs no ICE agent and has no setRemoteDescription yet
+/// (its stub is not exposed, GH #216), so remoteDescription is always null
+/// (`get_remoteDescription`) and step 4.1 always applies: every call that
+/// passes step 3 rejects with an InvalidStateError, and steps 4.2-4.7 are not
+/// reachable until setRemoteDescription exists. Chrome, Firefox and Safari
+/// answer a candidate given before any remote description the same way.
+///
+/// The operations chain (4.4.1.2 "chain an operation"): no other chained
+/// operation (createOffer, createAnswer, setLocalDescription,
+/// setRemoteDescription) is implemented, so [[Operations]] is always empty
+/// when this one is chained, and step 6 executes it at once. Its promise is
+/// rejected as it starts (step 4.1), and step 7.3 rejects the chain's promise
+/// `p` with that value; the binding returns that rejection directly. It
+/// differs from the chain in two ways only. The rejection is not one
+/// promise reaction later. And a close() in that interval does not leave `p`
+/// pending (step 7.1). Holding `p` across the reaction is the chain's own
+/// work, for the first chained operation that settles later.
+pub fn call_addIceCandidate(instance: *runtime.Instance, candidate_arg: webidl.Opt(dictionaries.RTCIceCandidateInit)) anyerror!runtime.JSValue {
+    // 1. "Let candidate be the method's argument." (The optional dictionary
+    // defaults to {}: candidate "", sdpMid, sdpMLineIndex and
+    // usernameFragment null.)
+    const candidate = candidate_arg.getOrDefault(.{});
+    // 2. "Let connection be the RTCPeerConnection object on which the method
+    // was invoked."
+    const connection = getInternal(instance) orelse return error.InvalidStateError;
+    // 3. "If candidate.candidate is not an empty string and both
+    // candidate.sdpMid and candidate.sdpMLineIndex are null, return a promise
+    // rejected with a newly created TypeError." (A missing candidate member
+    // is its default, the empty string.)
+    const text_is_empty = if (candidate.candidate) |text| text.isEmpty() else true;
+    if (!text_is_empty and candidate.sdpMid == null and candidate.sdpMLineIndex == null) return error.TypeError;
+    // 4. "Return the result of chaining the following steps to connection's
+    // operations chain:"
+    //    Chain an operation, step 2: "If connection.[[IsClosed]] is true,
+    //    return a promise rejected with a newly created InvalidStateError."
+    if (connection.is_closed) return error.InvalidStateError;
+    //    4.1 "If remoteDescription is null return a promise rejected with a
+    //    newly created InvalidStateError." Always, in this engine: see above.
+    return error.InvalidStateError;
 }
 
 /// Operation: setLocalDescription
