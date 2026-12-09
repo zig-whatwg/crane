@@ -227,10 +227,10 @@ pub const USBEndpoint = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_endpointNumber = @hasDecl(USBEndpointImpl, "get_endpointNumber"),
-        .get_direction = @hasDecl(USBEndpointImpl, "get_direction"),
-        .get_type = @hasDecl(USBEndpointImpl, "get_type"),
-        .get_packetSize = @hasDecl(USBEndpointImpl, "get_packetSize"),
+        .get_endpointNumber = false, // USBEndpointImpl.get_endpointNumber is a NotImplemented stub
+        .get_direction = false, // USBEndpointImpl.get_direction is a NotImplemented stub
+        .get_type = false, // USBEndpointImpl.get_type is a NotImplemented stub
+        .get_packetSize = false, // USBEndpointImpl.get_packetSize is a NotImplemented stub
         .call_constructor = @hasDecl(USBEndpointImpl, "call_constructor"),
     };
 };

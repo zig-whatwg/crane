@@ -212,7 +212,7 @@ pub const PaymentMethodChangeEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_methodName = @hasDecl(PaymentMethodChangeEventImpl, "get_methodName"),
+        .get_methodName = false, // PaymentMethodChangeEventImpl.get_methodName is a NotImplemented stub
         .get_methodDetails = @hasDecl(PaymentMethodChangeEventImpl, "get_methodDetails"),
         .call_constructor = @hasDecl(PaymentMethodChangeEventImpl, "call_constructor"),
     };

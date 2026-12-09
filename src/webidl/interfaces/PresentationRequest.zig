@@ -229,12 +229,12 @@ pub const PresentationRequest = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onconnectionavailable(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PresentationRequestImpl, "get_onconnectionavailable")) return try PresentationRequestImpl.get_onconnectionavailable(instance);
+        if (comptime !@hasDecl(PresentationRequestImpl, "get_onconnectionavailable")) @compileError("PresentationRequestImpl.get_onconnectionavailable was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onconnectionavailable");
     }
 
     pub fn set_onconnectionavailable(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PresentationRequestImpl, "set_onconnectionavailable")) return try PresentationRequestImpl.set_onconnectionavailable(instance, value);
+        if (comptime !@hasDecl(PresentationRequestImpl, "set_onconnectionavailable")) @compileError("PresentationRequestImpl.set_onconnectionavailable was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onconnectionavailable", value);
     }
 
@@ -272,9 +272,9 @@ pub const PresentationRequest = struct {
     pub const implemented = .{
         .get_onconnectionavailable = true,
         .set_onconnectionavailable = true,
-        .call_start = @hasDecl(PresentationRequestImpl, "call_start"),
-        .call_getAvailability = @hasDecl(PresentationRequestImpl, "call_getAvailability"),
-        .call_reconnect = @hasDecl(PresentationRequestImpl, "call_reconnect"),
+        .call_start = false, // PresentationRequestImpl.call_start is a NotImplemented stub
+        .call_getAvailability = false, // PresentationRequestImpl.call_getAvailability is a NotImplemented stub
+        .call_reconnect = false, // PresentationRequestImpl.call_reconnect is a NotImplemented stub
         .call_constructor = @hasDecl(PresentationRequestImpl, "call_constructor"),
     };
 };

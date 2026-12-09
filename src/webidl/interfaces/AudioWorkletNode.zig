@@ -237,12 +237,12 @@ pub const AudioWorkletNode = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onprocessorerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(AudioWorkletNodeImpl, "get_onprocessorerror")) return try AudioWorkletNodeImpl.get_onprocessorerror(instance);
+        if (comptime !@hasDecl(AudioWorkletNodeImpl, "get_onprocessorerror")) @compileError("AudioWorkletNodeImpl.get_onprocessorerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onprocessorerror");
     }
 
     pub fn set_onprocessorerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(AudioWorkletNodeImpl, "set_onprocessorerror")) return try AudioWorkletNodeImpl.set_onprocessorerror(instance, value);
+        if (comptime !@hasDecl(AudioWorkletNodeImpl, "set_onprocessorerror")) @compileError("AudioWorkletNodeImpl.set_onprocessorerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onprocessorerror", value);
     }
 
@@ -254,8 +254,8 @@ pub const AudioWorkletNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_parameters = @hasDecl(AudioWorkletNodeImpl, "get_parameters"),
-        .get_port = @hasDecl(AudioWorkletNodeImpl, "get_port"),
+        .get_parameters = false, // AudioWorkletNodeImpl.get_parameters is a NotImplemented stub
+        .get_port = false, // AudioWorkletNodeImpl.get_port is a NotImplemented stub
         .get_onprocessorerror = true,
         .set_onprocessorerror = true,
         .call_constructor = @hasDecl(AudioWorkletNodeImpl, "call_constructor"),

@@ -220,11 +220,11 @@ pub const MLTensor = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_dataType = @hasDecl(MLTensorImpl, "get_dataType"),
-        .get_shape = @hasDecl(MLTensorImpl, "get_shape"),
-        .get_readable = @hasDecl(MLTensorImpl, "get_readable"),
-        .get_writable = @hasDecl(MLTensorImpl, "get_writable"),
-        .get_constant = @hasDecl(MLTensorImpl, "get_constant"),
-        .call_destroy = @hasDecl(MLTensorImpl, "call_destroy"),
+        .get_dataType = false, // MLTensorImpl.get_dataType is a NotImplemented stub
+        .get_shape = false, // MLTensorImpl.get_shape is a NotImplemented stub
+        .get_readable = false, // MLTensorImpl.get_readable is a NotImplemented stub
+        .get_writable = false, // MLTensorImpl.get_writable is a NotImplemented stub
+        .get_constant = false, // MLTensorImpl.get_constant is a NotImplemented stub
+        .call_destroy = false, // MLTensorImpl.call_destroy is a NotImplemented stub
     };
 };

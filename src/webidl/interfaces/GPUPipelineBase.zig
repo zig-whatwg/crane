@@ -85,6 +85,6 @@ pub const GPUPipelineBase = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getBindGroupLayout = @hasDecl(GPUPipelineBaseImpl, "call_getBindGroupLayout"),
+        .call_getBindGroupLayout = false, // GPUPipelineBaseImpl.call_getBindGroupLayout is a NotImplemented stub
     };
 };

@@ -232,11 +232,11 @@ pub const TextUpdateEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_updateRangeStart = @hasDecl(TextUpdateEventImpl, "get_updateRangeStart"),
-        .get_updateRangeEnd = @hasDecl(TextUpdateEventImpl, "get_updateRangeEnd"),
-        .get_text = @hasDecl(TextUpdateEventImpl, "get_text"),
-        .get_selectionStart = @hasDecl(TextUpdateEventImpl, "get_selectionStart"),
-        .get_selectionEnd = @hasDecl(TextUpdateEventImpl, "get_selectionEnd"),
+        .get_updateRangeStart = false, // TextUpdateEventImpl.get_updateRangeStart is a NotImplemented stub
+        .get_updateRangeEnd = false, // TextUpdateEventImpl.get_updateRangeEnd is a NotImplemented stub
+        .get_text = false, // TextUpdateEventImpl.get_text is a NotImplemented stub
+        .get_selectionStart = false, // TextUpdateEventImpl.get_selectionStart is a NotImplemented stub
+        .get_selectionEnd = false, // TextUpdateEventImpl.get_selectionEnd is a NotImplemented stub
         .call_constructor = @hasDecl(TextUpdateEventImpl, "call_constructor"),
     };
 };

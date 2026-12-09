@@ -205,6 +205,6 @@ pub const WEBGL_polygon_mode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_polygonModeWEBGL = @hasDecl(WEBGL_polygon_modeImpl, "call_polygonModeWEBGL"),
+        .call_polygonModeWEBGL = false, // WEBGL_polygon_modeImpl.call_polygonModeWEBGL is a NotImplemented stub
     };
 };

@@ -239,8 +239,8 @@ pub const XRInputSourceEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_frame = @hasDecl(XRInputSourceEventImpl, "get_frame"),
-        .get_inputSource = @hasDecl(XRInputSourceEventImpl, "get_inputSource"),
+        .get_frame = false, // XRInputSourceEventImpl.get_frame is a NotImplemented stub
+        .get_inputSource = false, // XRInputSourceEventImpl.get_inputSource is a NotImplemented stub
         .call_constructor = @hasDecl(XRInputSourceEventImpl, "call_constructor"),
     };
 };

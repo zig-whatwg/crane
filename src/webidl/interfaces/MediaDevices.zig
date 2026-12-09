@@ -217,12 +217,12 @@ pub const MediaDevices = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_ondevicechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaDevicesImpl, "get_ondevicechange")) return try MediaDevicesImpl.get_ondevicechange(instance);
+        if (comptime !@hasDecl(MediaDevicesImpl, "get_ondevicechange")) @compileError("MediaDevicesImpl.get_ondevicechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondevicechange");
     }
 
     pub fn set_ondevicechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaDevicesImpl, "set_ondevicechange")) return try MediaDevicesImpl.set_ondevicechange(instance, value);
+        if (comptime !@hasDecl(MediaDevicesImpl, "set_ondevicechange")) @compileError("MediaDevicesImpl.set_ondevicechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondevicechange", value);
     }
 
@@ -232,12 +232,12 @@ pub const MediaDevices = struct {
     }
 
     pub fn get_oncaptureaction(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaDevicesImpl, "get_oncaptureaction")) return try MediaDevicesImpl.get_oncaptureaction(instance);
+        if (comptime !@hasDecl(MediaDevicesImpl, "get_oncaptureaction")) @compileError("MediaDevicesImpl.get_oncaptureaction was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncaptureaction");
     }
 
     pub fn set_oncaptureaction(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaDevicesImpl, "set_oncaptureaction")) return try MediaDevicesImpl.set_oncaptureaction(instance, value);
+        if (comptime !@hasDecl(MediaDevicesImpl, "set_oncaptureaction")) @compileError("MediaDevicesImpl.set_oncaptureaction was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncaptureaction", value);
     }
 
@@ -307,16 +307,16 @@ pub const MediaDevices = struct {
     pub const implemented = .{
         .get_ondevicechange = true,
         .set_ondevicechange = true,
-        .get_defaultSemantics = @hasDecl(MediaDevicesImpl, "get_defaultSemantics"),
+        .get_defaultSemantics = false, // MediaDevicesImpl.get_defaultSemantics is a NotImplemented stub
         .get_oncaptureaction = true,
         .set_oncaptureaction = true,
-        .call_setCaptureHandleConfig = @hasDecl(MediaDevicesImpl, "call_setCaptureHandleConfig"),
-        .call_enumerateDevices = @hasDecl(MediaDevicesImpl, "call_enumerateDevices"),
-        .call_setSupportedCaptureActions = @hasDecl(MediaDevicesImpl, "call_setSupportedCaptureActions"),
-        .call_selectAudioOutput = @hasDecl(MediaDevicesImpl, "call_selectAudioOutput"),
-        .call_getViewportMedia = @hasDecl(MediaDevicesImpl, "call_getViewportMedia"),
-        .call_getDisplayMedia = @hasDecl(MediaDevicesImpl, "call_getDisplayMedia"),
-        .call_getUserMedia = @hasDecl(MediaDevicesImpl, "call_getUserMedia"),
-        .call_getSupportedConstraints = @hasDecl(MediaDevicesImpl, "call_getSupportedConstraints"),
+        .call_setCaptureHandleConfig = false, // MediaDevicesImpl.call_setCaptureHandleConfig is a NotImplemented stub
+        .call_enumerateDevices = false, // MediaDevicesImpl.call_enumerateDevices is a NotImplemented stub
+        .call_setSupportedCaptureActions = false, // MediaDevicesImpl.call_setSupportedCaptureActions is a NotImplemented stub
+        .call_selectAudioOutput = false, // MediaDevicesImpl.call_selectAudioOutput is a NotImplemented stub
+        .call_getViewportMedia = false, // MediaDevicesImpl.call_getViewportMedia is a NotImplemented stub
+        .call_getDisplayMedia = false, // MediaDevicesImpl.call_getDisplayMedia is a NotImplemented stub
+        .call_getUserMedia = false, // MediaDevicesImpl.call_getUserMedia is a NotImplemented stub
+        .call_getSupportedConstraints = false, // MediaDevicesImpl.call_getSupportedConstraints is a NotImplemented stub
     };
 };

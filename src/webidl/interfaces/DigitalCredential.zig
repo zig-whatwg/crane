@@ -206,9 +206,9 @@ pub const DigitalCredential = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_protocol = @hasDecl(DigitalCredentialImpl, "get_protocol"),
-        .get_data = @hasDecl(DigitalCredentialImpl, "get_data"),
-        .call_static_userAgentAllowsProtocol = @hasDecl(DigitalCredentialImpl, "call_static_userAgentAllowsProtocol"),
+        .get_protocol = false, // DigitalCredentialImpl.get_protocol is a NotImplemented stub
+        .get_data = false, // DigitalCredentialImpl.get_data is a NotImplemented stub
+        .call_static_userAgentAllowsProtocol = false, // DigitalCredentialImpl.call_static_userAgentAllowsProtocol is a NotImplemented stub
         .call_toJSON = true,
     };
 };

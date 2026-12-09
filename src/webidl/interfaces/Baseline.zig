@@ -175,7 +175,7 @@ pub const Baseline = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(BaselineImpl, "get_name"),
-        .get_value = @hasDecl(BaselineImpl, "get_value"),
+        .get_name = false, // BaselineImpl.get_name is a NotImplemented stub
+        .get_value = false, // BaselineImpl.get_value is a NotImplemented stub
     };
 };

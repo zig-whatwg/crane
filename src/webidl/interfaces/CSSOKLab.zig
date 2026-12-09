@@ -257,14 +257,14 @@ pub const CSSOKLab = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_l = @hasDecl(CSSOKLabImpl, "get_l"),
-        .set_l = @hasDecl(CSSOKLabImpl, "set_l"),
-        .get_a = @hasDecl(CSSOKLabImpl, "get_a"),
-        .set_a = @hasDecl(CSSOKLabImpl, "set_a"),
-        .get_b = @hasDecl(CSSOKLabImpl, "get_b"),
-        .set_b = @hasDecl(CSSOKLabImpl, "set_b"),
-        .get_alpha = @hasDecl(CSSOKLabImpl, "get_alpha"),
-        .set_alpha = @hasDecl(CSSOKLabImpl, "set_alpha"),
+        .get_l = false, // CSSOKLabImpl.get_l is a NotImplemented stub
+        .set_l = false, // CSSOKLabImpl.set_l is a NotImplemented stub
+        .get_a = false, // CSSOKLabImpl.get_a is a NotImplemented stub
+        .set_a = false, // CSSOKLabImpl.set_a is a NotImplemented stub
+        .get_b = false, // CSSOKLabImpl.get_b is a NotImplemented stub
+        .set_b = false, // CSSOKLabImpl.set_b is a NotImplemented stub
+        .get_alpha = false, // CSSOKLabImpl.get_alpha is a NotImplemented stub
+        .set_alpha = false, // CSSOKLabImpl.set_alpha is a NotImplemented stub
         .call_constructor = @hasDecl(CSSOKLabImpl, "call_constructor"),
     };
 };

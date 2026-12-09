@@ -188,8 +188,8 @@ pub const CrashReportContext = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_set = @hasDecl(CrashReportContextImpl, "call_set"),
-        .call_delete = @hasDecl(CrashReportContextImpl, "call_delete"),
-        .call_initialize = @hasDecl(CrashReportContextImpl, "call_initialize"),
+        .call_set = false, // CrashReportContextImpl.call_set is a NotImplemented stub
+        .call_delete = false, // CrashReportContextImpl.call_delete is a NotImplemented stub
+        .call_initialize = false, // CrashReportContextImpl.call_initialize is a NotImplemented stub
     };
 };

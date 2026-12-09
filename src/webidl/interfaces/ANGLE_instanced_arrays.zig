@@ -206,8 +206,8 @@ pub const ANGLE_instanced_arrays = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_drawArraysInstancedANGLE = @hasDecl(ANGLE_instanced_arraysImpl, "call_drawArraysInstancedANGLE"),
-        .call_drawElementsInstancedANGLE = @hasDecl(ANGLE_instanced_arraysImpl, "call_drawElementsInstancedANGLE"),
-        .call_vertexAttribDivisorANGLE = @hasDecl(ANGLE_instanced_arraysImpl, "call_vertexAttribDivisorANGLE"),
+        .call_drawArraysInstancedANGLE = false, // ANGLE_instanced_arraysImpl.call_drawArraysInstancedANGLE is a NotImplemented stub
+        .call_drawElementsInstancedANGLE = false, // ANGLE_instanced_arraysImpl.call_drawElementsInstancedANGLE is a NotImplemented stub
+        .call_vertexAttribDivisorANGLE = false, // ANGLE_instanced_arraysImpl.call_vertexAttribDivisorANGLE is a NotImplemented stub
     };
 };

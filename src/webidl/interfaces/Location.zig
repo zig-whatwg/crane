@@ -81,7 +81,7 @@ pub const Location = struct {
         pub const lazy_properties = webidl.exposure.attributes("Location", implemented, .{});
 
         pub const has_constructor = false;
-        pub const unforgeable_members = .{ "href", "toString", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash", "ancestorOrigins", "assign", "replace", "reload" };
+        pub const unforgeable_members = webidl.exposure.rows(.{ .{ implemented.get_href, "href" }, .{ implemented.get_href, "toString" }, .{ implemented.get_origin, "origin" }, .{ implemented.get_protocol, "protocol" }, .{ implemented.get_host, "host" }, .{ implemented.get_hostname, "hostname" }, .{ implemented.get_port, "port" }, .{ implemented.get_pathname, "pathname" }, .{ implemented.get_search, "search" }, .{ implemented.get_hash, "hash" }, .{ implemented.get_ancestorOrigins, "ancestorOrigins" }, .{ implemented.call_assign, "assign" }, .{ implemented.call_replace, "replace" }, .{ implemented.call_reload, "reload" } });
     };
 
     pub const State = runtime.FlattenedState(

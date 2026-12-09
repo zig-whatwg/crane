@@ -190,7 +190,7 @@ pub const MediaCapabilities = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_encodingInfo = @hasDecl(MediaCapabilitiesImpl, "call_encodingInfo"),
-        .call_decodingInfo = @hasDecl(MediaCapabilitiesImpl, "call_decodingInfo"),
+        .call_encodingInfo = false, // MediaCapabilitiesImpl.call_encodingInfo is a NotImplemented stub
+        .call_decodingInfo = false, // MediaCapabilitiesImpl.call_decodingInfo is a NotImplemented stub
     };
 };

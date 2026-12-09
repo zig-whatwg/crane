@@ -484,7 +484,7 @@ pub const SVGFEImageElement = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_preserveAspectRatio = @hasDecl(SVGFEImageElementImpl, "get_preserveAspectRatio"),
-        .get_crossOrigin = @hasDecl(SVGFEImageElementImpl, "get_crossOrigin"),
+        .get_crossOrigin = false, // SVGFEImageElementImpl.get_crossOrigin is a NotImplemented stub
         .get_x = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_x,
         .get_y = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_y,
         .get_width = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_width,

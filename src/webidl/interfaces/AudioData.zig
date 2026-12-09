@@ -309,15 +309,15 @@ pub const AudioData = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_format = @hasDecl(AudioDataImpl, "get_format"),
-        .get_sampleRate = @hasDecl(AudioDataImpl, "get_sampleRate"),
-        .get_numberOfFrames = @hasDecl(AudioDataImpl, "get_numberOfFrames"),
-        .get_numberOfChannels = @hasDecl(AudioDataImpl, "get_numberOfChannels"),
-        .get_duration = @hasDecl(AudioDataImpl, "get_duration"),
-        .get_timestamp = @hasDecl(AudioDataImpl, "get_timestamp"),
-        .call_allocationSize = @hasDecl(AudioDataImpl, "call_allocationSize"),
-        .call_close = @hasDecl(AudioDataImpl, "call_close"),
-        .call_copyTo = @hasDecl(AudioDataImpl, "call_copyTo"),
-        .call_clone = @hasDecl(AudioDataImpl, "call_clone"),
+        .get_sampleRate = false, // AudioDataImpl.get_sampleRate is a NotImplemented stub
+        .get_numberOfFrames = false, // AudioDataImpl.get_numberOfFrames is a NotImplemented stub
+        .get_numberOfChannels = false, // AudioDataImpl.get_numberOfChannels is a NotImplemented stub
+        .get_duration = false, // AudioDataImpl.get_duration is a NotImplemented stub
+        .get_timestamp = false, // AudioDataImpl.get_timestamp is a NotImplemented stub
+        .call_allocationSize = false, // AudioDataImpl.call_allocationSize is a NotImplemented stub
+        .call_close = false, // AudioDataImpl.call_close is a NotImplemented stub
+        .call_copyTo = false, // AudioDataImpl.call_copyTo is a NotImplemented stub
+        .call_clone = false, // AudioDataImpl.call_clone is a NotImplemented stub
         .call_constructor = @hasDecl(AudioDataImpl, "call_constructor"),
     };
 };

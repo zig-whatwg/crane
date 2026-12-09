@@ -242,8 +242,8 @@ pub const CSSParserAtRule = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(CSSParserAtRuleImpl, "get_name"),
-        .get_prelude = @hasDecl(CSSParserAtRuleImpl, "get_prelude"),
+        .get_name = false, // CSSParserAtRuleImpl.get_name is a NotImplemented stub
+        .get_prelude = false, // CSSParserAtRuleImpl.get_prelude is a NotImplemented stub
         .get_body = @hasDecl(CSSParserAtRuleImpl, "get_body"),
         .serialize = @hasDecl(CSSParserAtRuleImpl, "serialize"),
         .call_constructor = @hasDecl(CSSParserAtRuleImpl, "call_constructor"),

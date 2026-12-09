@@ -173,7 +173,7 @@ pub const WebGLObject = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_label = @hasDecl(WebGLObjectImpl, "get_label"),
-        .set_label = @hasDecl(WebGLObjectImpl, "set_label"),
+        .get_label = false, // WebGLObjectImpl.get_label is a NotImplemented stub
+        .set_label = false, // WebGLObjectImpl.set_label is a NotImplemented stub
     };
 };

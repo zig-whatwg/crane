@@ -189,7 +189,7 @@ pub const XRCPUDepthInformation = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_data = @hasDecl(XRCPUDepthInformationImpl, "get_data"),
-        .call_getDepthInMeters = @hasDecl(XRCPUDepthInformationImpl, "call_getDepthInMeters"),
+        .get_data = false, // XRCPUDepthInformationImpl.get_data is a NotImplemented stub
+        .call_getDepthInMeters = false, // XRCPUDepthInformationImpl.call_getDepthInMeters is a NotImplemented stub
     };
 };

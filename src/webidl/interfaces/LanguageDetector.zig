@@ -241,11 +241,11 @@ pub const LanguageDetector = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_expectedInputLanguages = @hasDecl(LanguageDetectorImpl, "get_expectedInputLanguages"),
-        .get_inputQuota = @hasDecl(LanguageDetectorImpl, "get_inputQuota"),
-        .call_measureInputUsage = @hasDecl(LanguageDetectorImpl, "call_measureInputUsage"),
+        .get_inputQuota = false, // LanguageDetectorImpl.get_inputQuota is a NotImplemented stub
+        .call_measureInputUsage = false, // LanguageDetectorImpl.call_measureInputUsage is a NotImplemented stub
         .call_destroy = mixins.DestroyableModel.implemented.call_destroy,
-        .call_static_create = @hasDecl(LanguageDetectorImpl, "call_static_create"),
-        .call_static_availability = @hasDecl(LanguageDetectorImpl, "call_static_availability"),
-        .call_detect = @hasDecl(LanguageDetectorImpl, "call_detect"),
+        .call_static_create = false, // LanguageDetectorImpl.call_static_create is a NotImplemented stub
+        .call_static_availability = false, // LanguageDetectorImpl.call_static_availability is a NotImplemented stub
+        .call_detect = false, // LanguageDetectorImpl.call_detect is a NotImplemented stub
     };
 };

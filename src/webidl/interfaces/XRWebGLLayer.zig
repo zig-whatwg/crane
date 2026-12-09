@@ -319,15 +319,15 @@ pub const XRWebGLLayer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_antialias = @hasDecl(XRWebGLLayerImpl, "get_antialias"),
-        .get_ignoreDepthValues = @hasDecl(XRWebGLLayerImpl, "get_ignoreDepthValues"),
-        .get_fixedFoveation = @hasDecl(XRWebGLLayerImpl, "get_fixedFoveation"),
-        .set_fixedFoveation = @hasDecl(XRWebGLLayerImpl, "set_fixedFoveation"),
+        .get_antialias = false, // XRWebGLLayerImpl.get_antialias is a NotImplemented stub
+        .get_ignoreDepthValues = false, // XRWebGLLayerImpl.get_ignoreDepthValues is a NotImplemented stub
+        .get_fixedFoveation = false, // hidden: XRWebGLLayerImpl.set_fixedFoveation is a NotImplemented stub
+        .set_fixedFoveation = false, // XRWebGLLayerImpl.set_fixedFoveation is a NotImplemented stub
         .get_framebuffer = @hasDecl(XRWebGLLayerImpl, "get_framebuffer"),
-        .get_framebufferWidth = @hasDecl(XRWebGLLayerImpl, "get_framebufferWidth"),
-        .get_framebufferHeight = @hasDecl(XRWebGLLayerImpl, "get_framebufferHeight"),
+        .get_framebufferWidth = false, // XRWebGLLayerImpl.get_framebufferWidth is a NotImplemented stub
+        .get_framebufferHeight = false, // XRWebGLLayerImpl.get_framebufferHeight is a NotImplemented stub
         .call_getViewport = @hasDecl(XRWebGLLayerImpl, "call_getViewport"),
-        .call_static_getNativeFramebufferScaleFactor = @hasDecl(XRWebGLLayerImpl, "call_static_getNativeFramebufferScaleFactor"),
+        .call_static_getNativeFramebufferScaleFactor = false, // XRWebGLLayerImpl.call_static_getNativeFramebufferScaleFactor is a NotImplemented stub
         .call_constructor = @hasDecl(XRWebGLLayerImpl, "call_constructor"),
     };
 };

@@ -221,8 +221,8 @@ pub const DeviceChangeEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_devices = @hasDecl(DeviceChangeEventImpl, "get_devices"),
-        .get_userInsertedDevices = @hasDecl(DeviceChangeEventImpl, "get_userInsertedDevices"),
+        .get_devices = false, // DeviceChangeEventImpl.get_devices is a NotImplemented stub
+        .get_userInsertedDevices = false, // DeviceChangeEventImpl.get_userInsertedDevices is a NotImplemented stub
         .call_constructor = @hasDecl(DeviceChangeEventImpl, "call_constructor"),
     };
 };

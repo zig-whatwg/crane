@@ -174,7 +174,7 @@ pub const WEBGL_lose_context = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_loseContext = @hasDecl(WEBGL_lose_contextImpl, "call_loseContext"),
-        .call_restoreContext = @hasDecl(WEBGL_lose_contextImpl, "call_restoreContext"),
+        .call_loseContext = false, // WEBGL_lose_contextImpl.call_loseContext is a NotImplemented stub
+        .call_restoreContext = false, // WEBGL_lose_contextImpl.call_restoreContext is a NotImplemented stub
     };
 };

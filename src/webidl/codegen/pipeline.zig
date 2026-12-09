@@ -272,6 +272,11 @@ pub fn processFilesWith(
     defer ir.deinit();
     ir.overrides = cfg.member_overrides;
     ir.removals = cfg.member_removals;
+    // GH #216: the hand-written impls decide what is a NotImplemented stub,
+    // so not implemented (stubs.zig).
+    var stub_index = @import("stubs.zig").Index.init(allocator, host.io(), try cfg.getImplsSourcePath());
+    defer stub_index.deinit();
+    ir.stubs = &stub_index;
 
     // Keep all parsed IDL data alive until we're done (they contain strings referenced by IR)
     var parsed_files = std.ArrayList(parser.ParsedIDL).empty;

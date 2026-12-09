@@ -197,8 +197,8 @@ pub const ContentIndex = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_delete = @hasDecl(ContentIndexImpl, "call_delete"),
-        .call_getAll = @hasDecl(ContentIndexImpl, "call_getAll"),
-        .call_add = @hasDecl(ContentIndexImpl, "call_add"),
+        .call_delete = false, // ContentIndexImpl.call_delete is a NotImplemented stub
+        .call_getAll = false, // ContentIndexImpl.call_getAll is a NotImplemented stub
+        .call_add = false, // ContentIndexImpl.call_add is a NotImplemented stub
     };
 };

@@ -12,6 +12,7 @@ const argument_unions = @import("argument_unions.zig");
 const special_operations = @import("special_operations.zig");
 const fresh_results = @import("fresh_results.zig");
 const same_object_children = @import("same_object_children.zig");
+const stubs_mod = @import("stubs.zig");
 
 /// Whether `union_types` is a (TrustedType or DOMString/USVString) pattern -
 /// a Trusted Types sink's type. Its arguments and attribute setters take a
@@ -720,13 +721,16 @@ pub fn writeMetadata(
             try writer.writeAll("        \n");
             try writer.writeAll("        /// [PutForwards] attributes: setting the attribute forwards to a property on the value\n");
             try writer.writeAll("        /// Format: { \"attrName\", \"forwardedProperty\" }\n");
-            try writer.writeAll("        pub const put_forwards_attributes = .{\n");
+            // GH #216: only an exposed attribute's (its getter implemented).
+            try writer.writeAll("        pub const put_forwards_attributes = webidl.exposure.rows(.{\n");
             for (own_attributes) |attr| {
                 if (extattr_mod.getPutForwards(attr.extAttrs)) |forwarded| {
-                    try writer.print("            .{{ \"{s}\", \"{s}\" }},\n", .{ attr.name, forwarded });
+                    const getter = try sanitizeFunctionName(std.heap.page_allocator, attr.name);
+                    defer if (getter.ptr != attr.name.ptr) std.heap.page_allocator.free(getter);
+                    try writer.print("            .{{ implemented.get_{s}, .{{ \"{s}\", \"{s}\" }} }},\n", .{ getter, attr.name, forwarded });
                 }
             }
-            try writer.writeAll("        };\n");
+            try writer.writeAll("        });\n");
         }
     }
 
@@ -1061,25 +1065,36 @@ pub fn writeMetadata(
     // WebIDL 3.7.6/3.7.7: only annotated members are own,
     // non-configurable properties. A stringifier attribute's toString
     // operation shares its unforgeability (WebIDL stringifiers).
-    var unforgeable: std.ArrayList([]const u8) = .empty;
-    defer unforgeable.deinit(std.heap.page_allocator);
+    // GH #216: each with the function whose `implemented` answer decides
+    // whether it is exposed at all - a hidden member is no unforgeable own
+    // property, so no instance is born with it (wrapper_cache's born-changed
+    // rule reads this list).
+    const Unforgeable = struct { name: []const u8, function: []const u8 };
+    var unforgeable: std.ArrayList(Unforgeable) = .empty;
+    defer {
+        for (unforgeable.items) |u| std.heap.page_allocator.free(u.function);
+        unforgeable.deinit(std.heap.page_allocator);
+    }
     for (own_attributes) |attr| {
         if (!hasExtendedAttribute(attr.extAttrs, "LegacyUnforgeable")) continue;
-        try unforgeable.append(std.heap.page_allocator, attr.name);
-        if (hasExtendedAttribute(attr.extAttrs, "Stringifier")) try unforgeable.append(std.heap.page_allocator, "toString");
+        const getter = try sanitizeFunctionName(std.heap.page_allocator, attr.name);
+        defer if (getter.ptr != attr.name.ptr) std.heap.page_allocator.free(getter);
+        try unforgeable.append(std.heap.page_allocator, .{ .name = attr.name, .function = try std.fmt.allocPrint(std.heap.page_allocator, "get_{s}", .{getter}) });
+        if (hasExtendedAttribute(attr.extAttrs, "Stringifier")) try unforgeable.append(std.heap.page_allocator, .{ .name = "toString", .function = try std.fmt.allocPrint(std.heap.page_allocator, "get_{s}", .{getter}) });
     }
     for (own_operations) |op| {
         if (op.static or !hasExtendedAttribute(op.extAttrs, "LegacyUnforgeable")) continue;
         const name = op.name orelse if (op.special == .stringifier) "toString" else continue;
-        try unforgeable.append(std.heap.page_allocator, name);
+        const function = if (op.name) |n| try std.fmt.allocPrint(std.heap.page_allocator, "call_{s}", .{n}) else try std.heap.page_allocator.dupe(u8, "serialize");
+        try unforgeable.append(std.heap.page_allocator, .{ .name = name, .function = function });
     }
     if (unforgeable.items.len != 0) {
-        try writer.writeAll("        pub const unforgeable_members = .{");
-        for (unforgeable.items, 0..) |name, i| {
+        try writer.writeAll("        pub const unforgeable_members = webidl.exposure.rows(.{");
+        for (unforgeable.items, 0..) |u, i| {
             if (i != 0) try writer.writeAll(", ");
-            try writer.print("\"{s}\"", .{name});
+            try writer.print(".{{ implemented.{s}, \"{s}\" }}", .{ u.function, u.name });
         }
-        try writer.writeAll("};\n");
+        try writer.writeAll("});\n");
     }
 
     // WebIDL 2.5.6: which function runs each special operation - an
@@ -3776,7 +3791,12 @@ fn writeOverloadDelegates(
             } else {
                 // An inherited overload is implemented when the mixin's impl
                 // has it; the mixin module's gated delegate answers either way.
-                if (inheritedFrom(options, op.mixin)) |mixin| {
+                // GH #216: a whole-body NotImplemented stub is not implemented.
+                var stub_buf: [256]u8 = undefined;
+                const overload_function = try std.fmt.bufPrint(&stub_buf, "call_{s}__{d}", .{ set.name, k });
+                if (try modelStub(options.model, if (inheritedFrom(options, op.mixin)) |mixin| mixin else impl_name, overload_function)) {
+                    try writer.print("            .{{ .function = \"call_{s}__{d}\", .implemented = false, .args = &.{{", .{ set.name, k });
+                } else if (inheritedFrom(options, op.mixin)) |mixin| {
                     try writer.print("            .{{ .function = \"call_{s}__{d}\", .implemented = @hasDecl(@import(\"impls\").{s}, \"call_{s}__{d}\"), .args = &.{{", .{ set.name, k, mixin, set.name, k });
                 } else {
                     try writer.print("            .{{ .function = \"call_{s}__{d}\", .implemented = @hasDecl({s}, \"call_{s}__{d}\"), .args = &.{{", .{ set.name, k, impl_name, set.name, k });
@@ -5545,9 +5565,13 @@ pub const DelegateOptions = struct {
 /// backs refuses to compile without it (writeImplementedGate).
 const ImplementedTable = struct {
     impl_name: []const u8,
+    /// Which of the impl's functions are whole-body NotImplemented stubs
+    /// (stubs.zig): not implemented. Null when the model was built without
+    /// the impls.
+    stubs: ?*stubs_mod.Index = null,
     entries: std.ArrayList(Entry) = .empty,
 
-    const Entry = struct { function: []const u8, expression: []const u8 };
+    const Entry = struct { function: []const u8, expression: []const u8, comment: ?[]const u8 = null };
 
     /// Where a member function's steps are.
     pub const Steps = union(enum) {
@@ -5567,12 +5591,36 @@ const ImplementedTable = struct {
         for (self.entries.items) |entry| {
             allocator.free(entry.function);
             allocator.free(entry.expression);
+            if (entry.comment) |comment| allocator.free(comment);
         }
         self.entries.deinit(allocator);
     }
 
     fn append(self: *ImplementedTable, function: []u8, expression: []u8) !void {
         try self.entries.append(std.heap.page_allocator, .{ .function = function, .expression = expression });
+    }
+
+    /// Whether the impl's function `<prefix><name>` is a whole-body
+    /// NotImplemented stub (GH #216, stubs.zig).
+    fn isStub(self: *const ImplementedTable, prefix: []const u8, name: []const u8) !bool {
+        const index = self.stubs orelse return false;
+        var buf: [512]u8 = undefined;
+        const function = try std.fmt.bufPrint(&buf, "{s}{s}", .{ prefix, name });
+        return index.isStub(self.impl_name, function);
+    }
+
+    /// The function `<prefix><name>`, not implemented: the impl's function
+    /// is a whole-body NotImplemented stub - or, when `hidden_by` names the
+    /// other half of a writable attribute, that half is (a writable
+    /// attribute is exposed only whole: [ruling expose1-6]).
+    fn addStub(self: *ImplementedTable, prefix: []const u8, name: []const u8, hidden_by: ?[]const u8) !void {
+        const allocator = std.heap.page_allocator;
+        const function = try std.fmt.allocPrint(allocator, "{s}{s}", .{ prefix, name });
+        const comment = if (hidden_by) |other|
+            try std.fmt.allocPrint(allocator, "hidden: {s}.{s}{s} is a NotImplemented stub", .{ self.impl_name, other, name })
+        else
+            try std.fmt.allocPrint(allocator, "{s}.{s} is a NotImplemented stub", .{ self.impl_name, function });
+        try self.entries.append(allocator, .{ .function = function, .expression = try allocator.dupe(u8, "false"), .comment = comment });
     }
 
     /// The function `<prefix><name>`, whose steps are `steps`.
@@ -5619,14 +5667,26 @@ const ImplementedTable = struct {
         const name = op.name orelse return;
         const prefix = if (op.static) "call_static_" else "call_";
         if (std.mem.eql(u8, name, "toJSON") and types.hasDefaultExtAttr(op)) return self.add(prefix, name, .written);
-        const set = all orelse return self.add(prefix, name, .impl);
-        if (!isResolvableOverloadSet(set)) return self.add(prefix, name, .impl);
+        const single = if (all) |set| !isResolvableOverloadSet(set) else true;
+        if (single) {
+            if (try self.isStub(prefix, name)) return self.addStub(prefix, name, null);
+            return self.add(prefix, name, .impl);
+        }
+        const set = all.?;
         var expression: std.Io.Writer.Allocating = .init(allocator);
         defer expression.deinit();
         const interface = self.interfaceName();
-        try expression.writer.print("webidl.exposure.overloadSet(\"{s}\", \"{s}\", .{{ @hasDecl({s}, \"call_{s}\")", .{ interface, name, self.impl_name, name });
-        for (1..set.operations.len) |k| {
-            try expression.writer.print(", @hasDecl({s}, \"call_{s}__{d}\")", .{ self.impl_name, name, k });
+        try expression.writer.print("webidl.exposure.overloadSet(\"{s}\", \"{s}\", .{{ ", .{ interface, name });
+        for (0..set.operations.len) |k| {
+            var buf: [256]u8 = undefined;
+            const overload_name = if (k == 0) name else try std.fmt.bufPrint(&buf, "{s}__{d}", .{ name, k });
+            if (k != 0) try expression.writer.writeAll(", ");
+            // A stub overload is absent (stubs.zig).
+            if (try self.isStub("call_", overload_name)) {
+                try expression.writer.writeAll("false");
+            } else {
+                try expression.writer.print("@hasDecl({s}, \"call_{s}\")", .{ self.impl_name, overload_name });
+            }
         }
         try expression.writer.writeAll(" })");
         const function = try std.fmt.allocPrint(allocator, "{s}{s}", .{ prefix, name });
@@ -5650,7 +5710,11 @@ const ImplementedTable = struct {
         }
         try writer.writeAll("    pub const implemented = .{\n");
         for (self.entries.items) |entry| {
-            try writer.print("        .{s} = {s},\n", .{ entry.function, entry.expression });
+            if (entry.comment) |comment| {
+                try writer.print("        .{s} = {s}, // {s}\n", .{ entry.function, entry.expression, comment });
+            } else {
+                try writer.print("        .{s} = {s},\n", .{ entry.function, entry.expression });
+            }
         }
         try writer.writeAll("    };\n\n");
     }
@@ -5670,6 +5734,22 @@ fn interfaceOfImpl(impl_name: []const u8) []const u8 {
 /// a member script cannot. `member` is the IDL member's name.
 pub fn writeImplementedGate(writer: anytype, impl_name: []const u8, prefix: []const u8, name: []const u8, member: []const u8) !void {
     try writer.print("        if (comptime !implemented.{s}{s}) @compileError(\"{s} declares no {s}{s}: {s}.{s} is not implemented\");\n", .{ prefix, name, impl_name, prefix, name, interfaceOfImpl(impl_name), member });
+}
+
+/// The first line of an accessor whose steps are HTML's own (reflection, an
+/// event handler) while its impl declares the function as a whole-body
+/// NotImplemented stub (GH #216): the stub is not implemented, so it is not
+/// called - and a stub deleted without a regeneration fails the build here.
+pub fn writeStubGate(writer: anytype, impl_name: []const u8, prefix: []const u8, name: []const u8) !void {
+    try writer.print("        if (comptime !@hasDecl({s}, \"{s}{s}\")) @compileError(\"{s}.{s}{s} was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)\");\n", .{ impl_name, prefix, name, impl_name, prefix, name });
+}
+
+/// Whether `alias`'s function `function` is a whole-body NotImplemented stub
+/// in the model's impls (GH #216, stubs.zig).
+fn modelStub(model: ?*const ir.IR, alias: []const u8, function: []const u8) !bool {
+    const m = model orelse return false;
+    const index = m.stubs orelse return false;
+    return index.isStub(alias, function);
 }
 
 /// The overload set of `name` (static or not) among every overload.
@@ -5723,7 +5803,7 @@ pub fn writeDelegateFunctions(
 
     // GH #216: whether each member function written below has steps, for
     // the `implemented` table at the end (writeImplementedTable).
-    var implemented: ImplementedTable = .{ .impl_name = impl_name };
+    var implemented: ImplementedTable = .{ .impl_name = impl_name, .stubs = if (options.model) |m| m.stubs else null };
     defer implemented.deinit();
 
     // Write attribute getters - ONLY for own attributes (not inherited)
@@ -5830,7 +5910,28 @@ pub fn writeDelegateFunctions(
             .{ .mixin = mixin }
         else
             .impl;
-        try implemented.add(get_prefix, sanitized_name, getter_steps);
+        // GH #216: an impl function that is a whole-body NotImplemented stub
+        // is not implemented (stubs.zig); a writable attribute with a stub
+        // half is hidden whole ([ruling expose1-6]). A setter's steps come
+        // from the impl unless this file writes them ([PutForwards],
+        // [Replaceable], [LegacyLenientSetter], reflection, an event handler)
+        // or the mixin's module does.
+        const writes_setter = @import("extattr.zig").getPutForwards(attr.extAttrs) != null or
+            @import("extattr.zig").isReplaceable(attr.extAttrs) or
+            @import("extattr.zig").isLegacyLenientSetter(attr.extAttrs);
+        const getter_stub = getter_steps == .impl and try implemented.isStub(get_prefix, sanitized_name);
+        const setter_stub = !attr.readonly and !writes_setter and reflection == null and !event_handler and
+            inherited == null and try implemented.isStub(set_prefix, sanitized_name);
+        // HTML's own steps, with the impl's function a stub beside them: the
+        // stub is not called.
+        const getter_steps_over_stub = getter_steps == .written and inherited == null and try implemented.isStub(get_prefix, sanitized_name);
+        if (getter_stub) {
+            try implemented.addStub(get_prefix, sanitized_name, null);
+        } else if (setter_stub) {
+            try implemented.addStub(get_prefix, sanitized_name, set_prefix);
+        } else {
+            try implemented.add(get_prefix, sanitized_name, getter_steps);
+        }
 
         // For nullable types, return ?T instead of T (allows returning null instead of error)
         if (is_nullable) {
@@ -5839,6 +5940,7 @@ pub fn writeDelegateFunctions(
             try writer.print("    pub fn {s}{s}(instance: *runtime.Instance) anyerror!{s} {{\n", .{ get_prefix, sanitized_name, return_type });
         }
         if (getter_steps == .impl) try writeImplementedGate(writer, impl_name, get_prefix, sanitized_name, attr.name);
+        if (getter_steps_over_stub) try writeStubGate(writer, impl_name, get_prefix, sanitized_name);
 
         // Use caching for [SameObject] attributes (all attributes here are own)
         // NOTE: Static attributes cannot use instance caching - they don't have instance state
@@ -5852,7 +5954,11 @@ pub fn writeDelegateFunctions(
             try writer.writeAll("            return cached;\n");
             try writer.writeAll("        }\n");
             try writer.print("        try @import(\"dom\").same_object_cache.{s}Reserve(instance, .{s});\n", .{ rare_prefix, field });
-            if (reflect_getter) {
+            if (reflect_getter and getter_steps_over_stub) {
+                try writer.print("        const value = try reflection.get({s}, instance, ", .{value_type});
+                try reflect.writeSpec(writer, reflection.?);
+                try writer.writeAll(");\n");
+            } else if (reflect_getter) {
                 try writer.print("        const value = if (comptime @hasDecl({s}, \"get_{s}\")) try {s}.get_{s}(instance) else try reflection.get({s}, instance, ", .{ member_impl, sanitized_name, member_impl, sanitized_name, value_type });
                 try reflect.writeSpec(writer, reflection.?);
                 try writer.writeAll(");\n");
@@ -5863,7 +5969,7 @@ pub fn writeDelegateFunctions(
             // failed keep gives the child back by what it is to its owner
             // (dom.same_object_cache.Made; codegen same_object_children.zig).
             try writer.print("        try @import(\"dom\").same_object_cache.{s}Made(instance, .{s}, value, \"{s}\", ", .{ rare_prefix, field, sanitized_name });
-            try writeSameObjectHow(writer, same_object_children.lookup(attr.mixin orelse options.owner.interface_name, attr.name), reflect_getter, member_impl, sanitized_name);
+            try writeSameObjectHow(writer, same_object_children.lookup(attr.mixin orelse options.owner.interface_name, attr.name), reflect_getter and !getter_steps_over_stub, member_impl, sanitized_name);
             try writer.writeAll(");\n");
             try writer.writeAll("        return value;\n");
         } else if (caches) {
@@ -5885,7 +5991,11 @@ pub fn writeDelegateFunctions(
                 try writer.writeAll("            return cached;\n");
             }
             try writer.writeAll("        }\n");
-            if (reflect_getter) {
+            if (reflect_getter and getter_steps_over_stub) {
+                try writer.print("        const value = try reflection.get({s}, instance, ", .{value_type});
+                try reflect.writeSpec(writer, reflection.?);
+                try writer.writeAll(");\n");
+            } else if (reflect_getter) {
                 try writer.print("        const value = if (comptime @hasDecl({s}, \"get_{s}\")) try {s}.get_{s}(instance) else try reflection.get({s}, instance, ", .{ member_impl, sanitized_name, member_impl, sanitized_name, value_type });
                 try reflect.writeSpec(writer, reflection.?);
                 try writer.writeAll(");\n");
@@ -5904,19 +6014,19 @@ pub fn writeDelegateFunctions(
                 } else {
                     try writer.print("        try @import(\"dom\").same_object_cache.{s}(instance, value, \"{s}\", ", .{ keep, sanitized_name });
                 }
-                try writeSameObjectHow(writer, child_entry, reflect_getter, member_impl, sanitized_name);
+                try writeSameObjectHow(writer, child_entry, reflect_getter and !getter_steps_over_stub, member_impl, sanitized_name);
                 try writer.writeAll(");\n");
             }
             try writer.print("        state.own.cached_{s} = value;\n", .{sanitized_name});
             if (collection) try writer.print("        state.own.cached_{s}_generation = runtime.SlabAllocator.generationOf(value);\n", .{sanitized_name});
             try writer.writeAll("        return value;\n");
         } else if (reflect_getter) {
-            try writer.print("        if (comptime @hasDecl({s}, \"{s}{s}\")) return try {s}.{s}{s}(instance);\n", .{ member_impl, get_prefix, sanitized_name, member_impl, get_prefix, sanitized_name });
+            if (!getter_steps_over_stub) try writer.print("        if (comptime @hasDecl({s}, \"{s}{s}\")) return try {s}.{s}{s}(instance);\n", .{ member_impl, get_prefix, sanitized_name, member_impl, get_prefix, sanitized_name });
             try writer.print("        return try reflection.get({s}, instance, ", .{value_type});
             try reflect.writeSpec(writer, reflection.?);
             try writer.writeAll(");\n");
         } else if (event_handler) {
-            try writer.print("        if (comptime @hasDecl({s}, \"{s}{s}\")) return try {s}.{s}{s}(instance);\n", .{ member_impl, get_prefix, sanitized_name, member_impl, get_prefix, sanitized_name });
+            if (!getter_steps_over_stub) try writer.print("        if (comptime @hasDecl({s}, \"{s}{s}\")) return try {s}.{s}{s}(instance);\n", .{ member_impl, get_prefix, sanitized_name, member_impl, get_prefix, sanitized_name });
             try writer.print("        return event_handlers.value({s}, instance, \"{s}\");\n", .{ value_type, attr.name });
         } else {
             // Static attributes or non-[SameObject] - delegate directly to impl
@@ -5940,7 +6050,11 @@ pub fn writeDelegateFunctions(
         // GH #216: a [PutForwards], [Replaceable] or [LegacyLenientSetter]
         // setter's steps are this file's own, and exist with the getter's.
         if (put_forwards != null or is_replaceable or is_legacy_lenient_setter) {
-            try implemented.addLike(set_prefix, sanitized_name, get_prefix, getter_steps);
+            if (getter_stub) {
+                try implemented.addStub(set_prefix, sanitized_name, get_prefix);
+            } else {
+                try implemented.addLike(set_prefix, sanitized_name, get_prefix, getter_steps);
+            }
         }
 
         // Write setter: [PutForwards] > [Replaceable] > regular non-readonly
@@ -6039,8 +6153,17 @@ pub fn writeDelegateFunctions(
                 .{ .mixin = mixin }
             else
                 .impl;
-            try implemented.add(set_prefix, sanitized_name, setter_steps);
+            if (setter_stub) {
+                try implemented.addStub(set_prefix, sanitized_name, null);
+            } else if (getter_stub) {
+                try implemented.addStub(set_prefix, sanitized_name, get_prefix);
+            } else {
+                try implemented.add(set_prefix, sanitized_name, setter_steps);
+            }
             if (setter_steps == .impl) try writeImplementedGate(writer, impl_name, set_prefix, sanitized_name, attr.name);
+            // HTML's own steps, with the impl's setter a stub beside them.
+            const setter_steps_over_stub = setter_steps == .written and inherited == null and try implemented.isStub(set_prefix, sanitized_name);
+            if (setter_steps_over_stub) try writeStubGate(writer, impl_name, set_prefix, sanitized_name);
 
             if (has_ce_reactions) {
                 try writeCEReactionsBracket(writer, attr.static);
@@ -6057,12 +6180,12 @@ pub fn writeDelegateFunctions(
             if (reflection) |r| {
                 // Every primary reflection extended attribute, [ReflectSetter]
                 // included, reflects on setting.
-                try writer.print("        if (comptime @hasDecl({s}, \"{s}{s}\")) return try {s}.{s}{s}(instance, value);\n", .{ member_impl, set_prefix, sanitized_name, member_impl, set_prefix, sanitized_name });
+                if (!setter_steps_over_stub) try writer.print("        if (comptime @hasDecl({s}, \"{s}{s}\")) return try {s}.{s}{s}(instance, value);\n", .{ member_impl, set_prefix, sanitized_name, member_impl, set_prefix, sanitized_name });
                 try writer.print("        try reflection.set({s}, instance, ", .{value_type});
                 try reflect.writeSpec(writer, r);
                 try writer.writeAll(", value);\n");
             } else if (event_handler) {
-                try writer.print("        if (comptime @hasDecl({s}, \"{s}{s}\")) return try {s}.{s}{s}(instance, value);\n", .{ member_impl, set_prefix, sanitized_name, member_impl, set_prefix, sanitized_name });
+                if (!setter_steps_over_stub) try writer.print("        if (comptime @hasDecl({s}, \"{s}{s}\")) return try {s}.{s}{s}(instance, value);\n", .{ member_impl, set_prefix, sanitized_name, member_impl, set_prefix, sanitized_name });
                 try writer.print("        try event_handlers.setValue({s}, instance, \"{s}\", value);\n", .{ value_type, attr.name });
             } else {
                 try writer.print("        try {s}.{s}{s}(instance, value);\n", .{ member_impl, set_prefix, sanitized_name });
@@ -6169,7 +6292,13 @@ pub fn writeDelegateFunctions(
 
     // The constructor's delegate is written beside the lifecycle
     // (writeConstructor); its answer goes in the same table.
-    if (options.constructor) try implemented.add("call_", "constructor", .impl);
+    if (options.constructor) {
+        if (try implemented.isStub("call_", "constructor")) {
+            try implemented.addStub("call_", "constructor", null);
+        } else {
+            try implemented.add("call_", "constructor", .impl);
+        }
+    }
     try implemented.write(writer);
 }
 

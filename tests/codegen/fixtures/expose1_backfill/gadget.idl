@@ -1,0 +1,7 @@
+// Fixture for tests/codegen/expose1_backfill_test.zig (GH #216): a member
+// whose impl is a NotImplemented stub is hidden, and is exposed again once
+// its body is written and the tree regenerated.
+[Exposed=Window]
+interface Gadget {
+  readonly attribute long size;
+};

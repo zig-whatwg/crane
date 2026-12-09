@@ -321,17 +321,17 @@ pub const GPUCommandEncoder = struct {
     pub const implemented = .{
         .get_label = mixins.GPUObjectBase.implemented.get_label,
         .set_label = mixins.GPUObjectBase.implemented.set_label,
-        .call_finish = @hasDecl(GPUCommandEncoderImpl, "call_finish"),
+        .call_finish = false, // GPUCommandEncoderImpl.call_finish is a NotImplemented stub
         .call_popDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_popDebugGroup,
         .call_insertDebugMarker = mixins.GPUDebugCommandsMixin.implemented.call_insertDebugMarker,
-        .call_clearBuffer = @hasDecl(GPUCommandEncoderImpl, "call_clearBuffer"),
-        .call_resolveQuerySet = @hasDecl(GPUCommandEncoderImpl, "call_resolveQuerySet"),
-        .call_copyTextureToBuffer = @hasDecl(GPUCommandEncoderImpl, "call_copyTextureToBuffer"),
-        .call_beginComputePass = @hasDecl(GPUCommandEncoderImpl, "call_beginComputePass"),
-        .call_copyBufferToBuffer = webidl.exposure.overloadSet("GPUCommandEncoder", "copyBufferToBuffer", .{ @hasDecl(GPUCommandEncoderImpl, "call_copyBufferToBuffer"), @hasDecl(GPUCommandEncoderImpl, "call_copyBufferToBuffer__1") }),
-        .call_copyBufferToTexture = @hasDecl(GPUCommandEncoderImpl, "call_copyBufferToTexture"),
-        .call_beginRenderPass = @hasDecl(GPUCommandEncoderImpl, "call_beginRenderPass"),
-        .call_copyTextureToTexture = @hasDecl(GPUCommandEncoderImpl, "call_copyTextureToTexture"),
+        .call_clearBuffer = false, // GPUCommandEncoderImpl.call_clearBuffer is a NotImplemented stub
+        .call_resolveQuerySet = false, // GPUCommandEncoderImpl.call_resolveQuerySet is a NotImplemented stub
+        .call_copyTextureToBuffer = false, // GPUCommandEncoderImpl.call_copyTextureToBuffer is a NotImplemented stub
+        .call_beginComputePass = false, // GPUCommandEncoderImpl.call_beginComputePass is a NotImplemented stub
+        .call_copyBufferToBuffer = webidl.exposure.overloadSet("GPUCommandEncoder", "copyBufferToBuffer", .{ false, @hasDecl(GPUCommandEncoderImpl, "call_copyBufferToBuffer__1") }),
+        .call_copyBufferToTexture = false, // GPUCommandEncoderImpl.call_copyBufferToTexture is a NotImplemented stub
+        .call_beginRenderPass = false, // GPUCommandEncoderImpl.call_beginRenderPass is a NotImplemented stub
+        .call_copyTextureToTexture = false, // GPUCommandEncoderImpl.call_copyTextureToTexture is a NotImplemented stub
         .call_pushDebugGroup = mixins.GPUDebugCommandsMixin.implemented.call_pushDebugGroup,
     };
 };

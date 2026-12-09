@@ -262,12 +262,12 @@ pub const DynamicsCompressorNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_threshold = @hasDecl(DynamicsCompressorNodeImpl, "get_threshold"),
-        .get_knee = @hasDecl(DynamicsCompressorNodeImpl, "get_knee"),
-        .get_ratio = @hasDecl(DynamicsCompressorNodeImpl, "get_ratio"),
-        .get_reduction = @hasDecl(DynamicsCompressorNodeImpl, "get_reduction"),
-        .get_attack = @hasDecl(DynamicsCompressorNodeImpl, "get_attack"),
-        .get_release = @hasDecl(DynamicsCompressorNodeImpl, "get_release"),
+        .get_threshold = false, // DynamicsCompressorNodeImpl.get_threshold is a NotImplemented stub
+        .get_knee = false, // DynamicsCompressorNodeImpl.get_knee is a NotImplemented stub
+        .get_ratio = false, // DynamicsCompressorNodeImpl.get_ratio is a NotImplemented stub
+        .get_reduction = false, // DynamicsCompressorNodeImpl.get_reduction is a NotImplemented stub
+        .get_attack = false, // DynamicsCompressorNodeImpl.get_attack is a NotImplemented stub
+        .get_release = false, // DynamicsCompressorNodeImpl.get_release is a NotImplemented stub
         .call_constructor = @hasDecl(DynamicsCompressorNodeImpl, "call_constructor"),
     };
 };

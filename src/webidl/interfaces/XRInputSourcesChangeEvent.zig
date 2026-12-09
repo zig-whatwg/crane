@@ -247,9 +247,9 @@ pub const XRInputSourcesChangeEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_session = @hasDecl(XRInputSourcesChangeEventImpl, "get_session"),
-        .get_added = @hasDecl(XRInputSourcesChangeEventImpl, "get_added"),
-        .get_removed = @hasDecl(XRInputSourcesChangeEventImpl, "get_removed"),
+        .get_session = false, // XRInputSourcesChangeEventImpl.get_session is a NotImplemented stub
+        .get_added = false, // XRInputSourcesChangeEventImpl.get_added is a NotImplemented stub
+        .get_removed = false, // XRInputSourcesChangeEventImpl.get_removed is a NotImplemented stub
         .call_constructor = @hasDecl(XRInputSourcesChangeEventImpl, "call_constructor"),
     };
 };

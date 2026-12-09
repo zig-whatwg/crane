@@ -233,9 +233,9 @@ pub const XRMediaBinding = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_createQuadLayer = @hasDecl(XRMediaBindingImpl, "call_createQuadLayer"),
-        .call_createCylinderLayer = @hasDecl(XRMediaBindingImpl, "call_createCylinderLayer"),
-        .call_createEquirectLayer = @hasDecl(XRMediaBindingImpl, "call_createEquirectLayer"),
+        .call_createQuadLayer = false, // XRMediaBindingImpl.call_createQuadLayer is a NotImplemented stub
+        .call_createCylinderLayer = false, // XRMediaBindingImpl.call_createCylinderLayer is a NotImplemented stub
+        .call_createEquirectLayer = false, // XRMediaBindingImpl.call_createEquirectLayer is a NotImplemented stub
         .call_constructor = @hasDecl(XRMediaBindingImpl, "call_constructor"),
     };
 };

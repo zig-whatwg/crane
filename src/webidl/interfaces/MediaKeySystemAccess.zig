@@ -191,8 +191,8 @@ pub const MediaKeySystemAccess = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_keySystem = @hasDecl(MediaKeySystemAccessImpl, "get_keySystem"),
-        .call_createMediaKeys = @hasDecl(MediaKeySystemAccessImpl, "call_createMediaKeys"),
-        .call_getConfiguration = @hasDecl(MediaKeySystemAccessImpl, "call_getConfiguration"),
+        .get_keySystem = false, // MediaKeySystemAccessImpl.get_keySystem is a NotImplemented stub
+        .call_createMediaKeys = false, // MediaKeySystemAccessImpl.call_createMediaKeys is a NotImplemented stub
+        .call_getConfiguration = false, // MediaKeySystemAccessImpl.call_getConfiguration is a NotImplemented stub
     };
 };

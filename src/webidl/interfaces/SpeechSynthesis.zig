@@ -218,12 +218,12 @@ pub const SpeechSynthesis = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onvoiceschanged(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechSynthesisImpl, "get_onvoiceschanged")) return try SpeechSynthesisImpl.get_onvoiceschanged(instance);
+        if (comptime !@hasDecl(SpeechSynthesisImpl, "get_onvoiceschanged")) @compileError("SpeechSynthesisImpl.get_onvoiceschanged was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onvoiceschanged");
     }
 
     pub fn set_onvoiceschanged(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechSynthesisImpl, "set_onvoiceschanged")) return try SpeechSynthesisImpl.set_onvoiceschanged(instance, value);
+        if (comptime !@hasDecl(SpeechSynthesisImpl, "set_onvoiceschanged")) @compileError("SpeechSynthesisImpl.set_onvoiceschanged was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onvoiceschanged", value);
     }
 
@@ -269,15 +269,15 @@ pub const SpeechSynthesis = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_pending = @hasDecl(SpeechSynthesisImpl, "get_pending"),
-        .get_speaking = @hasDecl(SpeechSynthesisImpl, "get_speaking"),
-        .get_paused = @hasDecl(SpeechSynthesisImpl, "get_paused"),
+        .get_pending = false, // SpeechSynthesisImpl.get_pending is a NotImplemented stub
+        .get_speaking = false, // SpeechSynthesisImpl.get_speaking is a NotImplemented stub
+        .get_paused = false, // SpeechSynthesisImpl.get_paused is a NotImplemented stub
         .get_onvoiceschanged = true,
         .set_onvoiceschanged = true,
-        .call_resume = @hasDecl(SpeechSynthesisImpl, "call_resume"),
-        .call_pause = @hasDecl(SpeechSynthesisImpl, "call_pause"),
-        .call_speak = @hasDecl(SpeechSynthesisImpl, "call_speak"),
-        .call_getVoices = @hasDecl(SpeechSynthesisImpl, "call_getVoices"),
-        .call_cancel = @hasDecl(SpeechSynthesisImpl, "call_cancel"),
+        .call_resume = false, // SpeechSynthesisImpl.call_resume is a NotImplemented stub
+        .call_pause = false, // SpeechSynthesisImpl.call_pause is a NotImplemented stub
+        .call_speak = false, // SpeechSynthesisImpl.call_speak is a NotImplemented stub
+        .call_getVoices = false, // SpeechSynthesisImpl.call_getVoices is a NotImplemented stub
+        .call_cancel = false, // SpeechSynthesisImpl.call_cancel is a NotImplemented stub
     };
 };

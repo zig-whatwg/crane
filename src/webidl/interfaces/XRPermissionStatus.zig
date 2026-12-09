@@ -197,7 +197,7 @@ pub const XRPermissionStatus = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_granted = @hasDecl(XRPermissionStatusImpl, "get_granted"),
-        .set_granted = @hasDecl(XRPermissionStatusImpl, "set_granted"),
+        .get_granted = false, // XRPermissionStatusImpl.get_granted is a NotImplemented stub
+        .set_granted = false, // XRPermissionStatusImpl.set_granted is a NotImplemented stub
     };
 };

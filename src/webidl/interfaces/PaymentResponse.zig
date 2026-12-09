@@ -267,12 +267,12 @@ pub const PaymentResponse = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onpayerdetailchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PaymentResponseImpl, "get_onpayerdetailchange")) return try PaymentResponseImpl.get_onpayerdetailchange(instance);
+        if (comptime !@hasDecl(PaymentResponseImpl, "get_onpayerdetailchange")) @compileError("PaymentResponseImpl.get_onpayerdetailchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onpayerdetailchange");
     }
 
     pub fn set_onpayerdetailchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PaymentResponseImpl, "set_onpayerdetailchange")) return try PaymentResponseImpl.set_onpayerdetailchange(instance, value);
+        if (comptime !@hasDecl(PaymentResponseImpl, "set_onpayerdetailchange")) @compileError("PaymentResponseImpl.set_onpayerdetailchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onpayerdetailchange", value);
     }
 
@@ -307,9 +307,9 @@ pub const PaymentResponse = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_requestId = @hasDecl(PaymentResponseImpl, "get_requestId"),
-        .get_methodName = @hasDecl(PaymentResponseImpl, "get_methodName"),
-        .get_details = @hasDecl(PaymentResponseImpl, "get_details"),
+        .get_requestId = false, // PaymentResponseImpl.get_requestId is a NotImplemented stub
+        .get_methodName = false, // PaymentResponseImpl.get_methodName is a NotImplemented stub
+        .get_details = false, // PaymentResponseImpl.get_details is a NotImplemented stub
         .get_shippingAddress = @hasDecl(PaymentResponseImpl, "get_shippingAddress"),
         .get_shippingOption = @hasDecl(PaymentResponseImpl, "get_shippingOption"),
         .get_payerName = @hasDecl(PaymentResponseImpl, "get_payerName"),
@@ -318,7 +318,7 @@ pub const PaymentResponse = struct {
         .get_onpayerdetailchange = true,
         .set_onpayerdetailchange = true,
         .call_toJSON = true,
-        .call_complete = @hasDecl(PaymentResponseImpl, "call_complete"),
-        .call_retry = @hasDecl(PaymentResponseImpl, "call_retry"),
+        .call_complete = false, // PaymentResponseImpl.call_complete is a NotImplemented stub
+        .call_retry = false, // PaymentResponseImpl.call_retry is a NotImplemented stub
     };
 };

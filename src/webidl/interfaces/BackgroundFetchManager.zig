@@ -195,8 +195,8 @@ pub const BackgroundFetchManager = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_get = @hasDecl(BackgroundFetchManagerImpl, "call_get"),
-        .call_getIds = @hasDecl(BackgroundFetchManagerImpl, "call_getIds"),
-        .call_fetch = @hasDecl(BackgroundFetchManagerImpl, "call_fetch"),
+        .call_get = false, // BackgroundFetchManagerImpl.call_get is a NotImplemented stub
+        .call_getIds = false, // BackgroundFetchManagerImpl.call_getIds is a NotImplemented stub
+        .call_fetch = false, // BackgroundFetchManagerImpl.call_fetch is a NotImplemented stub
     };
 };

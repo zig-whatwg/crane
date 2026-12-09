@@ -163,6 +163,6 @@ pub const AudioSinkInfo = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(AudioSinkInfoImpl, "get_type"),
+        .get_type = false, // AudioSinkInfoImpl.get_type is a NotImplemented stub
     };
 };

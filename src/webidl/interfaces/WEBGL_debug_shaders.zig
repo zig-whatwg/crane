@@ -177,6 +177,6 @@ pub const WEBGL_debug_shaders = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getTranslatedShaderSource = @hasDecl(WEBGL_debug_shadersImpl, "call_getTranslatedShaderSource"),
+        .call_getTranslatedShaderSource = false, // WEBGL_debug_shadersImpl.call_getTranslatedShaderSource is a NotImplemented stub
     };
 };

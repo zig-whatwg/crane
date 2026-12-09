@@ -243,11 +243,11 @@ pub const ImageCapture = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_track = @hasDecl(ImageCaptureImpl, "get_track"),
-        .call_takePhoto = @hasDecl(ImageCaptureImpl, "call_takePhoto"),
-        .call_getPhotoCapabilities = @hasDecl(ImageCaptureImpl, "call_getPhotoCapabilities"),
-        .call_getPhotoSettings = @hasDecl(ImageCaptureImpl, "call_getPhotoSettings"),
-        .call_grabFrame = @hasDecl(ImageCaptureImpl, "call_grabFrame"),
+        .get_track = false, // ImageCaptureImpl.get_track is a NotImplemented stub
+        .call_takePhoto = false, // ImageCaptureImpl.call_takePhoto is a NotImplemented stub
+        .call_getPhotoCapabilities = false, // ImageCaptureImpl.call_getPhotoCapabilities is a NotImplemented stub
+        .call_getPhotoSettings = false, // ImageCaptureImpl.call_getPhotoSettings is a NotImplemented stub
+        .call_grabFrame = false, // ImageCaptureImpl.call_grabFrame is a NotImplemented stub
         .call_constructor = @hasDecl(ImageCaptureImpl, "call_constructor"),
     };
 };

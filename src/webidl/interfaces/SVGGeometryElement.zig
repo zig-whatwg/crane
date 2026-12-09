@@ -417,9 +417,9 @@ pub const SVGGeometryElement = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_pathLength = @hasDecl(SVGGeometryElementImpl, "get_pathLength"),
-        .call_getPointAtLength = @hasDecl(SVGGeometryElementImpl, "call_getPointAtLength"),
-        .call_isPointInStroke = @hasDecl(SVGGeometryElementImpl, "call_isPointInStroke"),
-        .call_getTotalLength = @hasDecl(SVGGeometryElementImpl, "call_getTotalLength"),
-        .call_isPointInFill = @hasDecl(SVGGeometryElementImpl, "call_isPointInFill"),
+        .call_getPointAtLength = false, // SVGGeometryElementImpl.call_getPointAtLength is a NotImplemented stub
+        .call_isPointInStroke = false, // SVGGeometryElementImpl.call_isPointInStroke is a NotImplemented stub
+        .call_getTotalLength = false, // SVGGeometryElementImpl.call_getTotalLength is a NotImplemented stub
+        .call_isPointInFill = false, // SVGGeometryElementImpl.call_isPointInFill is a NotImplemented stub
     };
 };

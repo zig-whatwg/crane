@@ -241,7 +241,7 @@ pub const MediaElementAudioSourceNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_mediaElement = @hasDecl(MediaElementAudioSourceNodeImpl, "get_mediaElement"),
+        .get_mediaElement = false, // MediaElementAudioSourceNodeImpl.get_mediaElement is a NotImplemented stub
         .call_constructor = @hasDecl(MediaElementAudioSourceNodeImpl, "call_constructor"),
     };
 };

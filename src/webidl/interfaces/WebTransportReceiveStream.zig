@@ -192,6 +192,6 @@ pub const WebTransportReceiveStream = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getStats = @hasDecl(WebTransportReceiveStreamImpl, "call_getStats"),
+        .call_getStats = false, // WebTransportReceiveStreamImpl.call_getStats is a NotImplemented stub
     };
 };

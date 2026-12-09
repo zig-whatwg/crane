@@ -273,18 +273,18 @@ pub const AnimationTrigger = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_timeline = @hasDecl(AnimationTriggerImpl, "get_timeline"),
-        .set_timeline = @hasDecl(AnimationTriggerImpl, "set_timeline"),
-        .get_behavior = @hasDecl(AnimationTriggerImpl, "get_behavior"),
-        .set_behavior = @hasDecl(AnimationTriggerImpl, "set_behavior"),
-        .get_activationRangeStart = @hasDecl(AnimationTriggerImpl, "get_activationRangeStart"),
-        .set_activationRangeStart = @hasDecl(AnimationTriggerImpl, "set_activationRangeStart"),
-        .get_activationRangeEnd = @hasDecl(AnimationTriggerImpl, "get_activationRangeEnd"),
-        .set_activationRangeEnd = @hasDecl(AnimationTriggerImpl, "set_activationRangeEnd"),
-        .get_activeRangeStart = @hasDecl(AnimationTriggerImpl, "get_activeRangeStart"),
-        .set_activeRangeStart = @hasDecl(AnimationTriggerImpl, "set_activeRangeStart"),
-        .get_activeRangeEnd = @hasDecl(AnimationTriggerImpl, "get_activeRangeEnd"),
-        .set_activeRangeEnd = @hasDecl(AnimationTriggerImpl, "set_activeRangeEnd"),
+        .get_timeline = false, // AnimationTriggerImpl.get_timeline is a NotImplemented stub
+        .set_timeline = false, // AnimationTriggerImpl.set_timeline is a NotImplemented stub
+        .get_behavior = false, // AnimationTriggerImpl.get_behavior is a NotImplemented stub
+        .set_behavior = false, // AnimationTriggerImpl.set_behavior is a NotImplemented stub
+        .get_activationRangeStart = false, // AnimationTriggerImpl.get_activationRangeStart is a NotImplemented stub
+        .set_activationRangeStart = false, // AnimationTriggerImpl.set_activationRangeStart is a NotImplemented stub
+        .get_activationRangeEnd = false, // AnimationTriggerImpl.get_activationRangeEnd is a NotImplemented stub
+        .set_activationRangeEnd = false, // AnimationTriggerImpl.set_activationRangeEnd is a NotImplemented stub
+        .get_activeRangeStart = false, // AnimationTriggerImpl.get_activeRangeStart is a NotImplemented stub
+        .set_activeRangeStart = false, // AnimationTriggerImpl.set_activeRangeStart is a NotImplemented stub
+        .get_activeRangeEnd = false, // AnimationTriggerImpl.get_activeRangeEnd is a NotImplemented stub
+        .set_activeRangeEnd = false, // AnimationTriggerImpl.set_activeRangeEnd is a NotImplemented stub
         .call_constructor = @hasDecl(AnimationTriggerImpl, "call_constructor"),
     };
 };

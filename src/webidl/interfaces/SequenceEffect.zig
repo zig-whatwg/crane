@@ -206,7 +206,7 @@ pub const SequenceEffect = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_clone = @hasDecl(SequenceEffectImpl, "call_clone"),
+        .call_clone = false, // SequenceEffectImpl.call_clone is a NotImplemented stub
         .call_constructor = @hasDecl(SequenceEffectImpl, "call_constructor"),
     };
 };

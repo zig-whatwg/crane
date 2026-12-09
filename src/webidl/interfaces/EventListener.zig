@@ -167,7 +167,7 @@ pub const EventListener = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_handleEvent = @hasDecl(EventListenerImpl, "call_handleEvent"),
+        .call_handleEvent = false, // EventListenerImpl.call_handleEvent is a NotImplemented stub
     };
 
     const engine = @import("engine");

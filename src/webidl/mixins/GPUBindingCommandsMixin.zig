@@ -73,6 +73,6 @@ pub const interface_arguments = .{
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .call_setImmediates = @hasDecl(GPUBindingCommandsMixinImpl, "call_setImmediates"),
-    .call_setBindGroup = webidl.exposure.overloadSet("GPUBindingCommandsMixin", "setBindGroup", .{ @hasDecl(GPUBindingCommandsMixinImpl, "call_setBindGroup"), @hasDecl(GPUBindingCommandsMixinImpl, "call_setBindGroup__1") }),
+    .call_setImmediates = false, // GPUBindingCommandsMixinImpl.call_setImmediates is a NotImplemented stub
+    .call_setBindGroup = webidl.exposure.overloadSet("GPUBindingCommandsMixin", "setBindGroup", .{ false, @hasDecl(GPUBindingCommandsMixinImpl, "call_setBindGroup__1") }),
 };

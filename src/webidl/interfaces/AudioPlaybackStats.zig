@@ -227,13 +227,13 @@ pub const AudioPlaybackStats = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_underrunDuration = @hasDecl(AudioPlaybackStatsImpl, "get_underrunDuration"),
-        .get_underrunEvents = @hasDecl(AudioPlaybackStatsImpl, "get_underrunEvents"),
-        .get_totalDuration = @hasDecl(AudioPlaybackStatsImpl, "get_totalDuration"),
-        .get_averageLatency = @hasDecl(AudioPlaybackStatsImpl, "get_averageLatency"),
-        .get_minimumLatency = @hasDecl(AudioPlaybackStatsImpl, "get_minimumLatency"),
-        .get_maximumLatency = @hasDecl(AudioPlaybackStatsImpl, "get_maximumLatency"),
+        .get_underrunDuration = false, // AudioPlaybackStatsImpl.get_underrunDuration is a NotImplemented stub
+        .get_underrunEvents = false, // AudioPlaybackStatsImpl.get_underrunEvents is a NotImplemented stub
+        .get_totalDuration = false, // AudioPlaybackStatsImpl.get_totalDuration is a NotImplemented stub
+        .get_averageLatency = false, // AudioPlaybackStatsImpl.get_averageLatency is a NotImplemented stub
+        .get_minimumLatency = false, // AudioPlaybackStatsImpl.get_minimumLatency is a NotImplemented stub
+        .get_maximumLatency = false, // AudioPlaybackStatsImpl.get_maximumLatency is a NotImplemented stub
         .call_toJSON = true,
-        .call_resetLatency = @hasDecl(AudioPlaybackStatsImpl, "call_resetLatency"),
+        .call_resetLatency = false, // AudioPlaybackStatsImpl.call_resetLatency is a NotImplemented stub
     };
 };

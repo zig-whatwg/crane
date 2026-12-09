@@ -240,8 +240,8 @@ pub const BufferedChangeEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_addedRanges = @hasDecl(BufferedChangeEventImpl, "get_addedRanges"),
-        .get_removedRanges = @hasDecl(BufferedChangeEventImpl, "get_removedRanges"),
+        .get_addedRanges = false, // BufferedChangeEventImpl.get_addedRanges is a NotImplemented stub
+        .get_removedRanges = false, // BufferedChangeEventImpl.get_removedRanges is a NotImplemented stub
         .call_constructor = @hasDecl(BufferedChangeEventImpl, "call_constructor"),
     };
 };

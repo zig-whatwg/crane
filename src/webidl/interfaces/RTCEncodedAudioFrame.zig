@@ -253,9 +253,9 @@ pub const RTCEncodedAudioFrame = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_data = @hasDecl(RTCEncodedAudioFrameImpl, "get_data"),
-        .set_data = @hasDecl(RTCEncodedAudioFrameImpl, "set_data"),
-        .call_getMetadata = @hasDecl(RTCEncodedAudioFrameImpl, "call_getMetadata"),
+        .get_data = false, // RTCEncodedAudioFrameImpl.get_data is a NotImplemented stub
+        .set_data = false, // RTCEncodedAudioFrameImpl.set_data is a NotImplemented stub
+        .call_getMetadata = false, // RTCEncodedAudioFrameImpl.call_getMetadata is a NotImplemented stub
         .call_constructor = @hasDecl(RTCEncodedAudioFrameImpl, "call_constructor"),
     };
 };

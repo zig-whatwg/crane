@@ -39,6 +39,6 @@ pub fn get_transform(instance: *runtime.Instance) anyerror!*runtime.Instance {
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .get_projectionMatrix = @hasDecl(XRViewGeometryImpl, "get_projectionMatrix"),
-    .get_transform = @hasDecl(XRViewGeometryImpl, "get_transform"),
+    .get_projectionMatrix = false, // XRViewGeometryImpl.get_projectionMatrix is a NotImplemented stub
+    .get_transform = false, // XRViewGeometryImpl.get_transform is a NotImplemented stub
 };

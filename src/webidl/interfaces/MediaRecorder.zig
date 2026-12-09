@@ -285,62 +285,62 @@ pub const MediaRecorder = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onstart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaRecorderImpl, "get_onstart")) return try MediaRecorderImpl.get_onstart(instance);
+        if (comptime !@hasDecl(MediaRecorderImpl, "get_onstart")) @compileError("MediaRecorderImpl.get_onstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstart");
     }
 
     pub fn set_onstart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaRecorderImpl, "set_onstart")) return try MediaRecorderImpl.set_onstart(instance, value);
+        if (comptime !@hasDecl(MediaRecorderImpl, "set_onstart")) @compileError("MediaRecorderImpl.set_onstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstart", value);
     }
 
     pub fn get_onstop(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaRecorderImpl, "get_onstop")) return try MediaRecorderImpl.get_onstop(instance);
+        if (comptime !@hasDecl(MediaRecorderImpl, "get_onstop")) @compileError("MediaRecorderImpl.get_onstop was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstop");
     }
 
     pub fn set_onstop(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaRecorderImpl, "set_onstop")) return try MediaRecorderImpl.set_onstop(instance, value);
+        if (comptime !@hasDecl(MediaRecorderImpl, "set_onstop")) @compileError("MediaRecorderImpl.set_onstop was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstop", value);
     }
 
     pub fn get_ondataavailable(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaRecorderImpl, "get_ondataavailable")) return try MediaRecorderImpl.get_ondataavailable(instance);
+        if (comptime !@hasDecl(MediaRecorderImpl, "get_ondataavailable")) @compileError("MediaRecorderImpl.get_ondataavailable was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondataavailable");
     }
 
     pub fn set_ondataavailable(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaRecorderImpl, "set_ondataavailable")) return try MediaRecorderImpl.set_ondataavailable(instance, value);
+        if (comptime !@hasDecl(MediaRecorderImpl, "set_ondataavailable")) @compileError("MediaRecorderImpl.set_ondataavailable was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondataavailable", value);
     }
 
     pub fn get_onpause(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaRecorderImpl, "get_onpause")) return try MediaRecorderImpl.get_onpause(instance);
+        if (comptime !@hasDecl(MediaRecorderImpl, "get_onpause")) @compileError("MediaRecorderImpl.get_onpause was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onpause");
     }
 
     pub fn set_onpause(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaRecorderImpl, "set_onpause")) return try MediaRecorderImpl.set_onpause(instance, value);
+        if (comptime !@hasDecl(MediaRecorderImpl, "set_onpause")) @compileError("MediaRecorderImpl.set_onpause was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onpause", value);
     }
 
     pub fn get_onresume(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaRecorderImpl, "get_onresume")) return try MediaRecorderImpl.get_onresume(instance);
+        if (comptime !@hasDecl(MediaRecorderImpl, "get_onresume")) @compileError("MediaRecorderImpl.get_onresume was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onresume");
     }
 
     pub fn set_onresume(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaRecorderImpl, "set_onresume")) return try MediaRecorderImpl.set_onresume(instance, value);
+        if (comptime !@hasDecl(MediaRecorderImpl, "set_onresume")) @compileError("MediaRecorderImpl.set_onresume was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onresume", value);
     }
 
     pub fn get_onerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(MediaRecorderImpl, "get_onerror")) return try MediaRecorderImpl.get_onerror(instance);
+        if (comptime !@hasDecl(MediaRecorderImpl, "get_onerror")) @compileError("MediaRecorderImpl.get_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onerror");
     }
 
     pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(MediaRecorderImpl, "set_onerror")) return try MediaRecorderImpl.set_onerror(instance, value);
+        if (comptime !@hasDecl(MediaRecorderImpl, "set_onerror")) @compileError("MediaRecorderImpl.set_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onerror", value);
     }
 
@@ -399,9 +399,9 @@ pub const MediaRecorder = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_stream = @hasDecl(MediaRecorderImpl, "get_stream"),
-        .get_mimeType = @hasDecl(MediaRecorderImpl, "get_mimeType"),
-        .get_state = @hasDecl(MediaRecorderImpl, "get_state"),
+        .get_stream = false, // MediaRecorderImpl.get_stream is a NotImplemented stub
+        .get_mimeType = false, // MediaRecorderImpl.get_mimeType is a NotImplemented stub
+        .get_state = false, // MediaRecorderImpl.get_state is a NotImplemented stub
         .get_onstart = true,
         .set_onstart = true,
         .get_onstop = true,
@@ -414,15 +414,15 @@ pub const MediaRecorder = struct {
         .set_onresume = true,
         .get_onerror = true,
         .set_onerror = true,
-        .get_videoBitsPerSecond = @hasDecl(MediaRecorderImpl, "get_videoBitsPerSecond"),
-        .get_audioBitsPerSecond = @hasDecl(MediaRecorderImpl, "get_audioBitsPerSecond"),
-        .get_audioBitrateMode = @hasDecl(MediaRecorderImpl, "get_audioBitrateMode"),
-        .call_start = @hasDecl(MediaRecorderImpl, "call_start"),
-        .call_pause = @hasDecl(MediaRecorderImpl, "call_pause"),
-        .call_resume = @hasDecl(MediaRecorderImpl, "call_resume"),
-        .call_static_isTypeSupported = @hasDecl(MediaRecorderImpl, "call_static_isTypeSupported"),
-        .call_stop = @hasDecl(MediaRecorderImpl, "call_stop"),
-        .call_requestData = @hasDecl(MediaRecorderImpl, "call_requestData"),
+        .get_videoBitsPerSecond = false, // MediaRecorderImpl.get_videoBitsPerSecond is a NotImplemented stub
+        .get_audioBitsPerSecond = false, // MediaRecorderImpl.get_audioBitsPerSecond is a NotImplemented stub
+        .get_audioBitrateMode = false, // MediaRecorderImpl.get_audioBitrateMode is a NotImplemented stub
+        .call_start = false, // MediaRecorderImpl.call_start is a NotImplemented stub
+        .call_pause = false, // MediaRecorderImpl.call_pause is a NotImplemented stub
+        .call_resume = false, // MediaRecorderImpl.call_resume is a NotImplemented stub
+        .call_static_isTypeSupported = false, // MediaRecorderImpl.call_static_isTypeSupported is a NotImplemented stub
+        .call_stop = false, // MediaRecorderImpl.call_stop is a NotImplemented stub
+        .call_requestData = false, // MediaRecorderImpl.call_requestData is a NotImplemented stub
         .call_constructor = @hasDecl(MediaRecorderImpl, "call_constructor"),
     };
 };

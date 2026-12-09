@@ -216,7 +216,7 @@ pub const USBIsochronousInTransferResult = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_data = @hasDecl(USBIsochronousInTransferResultImpl, "get_data"),
-        .get_packets = @hasDecl(USBIsochronousInTransferResultImpl, "get_packets"),
+        .get_packets = false, // USBIsochronousInTransferResultImpl.get_packets is a NotImplemented stub
         .call_constructor = @hasDecl(USBIsochronousInTransferResultImpl, "call_constructor"),
     };
 };

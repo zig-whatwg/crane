@@ -200,10 +200,10 @@ pub const PreferenceManager = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_colorScheme = @hasDecl(PreferenceManagerImpl, "get_colorScheme"),
-        .get_contrast = @hasDecl(PreferenceManagerImpl, "get_contrast"),
-        .get_reducedMotion = @hasDecl(PreferenceManagerImpl, "get_reducedMotion"),
-        .get_reducedTransparency = @hasDecl(PreferenceManagerImpl, "get_reducedTransparency"),
-        .get_reducedData = @hasDecl(PreferenceManagerImpl, "get_reducedData"),
+        .get_colorScheme = false, // PreferenceManagerImpl.get_colorScheme is a NotImplemented stub
+        .get_contrast = false, // PreferenceManagerImpl.get_contrast is a NotImplemented stub
+        .get_reducedMotion = false, // PreferenceManagerImpl.get_reducedMotion is a NotImplemented stub
+        .get_reducedTransparency = false, // PreferenceManagerImpl.get_reducedTransparency is a NotImplemented stub
+        .get_reducedData = false, // PreferenceManagerImpl.get_reducedData is a NotImplemented stub
     };
 };

@@ -67,8 +67,8 @@ pub const interface_arguments = .{
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .call_convertQuadFromNode = @hasDecl(GeometryUtilsImpl, "call_convertQuadFromNode"),
-    .call_convertRectFromNode = @hasDecl(GeometryUtilsImpl, "call_convertRectFromNode"),
+    .call_convertQuadFromNode = false, // GeometryUtilsImpl.call_convertQuadFromNode is a NotImplemented stub
+    .call_convertRectFromNode = false, // GeometryUtilsImpl.call_convertRectFromNode is a NotImplemented stub
     .call_getBoxQuads = @hasDecl(GeometryUtilsImpl, "call_getBoxQuads"),
-    .call_convertPointFromNode = @hasDecl(GeometryUtilsImpl, "call_convertPointFromNode"),
+    .call_convertPointFromNode = false, // GeometryUtilsImpl.call_convertPointFromNode is a NotImplemented stub
 };

@@ -249,12 +249,12 @@ pub const XRCylinderLayer = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onredraw(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRCylinderLayerImpl, "get_onredraw")) return try XRCylinderLayerImpl.get_onredraw(instance);
+        if (comptime !@hasDecl(XRCylinderLayerImpl, "get_onredraw")) @compileError("XRCylinderLayerImpl.get_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onredraw");
     }
 
     pub fn set_onredraw(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRCylinderLayerImpl, "set_onredraw")) return try XRCylinderLayerImpl.set_onredraw(instance, value);
+        if (comptime !@hasDecl(XRCylinderLayerImpl, "set_onredraw")) @compileError("XRCylinderLayerImpl.set_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onredraw", value);
     }
 
@@ -284,16 +284,16 @@ pub const XRCylinderLayer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_space = @hasDecl(XRCylinderLayerImpl, "get_space"),
-        .set_space = @hasDecl(XRCylinderLayerImpl, "set_space"),
-        .get_transform = @hasDecl(XRCylinderLayerImpl, "get_transform"),
-        .set_transform = @hasDecl(XRCylinderLayerImpl, "set_transform"),
-        .get_radius = @hasDecl(XRCylinderLayerImpl, "get_radius"),
-        .set_radius = @hasDecl(XRCylinderLayerImpl, "set_radius"),
-        .get_centralAngle = @hasDecl(XRCylinderLayerImpl, "get_centralAngle"),
-        .set_centralAngle = @hasDecl(XRCylinderLayerImpl, "set_centralAngle"),
-        .get_aspectRatio = @hasDecl(XRCylinderLayerImpl, "get_aspectRatio"),
-        .set_aspectRatio = @hasDecl(XRCylinderLayerImpl, "set_aspectRatio"),
+        .get_space = false, // XRCylinderLayerImpl.get_space is a NotImplemented stub
+        .set_space = false, // XRCylinderLayerImpl.set_space is a NotImplemented stub
+        .get_transform = false, // XRCylinderLayerImpl.get_transform is a NotImplemented stub
+        .set_transform = false, // XRCylinderLayerImpl.set_transform is a NotImplemented stub
+        .get_radius = false, // XRCylinderLayerImpl.get_radius is a NotImplemented stub
+        .set_radius = false, // XRCylinderLayerImpl.set_radius is a NotImplemented stub
+        .get_centralAngle = false, // XRCylinderLayerImpl.get_centralAngle is a NotImplemented stub
+        .set_centralAngle = false, // XRCylinderLayerImpl.set_centralAngle is a NotImplemented stub
+        .get_aspectRatio = false, // XRCylinderLayerImpl.get_aspectRatio is a NotImplemented stub
+        .set_aspectRatio = false, // XRCylinderLayerImpl.set_aspectRatio is a NotImplemented stub
         .get_onredraw = true,
         .set_onredraw = true,
     };

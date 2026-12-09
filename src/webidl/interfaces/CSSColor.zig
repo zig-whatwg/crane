@@ -244,12 +244,12 @@ pub const CSSColor = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_colorSpace = @hasDecl(CSSColorImpl, "get_colorSpace"),
-        .set_colorSpace = @hasDecl(CSSColorImpl, "set_colorSpace"),
-        .get_channels = @hasDecl(CSSColorImpl, "get_channels"),
-        .set_channels = @hasDecl(CSSColorImpl, "set_channels"),
-        .get_alpha = @hasDecl(CSSColorImpl, "get_alpha"),
-        .set_alpha = @hasDecl(CSSColorImpl, "set_alpha"),
+        .get_colorSpace = false, // CSSColorImpl.get_colorSpace is a NotImplemented stub
+        .set_colorSpace = false, // CSSColorImpl.set_colorSpace is a NotImplemented stub
+        .get_channels = false, // CSSColorImpl.get_channels is a NotImplemented stub
+        .set_channels = false, // CSSColorImpl.set_channels is a NotImplemented stub
+        .get_alpha = false, // CSSColorImpl.get_alpha is a NotImplemented stub
+        .set_alpha = false, // CSSColorImpl.set_alpha is a NotImplemented stub
         .call_constructor = @hasDecl(CSSColorImpl, "call_constructor"),
     };
 };

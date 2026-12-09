@@ -546,12 +546,12 @@ pub const Range = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_commonAncestorContainer = @hasDecl(RangeImpl, "get_commonAncestorContainer"),
-        .call_getClientRects = @hasDecl(RangeImpl, "call_getClientRects"),
+        .call_getClientRects = false, // RangeImpl.call_getClientRects is a NotImplemented stub
         .call_setEnd = @hasDecl(RangeImpl, "call_setEnd"),
         .call_setStartBefore = @hasDecl(RangeImpl, "call_setStartBefore"),
         .call_setEndAfter = @hasDecl(RangeImpl, "call_setEndAfter"),
         .call_selectNodeContents = @hasDecl(RangeImpl, "call_selectNodeContents"),
-        .call_getBoundingClientRect = @hasDecl(RangeImpl, "call_getBoundingClientRect"),
+        .call_getBoundingClientRect = false, // RangeImpl.call_getBoundingClientRect is a NotImplemented stub
         .call_insertNode = @hasDecl(RangeImpl, "call_insertNode"),
         .call_cloneContents = @hasDecl(RangeImpl, "call_cloneContents"),
         .call_createContextualFragment = @hasDecl(RangeImpl, "call_createContextualFragment"),

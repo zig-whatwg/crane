@@ -32,5 +32,5 @@ pub fn get_webdriver(instance: *runtime.Instance) anyerror!bool {
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .get_webdriver = @hasDecl(NavigatorAutomationInformationImpl, "get_webdriver"),
+    .get_webdriver = false, // NavigatorAutomationInformationImpl.get_webdriver is a NotImplemented stub
 };

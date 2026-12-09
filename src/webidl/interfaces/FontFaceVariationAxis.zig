@@ -202,10 +202,10 @@ pub const FontFaceVariationAxis = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(FontFaceVariationAxisImpl, "get_name"),
-        .get_axisTag = @hasDecl(FontFaceVariationAxisImpl, "get_axisTag"),
-        .get_minimumValue = @hasDecl(FontFaceVariationAxisImpl, "get_minimumValue"),
-        .get_maximumValue = @hasDecl(FontFaceVariationAxisImpl, "get_maximumValue"),
-        .get_defaultValue = @hasDecl(FontFaceVariationAxisImpl, "get_defaultValue"),
+        .get_name = false, // FontFaceVariationAxisImpl.get_name is a NotImplemented stub
+        .get_axisTag = false, // FontFaceVariationAxisImpl.get_axisTag is a NotImplemented stub
+        .get_minimumValue = false, // FontFaceVariationAxisImpl.get_minimumValue is a NotImplemented stub
+        .get_maximumValue = false, // FontFaceVariationAxisImpl.get_maximumValue is a NotImplemented stub
+        .get_defaultValue = false, // FontFaceVariationAxisImpl.get_defaultValue is a NotImplemented stub
     };
 };

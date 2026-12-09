@@ -210,8 +210,8 @@ pub const BarcodeDetector = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_static_getSupportedFormats = @hasDecl(BarcodeDetectorImpl, "call_static_getSupportedFormats"),
-        .call_detect = @hasDecl(BarcodeDetectorImpl, "call_detect"),
+        .call_static_getSupportedFormats = false, // BarcodeDetectorImpl.call_static_getSupportedFormats is a NotImplemented stub
+        .call_detect = false, // BarcodeDetectorImpl.call_detect is a NotImplemented stub
         .call_constructor = @hasDecl(BarcodeDetectorImpl, "call_constructor"),
     };
 };

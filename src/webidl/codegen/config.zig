@@ -23,6 +23,14 @@ pub const CodegenConfig = struct {
     /// All subdirectories will be created under this root
     dest_root: ?[]const u8 = null,
 
+    /// The hand-written impls codegen reads to tell a whole-body
+    /// NotImplemented stub from an implementation (GH #216, stubs.zig):
+    /// `<dest_root>/impls` unless given. codegen-check regenerates into a
+    /// scratch dest-root and so names the committed tree's impls here
+    /// (drift.zig).
+    impls_source: ?[]const u8 = null,
+    cached_impls_source_path: ?[]const u8 = null,
+
     // Cached computed paths (allocated from dest_root)
     cached_interfaces_path: ?[]const u8 = null,
     cached_typedefs_path: ?[]const u8 = null,
@@ -50,6 +58,20 @@ pub const CodegenConfig = struct {
         if (self.cached_namespaces_path) |path| self.allocator.free(path);
         if (self.cached_impls_path) |path| self.allocator.free(path);
         if (self.cached_mixins_path) |path| self.allocator.free(path);
+        if (self.cached_impls_source_path) |path| self.allocator.free(path);
+    }
+
+    /// The directory of hand-written impls codegen reads for stubs
+    /// (`impls_source`, else `<dest_root>/impls`); null with neither.
+    pub fn getImplsSourcePath(self: *CodegenConfig) !?[]const u8 {
+        if (self.impls_source) |path| return path;
+        if (self.cached_impls_source_path) |path| return path;
+        if (self.dest_root) |root| {
+            const path = try std.fs.path.join(self.allocator, &.{ root, "impls" });
+            self.cached_impls_source_path = path;
+            return path;
+        }
+        return null;
     }
 
     /// Get the interfaces path from dest_root

@@ -179,6 +179,6 @@ pub const LaunchParams = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_targetURL = @hasDecl(LaunchParamsImpl, "get_targetURL"),
-        .get_files = @hasDecl(LaunchParamsImpl, "get_files"),
+        .get_files = false, // LaunchParamsImpl.get_files is a NotImplemented stub
     };
 };

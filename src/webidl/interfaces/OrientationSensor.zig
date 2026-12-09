@@ -203,6 +203,6 @@ pub const OrientationSensor = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_quaternion = @hasDecl(OrientationSensorImpl, "get_quaternion"),
-        .call_populateMatrix = @hasDecl(OrientationSensorImpl, "call_populateMatrix"),
+        .call_populateMatrix = false, // OrientationSensorImpl.call_populateMatrix is a NotImplemented stub
     };
 };

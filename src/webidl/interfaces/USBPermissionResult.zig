@@ -209,7 +209,7 @@ pub const USBPermissionResult = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_devices = @hasDecl(USBPermissionResultImpl, "get_devices"),
-        .set_devices = @hasDecl(USBPermissionResultImpl, "set_devices"),
+        .get_devices = false, // USBPermissionResultImpl.get_devices is a NotImplemented stub
+        .set_devices = false, // USBPermissionResultImpl.set_devices is a NotImplemented stub
     };
 };

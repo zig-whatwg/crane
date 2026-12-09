@@ -194,8 +194,8 @@ pub const MediaKeys = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_setServerCertificate = @hasDecl(MediaKeysImpl, "call_setServerCertificate"),
-        .call_createSession = @hasDecl(MediaKeysImpl, "call_createSession"),
-        .call_getStatusForPolicy = @hasDecl(MediaKeysImpl, "call_getStatusForPolicy"),
+        .call_setServerCertificate = false, // MediaKeysImpl.call_setServerCertificate is a NotImplemented stub
+        .call_createSession = false, // MediaKeysImpl.call_createSession is a NotImplemented stub
+        .call_getStatusForPolicy = false, // MediaKeysImpl.call_getStatusForPolicy is a NotImplemented stub
     };
 };

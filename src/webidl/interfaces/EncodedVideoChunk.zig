@@ -265,11 +265,11 @@ pub const EncodedVideoChunk = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(EncodedVideoChunkImpl, "get_type"),
-        .get_timestamp = @hasDecl(EncodedVideoChunkImpl, "get_timestamp"),
+        .get_type = false, // EncodedVideoChunkImpl.get_type is a NotImplemented stub
+        .get_timestamp = false, // EncodedVideoChunkImpl.get_timestamp is a NotImplemented stub
         .get_duration = @hasDecl(EncodedVideoChunkImpl, "get_duration"),
-        .get_byteLength = @hasDecl(EncodedVideoChunkImpl, "get_byteLength"),
-        .call_copyTo = @hasDecl(EncodedVideoChunkImpl, "call_copyTo"),
+        .get_byteLength = false, // EncodedVideoChunkImpl.get_byteLength is a NotImplemented stub
+        .call_copyTo = false, // EncodedVideoChunkImpl.call_copyTo is a NotImplemented stub
         .call_constructor = @hasDecl(EncodedVideoChunkImpl, "call_constructor"),
     };
 };

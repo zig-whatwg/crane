@@ -185,6 +185,6 @@ pub const EXT_polygon_offset_clamp = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_polygonOffsetClampEXT = @hasDecl(EXT_polygon_offset_clampImpl, "call_polygonOffsetClampEXT"),
+        .call_polygonOffsetClampEXT = false, // EXT_polygon_offset_clampImpl.call_polygonOffsetClampEXT is a NotImplemented stub
     };
 };
