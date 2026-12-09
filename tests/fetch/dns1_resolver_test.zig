@@ -62,6 +62,7 @@ const NetworkRequest = network.NetworkRequest;
 const NetworkResponse = network.NetworkResponse;
 const NetworkError = network.NetworkError;
 const LoopbackListener = @import("loopback_listener").LoopbackListener;
+const kit = @import("kit_curl_share");
 
 const quick_name = "quick.dns1.test";
 const held_name = "held.dns1.test";
@@ -473,4 +474,8 @@ test "a Browser's network ends without waiting for a lookup in flight, and the l
         if (clock.monotonicMillis() >= deadline) return error.AbandonedLookupKeptItsDescriptors;
         clock.sleep(std.time.ns_per_ms);
     }
+}
+
+test "kit/curl's quick-exit option is curl.h's CURLOPT_QUICK_EXIT" {
+    try testing.expectEqual(@as(c_uint, curl.c.CURLOPT_QUICK_EXIT), kit.options.CURLOPT_QUICK_EXIT);
 }
