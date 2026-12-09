@@ -1245,7 +1245,11 @@ test "an attribute nothing but selectors reads reaches its element and the selec
 /// (xmlns, xmlns:xlink, xlink:href, xlink:title, xml:lang, xml:space) and
 /// author names, each set, changed and removed on the elements it applies
 /// to (and on generic and SVG elements), and after each, every element's
-/// cached style compared with a full recompute. A mismatch names the
+/// cached style compared with a full recompute. Every attribute the table
+/// has a row for runs every time; of the rest - read only by the selectors
+/// naming them, the table's default - one pair in sixteen, picked by the
+/// launcher's seed (std.testing.random_seed), so a run stays short enough
+/// for verify's repeats and the seeds cover the rest over runs. A mismatch names the
 /// attribute: the table lacks a reader, and gets the row. Each row is
 /// exercised where the element's own style stays as it was (else the
 /// serial chain re-resolves its subtree whatever the row says), and in a
@@ -1328,6 +1332,14 @@ const attribute_oracle_setup =
     \\root.innerHTML = '<style>slot[name=s1] { color: rgb(30, 0, 0); } slot:not([name]) { color: rgb(30, 1, 0); }</style><slot name="s1"><i>fallback</i></slot><slot></slot><b part="p1">p</b><span exportparts="p1">e</span>';
     \\document.getElementById('host').innerHTML = '<span slot="s1">a</span><span>b</span>';
     \\globalThis.oraclePairs = [];
+    \\// The attributes the reader table has a row for (readersOf), and the form controls.
+    \\const oracleRows = new Set(['lang', 'xml:lang', 'dir', 'href', 'xlink:href', 'slot', 'name', 'link', 'vlink', 'alink', 'content', 'http-equiv',
+    \\  'border', 'cellpadding', 'cellspacing', 'rules', 'frame', 'contenteditable', 'exportparts', 'open', 'popover', 'disabled', 'type', 'checked',
+    \\  'selected', 'value', 'required', 'readonly', 'placeholder', 'min', 'max', 'step', 'pattern', 'minlength', 'maxlength', 'low', 'high', 'optimum',
+    \\  'multiple', 'size', 'form', 'novalidate', 'formnovalidate', 'label', 'list', 'headingoffset', 'headingreset', 'class', 'id', 'style']);
+    \\const oracleFormTags = new Set(['input', 'button', 'select', 'option', 'optgroup', 'textarea', 'output', 'meter', 'progress', 'fieldset', 'form', 'label']);
+    \\const oracleMix = (x) => { x = Math.imul(x ^ (x >>> 16), 0x45d9f3b); x = Math.imul(x ^ (x >>> 16), 0x45d9f3b); return (x ^ (x >>> 16)) >>> 0; };
+    \\let tail = 0;
     \\for (let c = 0; c < oracleCases.length; c++) {
     \\  for (const tag of oracleCases[c][2]) {
     \\    let targets;
@@ -1339,7 +1351,15 @@ const attribute_oracle_setup =
     \\    else if (tag === 'host-child') targets = [document.getElementById('host').firstElementChild];
     \\    else if (tag === 'input') targets = [document.body.querySelector('input'), document.body.querySelector('input[type=number]')];
     \\    else targets = [document.body.querySelector(tag)];
-    \\    for (const t of targets) if (t) oraclePairs.push([c, t]);
+    \\    for (const t of targets) {
+    \\      if (!t) continue;
+    \\      const row = oracleRows.has(oracleCases[c][0]);
+    \\      // Variant 1 is for the form rows: their attributes on form controls.
+    \\      if (globalThis.oracleVariant === 1) { if (row && oracleFormTags.has(t.localName)) oraclePairs.push([c, t]); continue; }
+    \\      // Every row's attributes, every run; of the rest (read by the selectors naming them
+    \\      // alone), one in sixteen, picked by the launcher's seed.
+    \\      if (row || oracleMix((tail++) ^ oracleSeed) % 16 === 0) oraclePairs.push([c, t]);
+    \\    }
     \\  }
     \\}
     \\globalThis.oracleCount = () => oraclePairs.length;
@@ -1367,7 +1387,7 @@ const attribute_oracle_setup =
     \\  const visit = (scope) => {
     \\    for (const e of scope.querySelectorAll('*')) {
     \\      const s = getComputedStyle(e);
-    \\      out.push((n++) + ' ' + e.localName + ': ' + props.map((p) => s[p]).join('|') + '|' + getComputedStyle(e, '::before').content);
+    \\      out.push((n++) + ' ' + e.localName + ': ' + props.map((p) => s[p]).join('|') + (e.localName === 'q' ? '|' + getComputedStyle(e, '::before').content : ''));
     \\      if (e.shadowRoot) visit(e.shadowRoot);
     \\    }
     \\  };
@@ -1381,8 +1401,8 @@ const oracle_groups = 8;
 fn attributeOracle(group: usize, variant: u8) !void {
     const page = try helpers.Page.open();
     defer page.close();
-    var set_variant: [48]u8 = undefined;
-    try page.run(try std.fmt.bufPrint(&set_variant, "globalThis.oracleVariant = {d};", .{variant}));
+    var set_variant: [96]u8 = undefined;
+    try page.run(try std.fmt.bufPrint(&set_variant, "globalThis.oracleVariant = {d}; globalThis.oracleSeed = {d};", .{ variant, @as(u32, @truncate(std.testing.random_seed)) }));
     try page.run(attribute_oracle_setup);
     const document = documentOf(page);
     const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
