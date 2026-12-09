@@ -104,6 +104,20 @@ Fetch.disable stay on the page session.
   HTTP-network-or-cache fetch's prompt at the auth stage, in both fetch drivers (the event loop's
   and the blocking one's); ids are Chrome's `interception-job-<job>.<redirects>`.
 
+## Cookies (cookies.zig, domains/network.zig, domains/storage.zig)
+
+- Network.getCookies, getAllCookies, setCookie, setCookies, deleteCookies and clearBrowserCookies
+  run on a page session's Browser thread, on its jar (`Browser.cookie_jar`: the Profile's where
+  Browsers share one). Storage.getCookies, setCookies and clearCookies run on the devtools thread
+  for the browser session and a page's (a page's means the DEFAULT context, as Chrome's
+  StorageHandler), and reach the named context's jar through a task on its Browser's thread.
+- Every read and write goes through the jar's own "Store a Cookie" and "Retrieve Cookies" under
+  its lock, so what a client sets is what pages and requests see, and every change reaches
+  cookieStore's change events. cookies.zig reproduces Chrome's MakeCookieFromProtocolValues and
+  CreateSanitizedCookie for what a CookieParam may be, and its errors.
+- setCookie and setCookies read their params raw (`dispatchRaw`): Chrome takes a sameSite or
+  priority it does not know as the default.
+
 What the dispatcher answers (dispatch.zig): no function for the command and no `dispatchRaw`
 taking it - -32601 "'Page.foo' wasn't found" (Chrome's text); params that do not parse - -32602
 "Invalid parameters" with the reason; `return session.fail("No frame with given id found")` -
