@@ -1206,6 +1206,12 @@ perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concu
   median 115%, footprint peak 474 and 379 MB); a limit of 5 1,618 and 1,193 ms (wall 11.5 and 9.4 s,
   CPU median 344% and 256%, peak 653 and 486 MB); a context per page 1,764 ms; Chrome 157 403 ms
   (peak 1,531 MB). The rest of the gap to Chrome is each page's own cost (style recalculation).
+  Two runs loaded 19 of 20 pages: the first limit-1 round's bandcamp.com and the context-per-page
+  run's goodreads.com each ran out the 20 s timeout with `document.readyState` "interactive" - no
+  error and no crash (their browser logs hold only "Navigation aborted (stopped)" lines, from tabs
+  closing). That is GH #119, the load event that never fires on those two sites, which section 1's
+  runs found at main in every mode - not the pool: one failure was at the default limit, the other
+  with a Browser per page.
 
 ## /performance/
 
