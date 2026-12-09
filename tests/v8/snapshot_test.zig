@@ -113,7 +113,7 @@ test "snapshot validation - invalid data" {
 //     const allocator = std.testing.allocator;
 //
 //     // Check if snapshot file exists
-//     const snapshot_path = "whatwg_snapshot.bin";
+//     const snapshot_path = "crane_snapshot.bin";
 //     const io = std.testing.io;
 //     std.Io.Dir.cwd().access(io, snapshot_path, .{}) catch |err| {
 //         std.log.warn("Skipping snapshot test - file not found: {}", .{err});

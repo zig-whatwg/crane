@@ -797,7 +797,7 @@ pub const Resolved = struct { ... };                      // what this build lin
 pub fn resolve(b: *std.Build, target: std.Build.ResolvedTarget, options: Options) Resolution(Resolved)
 pub fn link(b: *std.Build, module: *std.Build.Module, resolved: *const Resolved, request: LinkRequest) void
 pub fn cxxLibrary(b: *std.Build, resolved: *const Resolved) ?CxxLibrary   // the C++ standard library the product holds
-pub fn addStartupData(b: *std.Build, options: Options, request: StartupRequest) ?*std.Build.Step   // what a program reads beside itself
+pub fn addStartupData(b: *std.Build, options: Options, request: StartupRequest) ?*std.Build.Step   // what a program starts from, built into it
 pub const facts: Facts = .{ ... };                        // what the neutral build asks about the adapter
 ```
 
@@ -843,7 +843,7 @@ modules it imports in the order they are added, which is part of every
 compile that takes the module - with `engineless` (the facade is compiled
 against the adapter with nothing linked), `build_tests` (the std-only files
 of its build side that hold tests: the V8 adapter's `build/archives.zig` and
-`build/snapshot_generator_mode.zig`), `words` (what `lint-build` looks for in
+`build/snapshot_generator_mode.zig` and `build/product_startup.zig`), `words` (what `lint-build` looks for in
 neutral files), `tests` (the adapter's own test directory - `dir`, the `-Dspec`
 value that selects it, what its test root `imports` by name and in order, its
 row of launcher settings, and `late_start`, the tests that run again with the
@@ -851,16 +851,28 @@ engine started late: tests/v8's are the V8 adapter's), `startup` (the import
 name under which those tests reach this build's startup data) and
 `debug_scope` (the scope `-Ddebug-scope` names for the adapter's own debug
 output). `addStartupData` makes the startup data - what every program that
-runs the engine reads beside itself when it starts, made by this build: for
-V8, Crane's heap snapshot, with its generator and the steps `snapshot-generator`
-and `snapshot` - and returns its install, which the console, gc_bench and both
-WPT runners wait for; `engine.startupTestOptions(b)` makes, before the tests
-are wired, the options module through which the adapter's tests get their
-copy - and, as `startup_data`, the test graph's browser module, whose Browsers
-restore it when given no snapshot path; an engine with no startup data answers
-null. The request's `inputs` list is where the adapter names every file of it
-a program reads when it starts (for V8 the tests' copy and the installed
-one): the root build makes each an input of every Run step that runs an
+runs the engine starts from, made by this build: for V8, Crane's heap
+snapshot, with its generator and the steps `snapshot-generator` and
+`snapshot` - and builds it into every product (GitHub #211): the request's
+`products` (`ProductStartup`, made by `engine.startupProducts(b)` before the
+products' graphs, whose browser modules import its module as
+`startup_data`) takes the file the adapter's generator wrote for the build's
+target (`embed`: an anonymous import its engine-neutral root,
+`src/runtime/engine_startup_data.zig`, embeds aligned), or why the products
+carry none (`none`: a target of another OS, whose generator the build machine
+cannot run; an engine with no startup data, which `startupProducts` says
+itself) - exactly one of the two, or the products do not compile. A copied or
+moved binary starts with it, as V8's d8 and Node start from their embedded
+blobs (mksnapshot's `DefaultSnapshotBlob`, Node's
+`SnapshotBuilder::GetEmbeddedSnapshotData`). It returns the `snapshot` step's
+install (a file a host may pass as an explicit override), which no product
+waits for. `engine.startupTestOptions(b)` makes, before the tests are wired,
+the options module through which the adapter's tests get their copy, by path
+- and, as `startup_data`, the test graph's browser module, whose Browsers
+restore it when given no snapshot path; an engine with no startup data
+answers null. The request's `inputs` list is where the adapter names every
+file of it a program reads when it starts (for V8 the tests' copy and the
+products' one): the root build makes each an input of every Run step that runs an
 executable the engine was linked into (`declareStartupInputs`, held by
 `check-startup-inputs`), so a step whose executable did not change runs again
 when the startup data did, instead of replaying a result made with another
