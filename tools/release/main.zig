@@ -38,7 +38,8 @@
 //! information does not either), builds each target where it is
 //! built (tools/release/targets.zig: the Linux ones here, the macOS ones on
 //! the macOS host over ssh, with this tool built there from the same
-//! commit), checks and runs each binary there (`build-target`), gathers the
+//! commit; a dry run takes whichever macOS host of CRANE_MAC_HOSTS is free,
+//! tools/release/nightly_hold.zig `chooseMac`), checks and runs each binary there (`build-target`), gathers the
 //! assets and their SHA256SUMS in ~/crane-release-assets/builds/<tag>/,
 //! publishes the GitHub pre-release with notes that say how each asset was
 //! checked and never which machine built it (tools/release/notes.zig), and prunes (tools/release/retention.zig:
@@ -522,6 +523,23 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
     const staging = try std.fmt.allocPrint(c.arena, "{s}/{s}.staging", .{ c.paths.builds, tag });
     Io.Dir.cwd().deleteTree(io, staging) catch {};
     try Io.Dir.cwd().createDirPath(io, staging);
+
+    // A dry run's macOS host (lane drain1, [ruling drain1-5]): of the hosts
+    // CRANE_MAC_HOSTS names, the ready one that no nightly or other dry run
+    // holds and whose running window ends first. The nightly keeps its own.
+    for (chosen.items) |t| if (t.builder == .macos) {
+        if (c.env.get(nightly_hold.mac_hosts_env)) |list| {
+            if (!c.dry_run) {
+                c.log.line("{s} is read by a dry run only; the nightly builds the macOS targets on {s}", .{ nightly_hold.mac_hosts_env, c.mac_host });
+            } else {
+                c.mac_host = chooseDryRunMac(c, list) catch |err| {
+                    c.log.line("=== no macOS host can take the dry run's macOS targets ({t}): nothing was built ===", .{err});
+                    return 1;
+                };
+            }
+        }
+        break;
+    };
 
     // The Mac phase runs on a thread of its own with its own arena; the log
     // is shared (one line at a time).
@@ -1017,13 +1035,35 @@ fn field(record: []const u8, key: []const u8) ?[]const u8 {
     return null;
 }
 
+/// The pinned Zig on a macOS build host, as its shell names it.
+const mac_zig = "$HOME/crane-toolchains/zig-0.17.1-dev+77c319a0f0/bin/zig";
+
+/// A dry run's macOS host (nightly_hold.chooseMac): each host of `list`
+/// probed over ssh (nightly_hold.macProbeScript), every answer logged, the
+/// choice returned; error.NoMacHost when none can take the dry run.
+fn chooseDryRunMac(c: *Context, list: []const u8) ![]const u8 {
+    const hosts = try nightly_hold.macCandidates(c.arena, list);
+    if (hosts.len == 0) return error.NoMacHost;
+    const script = try nightly_hold.macProbeScript(c.arena, c.paths.root_dir, mac_zig, engine_version);
+    const command = try remote_shell.bashCommand(c.arena, script);
+    const probes = try c.arena.alloc(nightly_hold.MacProbe, hosts.len);
+    for (hosts, probes) |h, *p| {
+        const out: []const u8 = if (std.process.run(c.arena, c.io, .{ .argv = &.{ "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", h, command } })) |r| r.stdout else |_| "";
+        p.* = nightly_hold.parseMacProbe(h, out);
+    }
+    c.log.line("dry run: the macOS hosts ({s}): {s}", .{ nightly_hold.mac_hosts_env, try nightly_hold.macSummary(c.arena, probes) });
+    const host = nightly_hold.chooseMac(probes, c.mac_host) orelse return error.NoMacHost;
+    c.log.line("dry run: the macOS targets build on {s}; its window queue is held from the Mac phase's start, as the nightly's is", .{host});
+    return host;
+}
+
 /// The macOS targets are built on the macOS host, by this tool built there
 /// from the same commit, and their assets copied back. There, too, each
 /// build holds a pool build slot: the tool's own build under the previous
 /// build of the tool (`slot-exec`, run from a copy so the build can replace
 /// it), then `build-target`, which takes its own.
 fn buildOnMac(c: *Context, t: targets.Target, tag: []const u8, full_sha: []const u8, short_sha: []const u8, staging: []const u8) !void {
-    const zig = "$HOME/crane-toolchains/zig-0.17.1-dev+77c319a0f0/bin/zig";
+    const zig = mac_zig;
     const remote = try std.fmt.allocPrint(c.arena,
         \\set -e
         \\export CRANE_RELEASE_ROOT={s}
@@ -1816,5 +1856,5 @@ fn prepareRoot(c: *Context) !void {
     // CRANE_RELEASE_V8: another directory of <version>/<target>-static
     // archives (a proof build on a host that is not a release host).
     const engine_dir = c.env.get("CRANE_RELEASE_V8") orelse try std.fs.path.join(c.arena, &.{ c.paths.assets, "v8" });
-    try targets.prepareRoot(io, r, lib_dir, engine_dir, c.dry_run, c.log);
+    try targets.prepareRoot(io, r, lib_dir, engine_dir, c.log);
 }

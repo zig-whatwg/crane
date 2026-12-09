@@ -198,7 +198,7 @@ test "a dry run makes a fresh release root as the nightly does: both links and t
     const lib_dir = try std.fs.path.join(a, &.{ base, "toolchain/lib/zig" });
     const engine_dir = try std.fs.path.join(a, &.{ base, "assets/v8" });
     var log: RootLog = .{ .arena = a };
-    try targets.prepareRoot(testing.io, root, lib_dir, engine_dir, true, &log);
+    try targets.prepareRoot(testing.io, root, lib_dir, engine_dir, &log);
     var buffer: [std.fs.max_path_bytes]u8 = undefined;
     const n_lib = try std.Io.Dir.cwd().readLink(testing.io, root.zig_lib, &buffer);
     try testing.expectEqualStrings(lib_dir, buffer[0..n_lib]);
@@ -209,8 +209,8 @@ test "a dry run makes a fresh release root as the nightly does: both links and t
     try testing.expectEqual(@as(usize, 2), log.lines.items.len);
     // A second run finds both links right and names neither.
     log.lines.clearRetainingCapacity();
-    try targets.prepareRoot(testing.io, root, lib_dir, engine_dir, true, &log);
+    try targets.prepareRoot(testing.io, root, lib_dir, engine_dir, &log);
     try testing.expectEqual(@as(usize, 0), log.lines.items.len);
     // A relative target is refused: the link would be read from the root.
-    try testing.expectError(error.RelativeLinkTarget, targets.prepareRoot(testing.io, root, "toolchain/lib/zig", engine_dir, true, &log));
+    try testing.expectError(error.RelativeLinkTarget, targets.prepareRoot(testing.io, root, "toolchain/lib/zig", engine_dir, &log));
 }

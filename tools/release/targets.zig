@@ -213,7 +213,10 @@ pub const Root = struct {
 /// `engine_dir`, each to an absolute path (a relative one would be read from
 /// the root, not from where the run started: error.RelativeLinkTarget), then
 /// its caches. `log.line(fmt, args)` names each link it makes or changes.
-pub fn prepareRoot(io: std.Io, r: Root, lib_dir: []const u8, engine_dir: []const u8, dry_run: bool, log: anytype) !void {
+/// A dry run prepares the root as the nightly does (lane drain1): it builds
+/// exactly as the nightly does, and on a fresh root - a Linux pool host's
+/// first dry run - nothing else makes the links.
+pub fn prepareRoot(io: std.Io, r: Root, lib_dir: []const u8, engine_dir: []const u8, log: anytype) !void {
     for ([_][2][]const u8{ .{ r.zig_lib, lib_dir }, .{ r.engine_link, engine_dir } }) |link| {
         if (!std.fs.path.isAbsolute(link[1])) {
             log.line("crane_release: {s} would link to the relative path {s}: refused", .{ link[0], link[1] });
@@ -224,10 +227,8 @@ pub fn prepareRoot(io: std.Io, r: Root, lib_dir: []const u8, engine_dir: []const
             if (std.mem.eql(u8, buffer[0..n], link[1])) continue;
         } else |_| {}
         log.line("release root: {s} -> {s}", .{ link[0], link[1] });
-        if (dry_run) continue;
         try std.Io.Dir.cwd().symLinkAtomic(io, link[1], link[0], .{ .is_directory = true });
     }
-    if (dry_run) return;
     try std.Io.Dir.cwd().createDirPath(io, r.caches);
     try std.Io.Dir.cwd().createDirPath(io, r.global_cache);
 }
