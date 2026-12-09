@@ -780,7 +780,7 @@ test "every Crane test the worklist lists is a test by WPT's rules, and no helpe
             bad += 1;
             continue;
         };
-        const kind = wpt_manifest.sourceType(path, contents);
+        const kind = try wpt_manifest.sourceTypeOfFile(arena, path, contents);
         if (!kind.isWorklistTest()) {
             std.debug.print("the worklist lists {s}, which WPT's rules make {t}, not a test\n", .{ path, kind });
             bad += 1;
@@ -797,14 +797,18 @@ test "a checked-out WPT tree's every Crane test is in the worklist" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const io = testing.io;
-    // Only a checkout of the submodule (CI's, a clone's) holds exactly the
-    // committed crane/. A pool mirror shares the host's one live tree, where
-    // lanes park uncommitted Crane tests and the additive sync keeps renamed
-    // ones: there the worklist cannot be judged complete.
-    std.Io.Dir.cwd().access(io, wpt_root ++ "/.git", .{}) catch {
-        std.debug.print("crane worklist completeness: {s} is not a git checkout of the WPT submodule (a shared tree holds other lanes' uncommitted Crane tests): skipped\n", .{wpt_root});
+    // Only a checkout of the submodule holds exactly the committed crane/:
+    // CI's (actions/checkout with submodules: recursive) and a clone's, whose
+    // tests/wpt/.git is the gitfile a submodule gets. A pool host's one live
+    // tree, which every mirror links, is a clone of the fork of its own (its
+    // .git a directory) into which lanes' uncommitted Crane tests are synced,
+    // and the additive sync keeps renamed ones: there the worklist cannot be
+    // judged complete.
+    const git = std.Io.Dir.cwd().statFile(io, wpt_root ++ "/.git", .{}) catch null;
+    if (git == null or git.?.kind != .file) {
+        std.debug.print("crane worklist completeness: {s} is not a submodule checkout (no .git file; a shared tree holds other lanes' uncommitted Crane tests): skipped\n", .{wpt_root});
         return error.SkipZigTest;
-    };
+    }
     const worklist = try std.Io.Dir.cwd().readFileAlloc(io, worklist_path, arena, .limited(16 << 20));
     var in_worklist: std.StringHashMapUnmanaged(void) = .empty;
     var lines = std.mem.splitScalar(u8, worklist, '\n');
@@ -821,7 +825,7 @@ test "a checked-out WPT tree's every Crane test is in the worklist" {
         const path = try std.fmt.allocPrint(arena, "crane/{s}", .{entry.path});
         std.mem.replaceScalar(u8, path, '\\', '/');
         if (isCraneExclusion(path)) continue;
-        const kind = wpt_manifest.sourceType(path, try readForType(arena, io, path));
+        const kind = try wpt_manifest.sourceTypeOfFile(arena, path, try readForType(arena, io, path));
         if (!kind.isWorklistTest()) continue;
         tests += 1;
         if (!in_worklist.contains(path)) {

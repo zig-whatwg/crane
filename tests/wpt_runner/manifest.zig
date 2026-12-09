@@ -788,9 +788,30 @@ fn xmlFacts(text: []const u8) ?MarkupFacts {
     return f;
 }
 
+/// `sourceType` for a file's bytes as they are on disk: html5lib and the XML
+/// parser decode a file that starts with a UTF-16 byte order mark (two of
+/// Crane's tests, crane/dom1-utf16be-bom-decoded.html and its LE twin), so
+/// such a file is read through a copy whose ASCII characters are bytes again
+/// (every other character becomes '?', which no tag the questions read
+/// holds). A UTF-8 byte order mark is passed over.
+pub fn sourceTypeOfFile(gpa: Allocator, rel_path: []const u8, contents: []const u8) Allocator.Error!SourceType {
+    if (std.mem.startsWith(u8, contents, "\xEF\xBB\xBF")) return sourceType(rel_path, contents[3..]);
+    const be = std.mem.startsWith(u8, contents, "\xFE\xFF");
+    if (!be and !std.mem.startsWith(u8, contents, "\xFF\xFE")) return sourceType(rel_path, contents);
+    const units = (contents.len - 2) / 2;
+    const ascii = try gpa.alloc(u8, units);
+    defer gpa.free(ascii);
+    for (ascii, 0..) |*c, k| {
+        const hi = contents[2 + 2 * k + @intFromBool(!be)];
+        const lo = contents[2 + 2 * k + @intFromBool(be)];
+        c.* = if (hi == 0 and lo < 0x80) lo else '?';
+    }
+    return sourceType(rel_path, ascii);
+}
+
 /// The item type WPT's manifest gives `rel_path` (relative to the WPT root,
 /// '/'-separated), whose bytes are `contents` - read only for a markup file,
-/// as sourcefile.py reads only those.
+/// as sourcefile.py reads only those (decoded: `sourceTypeOfFile`).
 pub fn sourceType(rel_path: []const u8, contents: []const u8) SourceType {
     const slash = std.mem.lastIndexOfScalar(u8, rel_path, '/');
     const dir_path = if (slash) |s| rel_path[0..s] else "";
@@ -1193,6 +1214,24 @@ test "sourceType: an XML file loads the harness only through an XHTML-namespace 
     try t.expectEqual(SourceType.support, sourceType("crane/a.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><script src=\"/resources/testharness.js\"></script>"));
     try t.expectEqual(SourceType.support, sourceType("crane/a.xhtml", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><script src=\"/resources/testharness.js\"></script></html>"));
     try t.expectEqual(SourceType.support, sourceType("crane/a.xml", "<root><p:script xmlns:q=\"http://www.w3.org/1999/xhtml\" src=\"/resources/testharness.js\"/></root>"));
+}
+
+test "sourceTypeOfFile: a page that starts with a UTF-16 byte order mark is read as html5lib decodes it" {
+    const t = std.testing;
+    const page = "<script src=\"/resources/testharness.js\"></script>";
+    var be: [2 + 2 * page.len]u8 = undefined;
+    var le: [2 + 2 * page.len]u8 = undefined;
+    be[0..2].* = .{ 0xFE, 0xFF };
+    le[0..2].* = .{ 0xFF, 0xFE };
+    for (page, 0..) |c, k| {
+        be[2 + 2 * k ..][0..2].* = .{ 0, c };
+        le[2 + 2 * k ..][0..2].* = .{ c, 0 };
+    }
+    try t.expectEqual(SourceType.testharness, try sourceTypeOfFile(t.allocator, "crane/dom1-utf16be-bom-decoded.html", &be));
+    try t.expectEqual(SourceType.testharness, try sourceTypeOfFile(t.allocator, "crane/dom1-utf16le-bom-decoded.html", &le));
+    // The bytes themselves hold no "<script" (a NUL between every two characters).
+    try t.expectEqual(SourceType.support, sourceType("crane/dom1-utf16be-bom-decoded.html", &be));
+    try t.expectEqual(SourceType.testharness, try sourceTypeOfFile(t.allocator, "crane/a.html", "\xEF\xBB\xBF" ++ page));
 }
 
 test "isWorklistTest: the worklist runs testharness tests and crashtests" {
