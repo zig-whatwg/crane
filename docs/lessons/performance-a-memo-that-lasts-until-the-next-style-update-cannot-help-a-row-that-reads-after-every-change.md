@@ -22,4 +22,6 @@ In this document, every forced read runs the marked update, so the memo was clea
 - A second sample at 5985b645b (tip 1829.8 vs base 1647.0 ns/op) left about 150 ns/op in the walk, ~40% of it in std.mem.tokenizeAny, which tests each byte against the delimiter list one by one. ad8bf2e50 splits class lists with one switch per byte (Tokens) and compares the lone key by kind, length and bytes without building one. A pin test for tab, newline, form feed and carriage return lists (6fc238fe9) and a `tokens` probe guard it. The third sample read 1778.8 vs 1680.2 ns/op.
 - The cost pair at ad8bf2e50 (chat3, alone, against main 1dc6e4d86) is within the bar: style.computed-read-toggle time 0.952, instructions 1.007. The new ancestor-toggle rows read 0.207-0.225 and same-class-3000 0.115.
 
+Later in the batch, the memo itself was re-keyed on the event loop's style serial: its first condition, a flag only the rendering update clears, stayed set in documents without animations (debugging-a-flag-only-the-rendering-update-clears-stays-set-in-a-document-without-animations.md).
+
 **Takeaway**: **Ask what clears a cache in the bar's own loop before you build it. A forced read is a style update, so per-update memos reset every iteration. Sample the row first, which takes one short window, and cut the work that every iteration pays.**
