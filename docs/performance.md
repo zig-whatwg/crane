@@ -1130,8 +1130,8 @@ by |r1/r2 - 1| of .008 at the median, .023 at the 90th percentile, .034 at the 9
 `events.add-remove-listener` 1.016 / 1.037 over, `url.anchor-search-get` 1.242 cleared / 1.230 over). A
 row near the bar is read by the window it lands in.
 
-**Proposed, not adopted: confirm a near-bar row in a second read** (queue item 373; it changes the
-bar's verdict rule, so it is the user's to decide). A time or instruction
+**Confirm a near-bar row in a second read: approved by the user 2026-12-09; lands in a follow-up lane
+after this one (queue 373). Not built yet: until it lands, the verdict is read as above.** A time or instruction
 row OVER by the medians at most `bar + .035` (the 95th percentile of that spread: 1.065), or one the
 plain rule reads because the sides share no level (`parser.dom-parser` above), is read again in the
 same window after the verdict - its page alone, `--only=<page> --steps=D,C --launches=full`, a minute or
