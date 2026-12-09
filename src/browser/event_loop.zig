@@ -2302,25 +2302,77 @@ test "the next idle period waits for the current one's deadline" {
 }
 
 test "the next timer brings an idle period's deadline forward" {
-    var loop = try testLoop();
-    defer loop.deinit();
-    var a: TestWindow = .{};
-    const mgr = loop.timer_manager.?;
-    const id = mgr.setTimeout(20, &noop, null);
-    defer _ = mgr.clearTimeout(id);
+    // A Browser clock that stands still until the test moves it: on the real
+    // clock the time between arming a timer and reading `now` is whatever
+    // the host gives the thread (GH #159: a 20 ms stall on a starved host
+    // left the 20 ms timer due, and the idle period it bounds too short to
+    // start - the last case below).
+    const StillClock = struct {
+        ns: u64 = 1_000 * std.time.ns_per_s,
 
-    const now = loop.nowNs();
-    loop.requestIdlePeriod(&a.realm, &TestWindow.start);
-    try testing.expect(loop.startIdlePeriod(now));
-    const end = a.period.end_ns;
-    try testing.expect(end <= now + 20 * std.time.ns_per_ms);
-    try testing.expect(end < now + EventLoop.max_idle_period_ns);
-    // Asked again, the deadline is no later than it was.
-    try testing.expect(loop.idleDeadline(a.period) <= end);
-    // A timer armed during the period, due sooner, brings it forward.
-    const sooner = mgr.setTimeout(1, &noop, null);
-    defer _ = mgr.clearTimeout(sooner);
-    try testing.expect(loop.idleDeadline(a.period) <= loop.nowNs() + 1 * std.time.ns_per_ms);
+        fn monotonic(context: ?*anyopaque) callconv(.c) u64 {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            return self.ns;
+        }
+
+        fn wall(context: ?*anyopaque) callconv(.c) i64 {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            return @intCast(self.ns);
+        }
+
+        /// The test never turns the loop: nothing fast-forwards.
+        fn fastForward(_: ?*anyopaque, _: u64) callconv(.c) bool {
+            return false;
+        }
+
+        fn browserClock(self: *@This()) platform.BrowserClock {
+            return .{ .context = self, .monotonic_now = monotonic, .wall_now = wall, .fast_forward_to = fastForward };
+        }
+
+        fn advanceMs(self: *@This(), ms: u64) void {
+            self.ns += ms * std.time.ns_per_ms;
+        }
+    };
+
+    {
+        var clock: StillClock = .{};
+        var loop = try EventLoop.initWithClock(@ptrFromInt(@alignOf(usize)), testing.allocator, clock.browserClock(), testing.allocator);
+        defer loop.deinit();
+        var a: TestWindow = .{};
+        const mgr = loop.timer_manager.?;
+        const id = mgr.setTimeout(20, &noop, null);
+        defer _ = mgr.clearTimeout(id);
+
+        const now = loop.nowNs();
+        loop.requestIdlePeriod(&a.realm, &TestWindow.start);
+        try testing.expect(loop.startIdlePeriod(now));
+        const end = a.period.end_ns;
+        // computeDeadline: the timer's deadline, sooner than the 50 ms cap.
+        try testing.expectEqual(now + 20 * std.time.ns_per_ms, end);
+        // Asked again, the deadline is no later than it was.
+        try testing.expect(loop.idleDeadline(a.period) <= end);
+        // A timer armed during the period, due sooner, brings it forward.
+        clock.advanceMs(5);
+        const sooner = mgr.setTimeout(1, &noop, null);
+        defer _ = mgr.clearTimeout(sooner);
+        try testing.expectEqual(loop.nowNs() + 1 * std.time.ns_per_ms, loop.idleDeadline(a.period));
+    }
+    {
+        // The timer came due before the period could start: a period that
+        // could not last min_idle_period_ns is delayed ("start an idle
+        // period" step 1) until the timer has run.
+        var clock: StillClock = .{};
+        var loop = try EventLoop.initWithClock(@ptrFromInt(@alignOf(usize)), testing.allocator, clock.browserClock(), testing.allocator);
+        defer loop.deinit();
+        var a: TestWindow = .{};
+        const mgr = loop.timer_manager.?;
+        const id = mgr.setTimeout(20, &noop, null);
+        defer _ = mgr.clearTimeout(id);
+        clock.advanceMs(20);
+        loop.requestIdlePeriod(&a.realm, &TestWindow.start);
+        try testing.expect(!loop.startIdlePeriod(loop.nowNs()));
+        try testing.expectEqual(@as(usize, 0), a.starts);
+    }
 }
 
 test "work a frame long keeps idle periods away for a frame" {
