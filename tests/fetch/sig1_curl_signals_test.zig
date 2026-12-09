@@ -21,8 +21,10 @@
 //! SIGPIPE switching at all (kit/curl curl_build.zig: HAVE_SIGACTION left
 //! undefined), and every handle Crane configures asks curl for no signals
 //! (CURLOPT_NOSIGNAL, kit/curl options.zig `apply`), so curl's alarm-based
-//! DNS timeout (SIGALRM, lib/hostip.c Curl_resolv_timeout - live on macOS,
-//! where curl's resolver is synchronous) is never armed either.
+//! DNS timeout (SIGALRM, lib/hostip.c Curl_resolv_timeout - live wherever
+//! curl's resolver is synchronous, as on macOS until GH #231) is never armed
+//! either. (Every curl Crane builds now resolves on threads of its own, which
+//! compiles that path out: tests/fetch/dns1_resolver_test.zig.)
 //!
 //! Each test reads the disposition from inside curl - a callback curl runs
 //! in the middle of a transfer - and compares it with the process's own. The
@@ -158,8 +160,9 @@ test "a fetch transfer's handle asks curl for no signals: no SIGALRM handler is 
     try testing.expectEqual(@as(c_uint, curl.c.CURLE_COULDNT_CONNECT), curl.easy_perform(transfer.handle));
     try testing.expect(resolve_probe.calls >= 1);
     // Inside the resolve: the process's SIGALRM disposition. A handle that
-    // allows signals, on a curl whose resolver is synchronous (macOS), has
-    // curl's alarmfunc there - and alarm() armed for the process.
+    // allows signals, on a curl whose resolver is synchronous (macOS until
+    // GH #231), has curl's alarmfunc there - and alarm() armed for the
+    // process.
     try testing.expectEqual(before, resolve_probe.seen);
     try testing.expectEqual(before, disposition(.ALRM));
 }
