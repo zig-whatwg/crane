@@ -1015,6 +1015,35 @@ test "class lists split on tabs, newlines, form feeds and carriage returns, on t
     try helpers.onFreshThread(classListsSplitOnAsciiWhitespace);
 }
 
+/// Batch 6 (E): a change under a parent whose style was never resolved -
+/// an element inserted and then filled before any read, as scripts build
+/// content - reaches no cached style: a cached style under the parent would
+/// have resolved the parent first (the lineage), and the parent records no
+/// structure until it is matched (Blink's ContainerNode::ChildrenChanged
+/// checks the ChildrenAffectedBy* flags style recalc sets).
+fn unstyledParentsChangeLocally() !void {
+    const page = try openHasCards("div:empty { outline-color: rgb(1, 2, 3); } .fresh > span:first-child { color: rgb(4, 5, 6); }", "");
+    defer page.close();
+    try expectResolutions(page, "an element filled after its insertion",
+        \\globalThis.fresh = document.createElement('div');
+        \\fresh.className = 'fresh';
+        \\$('feed').append(fresh);
+        \\fresh.textContent = 'x';
+        \\fresh.append(document.createElement('span'));
+        \\fresh.prepend(document.createElement('span'));
+        \\$('card20').clientHeight;
+    , 1, 10);
+    try page.run(
+        \\if (getComputedStyle(fresh).outlineColor === 'rgb(1, 2, 3)') throw new Error('fresh matched :empty');
+        \\if (getComputedStyle(fresh.firstElementChild).color !== 'rgb(4, 5, 6)') throw new Error('first span: ' + getComputedStyle(fresh.firstElementChild).color);
+        \\if (getComputedStyle(fresh.lastElementChild).color === 'rgb(4, 5, 6)') throw new Error('last span matched :first-child');
+    );
+}
+
+test "a change under a parent whose style was never resolved reaches no cached style, to exact values" {
+    try helpers.onFreshThread(unstyledParentsChangeLocally);
+}
+
 fn unchangedValuesReachNoStyle() !void {
     const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
     defer page.close();
