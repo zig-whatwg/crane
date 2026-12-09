@@ -37,6 +37,9 @@ pub const Handlers = struct {
     /// browser session's - and every session's Target and Browser commands -
     /// are this set's (server.zig `devtools_side`).
     pub const Fetch = @import("domains/fetch.zig").BrowserHandlers.Fetch;
+    /// Storage's cookie commands, on the browser session and - routed here
+    /// by server.zig - a page's (domains/storage.zig; GH #229).
+    pub const Storage = @import("domains/storage.zig");
 };
 
 fn serverOf(session: *Session) *Server {

@@ -4,7 +4,10 @@
 //! stop on Ctrl-C (SIGINT) with exit status 0 within `stop_timeout_s` (the
 //! user, 2026-11-26: "the crane bin I should be able to close to ctrl-c").
 //! The same check the release console smoke makes of the repl (AGENTS.md
-//! "Before every commit"), made of the shipped CLI.
+//! "Before every commit"), made of the shipped CLI. And it must start from
+//! the snapshot built into it (GitHub #211): the binary runs from where the
+//! build put it, beside no snapshot file, and a program that says it started
+//! without one fails, however its page ran.
 //!
 //! `prefix` runs it under an emulator (qemu-aarch64 -L <libc>); an x86_64
 //! macOS binary runs under Rosetta with no prefix (the kernel hands it on).
@@ -24,13 +27,27 @@ pub const Result = struct {
     ran: bool,
     /// The exit status after SIGINT; null when it had to be killed.
     exit_status: ?u8,
+    /// The program started from its snapshot: its output never said it
+    /// started without one (`startedWithoutSnapshot`).
+    snapshot: bool,
     /// The banner's first line (`crane <version> (<sha>)`), when printed.
     banner: []const u8,
 
     pub fn passed(r: Result) bool {
-        return r.ran and r.exit_status != null and r.exit_status.? == 0;
+        return r.ran and r.snapshot and r.exit_status != null and r.exit_status.? == 0;
     }
 };
+
+/// What a process says when it starts without a snapshot (browser
+/// process.zig `startOwn`: "starting without a snapshot: <why>"), as every
+/// program before GitHub #211 said it when it found no snapshot file beside
+/// itself.
+pub const without_snapshot = "starting without a snapshot";
+
+/// Whether the smoke's output says the program started without a snapshot.
+pub fn startedWithoutSnapshot(output: []const u8) bool {
+    return std.mem.indexOf(u8, output, without_snapshot) != null;
+}
 
 /// Whether the smoke's output shows the page ran.
 pub fn sawRan(output: []const u8) bool {
@@ -95,7 +112,7 @@ pub fn run(gpa: Allocator, io: Io, prefix: []const []const u8, binary: []const u
     } else child.id = null;
     const text = try readLog(gpa, io, log_path);
     defer gpa.free(text);
-    return .{ .ran = ran or sawRan(text), .exit_status = status, .banner = try gpa.dupe(u8, bannerOf(text)) };
+    return .{ .ran = ran or sawRan(text), .exit_status = status, .snapshot = !startedWithoutSnapshot(text), .banner = try gpa.dupe(u8, bannerOf(text)) };
 }
 
 fn readLog(gpa: Allocator, io: Io, path: []const u8) ![]u8 {

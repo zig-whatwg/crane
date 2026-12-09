@@ -69,6 +69,9 @@ pub fn storeResponseCookies(allocator: Allocator, request: *const InternalReques
         .host = url.host,
         .http_only_allowed = true,
         .same_site_strict_or_lax_allowed = top_level or try sameSiteMode(allocator, request) == .strict_or_less,
+        // The stored cookie's source scheme and port: the response's URL,
+        // as Chromium's CanonicalCookie::Create records them.
+        .source = url.source(.network),
     };
     // 6. For each header of response's header list whose name is
     //    `Set-Cookie` (each processed on its own - they never combine):

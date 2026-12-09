@@ -2077,6 +2077,9 @@ pub fn set_cookie(instance: *runtime.Instance, value: runtime.USVString) anyerro
         .http_only_allowed = false,
         // TODO (cookies lane Q3): consume the same captured site-for-cookies
         // fact here for same_site_strict_or_lax_allowed (RFC 6265bis 5.7.18).
+        // Its source scheme and port: the document's URL, as a script's
+        // cookie records them (cookiestore.CookieSource `script`).
+        .source = target.parts.source(.script),
     });
 }
 

@@ -2,9 +2,9 @@
 //! made, never from one it finds in its working directory (lane snapstamp1,
 //! GitHub #105).
 //!
-//! browser.Process searched zig-out/bin/whatwg_snapshot.bin, then
-//! ./whatwg_snapshot.bin and ../whatwg_snapshot.bin, relative to the
-//! current directory, for every Browser started with no snapshot path. A
+//! browser.Process searched for the snapshot file in zig-out/bin/, then in
+//! ./ and ../, relative to the current directory, for every Browser started
+//! with no snapshot path. A
 //! test run therefore restored whatever build last installed a snapshot
 //! there - on 2026-12-03 another tree's, in a shared pool mirror - or, with
 //! none usable there, started without a snapshot and said nothing. Here the
@@ -24,8 +24,8 @@ test "a test harness's Browser starts from its build's own snapshot, never one i
     // What a working directory may hold: stray blobs at every place the
     // old search looked (zig-out/bin first, then the directory itself).
     try tmp.dir.createDirPath(io, "zig-out/bin");
-    try tmp.dir.writeFile(io, .{ .sub_path = "zig-out/bin/whatwg_snapshot.bin", .data = "a snapshot another build left here" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "whatwg_snapshot.bin", .data = "a snapshot another build left here" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zig-out/bin/crane_snapshot.bin", .data = "a snapshot another build left here" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "crane_snapshot.bin", .data = "a snapshot another build left here" });
 
     const saved = try std.process.currentPathAlloc(io, testing.allocator);
     defer testing.allocator.free(saved);

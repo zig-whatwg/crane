@@ -343,6 +343,9 @@ pub const WebSocketTransport = struct {
                 .host = url.host,
                 .http_only_allowed = true,
                 .same_site_strict_or_lax_allowed = same_site,
+                // Its source scheme and port: the handshake's URL (ws, wss),
+                // as Chromium's CanonicalCookie::Create records them.
+                .source = url.source(.network),
             }) catch |err| {
                 log.warn("handshake Set-Cookie not stored: {s}", .{@errorName(err)});
             };

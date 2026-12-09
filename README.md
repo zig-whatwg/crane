@@ -65,7 +65,7 @@ crane-nightly --version
 On a terminal the [installer](install) opens a menu: Crane's mark, settling as it does on the website, beside a checklist of the nightly's three parts - the program (checked), the C library and the debug symbols, each with its download size - and whether to send crash reports (to the Crane developers' Sentry, with no personal data: under the row it says what a report holds and never holds; see [Crash reports](#crash-reports)). Arrows or `j`/`k` move, Space checks, Enter installs, `q` quits. It finds the newest nightly, picks the assets for this machine (macOS or Linux, arm64 or x86_64; an x86_64 shell under Rosetta gets the arm64 build), names each and its size before downloading it (with curl's progress bar on a terminal), checks each against its release's `SHA256SUMS.txt` before installing any, and puts them in `~/.crane/nightly/<tag>/`:
 
 - the program, `bin/crane-nightly`, linked as `~/.local/bin/crane-nightly` (it never touches a `crane`);
-- the C library (from the `libcrane-<tag>` release): `lib/libcrane.a`, `include/crane.h`, `lib/crane-link.txt`, `lib/whatwg_snapshot.bin`, and `lib/pkgconfig/crane.pc`, which the installer writes from `crane-link.txt`; it prints the `PKG_CONFIG_PATH` line to add (`~/.crane/nightly/current/lib/pkgconfig`), after which `cc app.c $(pkg-config --cflags --libs crane)` builds a C program against it;
+- the C library (from the `libcrane-<tag>` release): `lib/libcrane.a` (the engine's startup snapshot inside it), `include/crane.h`, `lib/crane-link.txt`, and `lib/pkgconfig/crane.pc`, which the installer writes from `crane-link.txt`; it prints the `PKG_CONFIG_PATH` line to add (`~/.crane/nightly/current/lib/pkgconfig`), after which `cc app.c $(pkg-config --cflags --libs crane)` builds a C program against it;
 - the debug symbols, beside the program in `bin/` (`crane-nightly.dSYM` on macOS, `crane-nightly.debug` on Linux), where a crash's backtrace finds them.
 
 When `~/.local/bin` is not on your PATH it prints the line to add; `--modify-path` adds it to your shell's startup file instead. It needs only `sh`, `curl`, `tar` and `sha256sum` or `shasum` (and `stty` for the menu); on any other OS or architecture it says what it found and points to [Building from source](#building-from-source).
@@ -92,15 +92,15 @@ ln -sf "$PWD/crane-$tag-$target/bin/crane-nightly" ~/.local/bin/crane-nightly
 crane-nightly --version                           # crane-nightly 2026-12-03 (<commit>)
 ```
 
-`~/.local/bin` works on macOS too (put it on PATH in `~/.zshrc`), or link into `/opt/homebrew/bin` (Homebrew on Apple silicon) or `/usr/local/bin` (with `sudo`). Keep the extracted directory where it is: `crane-nightly` reads `whatwg_snapshot.bin` (and its debug information, when you install it) from beside the binary the link points to. Nightlies built before the rename ship `bin/crane`: link that file as `crane-nightly` (the installer does). A release, once there is one, installs the same way with `bin/crane` linked as `crane`.
+`~/.local/bin` works on macOS too (put it on PATH in `~/.zshrc`), or link into `/opt/homebrew/bin` (Homebrew on Apple silicon) or `/usr/local/bin` (with `sudo`). The engine's startup snapshot is built into `crane-nightly`, so the binary starts wherever it is copied or moved; keep the extracted directory where it is only for its debug information, when you install it, which a crash trace reads from beside the binary the link points to. Nightlies built before the rename ship `bin/crane`: link that file as `crane-nightly` (the installer does). A release, once there is one, installs the same way with `bin/crane` linked as `crane`.
 
-Each archive holds `bin/crane-nightly` (a release: `bin/crane`), `bin/whatwg_snapshot.bin` (V8's startup snapshot, read from beside the binary or from `../share/crane-nightly/` - a release's `../share/crane/` - in a packaged install), `LICENSE`, `THIRD_PARTY_NOTICES.md` and `BUILD_INFO.txt` (how that asset was built and checked).
+Each archive holds `bin/crane-nightly` (a release: `bin/crane`) - V8's startup snapshot is inside it - `LICENSE`, `THIRD_PARTY_NOTICES.md` and `BUILD_INFO.txt` (how that asset was built and checked). Nightlies built before it was (GitHub #211) shipped the snapshot as a file beside the binary.
 
 The debug information is optional: `tar -xzf crane-$tag-$target-symbols.tar.gz` in the same directory puts `bin/crane-nightly.dSYM` (macOS) or `bin/crane-nightly.debug` (Linux) beside the program, and a crash trace then names source files and lines. Crash reports never need it: the server resolves their addresses from the same debug information.
 
 ### Embedding Crane from C
 
-The `libcrane-<tag>` release has `libcrane-<tag>-<target>.tar.gz` for each target. `lib/libcrane.a` is one self-contained static library - Crane, its JavaScript engine, the engine's C++ runtime and the C libraries above - so a C program links nothing else of Crane's; it keeps its debug information, so it is large. `lib/crane-link.txt` holds the system libraries and frameworks to link beside it (on Linux, glibc's `-lm -lpthread -ldl -lrt` too: a system `cc` links only what it is told), `lib/whatwg_snapshot.bin` the engine's startup snapshot (pass its path as `snapshot_path`, [`include/crane.h`](include/crane.h)), and `include/crane.h` the API:
+The `libcrane-<tag>` release has `libcrane-<tag>-<target>.tar.gz` for each target. `lib/libcrane.a` is one self-contained static library - Crane, its JavaScript engine, the engine's C++ runtime and the C libraries above - so a C program links nothing else of Crane's; it keeps its debug information, so it is large. `lib/crane-link.txt` holds the system libraries and frameworks to link beside it (on Linux, glibc's `-lm -lpthread -ldl -lrt` too: a system `cc` links only what it is told), and `include/crane.h` the API. The engine's startup snapshot is inside `libcrane.a`: `crane_process_init` with no `snapshot_path` starts from it (a path overrides it, [`include/crane.h`](include/crane.h)):
 
 ```bash
 tag=libcrane-nightly-2026-12-08 target=linux-x86_64
@@ -299,7 +299,7 @@ exe.root_module.addImport("crane", crane.module("crane"));          // the Zig A
 ```zig
 const crane = @import("crane");
 
-var rt = try crane.initRuntime(.{ .snapshot_path = "" });
+var rt = try crane.initRuntime(.{}); // the snapshot built into Crane; .snapshot_path overrides it
 defer rt.deinit();
 var browser = try crane.Browser.create(allocator, .{});
 defer browser.deinit();
