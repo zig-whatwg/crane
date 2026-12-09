@@ -122,6 +122,11 @@ pub const Options = struct {
     /// or another build of its commit (`pairProblem`).
     same_commit: bool = false,
     dry_run: bool = false,
+    /// Adaptive launches (lane costfast1, [ruling costfast1-1]): every page
+    /// starts at cost.start_launches a side and only a page whose verdict is
+    /// not clear goes on to `runs` / `memory_runs` (`--launches=full`: every
+    /// page to the full count, as before).
+    adaptive: bool = true,
     /// The hosts a cost pair is timed on (`timing_hosts`).
     timing_hosts: []const []const u8 = &timing_hosts,
 };
@@ -217,21 +222,84 @@ pub fn consoleHostProblem(arena: Allocator, c: Console, host: []const u8) Alloca
     return null;
 }
 
+/// The operating system a cost pair is timed on, and what it fixes for the
+/// pair (lane costfast1, [ruling costfast1-1]: lane cost pairs on Linux too).
+pub const TimingOs = enum {
+    macos,
+    linux,
+
+    /// This host's.
+    pub fn host() TimingOs {
+        return if (builtin.os.tag == .linux) .linux else .macos;
+    }
+
+    /// The CPU model a timed console is built for (docs/performance.md, "The
+    /// CPU target"): apple_m1 on macOS; on Linux the published Linux
+    /// console's, -Dcpu=baseline, which Zig resolves to the model x86_64.
+    pub fn model(os: TimingOs) []const u8 {
+        return switch (os) {
+            .macos => "apple_m1",
+            .linux => "x86_64",
+        };
+    }
+
+    pub fn cpuFlag(os: TimingOs) []const u8 {
+        return switch (os) {
+            .macos => "-Dcpu=apple_m1",
+            .linux => "-Dcpu=baseline",
+        };
+    }
+
+    /// The memory pass's allocator settings, on both sides (AGENTS.md, "The
+    /// 3% memory bar reads what Crane holds"). macOS: the deferred-
+    /// reclamation ring off and one malloc magazine. Linux: glibc has
+    /// neither; its own mmap and trim thresholds, which it raises by itself
+    /// as large blocks come and go, are fixed at their initial 128 KiB, so a
+    /// large block is unmapped at its free and the heap's free top is
+    /// trimmed (docs/performance.md, "perf_bench on Linux"). The arenas are
+    /// capped by Crane itself at process start (M_ARENA_MAX 2).
+    pub fn memoryEnv(os: TimingOs) []const [2][]const u8 {
+        return switch (os) {
+            .macos => &.{ .{ "MallocLargeCache", "0" }, .{ "MallocMaxMagazines", "1" } },
+            .linux => &.{.{ "GLIBC_TUNABLES", "glibc.malloc.mmap_threshold=131072:glibc.malloc.trim_threshold=131072" }},
+        };
+    }
+
+    /// The settings as a log line says them.
+    pub fn memoryEnvText(os: TimingOs) []const u8 {
+        return switch (os) {
+            .macos => "MallocLargeCache=0 MallocMaxMagazines=1",
+            .linux => "GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072:glibc.malloc.trim_threshold=131072",
+        };
+    }
+};
+
+/// The OS a console's `target_cpu` line is for: the fixed model of macOS or
+/// of Linux; null for any other.
+pub fn targetOs(target_cpu: []const u8) ?TimingOs {
+    inline for (.{ TimingOs.macos, TimingOs.linux }) |os| {
+        const m = os.model();
+        if (std.mem.startsWith(u8, target_cpu, m) and (target_cpu.len == m.len or target_cpu[m.len] == '+' or target_cpu[m.len] == '-')) return os;
+    }
+    return null;
+}
+
 /// The release console's modes, as `repl.modes` names them: its first
-/// line, and a CPU target of the fixed model (docs/performance.md, "The CPU
-/// target": the model, then +/- features, never native).
+/// line, and a CPU target of a fixed model - apple_m1 (macOS) or x86_64
+/// (Linux's baseline) - with +/- features, never native (docs/performance.md,
+/// "The CPU target").
 pub fn modesProblem(modes: []const u8) ?[]const u8 {
     var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, modes, "\n"), '\n');
     const optimize = lines.next() orelse return "repl.modes is empty";
     const cpu = lines.next() orelse return "repl.modes has no target_cpu line";
     if (lines.next() != null) return "repl.modes has more than its two lines";
     if (!std.mem.startsWith(u8, optimize, "optimize=") or !std.mem.eql(u8, optimize["optimize=".len..], engines.craneModes(.crane))) return "repl.modes is not the ReleaseSafe release build";
-    const prefix = "target_cpu=apple_m1";
-    if (!std.mem.startsWith(u8, cpu, prefix)) return "repl.modes is not built for apple_m1";
-    const rest = cpu[prefix.len..];
+    if (!std.mem.startsWith(u8, cpu, "target_cpu=")) return "repl.modes has no target_cpu line";
+    const os = targetOs(cpu["target_cpu=".len..]) orelse return "repl.modes is not built for apple_m1 (macOS) or x86_64 (Linux's -Dcpu=baseline)";
+    const rest = cpu["target_cpu=".len + os.model().len ..];
     var i: usize = 0;
     while (i < rest.len) {
-        if (rest[i] != '+' and rest[i] != '-') return "repl.modes' target is not apple_m1 with features (a native build, or another model)";
+        if (rest[i] != '+' and rest[i] != '-') return "repl.modes' target is not apple_m1 or x86_64 with features (a native build, or another model)";
         i += 1;
         const start = i;
         while (i < rest.len and (std.ascii.isLower(rest[i]) or std.ascii.isDigit(rest[i]) or rest[i] == '_')) i += 1;
@@ -253,6 +321,8 @@ pub const Console = struct {
     target_cpu: []const u8,
     v8: []const u8,
     build_info: []const u8,
+    /// The OS its CPU target is for (`targetOs`).
+    os: TimingOs = .macos,
 };
 
 /// A check's answer: the value, or why not.
@@ -302,7 +372,7 @@ pub fn checkConsole(arena: Allocator, io: Io, dir: []const u8, commit: []const u
     const v8 = v8Of(info) orelse return bad(arena, "{s}/BUILD_INFO names no v8=<version>", .{dir});
     const repl_path = try std.fs.path.join(arena, &.{ dir, "repl" });
     if (!(fileContains(arena, io, repl_path, v8) catch false)) return bad(arena, "{s} does not hold the string {s}: not that V8", .{ repl_path, v8 });
-    return .{ .ok = .{ .dir = dir, .commit = commit, .repl_sha256 = repl_sha, .optimize = optimize, .target_cpu = target_cpu, .v8 = v8, .build_info = std.mem.trim(u8, info, " \t\r\n") } };
+    return .{ .ok = .{ .dir = dir, .commit = commit, .repl_sha256 = repl_sha, .optimize = optimize, .target_cpu = target_cpu, .v8 = v8, .build_info = std.mem.trim(u8, info, " \t\r\n"), .os = targetOs(target_cpu).? } };
 }
 
 /// Whether the file at `path` holds `needle` (read in pieces that overlap
@@ -353,7 +423,7 @@ pub fn pinText(arena: Allocator, name: engines.Name, c: Console, installed: []co
         \\name={s}
         \\version={s}
         \\commit={s}
-        \\build=release: -Dwpt-runner-release -Dcpu=apple_m1 (ReleaseSafe everywhere, C .trap, libc malloc); {s}
+        \\build=release: -Dwpt-runner-release {s} (ReleaseSafe everywhere, C .trap, libc malloc); {s}
         \\optimize={s}
         \\target_cpu={s}
         \\v8={s} static
@@ -361,7 +431,7 @@ pub fn pinText(arena: Allocator, name: engines.Name, c: Console, installed: []co
         \\sha256={s}
         \\installed={s}
         \\
-    , .{ @tagName(name), c.commit, c.commit, c.build_info[0..@min(c.build_info.len, 200)], c.optimize, c.target_cpu, c.v8, c.dir, c.repl_sha256, installed });
+    , .{ @tagName(name), c.commit, c.commit, c.os.cpuFlag(), c.build_info[0..@min(c.build_info.len, 200)], c.optimize, c.target_cpu, c.v8, c.dir, c.repl_sha256, installed });
 }
 
 /// The mirror's tree.head against the measured tip: null when they are one
@@ -405,6 +475,13 @@ pub fn selectedWorkloads(arena: Allocator, s: suite_mod.Suite, only: ?[]const u8
 /// (console, workload, run). A record's console is its pin (`runner.pinOf`:
 /// by engine, and by binary among a shared window's tips).
 pub fn countRecords(arena: Allocator, records: []const journal.Record, workloads: []const []const u8, runs: u32, sides: []const engines.Pin) !Count {
+    return countRecordsFrom(arena, records, workloads, 0, runs, sides);
+}
+
+/// `countRecords` over the runs `first_run` to `end_run - 1`: an adaptive
+/// pass's extension (`perf_bench run --first-run`).
+pub fn countRecordsFrom(arena: Allocator, records: []const journal.Record, workloads: []const []const u8, first_run: u32, end_run: u32, sides: []const engines.Pin) !Count {
+    const runs = end_run -| first_run;
     var c: Count = .{ .expected = @intCast(workloads.len * runs * sides.len) };
     const seen = try arena.alloc(u32, workloads.len * runs * sides.len);
     @memset(seen, 0);
@@ -416,18 +493,18 @@ pub fn countRecords(arena: Allocator, records: []const journal.Record, workloads
             c.foreign += 1;
             continue;
         };
-        if (r.run >= runs) {
+        if (r.run < first_run or r.run >= end_run) {
             c.foreign += 1;
             continue;
         }
         c.found += 1;
         if (r.status != .ok) c.not_ok += 1;
-        seen[(si * runs + r.run) * workloads.len + wi] += 1;
+        seen[(si * runs + (r.run - first_run)) * workloads.len + wi] += 1;
     }
     for (sides, 0..) |_, si| for (0..runs) |ri| for (workloads, 0..) |w, wi| {
         const n = seen[(si * runs + ri) * workloads.len + wi];
         if (n == 0) {
-            if (c.missing == 0) c.first_missing = try std.fmt.allocPrint(arena, "{s} {s} run {d}", .{ try engines.pinLabel(arena, sides, si), w, ri });
+            if (c.missing == 0) c.first_missing = try std.fmt.allocPrint(arena, "{s} {s} run {d}", .{ try engines.pinLabel(arena, sides, si), w, ri + first_run });
             c.missing += 1;
         } else if (n > 1) c.duplicate += n - 1;
     };
@@ -471,6 +548,8 @@ const Window = struct {
     /// A shared window ([ruling tools3-1]): `perf_bench run` and `check`
     /// take several tips (`--shared`) in the balanced order.
     shared: bool = false,
+    /// The suite, for an adaptive pass's extension (`selectedWorkloads`).
+    suite: suite_mod.Suite = .{ .format = "", .pages = &.{} },
 
     fn nowS(w: *const Window) i64 {
         return @intCast(@divFloor(Io.Clock.real.now(w.io).nanoseconds, std.time.ns_per_s));
@@ -548,11 +627,78 @@ const Window = struct {
     /// records, or how the window ends.
     fn runPass(w: *Window, kind: PassKind, step: Step, only: ?[]const u8, workloads: []const []const u8, pin_args: []const []const u8, sides: []const engines.Pin) !PassOutcome {
         const arena = w.arena;
+        const runs = if (kind == .default) w.opts.runs else w.opts.memory_runs;
+        const pass_dir = try std.fs.path.join(arena, &.{ w.opts.out, @tagName(kind) });
+        // Adaptive launches (lane costfast1): the default and memory passes
+        // start every page at cost.start_launches a side; the pressure pass,
+        // run only where rule (b) is asked, keeps its count.
+        const adaptive = w.opts.adaptive and kind != .pressure and runs > cost.start_launches;
+        const first: u32 = if (adaptive) cost.start_launches else runs;
+        const records = switch (try w.runPart(kind, step, only, workloads, pin_args, sides, 0, first, pass_dir)) {
+            .end => |code| return .{ .end = code },
+            .ok => |r| r,
+        };
+        if (!adaptive) return .{ .ok = records };
+        const extend = try w.extendPages(records, sides, kind == .memory);
+        if (extend.len == 0) {
+            w.say("-- {t} adaptive: every row is clear at {d} launches a side - no page goes on to {d}", .{ step, first, runs });
+            return .{ .ok = records };
+        }
+        var pages: std.ArrayList([]const u8) = .empty;
+        for (extend) |e| try pages.append(arena, e.page);
+        const more_only = try onlyOf(arena, pages.items);
+        const more_workloads = try selectedWorkloads(arena, w.suite, more_only);
+        w.say("-- {t} adaptive: {d} page(s) go on to {d} launches a side, a row on each not yet clear at {d} (cost.rowUnclear); the rest stop at {d}:", .{ step, extend.len, runs, first, first });
+        for (extend) |e| w.say("   {s}: {s} {t} {d:.3} ({s})", .{ e.page, e.workload, e.measure, e.ratio, unclearText(e.why) });
+        const more = switch (try w.runPart(kind, step, more_only, more_workloads, pin_args, sides, first, runs, try std.fs.path.join(arena, &.{ pass_dir, "more" }))) {
+            .end => |code| return .{ .end = code },
+            .ok => |r| r,
+        };
+        const all = try arena.alloc(journal.Record, records.len + more.len);
+        @memcpy(all[0..records.len], records);
+        @memcpy(all[records.len..], more);
+        return .{ .ok = all };
+    }
+
+    /// The pages whose rows are not all clear after the first launches:
+    /// the tip against the base, or in a shared window each tip against the
+    /// base, a page going on for any of them (cost.pagesToExtend).
+    fn extendPages(w: *Window, records: []const journal.Record, sides: []const engines.Pin, memory: bool) ![]const cost.Extend {
+        const arena = w.arena;
+        if (!w.shared) {
+            const pass = cost.passOf(arena, records) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => return &.{},
+            };
+            return cost.pagesToExtend(arena, &pass, memory, cost.default_bar);
+        }
+        var out: std.ArrayList(cost.Extend) = .empty;
+        // A shared window's pins: the base first, then each tip.
+        for (1..sides.len) |i| {
+            const own = try recordsOf(arena, records, sides, &.{ 0, i });
+            const pass = cost.passOf(arena, own) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => continue,
+            };
+            for (try cost.pagesToExtend(arena, &pass, memory, cost.default_bar)) |e| {
+                for (out.items) |o| {
+                    if (std.mem.eql(u8, o.page, e.page)) break;
+                } else try out.append(arena, e);
+            }
+        }
+        return out.items;
+    }
+
+    /// One `perf_bench run` of a pass: runs `first_run` to `end_run - 1` of
+    /// the pages `only` selects, into `dir`; its records counted before
+    /// anything reads them.
+    fn runPart(w: *Window, kind: PassKind, step: Step, only: ?[]const u8, workloads: []const []const u8, pin_args: []const []const u8, sides: []const engines.Pin, first_run: u32, end_run: u32, dir: []const u8) !PassOutcome {
+        const arena = w.arena;
         const io = w.io;
         const opts = w.opts;
         if (w.quietGate(step)) |code| return .{ .end = code };
-        const runs = if (kind == .default) opts.runs else opts.memory_runs;
-        const pass_dir = try std.fs.path.join(arena, &.{ opts.out, @tagName(kind) });
+        const runs = end_run - first_run;
+        const pass_dir = dir;
         var args: std.ArrayList([]const u8) = .empty;
         try args.appendSlice(arena, &.{
             "run",
@@ -560,9 +706,10 @@ const Window = struct {
             try std.fmt.allocPrint(arena, "--root={s}", .{opts.root}),
             try std.fmt.allocPrint(arena, "--out={s}", .{pass_dir}),
             try std.fmt.allocPrint(arena, "--round={d}", .{opts.round}),
-            try std.fmt.allocPrint(arena, "--runs={d}", .{runs}),
+            try std.fmt.allocPrint(arena, "--runs={d}", .{end_run}),
             try std.fmt.allocPrint(arena, "--max-timeouts={d}", .{opts.max_timeouts}),
         });
+        if (first_run > 0) try args.append(arena, try std.fmt.allocPrint(arena, "--first-run={d}", .{first_run}));
         try args.appendSlice(arena, pin_args);
         // The run's own pin check takes the pair as the window did.
         if (opts.same_commit) try args.append(arena, "--same-commit");
@@ -577,12 +724,10 @@ const Window = struct {
             // pass of its own, whose consoles get the critical notice
             // ([ruling mempress1-3]).
             try args.append(arena, if (kind == .memory) "--collected" else "--pressure");
-            // The allocator's deferred-reclamation ring off and one malloc
-            // magazine, on every side (AGENTS.md, "The 3% memory bar reads
-            // what Crane holds").
+            // The allocator's settings, on every side (AGENTS.md, "The 3%
+            // memory bar reads what Crane holds"; TimingOs.memoryEnv).
             var m = try w.environ.clone(arena);
-            try m.put("MallocLargeCache", "0");
-            try m.put("MallocMaxMagazines", "1");
+            for (TimingOs.host().memoryEnv()) |kv| try m.put(kv[0], kv[1]);
             env = m;
         }
         const label: []const u8 = switch (kind) {
@@ -590,10 +735,11 @@ const Window = struct {
             .memory => "memory",
             .pressure => "pressure",
         };
-        w.say("-- {t} {s} pass START {s}: {d} runs x {d} workloads x {d} consoles{s}, load {s}", .{ step, label, w.when(false), runs, workloads.len, sides.len, switch (kind) {
+        const part = if (first_run > 0) try std.fmt.allocPrint(arena, " (runs {d}-{d})", .{ first_run + 1, end_run }) else "";
+        w.say("-- {t} {s} pass{s} START {s}: {d} runs x {d} workloads x {d} consoles{s}, load {s}", .{ step, label, part, w.when(false), runs, workloads.len, sides.len, switch (kind) {
             .default => "",
-            .memory => ", MallocLargeCache=0 MallocMaxMagazines=1 on every side, --collected",
-            .pressure => ", MallocLargeCache=0 MallocMaxMagazines=1 on every side, --pressure (Crane in its remote-debugging mode, the critical notice after each collection)",
+            .memory => try std.fmt.allocPrint(arena, ", {s} on every side, --collected", .{TimingOs.host().memoryEnvText()}),
+            .pressure => try std.fmt.allocPrint(arena, ", {s} on every side, --pressure (Crane in its remote-debugging mode, the critical notice after each collection)", .{TimingOs.host().memoryEnvText()}),
         }, w.loadText() });
         const pass_log = try std.fmt.allocPrint(arena, "{s}.log", .{pass_dir});
         const rc = try w.child(args.items, pass_log, if (env) |*m| m else null, false);
@@ -605,7 +751,7 @@ const Window = struct {
             w.say("-- {t} END {s} rc={d}: {s}:{d}: {t} - the journal is unreadable", .{ step, w.when(false), rc, jpath, failure.line, err });
             return .{ .end = .incomplete };
         };
-        const count = try countRecords(arena, records, workloads, runs, sides);
+        const count = try countRecordsFrom(arena, records, workloads, first_run, end_run, sides);
         var line: Io.Writer.Allocating = .init(arena);
         try writeCount(&line.writer, count, runs, workloads.len, sides.len);
         w.say("-- {t} END {s} rc={d}: {s}, load {s}", .{ step, w.when(false), rc, line.written(), w.loadText() });
@@ -679,7 +825,7 @@ const Window = struct {
 /// The whole window; its exit status.
 pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod.Suite, environ: *const std.process.Environ.Map) !Exit {
     const self_exe = try std.process.executablePathAlloc(io, arena);
-    var w: Window = .{ .gpa = gpa, .arena = arena, .io = io, .opts = opts, .environ = environ, .self_exe = self_exe };
+    var w: Window = .{ .gpa = gpa, .arena = arena, .io = io, .opts = opts, .environ = environ, .self_exe = self_exe, .suite = s };
     const alone = opts.base == null;
     var steps_text: std.ArrayList(u8) = .empty;
     for (opts.steps, 0..) |st, i| {
@@ -718,6 +864,11 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
         .problem => |p| return input(&w, "{s}", .{p}),
     };
     w.say("check: tip {s} OK: {s}", .{ tip.dir, tip.build_info[0..@min(tip.build_info.len, 200)] });
+    // A console is timed on the OS its CPU target is for (lane costfast1).
+    if (tip.os != TimingOs.host()) {
+        if (!opts.any_host) return input(&w, "{s} is built for {s}, the {t} consoles' CPU; this host is {t}", .{ tip.dir, tip.os.model(), tip.os, TimingOs.host() });
+        w.say("check: --any-host: {s} is built for {t}, timed on {t}", .{ tip.dir, tip.os, TimingOs.host() });
+    }
     if (try consoleHostProblem(arena, tip, host_name)) |p| {
         if (!opts.any_host) return input(&w, "{s}", .{p});
         w.say("check: --any-host: {s}", .{p});
@@ -784,8 +935,8 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
     }
     {
         var text: Io.Writer.Allocating = .init(arena);
-        try text.writer.print("tip={s} {s}\nbase={s} {s}\nsteps={s}\nruns={d}\nmemory_runs={d}\nround={d}\nsuite={s}\nonly={s}\ntree_head={s}\ntree_differs={s}\nhost={s}\n", .{
-            tip.dir, tip.commit, if (base) |b| b.dir else "(alone)", if (base) |b| b.commit else "", steps_text.items, opts.runs, opts.memory_runs, opts.round, opts.suite_path, opts.only orelse "", opts.tree_head orelse "", opts.tree_differs orelse "", host_name,
+        try text.writer.print("tip={s} {s}\nbase={s} {s}\nsteps={s}\nruns={d}\nmemory_runs={d}\nround={d}\nsuite={s}\nonly={s}\ntree_head={s}\ntree_differs={s}\nhost={s}\n{s}", .{
+            tip.dir, tip.commit, if (base) |b| b.dir else "(alone)", if (base) |b| b.commit else "", steps_text.items, opts.runs, opts.memory_runs, opts.round, opts.suite_path, opts.only orelse "", opts.tree_head orelse "", opts.tree_differs orelse "", host_name, try windowTail(arena, opts, workloads, tip.os),
         });
         try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ opts.out, "WINDOW" }), .data = text.written() });
     }
@@ -899,6 +1050,16 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, opts: Options, s: suite_mod
     return ended(&w, opts.out, .within);
 }
 
+/// Why a row is not clear, as the log says it.
+pub fn unclearText(u: cost.Unclear) []const u8 {
+    return switch (u) {
+        .not_within => "not within the bar",
+        .two_levels => "two levels",
+        .near_bar => "above half the bar",
+        .wide => "launches more than 5% apart",
+    };
+}
+
 /// The on-demand pressure pass ([ruling mempress1-3]): the pages whose
 /// memory-pass figures are over the bar and not cleared by rule (a), and
 /// those figures. Rule (b) is only a clearing rule, so a window whose
@@ -972,7 +1133,7 @@ const option_keys = [_][]const u8{
     "tip",       "tip-commit",   "base",      "base-commit", "alone",        "out",          "out-exists",
     "tree-head", "tree-differs", "steps",     "runs",        "memory-runs",  "round",        "suite",
     "root",      "only",         "stop-file", "load-max",    "quiet-wait-s", "max-timeouts", "check-timeout-s",
-    "any-host",  "same-commit",  "dry-run",
+    "any-host",  "same-commit",  "dry-run",   "launches",
 };
 
 pub fn parseOptions(arena: Allocator, words: []const []const u8, strict: bool) Allocator.Error!ParsedOptions {
@@ -1038,6 +1199,8 @@ pub fn parseOptions(arena: Allocator, words: []const []const u8, strict: bool) A
     const quiet_wait_s = Num.of(u32, k, v, "quiet-wait-s", 3600) orelse return bad(arena, "--quiet-wait-s is not a number", .{});
     const max_timeouts = Num.of(u32, k, v, "max-timeouts", 3) orelse return bad(arena, "--max-timeouts is not a number", .{});
     const check_timeout_s = Num.of(u32, k, v, "check-timeout-s", runner.check_page.timeout_s) orelse return bad(arena, "--check-timeout-s is not a number", .{});
+    const launches = get(k, v, "launches") orelse "adaptive";
+    const adaptive = if (std.mem.eql(u8, launches, "adaptive")) true else if (std.mem.eql(u8, launches, "full")) false else return bad(arena, "--launches={s}: adaptive or full", .{launches});
     const load_text = get(k, v, "load-max") orelse "3";
     const load_max = std.fmt.parseFloat(f64, load_text) catch return bad(arena, "--load-max={s} is not a number", .{load_text});
     return .{ .ok = .{
@@ -1064,6 +1227,7 @@ pub fn parseOptions(arena: Allocator, words: []const []const u8, strict: bool) A
         .any_host = get(k, v, "any-host") != null,
         .same_commit = get(k, v, "same-commit") != null,
         .dry_run = get(k, v, "dry-run") != null,
+        .adaptive = adaptive,
     } };
 }
 
@@ -1133,6 +1297,7 @@ pub fn optionsProblem(arena: Allocator, head: Options, m: Options) Allocator.Err
     if (!std.mem.eql(u8, head.suite_path, m.suite_path) or !std.mem.eql(u8, head.root, m.root)) return "its --suite or --root differs from the head's";
     if (!std.mem.eql(u8, head.only orelse "", m.only orelse "")) return try std.fmt.allocPrint(arena, "its --only ({s}) differs from the head's ({s}): v1 shares a window only over the same pages", .{ m.only orelse "every page", head.only orelse "every page" });
     if (head.same_commit != m.same_commit) return "--same-commit on one side only";
+    if (head.adaptive != m.adaptive) return "its --launches differ from the head's";
     return null;
 }
 
@@ -1329,11 +1494,19 @@ pub fn recordsOf(arena: Allocator, records: []const journal.Record, pins: []cons
 /// A member's WINDOW: a pair window's lines - the ones merge_gate reads,
 /// `tip=<dir> <commit>`, `base=<dir> <commit>` and `only=`, among them - and
 /// what group it ran in.
-pub fn memberWindowText(arena: Allocator, j: Joined, base: Console, steps_text: []const u8, group_out: []const u8, members: usize, index: usize, host: []const u8) Allocator.Error![]const u8 {
+pub fn memberWindowText(arena: Allocator, j: Joined, base: Console, steps_text: []const u8, group_out: []const u8, members: usize, index: usize, host: []const u8, workloads: []const []const u8) Allocator.Error![]const u8 {
     const o = j.member.opts;
-    return std.fmt.allocPrint(arena, "tip={s} {s}\nbase={s} {s}\nsteps={s}\nruns={d}\nmemory_runs={d}\nround={d}\nsuite={s}\nonly={s}\ntree_head={s}\ntree_differs={s}\nhost={s}\nshared={s}\nmembers={d}\nmember={d} {s}\n", .{
-        j.tip.dir, j.tip.commit, base.dir, base.commit, steps_text, o.runs, o.memory_runs, o.round, o.suite_path, o.only orelse "", j.tree_head orelse "", o.tree_differs orelse "", host, group_out, members, index + 1, j.member.owner,
+    return std.fmt.allocPrint(arena, "tip={s} {s}\nbase={s} {s}\nsteps={s}\nruns={d}\nmemory_runs={d}\nround={d}\nsuite={s}\nonly={s}\ntree_head={s}\ntree_differs={s}\nhost={s}\nshared={s}\nmembers={d}\nmember={d} {s}\n{s}", .{
+        j.tip.dir, j.tip.commit, base.dir, base.commit, steps_text, o.runs, o.memory_runs, o.round, o.suite_path, o.only orelse "", j.tree_head orelse "", o.tree_differs orelse "", host, group_out, members, index + 1, j.member.owner, try windowTail(arena, o, workloads, j.tip.os),
     });
+}
+
+/// The WINDOW lines lane costfast1 added, which merge_gate reads: how the
+/// launches were counted, the workloads the window measured, and the OS
+/// that timed it.
+pub fn windowTail(arena: Allocator, opts: Options, workloads: []const []const u8, os: TimingOs) Allocator.Error![]const u8 {
+    const launches = if (opts.adaptive) try std.fmt.allocPrint(arena, "adaptive {d}", .{cost.start_launches}) else "full";
+    return std.fmt.allocPrint(arena, "launches={s}\nworkloads={s}\nos={t}\n", .{ launches, try std.mem.join(arena, ",", workloads), os });
 }
 
 /// The rows a cost report puts over the bar and leaves uncleared, as
@@ -1416,7 +1589,7 @@ pub fn runGroup(gpa: Allocator, arena: Allocator, io: Io, lines: []const MemberL
     opts.out = group_out;
     opts.dry_run = dry_run;
     opts.move_aside = false;
-    var w: Window = .{ .gpa = gpa, .arena = arena, .io = io, .opts = opts, .environ = environ, .self_exe = self_exe, .shared = true };
+    var w: Window = .{ .gpa = gpa, .arena = arena, .io = io, .opts = opts, .environ = environ, .self_exe = self_exe, .shared = true, .suite = s };
     var steps_text: std.ArrayList(u8) = .empty;
     for (opts.steps, 0..) |st, i| {
         if (i > 0) try steps_text.append(arena, ' ');
@@ -1522,7 +1695,7 @@ pub fn runGroup(gpa: Allocator, arena: Allocator, io: Io, lines: []const MemberL
         try Io.Dir.cwd().createDirPath(io, own);
         try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ own, "crane.pin" }), .data = text });
         try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ own, "crane_base.pin" }), .data = base_text });
-        try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ j.member.opts.out, "WINDOW" }), .data = try memberWindowText(arena, j, base, steps_text.items, group_out, members.len, i, host_name) });
+        try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ j.member.opts.out, "WINDOW" }), .data = try memberWindowText(arena, j, base, steps_text.items, group_out, members.len, i, host_name, workloads) });
     }
     {
         var text: Io.Writer.Allocating = .init(arena);
@@ -1704,12 +1877,18 @@ fn projectPass(w: *Window, kind: PassKind, members: []const Joined, pins: []cons
     const arena = w.arena;
     const io = w.io;
     const pass_dir = try std.fs.path.join(arena, &.{ w.opts.out, @tagName(kind) });
-    const text = try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(arena, &.{ pass_dir, "journal.jsonl" }), arena, .limited(1 << 30));
-    for (members_in) |i| {
-        const dir = try std.fs.path.join(arena, &.{ members[i].member.opts.out, @tagName(kind) });
-        try Io.Dir.cwd().createDirPath(io, dir);
-        const own = try projectJournal(arena, text, pins, &.{ 0, i + 1 });
-        try Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(arena, &.{ dir, "journal.jsonl" }), .data = own });
+    // The pass's journal, and an adaptive pass's extension beside it.
+    for ([_][]const u8{ "journal.jsonl", "more/journal.jsonl" }, 0..) |name, n| {
+        const text = Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(arena, &.{ pass_dir, name }), arena, .limited(1 << 30)) catch |err| {
+            if (n > 0 and err == error.FileNotFound) continue;
+            return err;
+        };
+        for (members_in) |i| {
+            const own = try projectJournal(arena, text, pins, &.{ 0, i + 1 });
+            const path = try std.fs.path.join(arena, &.{ members[i].member.opts.out, @tagName(kind), name });
+            try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(path).?);
+            try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = own });
+        }
     }
 }
 
@@ -2260,7 +2439,7 @@ test "a member's WINDOW: the lines merge_gate reads (the tip's and the base's co
     const base: Console = .{ .dir = "/w/head-bins/main-0d3ce3b39", .commit = "0d3ce3b39", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
     const tip: Console = .{ .dir = "/w/nt-bins/tip-b14b57373", .commit = "b14b57373", .repl_sha256 = "", .optimize = "", .target_cpu = "", .v8 = "", .build_info = "" };
     const j: Joined = .{ .member = .{ .owner = "netthread1-c", .mirror = "/w/netthread1-c", .opts = .{ .tip = tip.dir, .tip_commit = tip.commit, .base = "/w/nt-bins/main", .base_commit = "0d3ce3b39", .out = "/w/nt-bins/costpair-b14b57373" } }, .tip = tip, .tree_head = "/w/netthread1-c/.nt/tree.head", .stop_files = &.{} };
-    const text = try memberWindowText(a, j, base, "D M C", "/w/head-bins/costgroup-1", 2, 1, "chat");
+    const text = try memberWindowText(a, j, base, "D M C", "/w/head-bins/costgroup-1", 2, 1, "chat", &.{ "dom.build-tree", "load.news" });
     var tip_commit: []const u8 = "";
     var base_commit: []const u8 = "";
     var only: ?[]const u8 = null;
@@ -2278,6 +2457,8 @@ test "a member's WINDOW: the lines merge_gate reads (the tip's and the base's co
     try testing.expectEqualStrings("", only.?);
     try testing.expect(std.mem.indexOf(u8, text, "base=/w/head-bins/main-0d3ce3b39 0d3ce3b39\n") != null);
     try testing.expect(std.mem.indexOf(u8, text, "shared=/w/head-bins/costgroup-1\nmembers=2\nmember=2 netthread1-c\n") != null);
+    // Lane costfast1: the launches, the workloads measured and the OS.
+    try testing.expect(std.mem.indexOf(u8, text, "launches=adaptive 3\nworkloads=dom.build-tree,load.news\nos=macos\n") != null);
 }
 
 test "the rows a cost report leaves over the bar, and the group's exit" {
@@ -2389,4 +2570,80 @@ test "a pair's two consoles are built on one host" {
     // A console that names no host is the timing host's question (consoleHostProblem), not the pair's.
     tip.build_info = "tree=tip-2 v8=15.7.112.43 commit=2222222bb";
     try testing.expect((try pairProblem(a, tip, base, false)) == null);
+}
+
+// ---------------------------------------------------------------------------
+// Lane costfast1: adaptive launches, Linux cost pairs, the WINDOW lines.
+
+test "a console's modes: apple_m1 for macOS, x86_64 (Linux's -Dcpu=baseline) for Linux, never native, never another model" {
+    const safe = "optimize=root ReleaseSafe, Crane modules ReleaseSafe, C libraries ReleaseSafe, sanitize_c trap, libc malloc";
+    try testing.expectEqual(@as(?[]const u8, null), modesProblem(safe ++ "\ntarget_cpu=x86_64\n"));
+    try testing.expectEqual(@as(?[]const u8, null), modesProblem(safe ++ "\ntarget_cpu=x86_64+sse4_2\n"));
+    try testing.expect(modesProblem(safe ++ "\ntarget_cpu=znver5 (native)\n") != null);
+    try testing.expect(modesProblem(safe ++ "\ntarget_cpu=x86_64 (native)\n") != null);
+    try testing.expect(modesProblem(safe ++ "\ntarget_cpu=x86_64_v3\n") != null);
+    try testing.expectEqual(@as(?TimingOs, .linux), targetOs("x86_64"));
+    try testing.expectEqual(@as(?TimingOs, .macos), targetOs("apple_m1-fuse_aes"));
+    try testing.expectEqual(@as(?TimingOs, null), targetOs("apple_m4-fuse_aes"));
+    try testing.expectEqualStrings("-Dcpu=baseline", TimingOs.linux.cpuFlag());
+}
+
+test "the memory pass's allocator settings: macOS's ring off and one magazine; glibc's thresholds fixed on Linux" {
+    const mac = TimingOs.macos.memoryEnv();
+    try testing.expectEqual(@as(usize, 2), mac.len);
+    try testing.expectEqualStrings("MallocLargeCache", mac[0][0]);
+    try testing.expectEqualStrings("0", mac[0][1]);
+    try testing.expectEqualStrings("MallocMaxMagazines", mac[1][0]);
+    const linux = TimingOs.linux.memoryEnv();
+    try testing.expectEqual(@as(usize, 1), linux.len);
+    try testing.expectEqualStrings("GLIBC_TUNABLES", linux[0][0]);
+    try testing.expectEqualStrings("glibc.malloc.mmap_threshold=131072:glibc.malloc.trim_threshold=131072", linux[0][1]);
+}
+
+test "an adaptive pass's extension counted over its own runs: runs 3 to 6, and a record of run 1 is another part's" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const workloads = [_][]const u8{ "dom.build-tree", "dom.clone-node" };
+    const names = [_]engines.Name{ .crane, .crane_base };
+    const sides = [_]engines.Pin{ testPin(.crane, "/b/repl"), testPin(.crane_base, "/b/repl") };
+    var records: std.ArrayList(journal.Record) = .empty;
+    for (3..7) |r| for (names) |n| for (workloads) |w| try records.append(a, countRecord(n, w, @intCast(r), .ok));
+    const c = try countRecordsFrom(a, records.items, &workloads, 3, 7, &sides);
+    try testing.expect(c.complete());
+    try testing.expectEqual(@as(u32, 16), c.expected);
+    try records.append(a, countRecord(.crane, "dom.build-tree", 1, .ok));
+    const c2 = try countRecordsFrom(a, records.items, &workloads, 3, 7, &sides);
+    try testing.expectEqual(@as(u32, 1), c2.foreign);
+    try testing.expect(!c2.complete());
+    _ = records.pop();
+    _ = records.orderedRemove(0);
+    const c3 = try countRecordsFrom(a, records.items, &workloads, 3, 7, &sides);
+    try testing.expectEqual(@as(u32, 1), c3.missing);
+    try testing.expect(std.mem.indexOf(u8, c3.first_missing, "run 3") != null);
+}
+
+test "--launches: adaptive by default, full on request, nothing else; a member shares only with the head's" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const words = [_][]const u8{ "--tip=/w/t", "--tip-commit=aa3c9ffd5", "--base=/w/b", "--base-commit=0d3ce3b39", "--out=/w/o" };
+    try testing.expect((try parseOptions(a, &words, true)).ok.adaptive);
+    try testing.expect(!(try parseOptions(a, &(words ++ [_][]const u8{"--launches=full"}), true)).ok.adaptive);
+    try testing.expect(std.mem.indexOf(u8, (try parseOptions(a, &(words ++ [_][]const u8{"--launches=some"}), true)).problem, "--launches=some") != null);
+    const head = (try parseOptions(a, &words, true)).ok;
+    var m = head;
+    m.tip_commit = "b14b57373";
+    m.adaptive = false;
+    try testing.expect(std.mem.indexOf(u8, (try optionsProblem(a, head, m)).?, "--launches") != null);
+}
+
+test "the WINDOW lines merge_gate reads since lane costfast1: launches, workloads, os" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var o: Options = .{ .tip = "/w/t", .tip_commit = "a", .out = "/w/o" };
+    try testing.expectEqualStrings("launches=adaptive 3\nworkloads=fetch.loopback-small,load.news\nos=linux\n", try windowTail(a, o, &.{ "fetch.loopback-small", "load.news" }, .linux));
+    o.adaptive = false;
+    try testing.expectEqualStrings("launches=full\nworkloads=\nos=macos\n", try windowTail(a, o, &.{}, .macos));
 }

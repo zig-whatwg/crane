@@ -17,3 +17,18 @@
 3. When a Crane test times out every run, look at `git log -S` for the behaviour it checks before suspecting the engine: a ruled change may have made the test wrong.
 
 **Takeaway**: **A ruling changes what the old tests mean: run the whole area's Crane tests with the change, because a test that pins the old behaviour times out quietly and every run calls it stable.**
+
+**Recurrence (2026-12-09, GH #244)**: the same shape in IndexedDB, found only when Crane tests joined the
+worklist. 089dc3cad (2026-11-11) moved a request and its result to the SOURCE's realm, following Chrome,
+Firefox and Safari over the spec's "current Realm record". Six Crane tests from 2026-10-04
+(crane/idb-result-realm.html and five siblings) asserted the old reading: the value made in the realm of a
+method borrowed from another frame. They went from passing to 0 passed (17 cases), unseen for four weeks,
+and blocked the 0.1 gate once Crane tests joined the worklist. The browsers failed all six at the same
+assertion Crane failed, so the tests were wrong, not the engine. The comments had not moved either: four
+places still described the current-realm capture the code no longer did. One of them was a capture that
+was always overwritten.
+- Before treating a blocking Crane test as an engine bug, run it in Chrome, Firefox and Safari. Also
+  probe each observable separately (one page, one record per object), because a test stops at its
+  first failing assertion.
+- A switch to the browsers' behaviour rewrites every comment that stated the old one, as one stated
+  deviation, in the same commit. Otherwise the next reader "fixes" the code back to the spec text.

@@ -444,26 +444,38 @@ fn enqueueRequest(instance: *runtime.Instance, source: *runtime.Instance, operat
     if (transaction.state != .active) return error.TransactionInactiveError;
     const task = internal.task orelse return error.InvalidStateError;
     try task.pending.ensureUnusedCapacity(task.allocator, 1);
-    // ED 5.6 step 3 creates a request - in the current realm, by WebIDL's
-    // default for a new object. Golden rule 2, all three browsers aligned:
-    // the request is made in its SOURCE's realm (the receiver of
-    // get/put/openCursor), so a method taken from a removed frame and called
-    // on this realm's store makes this realm's request, whose listeners run
-    // (IndexedDB/idb{index,objectstore}-cross-realm-methods.html: Chrome
-    // 157, Firefox 160 and Safari 27.2 pass 7/7 and 11/11). Blink binds
-    // [CallWith=ScriptState] on an operation to ScriptState::ForRelevantRealm
-    // of the receiver; Gecko makes the request for the database's owner
-    // global (IDBRequest::Create with the transaction's database); WebKit
-    // for the object store's script execution context. Its result is made
-    // there too: a getAll()/getAllKeys() operation comes with the current
-    // realm as its target (indexeddb_keys.multipleItems), and a detached
-    // frame's realm would leave the request without its success event. ED
-    // 4.9 captures the reused request's realm again when iteration reuses it.
-    const realm = if (reused != null) (operation.target_realm orelse source.ctx) else source.ctx;
-    var captured = operation;
-    captured.target_realm = realm;
-    const request = reused orelse try interfaces.IDBRequest.init(realm.allocator, realm);
+    // Deviation, golden rule 2 (all three browsers aligned against old spec
+    // text). ED 5.6 step 3 makes "a new request" - in the current realm, by
+    // WebIDL's default - and ED 4.5/4.6 (get, getAll, getAllRecords,
+    // openCursor) and 4.9 (continue, advance, continuePrimaryKey) pass "the
+    // current Realm record" to 6.2/6.3/6.7 as targetRealm. That wording came
+    // with w3c/IndexedDB 4ccf4371e3 (2017-01-19), an editorial move to the
+    // StructuredClone() hook; no WPT asserts it and no engine ships it.
+    // Chrome 157, Firefox 161 and Safari 27.0 (probed 2026-12-09) make the
+    // request in its SOURCE's realm (the receiver of get/put/openCursor) and
+    // its value in the request's realm, whichever realm a borrowed method
+    // came from: a live frame's, a removed frame's, or one removed while the
+    // iteration runs. Gecko: IDBRequest::Create takes the database's global
+    // and IDBRequest::SetResult deserializes in the request's relevant global
+    // (dom/indexedDB/IDBRequest.cpp, .h). Blink: IDBRequest::result and
+    // IDBCursor::value convert with their getter's ScriptState
+    // (modules/indexeddb/idb_request.cc, idb_cursor.cc). WebKit:
+    // JSIDBRequest::result deserializes with the getter's lexical global
+    // (bindings/js/JSIDBRequestCustom.cpp). w3c/IndexedDB#391 proposes
+    // deserializing in those getters; none uses the method's realm. So the
+    // request is made in the source's realm - a removed frame's method still
+    // makes a request whose listeners run (IndexedDB/idb{index,objectstore}-
+    // cross-realm-methods.html, 7/7 and 11/11 in all three) - and the
+    // operation's targetRealm is the request's realm: a new one's source's,
+    // or for an iteration the realm openCursor made the reused request in.
+    // Pinned by crane/idb-result-realm.html and its siblings. Known
+    // remaining difference (GH #279): when a getter of another realm reads a
+    // value first, the browsers make it in that getter's realm (cursor.value
+    // in all three, request.result in Chrome and Safari).
+    const request = reused orelse try interfaces.IDBRequest.init(source.ctx.allocator, source.ctx);
     errdefer if (reused == null and !engine.hasWrapper(request)) runtime.Instance.deinit(request);
+    var captured = operation;
+    captured.target_realm = request.ctx;
     const root = try engine.retainValue(instance.ctx, .{ .instance = request });
     errdefer root.release();
     const cursor_root = if (operation.cursor) |cursor| try engine.retainValue(instance.ctx, .{ .instance = cursor }) else null;
@@ -585,8 +597,9 @@ const TransactionTask = struct {
         if (!self.realm.hasEngine()) return self.cancel();
         self.running = true;
         // ED 5.6 step 5.6: the database task belongs to the transaction's
-        // queue. A borrowed method's realm supplies its request and result,
-        // not the task's document (integrator Q32; WebKit's task ownership).
+        // queue. The request's realm supplies its request and result (see
+        // enqueueRequest), not the task's document (integrator Q32; WebKit's
+        // task ownership).
         var ran = true;
         engine.runTaskInRealm(self.realm, steps, self) catch {
             // The realm runs no task again - a destroyed document's (HTML
@@ -665,10 +678,10 @@ const TransactionTask = struct {
             return;
         }
         if (!work.operation.target_realm.?.hasEngine()) {
-            // Deviation (integrator Q22, 2026-10-03): when only the result
-            // realm retired, leave this request without an event. ED 6.2 /
-            // 6.7 use ! StructuredDeserialize and define no failure branch;
-            // the engine cannot yet reconstruct a value in that dead realm.
+            // No value is made in a realm that has ended (ED 6.2 / 6.7 use
+            // ! StructuredDeserialize and define no failure branch). The
+            // target realm is the request's (checked above) or, for index
+            // population, the source's (checked below): this restates both.
             return;
         }
         // Cursor writes own their native source and never inspect the
