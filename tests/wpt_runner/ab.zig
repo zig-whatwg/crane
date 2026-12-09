@@ -447,20 +447,28 @@ pub fn writeSides(w: *Io.Writer, base: Side, tip: Side) !void {
     try w.print("  passed subtests: base {d} tip {d} ({s}{d}); blocking files: base {d} tip {d} ({s}{d})\n", .{ base.passed, tip.passed, sign(tp - bp), tp - bp, base.blocking, tip.blocking, sign(tb - bb), tb - bb });
 }
 
-/// The A/B's list against the base's worklist - a frozen dir's or a
-/// generation's (GH #240): the files the base also lists, compared with its
-/// run, and the ones it does not - files the tip's worklist ADDED since (a
-/// suite joining the worklist, Crane's own tests in 2026-12). The base never
-/// ran an added file, so its run cannot be complete over the whole list; the tip
-/// runs every listed file, added ones among the rest as the next generation
-/// will, and the added ones are reported on their own, never as losses or
-/// gains.
-pub fn splitAdded(arena: Allocator, list: []const []const u8, base_worklist: []const []const u8) !struct { compared: []const []const u8, added: []const []const u8 } {
+/// The A/B's list against the two worklists - the base's (a frozen dir's or
+/// a generation's) and the tip's (GH #240): a listed file the tip's worklist
+/// holds and the base's does not was ADDED since (a suite joining the
+/// worklist, Crane's own tests in 2026-12). The base never ran an added
+/// file, so its run cannot be complete over the whole list; the tip runs
+/// every listed file, added ones among the rest as the next generation will,
+/// and the added ones are reported on their own, never as losses or gains.
+/// Every other listed file is compared: the base's worklist's, and a file
+/// neither worklist holds - an --extra-dirs, --files or --crane-tests file
+/// both sides run as before (GH #280: cwl1 made those ADDED, so a targeted
+/// A/B of extra-dirs files compared nothing).
+pub fn splitAdded(arena: Allocator, list: []const []const u8, base_worklist: []const []const u8, tip_worklist: []const []const u8) !struct { compared: []const []const u8, added: []const []const u8 } {
     var in_base: std.StringHashMapUnmanaged(void) = .empty;
     for (base_worklist) |p| try in_base.put(arena, p, {});
+    var in_tip: std.StringHashMapUnmanaged(void) = .empty;
+    for (tip_worklist) |p| try in_tip.put(arena, p, {});
     var compared: std.ArrayList([]const u8) = .empty;
     var added: std.ArrayList([]const u8) = .empty;
-    for (list) |p| try (if (in_base.contains(p)) &compared else &added).append(arena, p);
+    for (list) |p| {
+        const is_added = in_tip.contains(p) and !in_base.contains(p);
+        try (if (is_added) &added else &compared).append(arena, p);
+    }
     return .{ .compared = compared.items, .added = added.items };
 }
 
@@ -1305,10 +1313,10 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
     var added: []const []const u8 = &.{};
     if (base_worklist) |bw| {
         const bw_text = Io.Dir.cwd().readFileAlloc(io, bw, arena, .limited(16 << 20)) catch |err| return input(&w, "{s}: {t}", .{ bw, err });
-        const split = try splitAdded(arena, list, try worklistPaths(arena, bw_text));
+        const split = try splitAdded(arena, list, try worklistPaths(arena, bw_text), worklist);
         compared = split.compared;
         added = split.added;
-        if (added.len > 0) w.say("check: {d} listed files are not in the base's worklist ({s}): ADDED - the tip runs them with the rest, the base is compared over the other {d}", .{ added.len, bw, compared.len });
+        if (added.len > 0) w.say("check: {d} listed files are in the tip's worklist and not the base's ({s}): ADDED - the tip runs them with the rest, the two sides are compared over the other {d}", .{ added.len, bw, compared.len });
         if (try emptyListProblem(arena, "the base", compared, "the base's worklist holds none of the listed files")) |p| return input(&w, "{s}", .{p});
     }
     // What the store already holds of the compared files: each one's run on
@@ -1866,7 +1874,8 @@ test "against a generation, a listed file its worklist lacks is ADDED, not missi
     // The tip's worklist gained crane/ (GH #240); the generation's did not have it.
     const list = [_][]const u8{ "crane/a.html", "crane/b.html", "url/a.any.js", "url/b.html" };
     const generation_worklist = [_][]const u8{ "url/a.any.js", "url/b.html", "url/gone.html" };
-    const s = try splitAdded(a, &list, &generation_worklist);
+    const tip_worklist = [_][]const u8{ "crane/a.html", "crane/b.html", "url/a.any.js", "url/b.html" };
+    const s = try splitAdded(a, &list, &generation_worklist, &tip_worklist);
     try testing.expectEqual(@as(usize, 2), s.compared.len);
     try testing.expectEqualStrings("url/a.any.js", s.compared[0]);
     try testing.expectEqualStrings("url/b.html", s.compared[1]);
@@ -1877,7 +1886,7 @@ test "against a generation, a listed file its worklist lacks is ADDED, not missi
     try testing.expect(!(try countSide(a, &generation_run, &list, true)).count.complete());
     try testing.expect((try countSide(a, &generation_run, s.compared, true)).count.complete());
     // A list with nothing added compares every file.
-    const same = try splitAdded(a, s.compared, &generation_worklist);
+    const same = try splitAdded(a, s.compared, &generation_worklist, &tip_worklist);
     try testing.expectEqual(@as(usize, 0), same.added.len);
     try testing.expectEqual(@as(usize, 2), same.compared.len);
 }
@@ -1889,7 +1898,8 @@ test "a frozen base is split by its own worklist as a generation is: the base ru
     // main's frozen worklist.txt (no crane/), the tip's list with Crane's tests.
     const base_worklist = try worklistPaths(a, "# main\ndom/a.html\nurl/b.html\n");
     const list = [_][]const u8{ "crane/x.html", "dom/a.html", "url/b.html" };
-    const s = try splitAdded(a, &list, base_worklist);
+    const tip_worklist = try worklistPaths(a, "# lane\ncrane/x.html\ndom/a.html\nurl/b.html\n");
+    const s = try splitAdded(a, &list, base_worklist, tip_worklist);
     // The base side's sweep list and the comparison's: the base's files.
     try testing.expectEqual(@as(usize, 2), s.compared.len);
     try testing.expectEqualStrings("dom/a.html", s.compared[0]);
@@ -1902,7 +1912,31 @@ test "a frozen base is split by its own worklist as a generation is: the base ru
     _ = try writeAdded(a, &out.writer, s.added, &[_]journal.Record{rec("crane/x.html", .ok, 3, 0)}, "98ca033b9");
     try testing.expect(std.mem.startsWith(u8, out.written(), "==== ADDED: 1 listed files that the base 98ca033b9's worklist does not hold"));
     // A base whose worklist holds none of the list has nothing to compare: refused.
-    try testing.expect((try emptyListProblem(a, "the base", (try splitAdded(a, &list, &.{})).compared, "none")) != null);
+    try testing.expect((try emptyListProblem(a, "the base", (try splitAdded(a, &list, &.{}, tip_worklist)).compared, "none")) != null);
+}
+
+test "ADDED is a file the tip's worklist holds and the base's does not; a listed file neither holds (--extra-dirs, --files, --crane-tests) is compared (GH #280)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base_worklist = try worklistPaths(a, "# main\nhtml/canvas/a.html\nurl/b.html\n");
+    const tip_worklist = try worklistPaths(a, "# lane\ncrane/new.html\nhtml/canvas/a.html\nurl/b.html\n");
+    // An --extra-dirs file (html/canvas/element/ is outside both worklists),
+    // a --files one, and a test only the tip's worklist holds.
+    const list = [_][]const u8{ "crane/new.html", "html/canvas/a.html", "html/canvas/element/extra.html", "html/canvas/offscreen/listed.html", "url/b.html" };
+    const s = try splitAdded(a, &list, base_worklist, tip_worklist);
+    try testing.expectEqual(@as(usize, 1), s.added.len);
+    try testing.expectEqualStrings("crane/new.html", s.added[0]);
+    try testing.expectEqual(@as(usize, 4), s.compared.len);
+    try testing.expectEqualStrings("html/canvas/a.html", s.compared[0]);
+    try testing.expectEqualStrings("html/canvas/element/extra.html", s.compared[1]);
+    try testing.expectEqualStrings("html/canvas/offscreen/listed.html", s.compared[2]);
+    try testing.expectEqualStrings("url/b.html", s.compared[3]);
+    // A targeted canvas A/B of extra-dirs files only: every one compared, none ADDED.
+    const extra = [_][]const u8{ "html/canvas/element/x.html", "html/canvas/element/y.html" };
+    const e = try splitAdded(a, &extra, base_worklist, tip_worklist);
+    try testing.expectEqual(@as(usize, 0), e.added.len);
+    try testing.expectEqual(@as(usize, 2), e.compared.len);
 }
 
 test "the ADDED section: the tip's figures over the added files, each blocking one named, a crash counted" {
