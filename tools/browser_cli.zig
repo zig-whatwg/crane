@@ -89,6 +89,12 @@ pub const Options = struct {
     remote_debugging_pipe: bool = false,
     /// Chrome's `--remote-allow-origins=<a,b>` (or `*`).
     remote_allow_origins: ?[]const u8 = null,
+    /// Chrome's `--renderer-process-limit=<n>` (content_switches.cc
+    /// kRendererProcessLimit): how many renderers - Browsers on threads of
+    /// their own sharing their context's Profile - a context's tabs may run
+    /// on (lane conc1 B2, GH #208). Null: 1, until every state a context's
+    /// tabs share is its Profile's (tmp/plans/conc1-design.md section 9).
+    renderer_process_limit: ?u32 = null,
 
     // Model Context Protocol (Crane's built-in chrome-devtools-mcp tools).
     /// `--mcp`: MCP on stdin and stdout.
@@ -271,6 +277,8 @@ pub const OptionsError = error{
     TooManyArguments,
     InvalidPort,
     InvalidViewport,
+    /// `--renderer-process-limit` not a whole number from 1.
+    InvalidRendererLimit,
     RefusedOption,
     /// `--maxNavigationSaved` outside 1..25; `bad` is its value.
     InvalidMaxNavigationSaved,
@@ -386,6 +394,7 @@ pub fn writeOptionsError(w: *std.Io.Writer, program: []const u8, err: OptionsErr
             error.TooManyArguments => "only one URL is opened",
             error.InvalidPort => "not a port number (expected 0-65535 or off/none)",
             error.InvalidViewport => "expected <width>x<height> with positive integers",
+            error.InvalidRendererLimit => "not a number of renderers (expected a whole number from 1)",
             error.InvalidTimeout => "not a number of milliseconds",
             error.RefusedOption, error.InvalidMaxNavigationSaved, error.InvalidScreenshotFormat, error.InvalidScreenshotQuality, error.InvalidScreenshotMaxWidth, error.InvalidScreenshotMaxHeight => unreachable,
         },
@@ -783,6 +792,12 @@ pub fn parse(mode: Mode, args: []const []const u8, bad: *[]const u8) OptionsErro
         if (try takeFlagValue(args, &index, "--remote-debugging-port")) |value| {
             options.remote_debugging_port = try parsePort(value);
             options.remote_debugging_port_explicit = true;
+            continue;
+        }
+        if (try takeFlagValue(args, &index, "--renderer-process-limit")) |value| {
+            const limit = std.fmt.parseUnsigned(u32, value, 10) catch return error.InvalidRendererLimit;
+            if (limit == 0) return error.InvalidRendererLimit;
+            options.renderer_process_limit = limit;
             continue;
         }
         if (try takeFlagValue(args, &index, "--mcp-port")) |value| {
@@ -1334,15 +1349,35 @@ pub fn chromeProxyRules(allocator: std.mem.Allocator, options: Options) !?ProxyR
 /// general memory is the Browser's heap (`.crane`, allocator hardening batch
 /// B), never the embedder option `.host`: the front ends are the browser.
 pub fn browserConfig(options: Options, rules: ?*ProxyRules) BrowserConfig {
+    return browserConfigWith(options, rules, null);
+}
+
+/// `browserConfig` for a default Browser made with `profile`
+/// (`defaultProfile`): the Profile the default context's renderers share.
+pub fn browserConfigWith(options: Options, rules: ?*ProxyRules, profile: ?*browser_mod.Profile) BrowserConfig {
     var config: BrowserConfig = .{
         .ca_bundle_path = options.ca_bundle,
         .user_agent = options.user_agent,
         .proxy = if (rules) |r| .{ .rules = r } else options.proxy,
         .accept_insecure_certs = options.accept_insecure_certs,
+        .profile = profile,
     };
     if (comptime @hasField(BrowserConfig, "profile_dir")) config.profile_dir = if (options.isolated) null else options.user_data_dir;
     std.debug.assert(config.general_memory == .crane);
     return config;
+}
+
+/// The default context's Profile (lane conc1 B2, GH #208): made when
+/// --renderer-process-limit lets the default context run more than one
+/// renderer and no profile directory is in use (a shared Profile is in
+/// memory only: Browser.init refuses one with a directory); null otherwise,
+/// and the default Browser is made as before, alone in its context. OWNED by
+/// the caller, who lets it go (`release`) after the Browser and the server
+/// that use it have stopped.
+pub fn defaultProfile(allocator: std.mem.Allocator, options: Options) !?*browser_mod.Profile {
+    if (browser_mod.RendererPool.limitOf(options.renderer_process_limit) <= 1) return null;
+    if (!options.isolated and options.user_data_dir != null) return null;
+    return try browser_mod.Profile.create(allocator, .{});
 }
 
 /// The origins --remote-allow-origins lists (comma-separated), at most 32.
@@ -1412,7 +1447,10 @@ pub fn serveMcpStdio(allocator: std.mem.Allocator, program: []const u8, options:
     }
     var proxy_rules = try chromeProxyRules(allocator, options);
     defer if (proxy_rules) |*rules| rules.deinit();
-    const config = browserConfig(options, if (proxy_rules) |*rules| rules else null);
+    // Let go after the server and the Browser below have stopped.
+    const default_profile = try defaultProfile(allocator, options);
+    defer if (default_profile) |p| p.release();
+    const config = browserConfigWith(options, if (proxy_rules) |*rules| rules else null, default_profile);
     const host = browser_mod.BrowserHost.start(allocator, config) catch |err| {
         try err_out.print("{s}: the browser could not start: {t}\n", .{ program, err });
         try err_out.flush();
@@ -1450,6 +1488,8 @@ pub fn serveMcpStdio(allocator: std.mem.Allocator, program: []const u8, options:
         .user_agent = options.user_agent orelse "",
         .default_host = host,
         .context_config = config,
+        .default_profile = default_profile,
+        .renderer_limit = options.renderer_process_limit,
         .on_close = stdio.closeCallback(),
     }) catch |err| {
         try err_out.print("{s}: the MCP server could not start: {t}\n", .{ program, err });

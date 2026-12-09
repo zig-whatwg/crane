@@ -47,25 +47,59 @@ pub const TargetType = enum {
     }
 };
 
-/// A browser context: one Browser.
+/// One renderer of a browser context: a Browser on a thread of its own.
+///
+/// A browser context (CDP's browserContextId; Chrome's BrowserContext) is
+/// one or more of these sharing its `id` and its Profile (lane conc1 B2, GH
+/// #208, tmp/plans/conc1-design.md 4.1 and 4.7): its tabs run on up to
+/// `limit` renderers, as Chrome's run in up to --renderer-process-limit
+/// renderer processes. The first renderer is the context's `primary`; it
+/// keeps what is the context's and not a renderer's - its Profile and limit,
+/// whether it was made by Target.createBrowserContext, disposeOnDetach, the
+/// download behaviour, the proxy its later renderers start with. A target
+/// names the renderer its tab runs on, and every message for the tab goes to
+/// that renderer's side.
 pub const Context = struct {
     id: ids.Token,
     host: *host_bridge.BrowserHost,
     side: *BrowserSide,
-    /// Made by Target.createBrowserContext: stopped when disposed. The
-    /// default context is the embedder's.
+    /// The server stops its Browser when it is disposed: every renderer the
+    /// server started (Target.createBrowserContext's, and the pool's). The
+    /// default context's first renderer is the embedder's.
     owned: bool,
+    /// The context's first renderer, for every later one; null for the first
+    /// itself (`group`).
+    primary: ?*Context = null,
+    /// The first renderer's: the Profile the context's renderers share, or
+    /// null when the context keeps one renderer (no Profile to share).
+    profile: ?*host_bridge.Profile = null,
+    /// The first renderer's: whether the server holds a reference to
+    /// `profile` (Target.createBrowserContext's), let go when it is freed.
+    profile_owned: bool = false,
+    /// The first renderer's: how many renderers the context may run (at
+    /// least 1; 1 when it has no `profile`).
+    limit: u32 = 1,
+    /// The first renderer's, OWNED: the proxy Target.createBrowserContext
+    /// gave (proxyServer, proxyBypassList), which its later renderers start
+    /// with.
+    proxy_server: ?[]u8 = null,
+    proxy_bypass: ?[]u8 = null,
     /// Target.createBrowserContext {disposeOnDetach}: disposed when this
-    /// connection closes.
+    /// connection closes (the first renderer's).
     dispose_with: ?u32 = null,
     /// Its Browser's workers' door (worker_relay.zig): the context's
     /// reference, closed when the context is retired.
     door: *worker_relay.WorkerDoor,
-    /// Browser.setDownloadBehavior for this context.
+    /// Browser.setDownloadBehavior for this context (the first renderer's).
     download_behavior: DownloadBehavior = .default,
     /// OWNED copy of the download path.
     download_path: ?[]u8 = null,
     disposed: bool = false,
+
+    /// The context's first renderer, which keeps the context's own state.
+    pub fn group(self: *Context) *Context {
+        return self.primary orelse self;
+    }
 };
 
 pub const DownloadBehavior = @FieldType(protocol.Browser.setDownloadBehavior.Params, "behavior");

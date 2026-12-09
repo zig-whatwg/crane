@@ -1551,6 +1551,7 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [Give each owner its own leak-checking allocator to expose wrong-allocator frees](testing-give-each-owner-its-own-leak-checking-allocator-to-expose-wrong-allocator-frees.md) - One heap on both sides of an ownership boundary hides every wrong free across it: a test needs two allocators, and the shorter-lived one ended first.
 - [Page.navigate answers at ready-to-commit - wait for the load before scripting the new document](testing-page-navigate-answers-at-ready-to-commit-wait-for-the-load-before-scripting.md) - A CDP command's answer is not the state change it asked for: Page.navigate's answer means "about to commit", so wait for the new document's own event before touching it.
+- [A concurrency probe over two connections must handshake, not rely on send order](testing-a-concurrency-probe-over-two-connections-must-handshake-not-rely-on-send-order.md) - Two connections, no order: a probe of "at the same time" needs a handshake inside the pages, never the order the commands were sent in.
 
 ### Debugging
 - [A crash record goes to disk before stderr, because stderr may belong to someone who keeps nothing](debugging-a-crash-record-goes-to-disk-before-stderr.md) - Write the crash record that must survive first, to a file chosen at startup, and test it with stderr closed and with a dead pipe. stderr is a courtesy to whoever is watching, not the record.

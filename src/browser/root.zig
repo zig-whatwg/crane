@@ -46,6 +46,9 @@ pub const GeneralMemory = @import("Browser.zig").GeneralMemory;
 pub const BrowserHost = @import("BrowserHost.zig").BrowserHost;
 /// The web state several Browsers share (lane conc1 B1b): BrowserConfig.profile.
 pub const Profile = @import("Profile.zig").Profile;
+/// How many renderers a context's tabs may run on, and which one a new tab
+/// goes to (lane conc1 B2).
+pub const RendererPool = @import("RendererPool.zig");
 /// What a Browser tells its host as it happens: tabs and frames.
 pub const host_events = @import("host_events.zig");
 /// A script value as the host API hands it out (BiDi's RemoteValue, JSON).
@@ -84,6 +87,7 @@ pub const isolated_worlds = @import("isolated_worlds.zig");
 test {
     _ = @import("Browser.zig");
     _ = @import("BrowserHost.zig");
+    _ = @import("RendererPool.zig");
     _ = @import("host_events.zig");
     _ = @import("remote_value.zig");
     _ = @import("process.zig");
