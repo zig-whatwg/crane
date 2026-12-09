@@ -985,7 +985,8 @@ pub fn generate(gpa: Allocator, io: Io, in: Inputs, out: Dir) !Summary {
         // Files were appended in worklist (sorted) order already.
         try dirs.put(arena, k, .{ .path = k, .totals = b.totals, .ref_totals = b.ref_totals, .dirs = b.dirs.items, .files = b.files.items });
     }
-    const root_totals = dirs.getPtr("").?.totals;
+    // The card says WPT's numbers: the root's without Crane's own tests ([ruling cwl1-3]).
+    const root_totals = if (dirs.getPtr(model.crane_suite)) |c| dirs.getPtr("").?.totals.without(c.totals) else dirs.getPtr("").?.totals;
 
     // The card, and its cache-busting reference: it changes when the numbers do.
     const card_figures: card.Figures = .{
@@ -1680,6 +1681,53 @@ test "site: the worklist's crashtests are judged by their own rule and counted a
     // b.html TIMEOUT, c.any.js NONE-PASSED, and the crashtest that hangs.
     try expectHas(index, "<div class=\"blk\"><dt>Blocking files</dt><dd>3</dd>");
     try expectHas(index, "the 7 files of the 0.1 worklist &ndash; 5 testharness files and 2 crashtests &ndash; in ");
+}
+
+test "site: Crane's own tests count in the 0.1 gate and on a line of their own, never in the WPT subtest numbers" {
+    // GH #240 ([ruling cwl1-3]): the worklist holds tests/wpt/crane/'s tests,
+    // whose checks are Crane's cases, not WPT subtests.
+    const gpa = testing.allocator;
+    var f = try Fixture.init(fixture_stream);
+    defer f.deinit();
+    const worklist = fixture_worklist ++
+        \\crane/ours.html
+        \\crane/slow.html
+        \\
+    ;
+    const base = try f.state(gpa);
+    defer gpa.free(base);
+    const crane_records = try std.fmt.allocPrint(gpa,
+        \\,"crane/ours.html":{{"path":"crane/ours.html","status":"OK","passed":4,"failed":1,"timed_out":0,"notrun":0,"_journal":"journal.jsonl","_mtime":{d}}},
+        \\"crane/slow.html":{{"path":"crane/slow.html","status":"TIMEOUT","passed":0,"failed":0,"timed_out":1,"notrun":0,"_journal":"journal.jsonl","_mtime":{d}}}}}
+    , .{ f.journal_mtime, f.journal_mtime });
+    defer gpa.free(crane_records);
+    const st = try std.mem.concat(gpa, u8, &.{ base[0 .. base.len - 1], crane_records });
+    defer gpa.free(st);
+    var out = try f.tmp.dir.createDirPathOpen(testing.io, "out", .{ .open_options = .{ .iterate = true } });
+    defer out.close(testing.io);
+    const s = try generate(gpa, testing.io, .{
+        .state_json = st,
+        .history_json = fixture_history,
+        .worklist_text = worklist,
+        .results = f.results,
+        .assets = null,
+        .wpt = fixture_wpt,
+    }, out);
+    try testing.expectEqual(@as(usize, 7), s.files);
+    const index = try readOut(gpa, &f, "out/index.html");
+    defer gpa.free(index);
+    // The WPT headline is WPT's alone: 5 / 8 subtests, its 5 files, 2 blocking.
+    try expectHas(index, "<span class=\"hl-pass\">5</span><span class=\"hl-of\"> / 8</span>");
+    try expectHas(index, "<dt>Test files</dt><dd>5</dd>");
+    try expectHas(index, "<div class=\"blk\"><dt>Blocking files</dt><dd>2</dd>");
+    // Crane's tests on their own line, beneath it.
+    try expectHas(index, "<p class=\"crane-line\">Crane&rsquo;s own tests (<code>crane/</code>, not WPT): 2 files, 1 blocking; 4 / 6 cases passing. They count in the 0.1 gate, never in the WPT numbers.</p>");
+    try expectBefore(index, "hl-pass", "crane-line");
+    // The gate counts every worklist file: 3 block, Crane's timeout among them.
+    try expectHas(index, "3 files block today");
+    try expectHas(index, "Crane passes 5 of the 8 WPT subtests its runs reported");
+    // Its suite section says cases.
+    try expectHas(index, "<span class=\"fg-pass\">4</span><span class=\"fg-of\"> / 6</span> <span class=\"fg-label\">Crane test cases passing</span>");
 }
 
 test "site: one page per directory, mirroring the WPT tree; each test file a section of its directory's page" {

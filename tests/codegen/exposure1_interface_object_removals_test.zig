@@ -1,11 +1,19 @@
-//! Interface objects golden rule 2 leaves out of a global
-//! (src/webidl/codegen/interface_object_removals.zig, lane exposure1, #30):
-//! codegen writes each listed interface's `Meta.no_interface_object_in`,
-//! which the bindings subtract from the globals that get its interface
-//! object - the interface stays exposed, so its members work on the
-//! instances other members hand out ([LegacyNoInterfaceObject]'s shape). An
-//! entry naming a global the interface is not exposed in, or an interface
-//! that already has [LegacyNoInterfaceObject], is stale: codegen stops.
+//! Interface objects left out of a global
+//! (src/webidl/codegen/interface_object_removals.zig, #30): codegen writes
+//! each listed interface's `Meta.no_interface_object_in`, which the bindings
+//! subtract from the globals that get its interface object - the interface
+//! stays exposed, so its members work on the instances other members hand
+//! out ([LegacyNoInterfaceObject]'s shape). An entry naming a global the
+//! interface is not exposed in, or an interface that already has
+//! [LegacyNoInterfaceObject], is stale: codegen stops.
+//!
+//! The table is empty by the user's ruling of 2026-12-09 ("restore": every
+//! interface object it left off is back); an entry is added only with the
+//! user's explicit approval for that interface. The writer reads the live
+//! table, so while it is empty the path that writes
+//! `Meta.no_interface_object_in` is untested here: the fixture's interfaces
+//! (named in the table before 2026-12-09) are checked to have none. The
+//! stale-entry check is tested on entries of its own below.
 
 const std = @import("std");
 const codegen = @import("codegen");
@@ -22,7 +30,7 @@ fn readGenerated(root: []const u8, sub_path: []const u8) ![]u8 {
     return std.Io.Dir.cwd().readFileAlloc(testing.io, path, testing.allocator, .limited(1 << 20));
 }
 
-test "a listed interface's Meta names the globals with no interface object; an unlisted one has none" {
+test "with the table empty, no interface's Meta names a global with no interface object" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.createDirPath(testing.io, "out");
@@ -33,15 +41,16 @@ test "a listed interface's Meta names the globals with no interface object; an u
     defer cfg.deinit();
     try codegen.processSources(testing.allocator, &.{"tests/codegen/fixtures/exposure1_interface_objects"}, &cfg);
 
+    // CSSRGB (every global) and USB (SharedWorker, ServiceWorker) were in
+    // the table until 2026-12-09; their interface objects are back.
     const rgb = try readGenerated(root, "interfaces/CSSRGB.zig");
     defer testing.allocator.free(rgb);
-    try testing.expect(contains(rgb, "pub const no_interface_object_in = .{\"*\"};"));
-    // [Exposed] stays what the IDL says: the interface is still exposed.
+    try testing.expect(!contains(rgb, "no_interface_object_in"));
     try testing.expect(contains(rgb, "\"Window\", \"Worker\", \"PaintWorklet\", \"LayoutWorklet\""));
 
     const usb = try readGenerated(root, "interfaces/USB.zig");
     defer testing.allocator.free(usb);
-    try testing.expect(contains(usb, "pub const no_interface_object_in = .{ \"SharedWorker\", \"ServiceWorker\" };"));
+    try testing.expect(!contains(usb, "no_interface_object_in"));
 
     const kept = try readGenerated(root, "interfaces/Exposure1Kept.zig");
     defer testing.allocator.free(kept);
@@ -62,12 +71,9 @@ test "an entry is stale when a global it names does not expose the interface, or
     try testing.expect(removals.problem(every, &.{}, false) != null);
 }
 
-test "the live table names each interface once, each with a reason that says why" {
-    for (removals.table, 0..) |entry, i| {
-        try testing.expect(entry.reason.len > 0);
-        for (removals.table[i + 1 ..]) |other| try testing.expect(!std.mem.eql(u8, entry.interface, other.interface));
-    }
-    try testing.expect(removals.find(&removals.table, "CSSRGB") != null);
-    try testing.expect(removals.find(&removals.table, "MathMLAnchorElement") == null);
-    try testing.expect(removals.find(&removals.table, "HTMLInstallElement") == null);
+test "the live table is empty: the user's ruling of 2026-12-09 restored every interface object it left off" {
+    try testing.expectEqual(@as(usize, 0), removals.table.len);
+    try testing.expect(removals.find(&removals.table, "CSSRGB") == null);
+    try testing.expect(removals.find(&removals.table, "CSSFontFeatureValuesMap") == null);
+    try testing.expect(removals.find(&removals.table, "HTMLPortalElement") == null);
 }
