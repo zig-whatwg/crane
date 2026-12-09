@@ -1212,7 +1212,8 @@ test "an attribute nothing but selectors reads reaches its element and the selec
 /// whose state an attribute moves - its parent, and the element itself
 /// for the states its descendants take from it (`:has(> :lang(ar)) +
 /// span` on #o-div's children; `:has(> :in-range)` on the number input's
-/// fieldset, which readonly and disabled bar from validation). Crane has
+/// fieldset, which readonly and disabled bar from validation, and `~ i`
+/// past its next sibling, which :read-only's `+` reaches anyway). Crane has
 /// no cellpadding hint yet (GitHub #238): the table rows' cellpadding has
 /// no reader to find.
 const attribute_oracle_setup =
@@ -1233,7 +1234,7 @@ const attribute_oracle_setup =
     \\:read-only + b { color: rgb(9, 0, 0); } :read-write span { color: rgb(9, 1, 0); } :read-write { background-color: rgb(9, 2, 0); }
     \\:placeholder-shown ~ span { color: rgb(10, 0, 0); } :placeholder-shown { background-color: rgb(10, 1, 0); }
     \\:valid { color: rgb(11, 0, 0); } form:invalid span { color: rgb(11, 1, 0); } fieldset:valid b { color: rgb(11, 2, 0); } :invalid { background-color: rgb(11, 3, 0); }
-    \\:in-range + span { color: rgb(12, 0, 0); } :out-of-range { color: rgb(12, 1, 0); }
+    \\:in-range + span { color: rgb(12, 0, 0); } :out-of-range { color: rgb(12, 1, 0); } :in-range ~ i { padding-top: 1px; }
     \\:open > span { color: rgb(13, 0, 0); } details:open summary { color: rgb(13, 1, 0); } dialog:open { background-color: rgb(13, 2, 0); }
     \\:lang(fr) span { color: rgb(14, 0, 0); } :lang(ar) { color: rgb(14, 1, 0); }
     \\:dir(rtl) span { color: rgb(15, 0, 0); } :dir(ltr) > b { color: rgb(15, 1, 0); } :dir(rtl) + span { outline-color: rgb(15, 2, 0); }
