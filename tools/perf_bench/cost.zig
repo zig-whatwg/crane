@@ -809,10 +809,24 @@ pub const Unclear = enum {
 /// Time and instructions are read as the default pass's rule reads them,
 /// steady and peak as the memory pass's.
 pub fn rowUnclear(gpa: Allocator, row: *const Row, m: Measure, bar: f64) Allocator.Error!?Unclear {
-    _ = gpa;
-    _ = row;
-    _ = m;
-    _ = bar;
+    const r = (try reading(gpa, row, m)) orelse return null;
+    const half = 1 + (bar - 1) / 2;
+    if (m.isMemory()) {
+        if (r.ratio > bar) return .not_within;
+        if (r.levels != null) return .two_levels;
+        if (r.ratio > half) return .near_bar;
+        return null;
+    }
+    if (speedVerdictOf(r, bar) != .within) return .not_within;
+    if (r.levels != null) return .two_levels;
+    if (r.ratio > half) return .near_bar;
+    // The launches of both sides together: a spread wider than the bar's
+    // allowance may hide a second level the next launches would show.
+    const tip = row.tip.of(m);
+    const base = row.base.of(m);
+    const lo = @min(std.mem.min(f64, tip), std.mem.min(f64, base));
+    const hi = @max(std.mem.max(f64, tip), std.mem.max(f64, base));
+    if (lo > 0 and hi / lo > clear_spread) return .wide;
     return null;
 }
 
@@ -829,11 +843,20 @@ pub const Extend = struct {
 /// pass's time and instructions, or (`memory`) the memory pass's steady and
 /// peak. One entry a page, in the pass's order.
 pub fn pagesToExtend(gpa: Allocator, pass: *const Pass, memory: bool, bar: f64) Allocator.Error![]const Extend {
-    _ = gpa;
-    _ = pass;
-    _ = memory;
-    _ = bar;
-    return &.{};
+    var out: std.ArrayList(Extend) = .empty;
+    const measures: []const Measure = if (memory) &.{ .steady, .peak } else &.{ .time, .instructions };
+    for (pass.rows) |*row| {
+        const listed = for (out.items) |e| {
+            if (std.mem.eql(u8, e.page, row.page)) break true;
+        } else false;
+        if (listed) continue;
+        for (measures) |m| if (try rowUnclear(gpa, row, m, bar)) |why| {
+            const r = (try reading(gpa, row, m)).?;
+            try out.append(gpa, .{ .page = row.page, .workload = row.workload, .measure = m, .why = why, .ratio = r.ratio });
+            break;
+        };
+    }
+    return out.items;
 }
 
 /// What the cost command decided, beside its text.

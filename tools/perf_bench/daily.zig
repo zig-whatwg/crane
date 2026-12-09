@@ -40,14 +40,44 @@ pub const Report = struct {
 
 /// The report of one daily run, written to `w`.
 pub fn write(arena: Allocator, w: *Io.Writer, cost_text: []const u8, merges_text: []const u8, today: []const u8, previous: []const u8, host: []const u8) !Report {
-    _ = arena;
-    _ = w;
-    _ = cost_text;
-    _ = merges_text;
-    _ = today;
-    _ = previous;
-    _ = host;
-    return .{ .outcome = .within, .over = &.{}, .summary = "" };
+    // The pair's verdict: its last top-level VERDICT line.
+    var verdict: ?[]const u8 = null;
+    var lines = std.mem.splitScalar(u8, cost_text, '\n');
+    while (lines.next()) |raw| {
+        const l = std.mem.trimEnd(u8, raw, "\r");
+        if (std.mem.startsWith(u8, l, "VERDICT: ")) verdict = l;
+    }
+    const over = try window.overRows(arena, cost_text);
+    const outcome: Outcome = if (verdict) |v| (if (std.mem.eql(u8, v, "VERDICT: within the bar") and over.len == 0) .within else .over) else .no_verdict;
+    var merges: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, merges_text, '\n');
+    while (it.next()) |raw| {
+        const l = std.mem.trim(u8, raw, " \r");
+        if (l.len > 0) try merges.append(arena, l);
+    }
+    try w.print("DAILY COST RUN: main {s} against the previous run's main {s}, timed on {s}\n", .{ today, previous, host });
+    switch (outcome) {
+        .within => try w.writeAll("VERDICT: within the bar\n"),
+        .over => {
+            try w.print("VERDICT: OVER THE BAR - {d} row(s) over and not cleared\n", .{over.len});
+            for (over) |row| try w.print("  {s}\n", .{row});
+        },
+        .no_verdict => try w.writeAll("NO VERDICT: the window did not finish (its window.log says why)\n"),
+    }
+    try w.print("MERGES BETWEEN THE TWO MAINS (first parent, oldest first): {d}\n", .{merges.items.len});
+    for (merges.items) |m| try w.print("  {s}\n", .{m[0..@min(m.len, 200)]});
+    // The summary: one line, the merges by their commits.
+    var shas: std.ArrayList(u8) = .empty;
+    for (merges.items, 0..) |m, i| {
+        if (i > 0) try shas.append(arena, ' ');
+        try shas.appendSlice(arena, if (std.mem.indexOfScalar(u8, m, ' ')) |sp| m[0..sp] else m);
+    }
+    const summary = switch (outcome) {
+        .within => try std.fmt.allocPrint(arena, "daily cost run: main {s} against {s}: within the bar ({d} merge(s) between them)", .{ today, previous, merges.items.len }),
+        .over => try std.fmt.allocPrint(arena, "daily cost run: main {s} against {s}: {d} row(s) over the bar ({s}) - bisect the {d} merge(s) between them: {s}", .{ today, previous, over.len, try std.mem.join(arena, ", ", over), merges.items.len, shas.items }),
+        .no_verdict => try std.fmt.allocPrint(arena, "daily cost run: main {s} against {s}: NO VERDICT (the window did not finish)", .{ today, previous }),
+    };
+    return .{ .outcome = outcome, .over = over, .summary = summary };
 }
 
 const testing = std.testing;
