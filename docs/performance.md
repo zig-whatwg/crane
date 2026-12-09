@@ -1061,7 +1061,16 @@ makes an allocation or ownership call (`.alloc(`, `.realloc(`, `.create(`, `dupe
 or `HashMapUnmanaged(`, `.ref(`, `node_holds`, and in C and C++ source `new`, `make_unique`,
 `make_shared`; a bare name matches as a whole word). A removed call makes nothing, and the substring
 `alloc` in a name or a parameter is not a call: the first form of the rule (any added or removed line
-naming `alloc`) matched every one of the 84 replayed pairs. A pair whose diff matches neither runs the default pass alone (`--steps=D,C`). merge_gate
+naming `alloc`) matched every one of the 84 replayed pairs. Replayed on the 83 real pairs of the kept
+windows, the path list alone decides every one of them today (`src/dom/**` 34, `src/browser/**` 18,
+`build.zig` 7, `src/runtime/**` 6, `src/fetch/**` 5, others 13), so no lane's pair skips the memory pass
+yet: main kept the broad list ([ruling costfast1-4], 2026-12-09: memory is the user's hard bar). A
+narrower list (the instrument, the build's flags, the engine adapter and bindings, the allocators and
+arenas, `src/infra`, `src/base`, and files named like a cache, pool, arena, buffer, store or heap),
+with rule (b) left to catch construction elsewhere, would have let 6 of the 83 skip it - none of whose
+memory verdicts was over the bar - at the cost of a blind spot only the daily run sees (a change that
+keeps memory longer without making an allocation call). **It is revisited after a week of the daily
+run's history** (from 2026-12-16), with that history's numbers. A pair whose diff matches neither runs the default pass alone (`--steps=D,C`). merge_gate
 refuses a memory-relevant pair with no memory pass unless main rules `cost-waived memory`; a lane that
 knows its change builds objects differently runs M anyway, and merge_gate accepts more than it asks.
 
@@ -1096,7 +1105,10 @@ in lane conc1's B2 window on chat3:
 The window the 5% guard saves holds rows the full method reads OVER level against level with one
 launch a side on the low level, a level the first 3 launches never reach. A whole-suite pair took
 about 80 minutes; adaptive, about 50; one that needs no memory pass, about 25; a targeted one (lane
-dns1's curl change: the network rows and the baseline), a few minutes.
+dns1's curl change: the network rows and the baseline), a few minutes. Of the 83 real pairs replayed,
+the row map makes 15 targeted (each `src/webidl/impls/<Name>.zig` maps to the rows that call that
+interface; the interfaces every page reaches, the generated interfaces and the codegen stay whole-suite)
+and 68 whole-suite: the adaptive launches and the Linux hosts carry most of the saving.
 
 **What a lane's check no longer sees, and what does.** A targeted pair does not measure rows outside
 its groups (a change of code layout moves unrelated micro rows: "A micro row is one build's layout"),
