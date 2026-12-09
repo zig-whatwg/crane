@@ -4078,7 +4078,7 @@ test "perf_bench cost's report: the verdict and the rows it did not clear" {
     var unjudged: CostRun = .{ .dir = "cost" };
     try parseCost(ar, &unjudged, "VERDICT: within the bar on time and instructions; MEMORY NOT JUDGED (no memory pass)\n");
     try testing.expect(!unjudged.within);
-    parseWindowFile(&within, "tip=/w/tip-abc abc1234567\nbase=/w/base def7654321\nonly=\n");
+    try parseWindowFile(ar, &within, "tip=/w/tip-abc abc1234567\nbase=/w/base def7654321\nonly=\n");
     try testing.expectEqualStrings("abc1234567", within.tip);
     try testing.expectEqualStrings("def7654321", within.base);
 }
