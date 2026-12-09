@@ -43,8 +43,9 @@ pub const Writer = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Writer", implemented, .{
             .{ "sharedContext", "get_sharedContext", null },
             .{ "tone", "get_tone", null },
             .{ "format", "get_format", null },
@@ -53,7 +54,7 @@ pub const Writer = struct {
             .{ "expectedContextLanguages", "get_expectedContextLanguages", null },
             .{ "outputLanguage", "get_outputLanguage", null },
             .{ "inputQuota", "get_inputQuota", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -62,19 +63,20 @@ pub const Writer = struct {
             "expectedContextLanguages",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "write", "call_write", 1 },
             .{ "writeStreaming", "call_writeStreaming", 1 },
             .{ "measureInputUsage", "call_measureInputUsage", 1 },
             .{ "destroy", "call_destroy", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "create", "call_static_create", 0 },
             .{ "availability", "call_static_availability", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -90,7 +92,7 @@ pub const Writer = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Writer", implemented, .{
             .{ "sharedContext", "get_sharedContext", null },
             .{ "tone", "get_tone", null },
             .{ "format", "get_format", null },
@@ -99,10 +101,10 @@ pub const Writer = struct {
             .{ "expectedContextLanguages", "get_expectedContextLanguages", null },
             .{ "outputLanguage", "get_outputLanguage", null },
             .{ "inputQuota", "get_inputQuota", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Writer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -116,19 +118,19 @@ pub const Writer = struct {
     );
 
     const delegates = .{
-        .get_expectedContextLanguages = &get_expectedContextLanguages,
-        .get_expectedInputLanguages = &get_expectedInputLanguages,
-        .get_format = &get_format,
-        .get_inputQuota = &get_inputQuota,
-        .get_length = &get_length,
-        .get_outputLanguage = &get_outputLanguage,
-        .get_sharedContext = &get_sharedContext,
-        .get_tone = &get_tone,
+        .get_expectedContextLanguages = if (implemented.get_expectedContextLanguages) &get_expectedContextLanguages else null,
+        .get_expectedInputLanguages = if (implemented.get_expectedInputLanguages) &get_expectedInputLanguages else null,
+        .get_format = if (implemented.get_format) &get_format else null,
+        .get_inputQuota = if (implemented.get_inputQuota) &get_inputQuota else null,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_outputLanguage = if (implemented.get_outputLanguage) &get_outputLanguage else null,
+        .get_sharedContext = if (implemented.get_sharedContext) &get_sharedContext else null,
+        .get_tone = if (implemented.get_tone) &get_tone else null,
 
-        .call_destroy = &call_destroy,
-        .call_measureInputUsage = &call_measureInputUsage,
-        .call_write = &call_write,
-        .call_writeStreaming = &call_writeStreaming,
+        .call_destroy = if (implemented.call_destroy) &call_destroy else null,
+        .call_measureInputUsage = if (implemented.call_measureInputUsage) &call_measureInputUsage else null,
+        .call_write = if (implemented.call_write) &call_write else null,
+        .call_writeStreaming = if (implemented.call_writeStreaming) &call_writeStreaming else null,
 
         .deinit = &deinit,
     };
@@ -219,56 +221,74 @@ pub const Writer = struct {
     }
 
     pub fn get_sharedContext(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_sharedContext) @compileError("WriterImpl declares no get_sharedContext: Writer.sharedContext is not implemented");
         return try WriterImpl.get_sharedContext(instance);
     }
 
     pub fn get_tone(instance: *runtime.Instance) anyerror!WriterTone {
+        if (comptime !implemented.get_tone) @compileError("WriterImpl declares no get_tone: Writer.tone is not implemented");
         return try WriterImpl.get_tone(instance);
     }
 
     pub fn get_format(instance: *runtime.Instance) anyerror!WriterFormat {
+        if (comptime !implemented.get_format) @compileError("WriterImpl declares no get_format: Writer.format is not implemented");
         return try WriterImpl.get_format(instance);
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!WriterLength {
+        if (comptime !implemented.get_length) @compileError("WriterImpl declares no get_length: Writer.length is not implemented");
         return try WriterImpl.get_length(instance);
     }
 
     pub fn get_expectedInputLanguages(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_expectedInputLanguages) @compileError("WriterImpl declares no get_expectedInputLanguages: Writer.expectedInputLanguages is not implemented");
         return try WriterImpl.get_expectedInputLanguages(instance);
     }
 
     pub fn get_expectedContextLanguages(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_expectedContextLanguages) @compileError("WriterImpl declares no get_expectedContextLanguages: Writer.expectedContextLanguages is not implemented");
         return try WriterImpl.get_expectedContextLanguages(instance);
     }
 
     pub fn get_outputLanguage(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_outputLanguage) @compileError("WriterImpl declares no get_outputLanguage: Writer.outputLanguage is not implemented");
         return try WriterImpl.get_outputLanguage(instance);
     }
 
     pub fn get_inputQuota(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inputQuota) @compileError("WriterImpl declares no get_inputQuota: Writer.inputQuota is not implemented");
         return try WriterImpl.get_inputQuota(instance);
     }
 
     pub fn call_measureInputUsage(instance: *runtime.Instance, input: runtime.DOMString, options: webidl.Opt(WriterWriteOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_measureInputUsage) @compileError("WriterImpl declares no call_measureInputUsage: Writer.measureInputUsage is not implemented");
+
         return try WriterImpl.call_measureInputUsage(instance, input, options);
     }
 
     pub fn call_writeStreaming(instance: *runtime.Instance, input: runtime.DOMString, options: webidl.Opt(WriterWriteOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_writeStreaming) @compileError("WriterImpl declares no call_writeStreaming: Writer.writeStreaming is not implemented");
+
         return try WriterImpl.call_writeStreaming(instance, input, options);
     }
 
     pub const call_destroy = mixins.DestroyableModel.call_destroy;
 
     pub fn call_static_create(instance: *runtime.Instance, options: webidl.Opt(WriterCreateOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_create) @compileError("WriterImpl declares no call_static_create: Writer.create is not implemented");
+
         return try WriterImpl.call_static_create(instance, options);
     }
 
     pub fn call_static_availability(instance: *runtime.Instance, options: webidl.Opt(WriterCreateCoreOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_availability) @compileError("WriterImpl declares no call_static_availability: Writer.availability is not implemented");
+
         return try WriterImpl.call_static_availability(instance, options);
     }
 
     pub fn call_write(instance: *runtime.Instance, input: runtime.DOMString, options: webidl.Opt(WriterWriteOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_write) @compileError("WriterImpl declares no call_write: Writer.write is not implemented");
+
         return try WriterImpl.call_write(instance, input, options);
     }
 
@@ -279,5 +299,26 @@ pub const Writer = struct {
         "call_static_create",
         "call_static_availability",
         "call_write",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_sharedContext = @hasDecl(WriterImpl, "get_sharedContext"),
+        .get_tone = @hasDecl(WriterImpl, "get_tone"),
+        .get_format = @hasDecl(WriterImpl, "get_format"),
+        .get_length = @hasDecl(WriterImpl, "get_length"),
+        .get_expectedInputLanguages = @hasDecl(WriterImpl, "get_expectedInputLanguages"),
+        .get_expectedContextLanguages = @hasDecl(WriterImpl, "get_expectedContextLanguages"),
+        .get_outputLanguage = @hasDecl(WriterImpl, "get_outputLanguage"),
+        .get_inputQuota = @hasDecl(WriterImpl, "get_inputQuota"),
+        .call_measureInputUsage = @hasDecl(WriterImpl, "call_measureInputUsage"),
+        .call_writeStreaming = @hasDecl(WriterImpl, "call_writeStreaming"),
+        .call_destroy = mixins.DestroyableModel.implemented.call_destroy,
+        .call_static_create = @hasDecl(WriterImpl, "call_static_create"),
+        .call_static_availability = @hasDecl(WriterImpl, "call_static_availability"),
+        .call_write = @hasDecl(WriterImpl, "call_write"),
     };
 };

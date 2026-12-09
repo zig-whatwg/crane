@@ -99,8 +99,9 @@ pub const SVGFEDisplacementMapElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFEDisplacementMapElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "in2", "get_in2", null },
             .{ "scale", "get_scale", null },
@@ -111,7 +112,7 @@ pub const SVGFEDisplacementMapElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -128,8 +129,9 @@ pub const SVGFEDisplacementMapElement = struct {
             "result",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -259,7 +261,7 @@ pub const SVGFEDisplacementMapElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFEDisplacementMapElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "in2", "get_in2", null },
             .{ "scale", "get_scale", null },
@@ -270,10 +272,10 @@ pub const SVGFEDisplacementMapElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFEDisplacementMapElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -331,16 +333,16 @@ pub const SVGFEDisplacementMapElement = struct {
         .get_SVG_CHANNEL_G = &get_SVG_CHANNEL_G,
         .get_SVG_CHANNEL_R = &get_SVG_CHANNEL_R,
         .get_SVG_CHANNEL_UNKNOWN = &get_SVG_CHANNEL_UNKNOWN,
-        .get_height = &get_height,
-        .get_in1 = &get_in1,
-        .get_in2 = &get_in2,
-        .get_result = &get_result,
-        .get_scale = &get_scale,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_xChannelSelector = &get_xChannelSelector,
-        .get_y = &get_y,
-        .get_yChannelSelector = &get_yChannelSelector,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_in1 = if (implemented.get_in1) &get_in1 else null,
+        .get_in2 = if (implemented.get_in2) &get_in2 else null,
+        .get_result = if (implemented.get_result) &get_result else null,
+        .get_scale = if (implemented.get_scale) &get_scale else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_xChannelSelector = if (implemented.get_xChannelSelector) &get_xChannelSelector else null,
+        .get_y = if (implemented.get_y) &get_y else null,
+        .get_yChannelSelector = if (implemented.get_yChannelSelector) &get_yChannelSelector else null,
 
         .deinit = &deinit,
     };
@@ -435,6 +437,7 @@ pub const SVGFEDisplacementMapElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in1) @compileError("SVGFEDisplacementMapElementImpl declares no get_in1: SVGFEDisplacementMapElement.in1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in1) |cached| {
@@ -448,6 +451,7 @@ pub const SVGFEDisplacementMapElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in2(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in2) @compileError("SVGFEDisplacementMapElementImpl declares no get_in2: SVGFEDisplacementMapElement.in2 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in2) |cached| {
@@ -461,6 +465,7 @@ pub const SVGFEDisplacementMapElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_scale(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_scale) @compileError("SVGFEDisplacementMapElementImpl declares no get_scale: SVGFEDisplacementMapElement.scale is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_scale) |cached| {
@@ -474,6 +479,7 @@ pub const SVGFEDisplacementMapElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_xChannelSelector(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_xChannelSelector) @compileError("SVGFEDisplacementMapElementImpl declares no get_xChannelSelector: SVGFEDisplacementMapElement.xChannelSelector is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_xChannelSelector) |cached| {
@@ -487,6 +493,7 @@ pub const SVGFEDisplacementMapElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_yChannelSelector(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_yChannelSelector) @compileError("SVGFEDisplacementMapElementImpl declares no get_yChannelSelector: SVGFEDisplacementMapElement.yChannelSelector is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_yChannelSelector) |cached| {
@@ -562,4 +569,21 @@ pub const SVGFEDisplacementMapElement = struct {
         state.own.cached_result = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_in1 = @hasDecl(SVGFEDisplacementMapElementImpl, "get_in1"),
+        .get_in2 = @hasDecl(SVGFEDisplacementMapElementImpl, "get_in2"),
+        .get_scale = @hasDecl(SVGFEDisplacementMapElementImpl, "get_scale"),
+        .get_xChannelSelector = @hasDecl(SVGFEDisplacementMapElementImpl, "get_xChannelSelector"),
+        .get_yChannelSelector = @hasDecl(SVGFEDisplacementMapElementImpl, "get_yChannelSelector"),
+        .get_x = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_x,
+        .get_y = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_y,
+        .get_width = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_width,
+        .get_height = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_height,
+        .get_result = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_result,
+    };
 };

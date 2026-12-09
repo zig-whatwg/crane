@@ -1897,6 +1897,7 @@ fn generateInterfaceFile(
         .reflect_on_element = if (ir) |ir_ptr| reflectsOnElement(ir_ptr, interface.name) else false,
         .model = ir,
         .owner = same_object_owner,
+        .constructor = has_constructor,
     });
     if (base_info.is_interface) {
         try special_operations.writeInherited(w, &special, base_info.inheritance.?, own_ops.items, own_attrs.items, all_attrs.items);
@@ -3781,6 +3782,9 @@ fn writeNamespaceOperation(
     try w.writeAll(" {\n");
 
     const indent = if (k == 0) "        " else "            ";
+    // GH #216: with no impl function the operation is not exposed, and its
+    // delegate refuses to compile (the namespace's `implemented`).
+    if (k == 0) try w.print("        if (comptime !implemented.{s}) @compileError(\"{s}_impl declares no {s}: {s}.{s} is not implemented\");\n", .{ fn_name, namespace_name, fn_name, namespace_name, name });
     if (k != 0) try w.print("        if (comptime @hasDecl({s}_impl, \"{s}\")) {{\n", .{ namespace_name, fn_name });
     if (isZigKeyword(fn_name)) {
         try w.print("{s}return try {s}_impl.@\"{s}\"(ctx", .{ indent, namespace_name, fn_name });
@@ -3879,8 +3883,9 @@ pub fn generateNamespace(
     try w.writeAll("        pub const BaseType = null;\n");
     try w.writeAll("        pub const MixinTypes = &.{};\n");
     try w.writeAll("        \n");
-    try w.writeAll("        /// Method binding hints (JS name, Zig function name, WebIDL length)\n");
-    try w.writeAll("        pub const methods = .{\n");
+    try w.writeAll("        /// Method binding hints (JS name, Zig function name, WebIDL length),\n");
+    try w.writeAll("        /// only those implemented (GH #216: webidl.exposure)\n");
+    try w.writeAll("        pub const methods = webidl.exposure.operations(implemented, .{\n");
     // One entry per operation name: an overloaded operation is bound once,
     // as its first overload, which forwards to the one the arguments select.
     // Its length (WebIDL 3.7.6 "create an operation function"): the
@@ -3893,7 +3898,7 @@ pub fn generateNamespace(
         if (set.operations.len == 0) length = 0;
         try w.print("            .{{ \"{s}\", \"call_{s}\", {d} }},\n", .{ set.name, set.name, length });
     }
-    try w.writeAll("        };\n");
+    try w.writeAll("        });\n");
     try w.writeAll("        \n");
     try w.writeAll("        pub const has_constructor = false;\n");
     try w.writeAll("        pub const properties = .{};\n");
@@ -3917,6 +3922,28 @@ pub fn generateNamespace(
         try w.writeAll("        };\n");
     }
     try w.writeAll("    };\n\n");
+
+    // GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): an
+    // operation is exposed if and only if its impl function exists - an
+    // overload set if its first overload's does (webidl.exposure.overloadSet).
+    try w.writeAll("    /// GH #216 (src/webidl/AGENTS.md, \"Names are the binding map\"): whether\n");
+    try w.writeAll("    /// each operation's impl function exists. An operation is exposed if and\n");
+    try w.writeAll("    /// only if it does: Meta.methods keeps only these rows (webidl.exposure).\n");
+    if (overload_sets.len == 0) {
+        try w.writeAll("    pub const implemented = .{};\n\n");
+    } else {
+        try w.writeAll("    pub const implemented = .{\n");
+        for (overload_sets) |set| {
+            if (set.isOverloaded()) {
+                try w.print("        .call_{s} = webidl.exposure.overloadSet(\"{s}\", \"{s}\", .{{ @hasDecl({s}_impl, \"call_{s}\")", .{ set.name, namespace.name, set.name, namespace.name, set.name });
+                for (1..set.operations.len) |k| try w.print(", @hasDecl({s}_impl, \"call_{s}__{d}\")", .{ namespace.name, set.name, k });
+                try w.writeAll(" }),\n");
+            } else {
+                try w.print("        .call_{s} = @hasDecl({s}_impl, \"call_{s}\"),\n", .{ set.name, namespace.name, set.name });
+            }
+        }
+        try w.writeAll("    };\n\n");
+    }
 
     // Generate empty State for V8Interface compatibility
     try w.writeAll("    pub const State = struct {};\n\n");

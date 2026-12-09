@@ -102,13 +102,14 @@ pub const SVGLineElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGLineElement", implemented, .{
             .{ "x1", "get_x1", null },
             .{ "y1", "get_y1", null },
             .{ "x2", "get_x2", null },
             .{ "y2", "get_y2", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -119,8 +120,9 @@ pub const SVGLineElement = struct {
             "y2",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -248,15 +250,15 @@ pub const SVGLineElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGLineElement", implemented, .{
             .{ "x1", "get_x1", null },
             .{ "y1", "get_y1", null },
             .{ "x2", "get_x2", null },
             .{ "y2", "get_y2", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGLineElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -274,10 +276,10 @@ pub const SVGLineElement = struct {
     );
 
     const delegates = .{
-        .get_x1 = &get_x1,
-        .get_x2 = &get_x2,
-        .get_y1 = &get_y1,
-        .get_y2 = &get_y2,
+        .get_x1 = if (implemented.get_x1) &get_x1 else null,
+        .get_x2 = if (implemented.get_x2) &get_x2 else null,
+        .get_y1 = if (implemented.get_y1) &get_y1 else null,
+        .get_y2 = if (implemented.get_y2) &get_y2 else null,
 
         .deinit = &deinit,
     };
@@ -372,6 +374,7 @@ pub const SVGLineElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_x1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x1) @compileError("SVGLineElementImpl declares no get_x1: SVGLineElement.x1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_x1) |cached| {
@@ -385,6 +388,7 @@ pub const SVGLineElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_y1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y1) @compileError("SVGLineElementImpl declares no get_y1: SVGLineElement.y1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_y1) |cached| {
@@ -398,6 +402,7 @@ pub const SVGLineElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_x2(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x2) @compileError("SVGLineElementImpl declares no get_x2: SVGLineElement.x2 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_x2) |cached| {
@@ -411,6 +416,7 @@ pub const SVGLineElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_y2(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y2) @compileError("SVGLineElementImpl declares no get_y2: SVGLineElement.y2 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_y2) |cached| {
@@ -421,4 +427,15 @@ pub const SVGLineElement = struct {
         state.own.cached_y2 = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x1 = @hasDecl(SVGLineElementImpl, "get_x1"),
+        .get_y1 = @hasDecl(SVGLineElementImpl, "get_y1"),
+        .get_x2 = @hasDecl(SVGLineElementImpl, "get_x2"),
+        .get_y2 = @hasDecl(SVGLineElementImpl, "get_y2"),
+    };
 };

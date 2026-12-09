@@ -96,8 +96,9 @@ pub const HTMLMarqueeElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLMarqueeElement", implemented, .{
             .{ "behavior", "get_behavior", "set_behavior" },
             .{ "bgColor", "get_bgColor", "set_bgColor" },
             .{ "direction", "get_direction", "set_direction" },
@@ -109,13 +110,14 @@ pub const HTMLMarqueeElement = struct {
             .{ "trueSpeed", "get_trueSpeed", "set_trueSpeed" },
             .{ "vspace", "get_vspace", "set_vspace" },
             .{ "width", "get_width", "set_width" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "start", "call_start", 0 },
             .{ "stop", "call_stop", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -244,7 +246,7 @@ pub const HTMLMarqueeElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLMarqueeElement", implemented, .{
             .{ "behavior", "get_behavior", "set_behavior" },
             .{ "bgColor", "get_bgColor", "set_bgColor" },
             .{ "direction", "get_direction", "set_direction" },
@@ -256,12 +258,12 @@ pub const HTMLMarqueeElement = struct {
             .{ "trueSpeed", "get_trueSpeed", "set_trueSpeed" },
             .{ "vspace", "get_vspace", "set_vspace" },
             .{ "width", "get_width", "set_width" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLMarqueeElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -278,32 +280,32 @@ pub const HTMLMarqueeElement = struct {
     );
 
     const delegates = .{
-        .get_behavior = &get_behavior,
-        .get_bgColor = &get_bgColor,
-        .get_direction = &get_direction,
-        .get_height = &get_height,
-        .get_hspace = &get_hspace,
-        .get_loop = &get_loop,
-        .get_scrollAmount = &get_scrollAmount,
-        .get_scrollDelay = &get_scrollDelay,
-        .get_trueSpeed = &get_trueSpeed,
-        .get_vspace = &get_vspace,
-        .get_width = &get_width,
+        .get_behavior = if (implemented.get_behavior) &get_behavior else null,
+        .get_bgColor = if (implemented.get_bgColor) &get_bgColor else null,
+        .get_direction = if (implemented.get_direction) &get_direction else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_hspace = if (implemented.get_hspace) &get_hspace else null,
+        .get_loop = if (implemented.get_loop) &get_loop else null,
+        .get_scrollAmount = if (implemented.get_scrollAmount) &get_scrollAmount else null,
+        .get_scrollDelay = if (implemented.get_scrollDelay) &get_scrollDelay else null,
+        .get_trueSpeed = if (implemented.get_trueSpeed) &get_trueSpeed else null,
+        .get_vspace = if (implemented.get_vspace) &get_vspace else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_behavior = &set_behavior,
-        .set_bgColor = &set_bgColor,
-        .set_direction = &set_direction,
-        .set_height = &set_height,
-        .set_hspace = &set_hspace,
-        .set_loop = &set_loop,
-        .set_scrollAmount = &set_scrollAmount,
-        .set_scrollDelay = &set_scrollDelay,
-        .set_trueSpeed = &set_trueSpeed,
-        .set_vspace = &set_vspace,
-        .set_width = &set_width,
+        .set_behavior = if (implemented.set_behavior) &set_behavior else null,
+        .set_bgColor = if (implemented.set_bgColor) &set_bgColor else null,
+        .set_direction = if (implemented.set_direction) &set_direction else null,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_hspace = if (implemented.set_hspace) &set_hspace else null,
+        .set_loop = if (implemented.set_loop) &set_loop else null,
+        .set_scrollAmount = if (implemented.set_scrollAmount) &set_scrollAmount else null,
+        .set_scrollDelay = if (implemented.set_scrollDelay) &set_scrollDelay else null,
+        .set_trueSpeed = if (implemented.set_trueSpeed) &set_trueSpeed else null,
+        .set_vspace = if (implemented.set_vspace) &set_vspace else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
-        .call_start = &call_start,
-        .call_stop = &call_stop,
+        .call_start = if (implemented.call_start) &call_start else null,
+        .call_stop = if (implemented.call_stop) &call_stop else null,
 
         .deinit = &deinit,
     };
@@ -401,6 +403,7 @@ pub const HTMLMarqueeElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLMarqueeElementImpl declares no call_constructor: HTMLMarqueeElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLMarqueeElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -501,11 +504,13 @@ pub const HTMLMarqueeElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_loop(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_loop) @compileError("HTMLMarqueeElementImpl declares no get_loop: HTMLMarqueeElement.loop is not implemented");
         return try HTMLMarqueeElementImpl.get_loop(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_loop(instance: *runtime.Instance, value: i32) anyerror!void {
+        if (comptime !implemented.set_loop) @compileError("HTMLMarqueeElementImpl declares no set_loop: HTMLMarqueeElement.loop is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -594,10 +599,12 @@ pub const HTMLMarqueeElement = struct {
     }
 
     pub fn call_start(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_start) @compileError("HTMLMarqueeElementImpl declares no call_start: HTMLMarqueeElement.start is not implemented");
         return try HTMLMarqueeElementImpl.call_start(instance);
     }
 
     pub fn call_stop(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_stop) @compileError("HTMLMarqueeElementImpl declares no call_stop: HTMLMarqueeElement.stop is not implemented");
         return try HTMLMarqueeElementImpl.call_stop(instance);
     }
 
@@ -617,5 +624,37 @@ pub const HTMLMarqueeElement = struct {
         "set_trueSpeed",
         "set_vspace",
         "set_width",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_behavior = true,
+        .set_behavior = true,
+        .get_bgColor = true,
+        .set_bgColor = true,
+        .get_direction = true,
+        .set_direction = true,
+        .get_height = true,
+        .set_height = true,
+        .get_hspace = true,
+        .set_hspace = true,
+        .get_loop = @hasDecl(HTMLMarqueeElementImpl, "get_loop"),
+        .set_loop = @hasDecl(HTMLMarqueeElementImpl, "set_loop"),
+        .get_scrollAmount = true,
+        .set_scrollAmount = true,
+        .get_scrollDelay = true,
+        .set_scrollDelay = true,
+        .get_trueSpeed = true,
+        .set_trueSpeed = true,
+        .get_vspace = true,
+        .set_vspace = true,
+        .get_width = true,
+        .set_width = true,
+        .call_start = @hasDecl(HTMLMarqueeElementImpl, "call_start"),
+        .call_stop = @hasDecl(HTMLMarqueeElementImpl, "call_stop"),
+        .call_constructor = @hasDecl(HTMLMarqueeElementImpl, "call_constructor"),
     };
 };

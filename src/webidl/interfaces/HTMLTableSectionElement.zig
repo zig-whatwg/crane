@@ -97,14 +97,15 @@ pub const HTMLTableSectionElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLTableSectionElement", implemented, .{
             .{ "rows", "get_rows", null },
             .{ "align", "get_align", "set_align" },
             .{ "ch", "get_ch", "set_ch" },
             .{ "chOff", "get_chOff", "set_chOff" },
             .{ "vAlign", "get_vAlign", "set_vAlign" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -112,11 +113,12 @@ pub const HTMLTableSectionElement = struct {
             "rows",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "insertRow", "call_insertRow", 0 },
             .{ "deleteRow", "call_deleteRow", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -245,18 +247,18 @@ pub const HTMLTableSectionElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLTableSectionElement", implemented, .{
             .{ "rows", "get_rows", null },
             .{ "align", "get_align", "set_align" },
             .{ "ch", "get_ch", "set_ch" },
             .{ "chOff", "get_chOff", "set_chOff" },
             .{ "vAlign", "get_vAlign", "set_vAlign" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLTableSectionElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -273,19 +275,19 @@ pub const HTMLTableSectionElement = struct {
     );
 
     const delegates = .{
-        .get_align = &get_align,
-        .get_ch = &get_ch,
-        .get_chOff = &get_chOff,
-        .get_rows = &get_rows,
-        .get_vAlign = &get_vAlign,
+        .get_align = if (implemented.get_align) &get_align else null,
+        .get_ch = if (implemented.get_ch) &get_ch else null,
+        .get_chOff = if (implemented.get_chOff) &get_chOff else null,
+        .get_rows = if (implemented.get_rows) &get_rows else null,
+        .get_vAlign = if (implemented.get_vAlign) &get_vAlign else null,
 
-        .set_align = &set_align,
-        .set_ch = &set_ch,
-        .set_chOff = &set_chOff,
-        .set_vAlign = &set_vAlign,
+        .set_align = if (implemented.set_align) &set_align else null,
+        .set_ch = if (implemented.set_ch) &set_ch else null,
+        .set_chOff = if (implemented.set_chOff) &set_chOff else null,
+        .set_vAlign = if (implemented.set_vAlign) &set_vAlign else null,
 
-        .call_deleteRow = &call_deleteRow,
-        .call_insertRow = &call_insertRow,
+        .call_deleteRow = if (implemented.call_deleteRow) &call_deleteRow else null,
+        .call_insertRow = if (implemented.call_insertRow) &call_insertRow else null,
 
         .deinit = &deinit,
     };
@@ -383,6 +385,7 @@ pub const HTMLTableSectionElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLTableSectionElementImpl declares no call_constructor: HTMLTableSectionElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLTableSectionElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -401,6 +404,7 @@ pub const HTMLTableSectionElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_rows(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_rows) @compileError("HTMLTableSectionElementImpl declares no get_rows: HTMLTableSectionElement.rows is not implemented");
         return try HTMLTableSectionElementImpl.get_rows(instance);
     }
 
@@ -471,11 +475,14 @@ pub const HTMLTableSectionElement = struct {
     }
 
     pub fn call_insertRow(instance: *runtime.Instance, index: webidl.Opt(i32)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_insertRow) @compileError("HTMLTableSectionElementImpl declares no call_insertRow: HTMLTableSectionElement.insertRow is not implemented");
+
         return try HTMLTableSectionElementImpl.call_insertRow(instance, index);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_deleteRow(instance: *runtime.Instance, index: i32) anyerror!void {
+        if (comptime !implemented.call_deleteRow) @compileError("HTMLTableSectionElementImpl declares no call_deleteRow: HTMLTableSectionElement.deleteRow is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -493,5 +500,24 @@ pub const HTMLTableSectionElement = struct {
         "set_chOff",
         "set_vAlign",
         "call_deleteRow",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_rows = @hasDecl(HTMLTableSectionElementImpl, "get_rows"),
+        .get_align = true,
+        .set_align = true,
+        .get_ch = true,
+        .set_ch = true,
+        .get_chOff = true,
+        .set_chOff = true,
+        .get_vAlign = true,
+        .set_vAlign = true,
+        .call_insertRow = @hasDecl(HTMLTableSectionElementImpl, "call_insertRow"),
+        .call_deleteRow = @hasDecl(HTMLTableSectionElementImpl, "call_deleteRow"),
+        .call_constructor = @hasDecl(HTMLTableSectionElementImpl, "call_constructor"),
     };
 };

@@ -23,13 +23,15 @@ pub const ARIANotifyMixin = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ARIANotifyMixin", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "ariaNotify", "call_ariaNotify", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -40,10 +42,10 @@ pub const ARIANotifyMixin = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("ARIANotifyMixin", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ARIANotifyMixin", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -66,6 +68,16 @@ pub const ARIANotifyMixin = struct {
     }
 
     pub fn call_ariaNotify(instance: *runtime.Instance, announcement: runtime.DOMString, options: webidl.Opt(AriaNotificationOptions)) anyerror!void {
+        if (comptime !implemented.call_ariaNotify) @compileError("ARIANotifyMixinImpl declares no call_ariaNotify: ARIANotifyMixin.ariaNotify is not implemented");
+
         return try ARIANotifyMixinImpl.call_ariaNotify(instance, announcement, options);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_ariaNotify = @hasDecl(ARIANotifyMixinImpl, "call_ariaNotify"),
+    };
 };

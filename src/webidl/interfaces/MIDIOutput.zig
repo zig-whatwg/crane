@@ -48,14 +48,16 @@ pub const MIDIOutput = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{ "DedicatedWorker", "SharedWorker", "ServiceWorker" };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MIDIOutput", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "send", "call_send", 1 },
             .{ "clear", "call_clear", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -74,10 +76,10 @@ pub const MIDIOutput = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("MIDIOutput", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MIDIOutput", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -91,8 +93,8 @@ pub const MIDIOutput = struct {
     );
 
     const delegates = .{
-        .call_clear = &call_clear,
-        .call_send = &call_send,
+        .call_clear = if (implemented.call_clear) &call_clear else null,
+        .call_send = if (implemented.call_send) &call_send else null,
 
         .deinit = &deinit,
     };
@@ -185,10 +187,13 @@ pub const MIDIOutput = struct {
     }
 
     pub fn call_send(instance: *runtime.Instance, data: runtime.JSValue, timestamp: webidl.Opt(DOMHighResTimeStamp)) anyerror!void {
+        if (comptime !implemented.call_send) @compileError("MIDIOutputImpl declares no call_send: MIDIOutput.send is not implemented");
+
         return try MIDIOutputImpl.call_send(instance, data, timestamp);
     }
 
     pub fn call_clear(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clear) @compileError("MIDIOutputImpl declares no call_clear: MIDIOutput.clear is not implemented");
         return try MIDIOutputImpl.call_clear(instance);
     }
 
@@ -197,5 +202,14 @@ pub const MIDIOutput = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "call_send", 0b10 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_send = @hasDecl(MIDIOutputImpl, "call_send"),
+        .call_clear = @hasDecl(MIDIOutputImpl, "call_clear"),
     };
 };

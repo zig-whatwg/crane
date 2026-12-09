@@ -44,11 +44,11 @@ test "the default toJSON list keeps a nullable attribute" {
     try codegen.writer.writeDefaultToJSON(&buffer.writer, attrs);
     const out = buffer.written();
 
-    try testing.expect(contains(out, "        .{ \"start\", @import(\"interfaces\").Timing, \"get_start\" },\n"));
-    try testing.expect(contains(out, "        .{ \"notRestoredReasons\", @import(\"interfaces\").Timing, \"get_notRestoredReasons\" },\n"));
-    try testing.expect(contains(out, "        .{ \"reasons\", @import(\"interfaces\").Timing, \"get_reasons\" },\n"));
-    try testing.expect(contains(out, "        .{ \"label\", @import(\"interfaces\").Timing, \"get_label\" },\n"));
-    try testing.expect(contains(out, "        .{ \"code\", @import(\"interfaces\").Timing, \"get_code\" },\n"));
+    try testing.expect(contains(out, "        .{ @import(\"interfaces\").Timing.implemented.get_start, .{ \"start\", @import(\"interfaces\").Timing, \"get_start\" } },\n"));
+    try testing.expect(contains(out, "        .{ @import(\"interfaces\").Timing.implemented.get_notRestoredReasons, .{ \"notRestoredReasons\", @import(\"interfaces\").Timing, \"get_notRestoredReasons\" } },\n"));
+    try testing.expect(contains(out, "        .{ @import(\"interfaces\").Timing.implemented.get_reasons, .{ \"reasons\", @import(\"interfaces\").Timing, \"get_reasons\" } },\n"));
+    try testing.expect(contains(out, "        .{ @import(\"interfaces\").Timing.implemented.get_label, .{ \"label\", @import(\"interfaces\").Timing, \"get_label\" } },\n"));
+    try testing.expect(contains(out, "        .{ @import(\"interfaces\").Timing.implemented.get_code, .{ \"code\", @import(\"interfaces\").Timing, \"get_code\" } },\n"));
 }
 
 test "an interface with no attribute and a [Default] toJSON gets an empty list" {

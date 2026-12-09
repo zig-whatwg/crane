@@ -44,17 +44,19 @@ pub const OscillatorNode = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("OscillatorNode", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "frequency", "get_frequency", null },
             .{ "detune", "get_detune", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setPeriodicWave", "call_setPeriodicWave", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -81,16 +83,16 @@ pub const OscillatorNode = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("OscillatorNode", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "frequency", "get_frequency", null },
             .{ "detune", "get_detune", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("OscillatorNode", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -102,13 +104,13 @@ pub const OscillatorNode = struct {
     );
 
     const delegates = .{
-        .get_detune = &get_detune,
-        .get_frequency = &get_frequency,
-        .get_type = &get_type,
+        .get_detune = if (implemented.get_detune) &get_detune else null,
+        .get_frequency = if (implemented.get_frequency) &get_frequency else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_type = &set_type,
+        .set_type = if (implemented.set_type) &set_type else null,
 
-        .call_setPeriodicWave = &call_setPeriodicWave,
+        .call_setPeriodicWave = if (implemented.call_setPeriodicWave) &call_setPeriodicWave else null,
 
         .deinit = &deinit,
     };
@@ -206,6 +208,7 @@ pub const OscillatorNode = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, context: *runtime.Instance, options: webidl.Opt(OscillatorOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("OscillatorNodeImpl declares no call_constructor: OscillatorNode's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(OscillatorNodeImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -230,22 +233,28 @@ pub const OscillatorNode = struct {
     };
 
     pub fn get_type(instance: *runtime.Instance) anyerror!OscillatorType {
+        if (comptime !implemented.get_type) @compileError("OscillatorNodeImpl declares no get_type: OscillatorNode.type is not implemented");
         return try OscillatorNodeImpl.get_type(instance);
     }
 
     pub fn set_type(instance: *runtime.Instance, value: OscillatorType) anyerror!void {
+        if (comptime !implemented.set_type) @compileError("OscillatorNodeImpl declares no set_type: OscillatorNode.type is not implemented");
         try OscillatorNodeImpl.set_type(instance, value);
     }
 
     pub fn get_frequency(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_frequency) @compileError("OscillatorNodeImpl declares no get_frequency: OscillatorNode.frequency is not implemented");
         return try OscillatorNodeImpl.get_frequency(instance);
     }
 
     pub fn get_detune(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_detune) @compileError("OscillatorNodeImpl declares no get_detune: OscillatorNode.detune is not implemented");
         return try OscillatorNodeImpl.get_detune(instance);
     }
 
     pub fn call_setPeriodicWave(instance: *runtime.Instance, periodicWave: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_setPeriodicWave) @compileError("OscillatorNodeImpl declares no call_setPeriodicWave: OscillatorNode.setPeriodicWave is not implemented");
+
         return try OscillatorNodeImpl.call_setPeriodicWave(instance, periodicWave);
     }
 
@@ -255,5 +264,18 @@ pub const OscillatorNode = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_setPeriodicWave", 0, "PeriodicWave" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = @hasDecl(OscillatorNodeImpl, "get_type"),
+        .set_type = @hasDecl(OscillatorNodeImpl, "set_type"),
+        .get_frequency = @hasDecl(OscillatorNodeImpl, "get_frequency"),
+        .get_detune = @hasDecl(OscillatorNodeImpl, "get_detune"),
+        .call_setPeriodicWave = @hasDecl(OscillatorNodeImpl, "call_setPeriodicWave"),
+        .call_constructor = @hasDecl(OscillatorNodeImpl, "call_constructor"),
     };
 };

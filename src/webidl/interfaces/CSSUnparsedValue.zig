@@ -36,13 +36,15 @@ pub const CSSUnparsedValue = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSUnparsedValue", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -54,14 +56,14 @@ pub const CSSUnparsedValue = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSUnparsedValue", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSUnparsedValue", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// WebIDL 2.5.6 special operations, own or inherited (the derived-most):
         /// the function that runs each. The binding installs indexed and named
@@ -87,7 +89,7 @@ pub const CSSUnparsedValue = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
         .deinit = &deinit,
     };
@@ -185,6 +187,7 @@ pub const CSSUnparsedValue = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, members: runtime.JSValue) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSUnparsedValueImpl declares no call_constructor: CSSUnparsedValue's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSUnparsedValueImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -202,6 +205,7 @@ pub const CSSUnparsedValue = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("CSSUnparsedValueImpl declares no get_length: CSSUnparsedValue.length is not implemented");
         return try CSSUnparsedValueImpl.get_length(instance);
     }
 
@@ -220,4 +224,13 @@ pub const CSSUnparsedValue = struct {
             return error.NotImplemented;
         }
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(CSSUnparsedValueImpl, "get_length"),
+        .call_constructor = @hasDecl(CSSUnparsedValueImpl, "call_constructor"),
+    };
 };

@@ -30,8 +30,9 @@ pub const IntersectionObserverEntry = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IntersectionObserverEntry", implemented, .{
             .{ "time", "get_time", null },
             .{ "rootBounds", "get_rootBounds", null },
             .{ "boundingClientRect", "get_boundingClientRect", null },
@@ -40,10 +41,11 @@ pub const IntersectionObserverEntry = struct {
             .{ "isVisible", "get_isVisible", null },
             .{ "intersectionRatio", "get_intersectionRatio", null },
             .{ "target", "get_target", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -52,7 +54,7 @@ pub const IntersectionObserverEntry = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("IntersectionObserverEntry", implemented, .{
             .{ "time", "get_time", null },
             .{ "rootBounds", "get_rootBounds", null },
             .{ "boundingClientRect", "get_boundingClientRect", null },
@@ -61,12 +63,12 @@ pub const IntersectionObserverEntry = struct {
             .{ "isVisible", "get_isVisible", null },
             .{ "intersectionRatio", "get_intersectionRatio", null },
             .{ "target", "get_target", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IntersectionObserverEntry", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -86,14 +88,14 @@ pub const IntersectionObserverEntry = struct {
     );
 
     const delegates = .{
-        .get_boundingClientRect = &get_boundingClientRect,
-        .get_intersectionRatio = &get_intersectionRatio,
-        .get_intersectionRect = &get_intersectionRect,
-        .get_isIntersecting = &get_isIntersecting,
-        .get_isVisible = &get_isVisible,
-        .get_rootBounds = &get_rootBounds,
-        .get_target = &get_target,
-        .get_time = &get_time,
+        .get_boundingClientRect = if (implemented.get_boundingClientRect) &get_boundingClientRect else null,
+        .get_intersectionRatio = if (implemented.get_intersectionRatio) &get_intersectionRatio else null,
+        .get_intersectionRect = if (implemented.get_intersectionRect) &get_intersectionRect else null,
+        .get_isIntersecting = if (implemented.get_isIntersecting) &get_isIntersecting else null,
+        .get_isVisible = if (implemented.get_isVisible) &get_isVisible else null,
+        .get_rootBounds = if (implemented.get_rootBounds) &get_rootBounds else null,
+        .get_target = if (implemented.get_target) &get_target else null,
+        .get_time = if (implemented.get_time) &get_time else null,
 
         .deinit = &deinit,
     };
@@ -189,6 +191,7 @@ pub const IntersectionObserverEntry = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, intersectionObserverEntryInit: IntersectionObserverEntryInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("IntersectionObserverEntryImpl declares no call_constructor: IntersectionObserverEntry's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(IntersectionObserverEntryImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -206,34 +209,58 @@ pub const IntersectionObserverEntry = struct {
     }
 
     pub fn get_time(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_time) @compileError("IntersectionObserverEntryImpl declares no get_time: IntersectionObserverEntry.time is not implemented");
         return try IntersectionObserverEntryImpl.get_time(instance);
     }
 
     pub fn get_rootBounds(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_rootBounds) @compileError("IntersectionObserverEntryImpl declares no get_rootBounds: IntersectionObserverEntry.rootBounds is not implemented");
         return try IntersectionObserverEntryImpl.get_rootBounds(instance);
     }
 
     pub fn get_boundingClientRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_boundingClientRect) @compileError("IntersectionObserverEntryImpl declares no get_boundingClientRect: IntersectionObserverEntry.boundingClientRect is not implemented");
         return try IntersectionObserverEntryImpl.get_boundingClientRect(instance);
     }
 
     pub fn get_intersectionRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_intersectionRect) @compileError("IntersectionObserverEntryImpl declares no get_intersectionRect: IntersectionObserverEntry.intersectionRect is not implemented");
         return try IntersectionObserverEntryImpl.get_intersectionRect(instance);
     }
 
     pub fn get_isIntersecting(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isIntersecting) @compileError("IntersectionObserverEntryImpl declares no get_isIntersecting: IntersectionObserverEntry.isIntersecting is not implemented");
         return try IntersectionObserverEntryImpl.get_isIntersecting(instance);
     }
 
     pub fn get_isVisible(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isVisible) @compileError("IntersectionObserverEntryImpl declares no get_isVisible: IntersectionObserverEntry.isVisible is not implemented");
         return try IntersectionObserverEntryImpl.get_isVisible(instance);
     }
 
     pub fn get_intersectionRatio(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_intersectionRatio) @compileError("IntersectionObserverEntryImpl declares no get_intersectionRatio: IntersectionObserverEntry.intersectionRatio is not implemented");
         return try IntersectionObserverEntryImpl.get_intersectionRatio(instance);
     }
 
     pub fn get_target(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_target) @compileError("IntersectionObserverEntryImpl declares no get_target: IntersectionObserverEntry.target is not implemented");
         return try IntersectionObserverEntryImpl.get_target(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_time = @hasDecl(IntersectionObserverEntryImpl, "get_time"),
+        .get_rootBounds = @hasDecl(IntersectionObserverEntryImpl, "get_rootBounds"),
+        .get_boundingClientRect = @hasDecl(IntersectionObserverEntryImpl, "get_boundingClientRect"),
+        .get_intersectionRect = @hasDecl(IntersectionObserverEntryImpl, "get_intersectionRect"),
+        .get_isIntersecting = @hasDecl(IntersectionObserverEntryImpl, "get_isIntersecting"),
+        .get_isVisible = @hasDecl(IntersectionObserverEntryImpl, "get_isVisible"),
+        .get_intersectionRatio = @hasDecl(IntersectionObserverEntryImpl, "get_intersectionRatio"),
+        .get_target = @hasDecl(IntersectionObserverEntryImpl, "get_target"),
+        .call_constructor = @hasDecl(IntersectionObserverEntryImpl, "call_constructor"),
+    };
 };

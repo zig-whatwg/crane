@@ -34,17 +34,19 @@ pub const RTCPeerConnectionIceErrorEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCPeerConnectionIceErrorEvent", implemented, .{
             .{ "address", "get_address", null },
             .{ "port", "get_port", null },
             .{ "url", "get_url", null },
             .{ "errorCode", "get_errorCode", null },
             .{ "errorText", "get_errorText", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -59,18 +61,18 @@ pub const RTCPeerConnectionIceErrorEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCPeerConnectionIceErrorEvent", implemented, .{
             .{ "address", "get_address", null },
             .{ "port", "get_port", null },
             .{ "url", "get_url", null },
             .{ "errorCode", "get_errorCode", null },
             .{ "errorText", "get_errorText", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCPeerConnectionIceErrorEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -82,11 +84,11 @@ pub const RTCPeerConnectionIceErrorEvent = struct {
     );
 
     const delegates = .{
-        .get_address = &get_address,
-        .get_errorCode = &get_errorCode,
-        .get_errorText = &get_errorText,
-        .get_port = &get_port,
-        .get_url = &get_url,
+        .get_address = if (implemented.get_address) &get_address else null,
+        .get_errorCode = if (implemented.get_errorCode) &get_errorCode else null,
+        .get_errorText = if (implemented.get_errorText) &get_errorText else null,
+        .get_port = if (implemented.get_port) &get_port else null,
+        .get_url = if (implemented.get_url) &get_url else null,
 
         .deinit = &deinit,
     };
@@ -184,6 +186,7 @@ pub const RTCPeerConnectionIceErrorEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: RTCPeerConnectionIceErrorEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("RTCPeerConnectionIceErrorEventImpl declares no call_constructor: RTCPeerConnectionIceErrorEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(RTCPeerConnectionIceErrorEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -201,22 +204,40 @@ pub const RTCPeerConnectionIceErrorEvent = struct {
     }
 
     pub fn get_address(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_address) @compileError("RTCPeerConnectionIceErrorEventImpl declares no get_address: RTCPeerConnectionIceErrorEvent.address is not implemented");
         return try RTCPeerConnectionIceErrorEventImpl.get_address(instance);
     }
 
     pub fn get_port(instance: *runtime.Instance) anyerror!?u16 {
+        if (comptime !implemented.get_port) @compileError("RTCPeerConnectionIceErrorEventImpl declares no get_port: RTCPeerConnectionIceErrorEvent.port is not implemented");
         return try RTCPeerConnectionIceErrorEventImpl.get_port(instance);
     }
 
     pub fn get_url(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_url) @compileError("RTCPeerConnectionIceErrorEventImpl declares no get_url: RTCPeerConnectionIceErrorEvent.url is not implemented");
         return try RTCPeerConnectionIceErrorEventImpl.get_url(instance);
     }
 
     pub fn get_errorCode(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_errorCode) @compileError("RTCPeerConnectionIceErrorEventImpl declares no get_errorCode: RTCPeerConnectionIceErrorEvent.errorCode is not implemented");
         return try RTCPeerConnectionIceErrorEventImpl.get_errorCode(instance);
     }
 
     pub fn get_errorText(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_errorText) @compileError("RTCPeerConnectionIceErrorEventImpl declares no get_errorText: RTCPeerConnectionIceErrorEvent.errorText is not implemented");
         return try RTCPeerConnectionIceErrorEventImpl.get_errorText(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_address = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "get_address"),
+        .get_port = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "get_port"),
+        .get_url = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "get_url"),
+        .get_errorCode = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "get_errorCode"),
+        .get_errorText = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "get_errorText"),
+        .call_constructor = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "call_constructor"),
+    };
 };

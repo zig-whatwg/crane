@@ -25,10 +25,14 @@ pub fn installHooks() void {
 }
 
 pub fn call_setPathData(instance: *runtime.Instance, pathData: runtime.JSValue) anyerror!void {
+    if (comptime !implemented.call_setPathData) @compileError("SVGPathDataImpl declares no call_setPathData: SVGPathData.setPathData is not implemented");
+
     return try SVGPathDataImpl.call_setPathData(instance, pathData);
 }
 
 pub fn call_getPathData(instance: *runtime.Instance, settings: webidl.Opt(SVGPathDataSettings)) anyerror!runtime.JSValue {
+    if (comptime !implemented.call_getPathData) @compileError("SVGPathDataImpl declares no call_getPathData: SVGPathData.getPathData is not implemented");
+
     return try SVGPathDataImpl.call_getPathData(instance, settings);
 }
 
@@ -38,4 +42,13 @@ pub fn call_getPathData(instance: *runtime.Instance, settings: webidl.Opt(SVGPat
 /// interface; a nullable, sequence or record value by its elements').
 pub const interface_arguments = .{
     .{ "call_setPathData", 0, "SVGPathSegment" },
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .call_setPathData = @hasDecl(SVGPathDataImpl, "call_setPathData"),
+    .call_getPathData = @hasDecl(SVGPathDataImpl, "call_getPathData"),
 };

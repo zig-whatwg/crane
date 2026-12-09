@@ -38,17 +38,19 @@ pub const RTCSctpTransport = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCSctpTransport", implemented, .{
             .{ "transport", "get_transport", null },
             .{ "state", "get_state", null },
             .{ "maxMessageSize", "get_maxMessageSize", null },
             .{ "maxChannels", "get_maxChannels", null },
             .{ "onstatechange", "get_onstatechange", "set_onstatechange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -62,16 +64,16 @@ pub const RTCSctpTransport = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCSctpTransport", implemented, .{
             .{ "transport", "get_transport", null },
             .{ "state", "get_state", null },
             .{ "maxMessageSize", "get_maxMessageSize", null },
             .{ "maxChannels", "get_maxChannels", null },
             .{ "onstatechange", "get_onstatechange", "set_onstatechange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCSctpTransport", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -85,13 +87,13 @@ pub const RTCSctpTransport = struct {
     );
 
     const delegates = .{
-        .get_maxChannels = &get_maxChannels,
-        .get_maxMessageSize = &get_maxMessageSize,
-        .get_onstatechange = &get_onstatechange,
-        .get_state = &get_state,
-        .get_transport = &get_transport,
+        .get_maxChannels = if (implemented.get_maxChannels) &get_maxChannels else null,
+        .get_maxMessageSize = if (implemented.get_maxMessageSize) &get_maxMessageSize else null,
+        .get_onstatechange = if (implemented.get_onstatechange) &get_onstatechange else null,
+        .get_state = if (implemented.get_state) &get_state else null,
+        .get_transport = if (implemented.get_transport) &get_transport else null,
 
-        .set_onstatechange = &set_onstatechange,
+        .set_onstatechange = if (implemented.set_onstatechange) &set_onstatechange else null,
 
         .deinit = &deinit,
     };
@@ -184,18 +186,22 @@ pub const RTCSctpTransport = struct {
     }
 
     pub fn get_transport(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_transport) @compileError("RTCSctpTransportImpl declares no get_transport: RTCSctpTransport.transport is not implemented");
         return try RTCSctpTransportImpl.get_transport(instance);
     }
 
     pub fn get_state(instance: *runtime.Instance) anyerror!RTCSctpTransportState {
+        if (comptime !implemented.get_state) @compileError("RTCSctpTransportImpl declares no get_state: RTCSctpTransport.state is not implemented");
         return try RTCSctpTransportImpl.get_state(instance);
     }
 
     pub fn get_maxMessageSize(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_maxMessageSize) @compileError("RTCSctpTransportImpl declares no get_maxMessageSize: RTCSctpTransport.maxMessageSize is not implemented");
         return try RTCSctpTransportImpl.get_maxMessageSize(instance);
     }
 
     pub fn get_maxChannels(instance: *runtime.Instance) anyerror!?u16 {
+        if (comptime !implemented.get_maxChannels) @compileError("RTCSctpTransportImpl declares no get_maxChannels: RTCSctpTransport.maxChannels is not implemented");
         return try RTCSctpTransportImpl.get_maxChannels(instance);
     }
 
@@ -213,4 +219,17 @@ pub const RTCSctpTransport = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onstatechange"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_transport = @hasDecl(RTCSctpTransportImpl, "get_transport"),
+        .get_state = @hasDecl(RTCSctpTransportImpl, "get_state"),
+        .get_maxMessageSize = @hasDecl(RTCSctpTransportImpl, "get_maxMessageSize"),
+        .get_maxChannels = @hasDecl(RTCSctpTransportImpl, "get_maxChannels"),
+        .get_onstatechange = true,
+        .set_onstatechange = true,
+    };
 };

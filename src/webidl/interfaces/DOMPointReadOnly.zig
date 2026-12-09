@@ -33,24 +33,26 @@ pub const DOMPointReadOnly = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DOMPointReadOnly", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "z", "get_z", null },
             .{ "w", "get_w", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "matrixTransform", "call_matrixTransform", 0 },
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "fromPoint", "call_static_fromPoint", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -63,17 +65,17 @@ pub const DOMPointReadOnly = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DOMPointReadOnly", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "z", "get_z", null },
             .{ "w", "get_w", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DOMPointReadOnly", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -90,20 +92,20 @@ pub const DOMPointReadOnly = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "x", @import("interfaces").DOMPointReadOnly, "get_x" },
-        .{ "y", @import("interfaces").DOMPointReadOnly, "get_y" },
-        .{ "z", @import("interfaces").DOMPointReadOnly, "get_z" },
-        .{ "w", @import("interfaces").DOMPointReadOnly, "get_w" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").DOMPointReadOnly.implemented.get_x, .{ "x", @import("interfaces").DOMPointReadOnly, "get_x" } },
+        .{ @import("interfaces").DOMPointReadOnly.implemented.get_y, .{ "y", @import("interfaces").DOMPointReadOnly, "get_y" } },
+        .{ @import("interfaces").DOMPointReadOnly.implemented.get_z, .{ "z", @import("interfaces").DOMPointReadOnly, "get_z" } },
+        .{ @import("interfaces").DOMPointReadOnly.implemented.get_w, .{ "w", @import("interfaces").DOMPointReadOnly, "get_w" } },
+    });
 
     const delegates = .{
-        .get_w = &get_w,
-        .get_x = &get_x,
-        .get_y = &get_y,
-        .get_z = &get_z,
+        .get_w = if (implemented.get_w) &get_w else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
+        .get_z = if (implemented.get_z) &get_z else null,
 
-        .call_matrixTransform = &call_matrixTransform,
+        .call_matrixTransform = if (implemented.call_matrixTransform) &call_matrixTransform else null,
 
         .deinit = &deinit,
     };
@@ -236,6 +238,7 @@ pub const DOMPointReadOnly = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, x: webidl.Opt(f64), y: webidl.Opt(f64), z: webidl.Opt(f64), w: webidl.Opt(f64)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DOMPointReadOnlyImpl declares no call_constructor: DOMPointReadOnly's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DOMPointReadOnlyImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -253,23 +256,28 @@ pub const DOMPointReadOnly = struct {
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_x) @compileError("DOMPointReadOnlyImpl declares no get_x: DOMPointReadOnly.x is not implemented");
         return try DOMPointReadOnlyImpl.get_x(instance);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_y) @compileError("DOMPointReadOnlyImpl declares no get_y: DOMPointReadOnly.y is not implemented");
         return try DOMPointReadOnlyImpl.get_y(instance);
     }
 
     pub fn get_z(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_z) @compileError("DOMPointReadOnlyImpl declares no get_z: DOMPointReadOnly.z is not implemented");
         return try DOMPointReadOnlyImpl.get_z(instance);
     }
 
     pub fn get_w(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_w) @compileError("DOMPointReadOnlyImpl declares no get_w: DOMPointReadOnly.w is not implemented");
         return try DOMPointReadOnlyImpl.get_w(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_static_fromPoint(instance: *runtime.Instance, other: webidl.Opt(DOMPointInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_fromPoint) @compileError("DOMPointReadOnlyImpl declares no call_static_fromPoint: DOMPointReadOnly.fromPoint is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DOMPointReadOnlyImpl.call_static_fromPoint(instance, other);
@@ -277,6 +285,7 @@ pub const DOMPointReadOnly = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_matrixTransform(instance: *runtime.Instance, matrix: webidl.Opt(DOMMatrixInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_matrixTransform) @compileError("DOMPointReadOnlyImpl declares no call_matrixTransform: DOMPointReadOnly.matrixTransform is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DOMPointReadOnlyImpl.call_matrixTransform(instance, matrix);
@@ -287,5 +296,20 @@ pub const DOMPointReadOnly = struct {
     pub const new_object_operations = .{
         "call_static_fromPoint",
         "call_matrixTransform",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(DOMPointReadOnlyImpl, "get_x"),
+        .get_y = @hasDecl(DOMPointReadOnlyImpl, "get_y"),
+        .get_z = @hasDecl(DOMPointReadOnlyImpl, "get_z"),
+        .get_w = @hasDecl(DOMPointReadOnlyImpl, "get_w"),
+        .call_static_fromPoint = @hasDecl(DOMPointReadOnlyImpl, "call_static_fromPoint"),
+        .call_toJSON = true,
+        .call_matrixTransform = @hasDecl(DOMPointReadOnlyImpl, "call_matrixTransform"),
+        .call_constructor = @hasDecl(DOMPointReadOnlyImpl, "call_constructor"),
     };
 };

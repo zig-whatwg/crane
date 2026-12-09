@@ -26,25 +26,42 @@ pub fn installHooks() void {
 
 /// Extended attributes: [SameObject]
 pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_x) @compileError("SVGFilterPrimitiveStandardAttributesImpl declares no get_x: SVGFilterPrimitiveStandardAttributes.x is not implemented");
     return try SVGFilterPrimitiveStandardAttributesImpl.get_x(instance);
 }
 
 /// Extended attributes: [SameObject]
 pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_y) @compileError("SVGFilterPrimitiveStandardAttributesImpl declares no get_y: SVGFilterPrimitiveStandardAttributes.y is not implemented");
     return try SVGFilterPrimitiveStandardAttributesImpl.get_y(instance);
 }
 
 /// Extended attributes: [SameObject]
 pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_width) @compileError("SVGFilterPrimitiveStandardAttributesImpl declares no get_width: SVGFilterPrimitiveStandardAttributes.width is not implemented");
     return try SVGFilterPrimitiveStandardAttributesImpl.get_width(instance);
 }
 
 /// Extended attributes: [SameObject]
 pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_height) @compileError("SVGFilterPrimitiveStandardAttributesImpl declares no get_height: SVGFilterPrimitiveStandardAttributes.height is not implemented");
     return try SVGFilterPrimitiveStandardAttributesImpl.get_height(instance);
 }
 
 /// Extended attributes: [SameObject]
 pub fn get_result(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_result) @compileError("SVGFilterPrimitiveStandardAttributesImpl declares no get_result: SVGFilterPrimitiveStandardAttributes.result is not implemented");
     return try SVGFilterPrimitiveStandardAttributesImpl.get_result(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_x = @hasDecl(SVGFilterPrimitiveStandardAttributesImpl, "get_x"),
+    .get_y = @hasDecl(SVGFilterPrimitiveStandardAttributesImpl, "get_y"),
+    .get_width = @hasDecl(SVGFilterPrimitiveStandardAttributesImpl, "get_width"),
+    .get_height = @hasDecl(SVGFilterPrimitiveStandardAttributesImpl, "get_height"),
+    .get_result = @hasDecl(SVGFilterPrimitiveStandardAttributesImpl, "get_result"),
+};

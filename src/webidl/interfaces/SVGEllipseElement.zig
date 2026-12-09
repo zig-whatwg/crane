@@ -102,13 +102,14 @@ pub const SVGEllipseElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGEllipseElement", implemented, .{
             .{ "cx", "get_cx", null },
             .{ "cy", "get_cy", null },
             .{ "rx", "get_rx", null },
             .{ "ry", "get_ry", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -119,8 +120,9 @@ pub const SVGEllipseElement = struct {
             "ry",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -248,15 +250,15 @@ pub const SVGEllipseElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGEllipseElement", implemented, .{
             .{ "cx", "get_cx", null },
             .{ "cy", "get_cy", null },
             .{ "rx", "get_rx", null },
             .{ "ry", "get_ry", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGEllipseElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -274,10 +276,10 @@ pub const SVGEllipseElement = struct {
     );
 
     const delegates = .{
-        .get_cx = &get_cx,
-        .get_cy = &get_cy,
-        .get_rx = &get_rx,
-        .get_ry = &get_ry,
+        .get_cx = if (implemented.get_cx) &get_cx else null,
+        .get_cy = if (implemented.get_cy) &get_cy else null,
+        .get_rx = if (implemented.get_rx) &get_rx else null,
+        .get_ry = if (implemented.get_ry) &get_ry else null,
 
         .deinit = &deinit,
     };
@@ -372,6 +374,7 @@ pub const SVGEllipseElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_cx(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_cx) @compileError("SVGEllipseElementImpl declares no get_cx: SVGEllipseElement.cx is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_cx) |cached| {
@@ -385,6 +388,7 @@ pub const SVGEllipseElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_cy(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_cy) @compileError("SVGEllipseElementImpl declares no get_cy: SVGEllipseElement.cy is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_cy) |cached| {
@@ -398,6 +402,7 @@ pub const SVGEllipseElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_rx(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_rx) @compileError("SVGEllipseElementImpl declares no get_rx: SVGEllipseElement.rx is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_rx) |cached| {
@@ -411,6 +416,7 @@ pub const SVGEllipseElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_ry(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_ry) @compileError("SVGEllipseElementImpl declares no get_ry: SVGEllipseElement.ry is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_ry) |cached| {
@@ -421,4 +427,15 @@ pub const SVGEllipseElement = struct {
         state.own.cached_ry = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_cx = @hasDecl(SVGEllipseElementImpl, "get_cx"),
+        .get_cy = @hasDecl(SVGEllipseElementImpl, "get_cy"),
+        .get_rx = @hasDecl(SVGEllipseElementImpl, "get_rx"),
+        .get_ry = @hasDecl(SVGEllipseElementImpl, "get_ry"),
+    };
 };

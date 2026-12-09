@@ -36,14 +36,16 @@ pub const PushSubscriptionChangeEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .ServiceWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PushSubscriptionChangeEvent", implemented, .{
             .{ "newSubscription", "get_newSubscription", null },
             .{ "oldSubscription", "get_oldSubscription", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -59,15 +61,15 @@ pub const PushSubscriptionChangeEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PushSubscriptionChangeEvent", implemented, .{
             .{ "newSubscription", "get_newSubscription", null },
             .{ "oldSubscription", "get_oldSubscription", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PushSubscriptionChangeEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -79,8 +81,8 @@ pub const PushSubscriptionChangeEvent = struct {
     );
 
     const delegates = .{
-        .get_newSubscription = &get_newSubscription,
-        .get_oldSubscription = &get_oldSubscription,
+        .get_newSubscription = if (implemented.get_newSubscription) &get_newSubscription else null,
+        .get_oldSubscription = if (implemented.get_oldSubscription) &get_oldSubscription else null,
 
         .deinit = &deinit,
     };
@@ -178,6 +180,7 @@ pub const PushSubscriptionChangeEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(PushSubscriptionChangeEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("PushSubscriptionChangeEventImpl declares no call_constructor: PushSubscriptionChangeEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(PushSubscriptionChangeEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -195,10 +198,22 @@ pub const PushSubscriptionChangeEvent = struct {
     }
 
     pub fn get_newSubscription(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_newSubscription) @compileError("PushSubscriptionChangeEventImpl declares no get_newSubscription: PushSubscriptionChangeEvent.newSubscription is not implemented");
         return try PushSubscriptionChangeEventImpl.get_newSubscription(instance);
     }
 
     pub fn get_oldSubscription(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_oldSubscription) @compileError("PushSubscriptionChangeEventImpl declares no get_oldSubscription: PushSubscriptionChangeEvent.oldSubscription is not implemented");
         return try PushSubscriptionChangeEventImpl.get_oldSubscription(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_newSubscription = @hasDecl(PushSubscriptionChangeEventImpl, "get_newSubscription"),
+        .get_oldSubscription = @hasDecl(PushSubscriptionChangeEventImpl, "get_oldSubscription"),
+        .call_constructor = @hasDecl(PushSubscriptionChangeEventImpl, "call_constructor"),
+    };
 };

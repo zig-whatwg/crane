@@ -38,20 +38,22 @@ pub const RemotePlayback = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RemotePlayback", implemented, .{
             .{ "state", "get_state", null },
             .{ "onconnecting", "get_onconnecting", "set_onconnecting" },
             .{ "onconnect", "get_onconnect", "set_onconnect" },
             .{ "ondisconnect", "get_ondisconnect", "set_ondisconnect" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "watchAvailability", "call_watchAvailability", 1 },
             .{ "cancelWatchAvailability", "call_cancelWatchAvailability", 0 },
             .{ "prompt", "call_prompt", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -69,15 +71,15 @@ pub const RemotePlayback = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RemotePlayback", implemented, .{
             .{ "state", "get_state", null },
             .{ "onconnecting", "get_onconnecting", "set_onconnecting" },
             .{ "onconnect", "get_onconnect", "set_onconnect" },
             .{ "ondisconnect", "get_ondisconnect", "set_ondisconnect" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RemotePlayback", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -91,18 +93,18 @@ pub const RemotePlayback = struct {
     );
 
     const delegates = .{
-        .get_onconnect = &get_onconnect,
-        .get_onconnecting = &get_onconnecting,
-        .get_ondisconnect = &get_ondisconnect,
-        .get_state = &get_state,
+        .get_onconnect = if (implemented.get_onconnect) &get_onconnect else null,
+        .get_onconnecting = if (implemented.get_onconnecting) &get_onconnecting else null,
+        .get_ondisconnect = if (implemented.get_ondisconnect) &get_ondisconnect else null,
+        .get_state = if (implemented.get_state) &get_state else null,
 
-        .set_onconnect = &set_onconnect,
-        .set_onconnecting = &set_onconnecting,
-        .set_ondisconnect = &set_ondisconnect,
+        .set_onconnect = if (implemented.set_onconnect) &set_onconnect else null,
+        .set_onconnecting = if (implemented.set_onconnecting) &set_onconnecting else null,
+        .set_ondisconnect = if (implemented.set_ondisconnect) &set_ondisconnect else null,
 
-        .call_cancelWatchAvailability = &call_cancelWatchAvailability,
-        .call_prompt = &call_prompt,
-        .call_watchAvailability = &call_watchAvailability,
+        .call_cancelWatchAvailability = if (implemented.call_cancelWatchAvailability) &call_cancelWatchAvailability else null,
+        .call_prompt = if (implemented.call_prompt) &call_prompt else null,
+        .call_watchAvailability = if (implemented.call_watchAvailability) &call_watchAvailability else null,
 
         .deinit = &deinit,
     };
@@ -195,6 +197,7 @@ pub const RemotePlayback = struct {
     }
 
     pub fn get_state(instance: *runtime.Instance) anyerror!RemotePlaybackState {
+        if (comptime !implemented.get_state) @compileError("RemotePlaybackImpl declares no get_state: RemotePlayback.state is not implemented");
         return try RemotePlaybackImpl.get_state(instance);
     }
 
@@ -231,14 +234,19 @@ pub const RemotePlayback = struct {
     }
 
     pub fn call_cancelWatchAvailability(instance: *runtime.Instance, id: webidl.Opt(i32)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_cancelWatchAvailability) @compileError("RemotePlaybackImpl declares no call_cancelWatchAvailability: RemotePlayback.cancelWatchAvailability is not implemented");
+
         return try RemotePlaybackImpl.call_cancelWatchAvailability(instance, id);
     }
 
     pub fn call_watchAvailability(instance: *runtime.Instance, callback: RemotePlaybackAvailabilityCallback) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_watchAvailability) @compileError("RemotePlaybackImpl declares no call_watchAvailability: RemotePlayback.watchAvailability is not implemented");
+
         return try RemotePlaybackImpl.call_watchAvailability(instance, callback);
     }
 
     pub fn call_prompt(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_prompt) @compileError("RemotePlaybackImpl declares no call_prompt: RemotePlayback.prompt is not implemented");
         return try RemotePlaybackImpl.call_prompt(instance);
     }
 
@@ -251,5 +259,22 @@ pub const RemotePlayback = struct {
         "call_cancelWatchAvailability",
         "call_watchAvailability",
         "call_prompt",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_state = @hasDecl(RemotePlaybackImpl, "get_state"),
+        .get_onconnecting = true,
+        .set_onconnecting = true,
+        .get_onconnect = true,
+        .set_onconnect = true,
+        .get_ondisconnect = true,
+        .set_ondisconnect = true,
+        .call_cancelWatchAvailability = @hasDecl(RemotePlaybackImpl, "call_cancelWatchAvailability"),
+        .call_watchAvailability = @hasDecl(RemotePlaybackImpl, "call_watchAvailability"),
+        .call_prompt = @hasDecl(RemotePlaybackImpl, "call_prompt"),
     };
 };

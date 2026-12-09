@@ -35,13 +35,15 @@ pub const CSSKeywordValue = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSKeywordValue", implemented, .{
             .{ "value", "get_value", "set_value" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -53,14 +55,14 @@ pub const CSSKeywordValue = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSKeywordValue", implemented, .{
             .{ "value", "get_value", "set_value" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSKeywordValue", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -72,9 +74,9 @@ pub const CSSKeywordValue = struct {
     );
 
     const delegates = .{
-        .get_value = &get_value,
+        .get_value = if (implemented.get_value) &get_value else null,
 
-        .set_value = &set_value,
+        .set_value = if (implemented.set_value) &set_value else null,
 
         .deinit = &deinit,
     };
@@ -172,6 +174,7 @@ pub const CSSKeywordValue = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, value: runtime.USVString) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSKeywordValueImpl declares no call_constructor: CSSKeywordValue's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSKeywordValueImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -189,10 +192,22 @@ pub const CSSKeywordValue = struct {
     }
 
     pub fn get_value(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_value) @compileError("CSSKeywordValueImpl declares no get_value: CSSKeywordValue.value is not implemented");
         return try CSSKeywordValueImpl.get_value(instance);
     }
 
     pub fn set_value(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+        if (comptime !implemented.set_value) @compileError("CSSKeywordValueImpl declares no set_value: CSSKeywordValue.value is not implemented");
         try CSSKeywordValueImpl.set_value(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_value = @hasDecl(CSSKeywordValueImpl, "get_value"),
+        .set_value = @hasDecl(CSSKeywordValueImpl, "set_value"),
+        .call_constructor = @hasDecl(CSSKeywordValueImpl, "call_constructor"),
+    };
 };

@@ -44,6 +44,16 @@ pub const SettingsEntry = extern struct {
 };
 
 /// nghttp2_data_source (a union of `int fd` and `void *ptr`).
+/// nghttp2_priority_spec: RFC 7540's dependency, weight and exclusive flag.
+pub const PrioritySpec = extern struct {
+    stream_id: i32,
+    weight: i32,
+    exclusive: u8,
+};
+
+/// nghttp2_option.
+pub const Option = opaque {};
+
 pub const DataSource = extern union {
     fd: c_int,
     ptr: ?*anyopaque,
@@ -104,7 +114,16 @@ pub extern fn nghttp2_session_client_new(session_ptr: *?*Session, callbacks: *co
 pub extern fn nghttp2_session_server_new(session_ptr: *?*Session, callbacks: *const Callbacks, user_data: ?*anyopaque) c_int;
 pub extern fn nghttp2_session_del(session: *Session) void;
 pub extern fn nghttp2_submit_settings(session: *Session, flags: u8, iv: [*]const SettingsEntry, niv: usize) c_int;
-pub extern fn nghttp2_submit_request2(session: *Session, pri_spec: ?*const anyopaque, nva: [*]const Nv, nvlen: usize, data_prd: ?*const DataProvider, stream_user_data: ?*anyopaque) i32;
+pub extern fn nghttp2_submit_request2(session: *Session, pri_spec: ?*const PrioritySpec, nva: [*]const Nv, nvlen: usize, data_prd: ?*const DataProvider, stream_user_data: ?*anyopaque) i32;
+pub extern fn nghttp2_option_new(option_ptr: *?*Option) c_int;
+pub extern fn nghttp2_option_del(option: *Option) void;
+/// The zig-whatwg/nghttp2 fork's (branch crane/1.70.0): a client's request
+/// HEADERS carries its pri_spec.
+pub extern fn nghttp2_option_set_send_rfc7540_priorities(option: *Option, val: c_int) void;
+pub extern fn nghttp2_session_server_new2(session_ptr: *?*Session, callbacks: *const Callbacks, user_data: ?*anyopaque, option: ?*const Option) c_int;
+pub extern fn nghttp2_option_set_max_deflate_dynamic_table_size(option: *Option, val: usize) void;
+pub extern fn nghttp2_session_client_new2(session_ptr: *?*Session, callbacks: *const Callbacks, user_data: ?*anyopaque, option: ?*const Option) c_int;
+pub extern fn nghttp2_session_set_local_window_size(session: *Session, flags: u8, stream_id: i32, window_size: i32) c_int;
 pub extern fn nghttp2_submit_response2(session: *Session, stream_id: i32, nva: [*]const Nv, nvlen: usize, data_prd: ?*const DataProvider) c_int;
 pub extern fn nghttp2_submit_rst_stream(session: *Session, flags: u8, stream_id: i32, error_code: u32) c_int;
 pub extern fn nghttp2_session_mem_recv2(session: *Session, in: [*]const u8, inlen: usize) isize;

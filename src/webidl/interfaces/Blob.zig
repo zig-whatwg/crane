@@ -35,21 +35,23 @@ pub const Blob = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Blob", implemented, .{
             .{ "size", "get_size", null },
             .{ "type", "get_type", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "slice", "call_slice", 0 },
             .{ "stream", "call_stream", 0 },
             .{ "text", "call_text", 0 },
             .{ "arrayBuffer", "call_arrayBuffer", 0 },
             .{ "textStream", "call_textStream", 0 },
             .{ "bytes", "call_bytes", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -65,15 +67,15 @@ pub const Blob = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Blob", implemented, .{
             .{ "size", "get_size", null },
             .{ "type", "get_type", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Blob", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -85,15 +87,15 @@ pub const Blob = struct {
     );
 
     const delegates = .{
-        .get_size = &get_size,
-        .get_type = &get_type,
+        .get_size = if (implemented.get_size) &get_size else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .call_arrayBuffer = &call_arrayBuffer,
-        .call_bytes = &call_bytes,
-        .call_slice = &call_slice,
-        .call_stream = &call_stream,
-        .call_text = &call_text,
-        .call_textStream = &call_textStream,
+        .call_arrayBuffer = if (implemented.call_arrayBuffer) &call_arrayBuffer else null,
+        .call_bytes = if (implemented.call_bytes) &call_bytes else null,
+        .call_slice = if (implemented.call_slice) &call_slice else null,
+        .call_stream = if (implemented.call_stream) &call_stream else null,
+        .call_text = if (implemented.call_text) &call_text else null,
+        .call_textStream = if (implemented.call_textStream) &call_textStream else null,
 
         .deinit = &deinit,
     };
@@ -226,6 +228,7 @@ pub const Blob = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, blobParts: webidl.Opt(runtime.JSValue), options: webidl.Opt(BlobPropertyBag)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("BlobImpl declares no call_constructor: Blob's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(BlobImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -243,43 +246,52 @@ pub const Blob = struct {
     }
 
     pub fn get_size(instance: *runtime.Instance) anyerror!u64 {
+        if (comptime !implemented.get_size) @compileError("BlobImpl declares no get_size: Blob.size is not implemented");
         return try BlobImpl.get_size(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("BlobImpl declares no get_type: Blob.type is not implemented");
         return try BlobImpl.get_type(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_arrayBuffer(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_arrayBuffer) @compileError("BlobImpl declares no call_arrayBuffer: Blob.arrayBuffer is not implemented");
         // [NewObject] - Caller owns the returned object
         return try BlobImpl.call_arrayBuffer(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_text(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_text) @compileError("BlobImpl declares no call_text: Blob.text is not implemented");
         // [NewObject] - Caller owns the returned object
         return try BlobImpl.call_text(instance);
     }
 
     pub fn call_slice(instance: *runtime.Instance, start: webidl.Opt(i64), end: webidl.Opt(i64), contentType: webidl.Opt(runtime.DOMString)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_slice) @compileError("BlobImpl declares no call_slice: Blob.slice is not implemented");
+
         return try BlobImpl.call_slice(instance, start, end, contentType);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_textStream(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_textStream) @compileError("BlobImpl declares no call_textStream: Blob.textStream is not implemented");
         // [NewObject] - Caller owns the returned object
         return try BlobImpl.call_textStream(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_stream(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_stream) @compileError("BlobImpl declares no call_stream: Blob.stream is not implemented");
         // [NewObject] - Caller owns the returned object
         return try BlobImpl.call_stream(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_bytes(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_bytes) @compileError("BlobImpl declares no call_bytes: Blob.bytes is not implemented");
         // [NewObject] - Caller owns the returned object
         return try BlobImpl.call_bytes(instance);
     }
@@ -304,5 +316,21 @@ pub const Blob = struct {
     pub const new_object_operations = .{
         "call_textStream",
         "call_stream",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_size = @hasDecl(BlobImpl, "get_size"),
+        .get_type = @hasDecl(BlobImpl, "get_type"),
+        .call_arrayBuffer = @hasDecl(BlobImpl, "call_arrayBuffer"),
+        .call_text = @hasDecl(BlobImpl, "call_text"),
+        .call_slice = @hasDecl(BlobImpl, "call_slice"),
+        .call_textStream = @hasDecl(BlobImpl, "call_textStream"),
+        .call_stream = @hasDecl(BlobImpl, "call_stream"),
+        .call_bytes = @hasDecl(BlobImpl, "call_bytes"),
+        .call_constructor = @hasDecl(BlobImpl, "call_constructor"),
     };
 };

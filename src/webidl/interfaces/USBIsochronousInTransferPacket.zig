@@ -35,14 +35,16 @@ pub const USBIsochronousInTransferPacket = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{ "SharedWorker", "ServiceWorker" };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("USBIsochronousInTransferPacket", implemented, .{
             .{ "data", "get_data", null },
             .{ "status", "get_status", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -51,15 +53,15 @@ pub const USBIsochronousInTransferPacket = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("USBIsochronousInTransferPacket", implemented, .{
             .{ "data", "get_data", null },
             .{ "status", "get_status", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("USBIsochronousInTransferPacket", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -71,8 +73,8 @@ pub const USBIsochronousInTransferPacket = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
-        .get_status = &get_status,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_status = if (implemented.get_status) &get_status else null,
 
         .deinit = &deinit,
     };
@@ -168,6 +170,7 @@ pub const USBIsochronousInTransferPacket = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, status: USBTransferStatus, data: webidl.Opt(?runtime.JSValue)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("USBIsochronousInTransferPacketImpl declares no call_constructor: USBIsochronousInTransferPacket's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(USBIsochronousInTransferPacketImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -185,10 +188,22 @@ pub const USBIsochronousInTransferPacket = struct {
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_data) @compileError("USBIsochronousInTransferPacketImpl declares no get_data: USBIsochronousInTransferPacket.data is not implemented");
         return try USBIsochronousInTransferPacketImpl.get_data(instance);
     }
 
     pub fn get_status(instance: *runtime.Instance) anyerror!USBTransferStatus {
+        if (comptime !implemented.get_status) @compileError("USBIsochronousInTransferPacketImpl declares no get_status: USBIsochronousInTransferPacket.status is not implemented");
         return try USBIsochronousInTransferPacketImpl.get_status(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_data = @hasDecl(USBIsochronousInTransferPacketImpl, "get_data"),
+        .get_status = @hasDecl(USBIsochronousInTransferPacketImpl, "get_status"),
+        .call_constructor = @hasDecl(USBIsochronousInTransferPacketImpl, "call_constructor"),
+    };
 };

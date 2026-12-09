@@ -39,16 +39,18 @@ pub const DocumentPictureInPicture = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DocumentPictureInPicture", implemented, .{
             .{ "window", "get_window", null },
             .{ "onenter", "get_onenter", "set_onenter" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "requestWindow", "call_requestWindow", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -64,13 +66,13 @@ pub const DocumentPictureInPicture = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DocumentPictureInPicture", implemented, .{
             .{ "window", "get_window", null },
             .{ "onenter", "get_onenter", "set_onenter" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DocumentPictureInPicture", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -84,12 +86,12 @@ pub const DocumentPictureInPicture = struct {
     );
 
     const delegates = .{
-        .get_onenter = &get_onenter,
-        .get_window = &get_window,
+        .get_onenter = if (implemented.get_onenter) &get_onenter else null,
+        .get_window = if (implemented.get_window) &get_window else null,
 
-        .set_onenter = &set_onenter,
+        .set_onenter = if (implemented.set_onenter) &set_onenter else null,
 
-        .call_requestWindow = &call_requestWindow,
+        .call_requestWindow = if (implemented.call_requestWindow) &call_requestWindow else null,
 
         .deinit = &deinit,
     };
@@ -182,6 +184,7 @@ pub const DocumentPictureInPicture = struct {
     }
 
     pub fn get_window(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_window) @compileError("DocumentPictureInPictureImpl declares no get_window: DocumentPictureInPicture.window is not implemented");
         return try DocumentPictureInPictureImpl.get_window(instance);
     }
 
@@ -199,6 +202,7 @@ pub const DocumentPictureInPicture = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_requestWindow(instance: *runtime.Instance, options: webidl.Opt(DocumentPictureInPictureOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestWindow) @compileError("DocumentPictureInPictureImpl declares no call_requestWindow: DocumentPictureInPicture.requestWindow is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DocumentPictureInPictureImpl.call_requestWindow(instance, options);
@@ -211,5 +215,16 @@ pub const DocumentPictureInPicture = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_requestWindow",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_window = @hasDecl(DocumentPictureInPictureImpl, "get_window"),
+        .get_onenter = true,
+        .set_onenter = true,
+        .call_requestWindow = @hasDecl(DocumentPictureInPictureImpl, "call_requestWindow"),
     };
 };

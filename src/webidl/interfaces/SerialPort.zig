@@ -46,24 +46,26 @@ pub const SerialPort = struct {
             .Window = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SerialPort", implemented, .{
             .{ "onconnect", "get_onconnect", "set_onconnect" },
             .{ "ondisconnect", "get_ondisconnect", "set_ondisconnect" },
             .{ "connected", "get_connected", null },
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getInfo", "call_getInfo", 0 },
             .{ "open", "call_open", 1 },
             .{ "setSignals", "call_setSignals", 0 },
             .{ "getSignals", "call_getSignals", 0 },
             .{ "close", "call_close", 0 },
             .{ "forget", "call_forget", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -84,16 +86,16 @@ pub const SerialPort = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SerialPort", implemented, .{
             .{ "onconnect", "get_onconnect", "set_onconnect" },
             .{ "ondisconnect", "get_ondisconnect", "set_ondisconnect" },
             .{ "connected", "get_connected", null },
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SerialPort", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -107,21 +109,21 @@ pub const SerialPort = struct {
     );
 
     const delegates = .{
-        .get_connected = &get_connected,
-        .get_onconnect = &get_onconnect,
-        .get_ondisconnect = &get_ondisconnect,
-        .get_readable = &get_readable,
-        .get_writable = &get_writable,
+        .get_connected = if (implemented.get_connected) &get_connected else null,
+        .get_onconnect = if (implemented.get_onconnect) &get_onconnect else null,
+        .get_ondisconnect = if (implemented.get_ondisconnect) &get_ondisconnect else null,
+        .get_readable = if (implemented.get_readable) &get_readable else null,
+        .get_writable = if (implemented.get_writable) &get_writable else null,
 
-        .set_onconnect = &set_onconnect,
-        .set_ondisconnect = &set_ondisconnect,
+        .set_onconnect = if (implemented.set_onconnect) &set_onconnect else null,
+        .set_ondisconnect = if (implemented.set_ondisconnect) &set_ondisconnect else null,
 
-        .call_close = &call_close,
-        .call_forget = &call_forget,
-        .call_getInfo = &call_getInfo,
-        .call_getSignals = &call_getSignals,
-        .call_open = &call_open,
-        .call_setSignals = &call_setSignals,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_forget = if (implemented.call_forget) &call_forget else null,
+        .call_getInfo = if (implemented.call_getInfo) &call_getInfo else null,
+        .call_getSignals = if (implemented.call_getSignals) &call_getSignals else null,
+        .call_open = if (implemented.call_open) &call_open else null,
+        .call_setSignals = if (implemented.call_setSignals) &call_setSignals else null,
 
         .deinit = &deinit,
     };
@@ -236,38 +238,49 @@ pub const SerialPort = struct {
     }
 
     pub fn get_connected(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_connected) @compileError("SerialPortImpl declares no get_connected: SerialPort.connected is not implemented");
         return try SerialPortImpl.get_connected(instance);
     }
 
     pub fn get_readable(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_readable) @compileError("SerialPortImpl declares no get_readable: SerialPort.readable is not implemented");
         return try SerialPortImpl.get_readable(instance);
     }
 
     pub fn get_writable(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_writable) @compileError("SerialPortImpl declares no get_writable: SerialPort.writable is not implemented");
         return try SerialPortImpl.get_writable(instance);
     }
 
     pub fn call_setSignals(instance: *runtime.Instance, signals: webidl.Opt(SerialOutputSignals)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_setSignals) @compileError("SerialPortImpl declares no call_setSignals: SerialPort.setSignals is not implemented");
+
         return try SerialPortImpl.call_setSignals(instance, signals);
     }
 
     pub fn call_getSignals(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getSignals) @compileError("SerialPortImpl declares no call_getSignals: SerialPort.getSignals is not implemented");
         return try SerialPortImpl.call_getSignals(instance);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_close) @compileError("SerialPortImpl declares no call_close: SerialPort.close is not implemented");
         return try SerialPortImpl.call_close(instance);
     }
 
     pub fn call_forget(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_forget) @compileError("SerialPortImpl declares no call_forget: SerialPort.forget is not implemented");
         return try SerialPortImpl.call_forget(instance);
     }
 
     pub fn call_getInfo(instance: *runtime.Instance) anyerror!SerialPortInfo {
+        if (comptime !implemented.call_getInfo) @compileError("SerialPortImpl declares no call_getInfo: SerialPort.getInfo is not implemented");
         return try SerialPortImpl.call_getInfo(instance);
     }
 
     pub fn call_open(instance: *runtime.Instance, options: SerialOptions) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_open) @compileError("SerialPortImpl declares no call_open: SerialPort.open is not implemented");
+
         return try SerialPortImpl.call_open(instance, options);
     }
 
@@ -282,5 +295,25 @@ pub const SerialPort = struct {
         "call_close",
         "call_forget",
         "call_open",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onconnect = true,
+        .set_onconnect = true,
+        .get_ondisconnect = true,
+        .set_ondisconnect = true,
+        .get_connected = @hasDecl(SerialPortImpl, "get_connected"),
+        .get_readable = @hasDecl(SerialPortImpl, "get_readable"),
+        .get_writable = @hasDecl(SerialPortImpl, "get_writable"),
+        .call_setSignals = @hasDecl(SerialPortImpl, "call_setSignals"),
+        .call_getSignals = @hasDecl(SerialPortImpl, "call_getSignals"),
+        .call_close = @hasDecl(SerialPortImpl, "call_close"),
+        .call_forget = @hasDecl(SerialPortImpl, "call_forget"),
+        .call_getInfo = @hasDecl(SerialPortImpl, "call_getInfo"),
+        .call_open = @hasDecl(SerialPortImpl, "call_open"),
     };
 };

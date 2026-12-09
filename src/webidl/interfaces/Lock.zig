@@ -32,14 +32,16 @@ pub const Lock = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Lock", implemented, .{
             .{ "name", "get_name", null },
             .{ "mode", "get_mode", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -48,13 +50,13 @@ pub const Lock = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Lock", implemented, .{
             .{ "name", "get_name", null },
             .{ "mode", "get_mode", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Lock", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -68,8 +70,8 @@ pub const Lock = struct {
     );
 
     const delegates = .{
-        .get_mode = &get_mode,
-        .get_name = &get_name,
+        .get_mode = if (implemented.get_mode) &get_mode else null,
+        .get_name = if (implemented.get_name) &get_name else null,
 
         .deinit = &deinit,
     };
@@ -160,10 +162,21 @@ pub const Lock = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("LockImpl declares no get_name: Lock.name is not implemented");
         return try LockImpl.get_name(instance);
     }
 
     pub fn get_mode(instance: *runtime.Instance) anyerror!LockMode {
+        if (comptime !implemented.get_mode) @compileError("LockImpl declares no get_mode: Lock.mode is not implemented");
         return try LockImpl.get_mode(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(LockImpl, "get_name"),
+        .get_mode = @hasDecl(LockImpl, "get_mode"),
+    };
 };

@@ -35,11 +35,13 @@ pub const Path2D = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Path2D", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "addPath", "call_addPath", 1 },
             .{ "closePath", "call_closePath", 0 },
             .{ "moveTo", "call_moveTo", 2 },
@@ -51,7 +53,7 @@ pub const Path2D = struct {
             .{ "roundRect", "call_roundRect", 4 },
             .{ "arc", "call_arc", 5 },
             .{ "ellipse", "call_ellipse", 7 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -72,12 +74,12 @@ pub const Path2D = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Path2D", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Path2D", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -89,17 +91,17 @@ pub const Path2D = struct {
     );
 
     const delegates = .{
-        .call_addPath = &call_addPath,
-        .call_arc = &call_arc,
-        .call_arcTo = &call_arcTo,
-        .call_bezierCurveTo = &call_bezierCurveTo,
-        .call_closePath = &call_closePath,
-        .call_ellipse = &call_ellipse,
-        .call_lineTo = &call_lineTo,
-        .call_moveTo = &call_moveTo,
-        .call_quadraticCurveTo = &call_quadraticCurveTo,
-        .call_rect = &call_rect,
-        .call_roundRect = &call_roundRect,
+        .call_addPath = if (implemented.call_addPath) &call_addPath else null,
+        .call_arc = if (implemented.call_arc) &call_arc else null,
+        .call_arcTo = if (implemented.call_arcTo) &call_arcTo else null,
+        .call_bezierCurveTo = if (implemented.call_bezierCurveTo) &call_bezierCurveTo else null,
+        .call_closePath = if (implemented.call_closePath) &call_closePath else null,
+        .call_ellipse = if (implemented.call_ellipse) &call_ellipse else null,
+        .call_lineTo = if (implemented.call_lineTo) &call_lineTo else null,
+        .call_moveTo = if (implemented.call_moveTo) &call_moveTo else null,
+        .call_quadraticCurveTo = if (implemented.call_quadraticCurveTo) &call_quadraticCurveTo else null,
+        .call_rect = if (implemented.call_rect) &call_rect else null,
+        .call_roundRect = if (implemented.call_roundRect) &call_roundRect else null,
 
         .deinit = &deinit,
     };
@@ -195,6 +197,7 @@ pub const Path2D = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, path: webidl.Opt(Path2DOrDOMString)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("Path2DImpl declares no call_constructor: Path2D's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(Path2DImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -216,6 +219,8 @@ pub const Path2D = struct {
     pub const call_rect = mixins.CanvasPath.call_rect;
 
     pub fn call_addPath(instance: *runtime.Instance, path: *runtime.Instance, transform: webidl.Opt(DOMMatrix2DInit)) anyerror!void {
+        if (comptime !implemented.call_addPath) @compileError("Path2DImpl declares no call_addPath: Path2D.addPath is not implemented");
+
         return try Path2DImpl.call_addPath(instance, path, transform);
     }
 
@@ -241,5 +246,24 @@ pub const Path2D = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_addPath", 0, "Path2D" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_arc = mixins.CanvasPath.implemented.call_arc,
+        .call_rect = mixins.CanvasPath.implemented.call_rect,
+        .call_addPath = @hasDecl(Path2DImpl, "call_addPath"),
+        .call_closePath = mixins.CanvasPath.implemented.call_closePath,
+        .call_moveTo = mixins.CanvasPath.implemented.call_moveTo,
+        .call_bezierCurveTo = mixins.CanvasPath.implemented.call_bezierCurveTo,
+        .call_roundRect = mixins.CanvasPath.implemented.call_roundRect,
+        .call_quadraticCurveTo = mixins.CanvasPath.implemented.call_quadraticCurveTo,
+        .call_ellipse = mixins.CanvasPath.implemented.call_ellipse,
+        .call_lineTo = mixins.CanvasPath.implemented.call_lineTo,
+        .call_arcTo = mixins.CanvasPath.implemented.call_arcTo,
+        .call_constructor = @hasDecl(Path2DImpl, "call_constructor"),
     };
 };

@@ -43,18 +43,20 @@ pub const UncalibratedMagnetometer = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("UncalibratedMagnetometer", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "z", "get_z", null },
             .{ "xBias", "get_xBias", null },
             .{ "yBias", "get_yBias", null },
             .{ "zBias", "get_zBias", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -70,19 +72,19 @@ pub const UncalibratedMagnetometer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("UncalibratedMagnetometer", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "z", "get_z", null },
             .{ "xBias", "get_xBias", null },
             .{ "yBias", "get_yBias", null },
             .{ "zBias", "get_zBias", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("UncalibratedMagnetometer", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -94,12 +96,12 @@ pub const UncalibratedMagnetometer = struct {
     );
 
     const delegates = .{
-        .get_x = &get_x,
-        .get_xBias = &get_xBias,
-        .get_y = &get_y,
-        .get_yBias = &get_yBias,
-        .get_z = &get_z,
-        .get_zBias = &get_zBias,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_xBias = if (implemented.get_xBias) &get_xBias else null,
+        .get_y = if (implemented.get_y) &get_y else null,
+        .get_yBias = if (implemented.get_yBias) &get_yBias else null,
+        .get_z = if (implemented.get_z) &get_z else null,
+        .get_zBias = if (implemented.get_zBias) &get_zBias else null,
 
         .deinit = &deinit,
     };
@@ -197,6 +199,7 @@ pub const UncalibratedMagnetometer = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, sensorOptions: webidl.Opt(MagnetometerSensorOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("UncalibratedMagnetometerImpl declares no call_constructor: UncalibratedMagnetometer's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(UncalibratedMagnetometerImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -214,26 +217,46 @@ pub const UncalibratedMagnetometer = struct {
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_x) @compileError("UncalibratedMagnetometerImpl declares no get_x: UncalibratedMagnetometer.x is not implemented");
         return try UncalibratedMagnetometerImpl.get_x(instance);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_y) @compileError("UncalibratedMagnetometerImpl declares no get_y: UncalibratedMagnetometer.y is not implemented");
         return try UncalibratedMagnetometerImpl.get_y(instance);
     }
 
     pub fn get_z(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_z) @compileError("UncalibratedMagnetometerImpl declares no get_z: UncalibratedMagnetometer.z is not implemented");
         return try UncalibratedMagnetometerImpl.get_z(instance);
     }
 
     pub fn get_xBias(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_xBias) @compileError("UncalibratedMagnetometerImpl declares no get_xBias: UncalibratedMagnetometer.xBias is not implemented");
         return try UncalibratedMagnetometerImpl.get_xBias(instance);
     }
 
     pub fn get_yBias(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_yBias) @compileError("UncalibratedMagnetometerImpl declares no get_yBias: UncalibratedMagnetometer.yBias is not implemented");
         return try UncalibratedMagnetometerImpl.get_yBias(instance);
     }
 
     pub fn get_zBias(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_zBias) @compileError("UncalibratedMagnetometerImpl declares no get_zBias: UncalibratedMagnetometer.zBias is not implemented");
         return try UncalibratedMagnetometerImpl.get_zBias(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(UncalibratedMagnetometerImpl, "get_x"),
+        .get_y = @hasDecl(UncalibratedMagnetometerImpl, "get_y"),
+        .get_z = @hasDecl(UncalibratedMagnetometerImpl, "get_z"),
+        .get_xBias = @hasDecl(UncalibratedMagnetometerImpl, "get_xBias"),
+        .get_yBias = @hasDecl(UncalibratedMagnetometerImpl, "get_yBias"),
+        .get_zBias = @hasDecl(UncalibratedMagnetometerImpl, "get_zBias"),
+        .call_constructor = @hasDecl(UncalibratedMagnetometerImpl, "call_constructor"),
+    };
 };

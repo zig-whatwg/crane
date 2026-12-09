@@ -110,8 +110,9 @@ pub const SVGSVGElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGSVGElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
@@ -120,7 +121,7 @@ pub const SVGSVGElement = struct {
             .{ "currentTranslate", "get_currentTranslate", null },
             .{ "viewBox", "get_viewBox", null },
             .{ "preserveAspectRatio", "get_preserveAspectRatio", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -134,8 +135,9 @@ pub const SVGSVGElement = struct {
             "preserveAspectRatio",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getIntersectionList", "call_getIntersectionList", 2 },
             .{ "getEnclosureList", "call_getEnclosureList", 2 },
             .{ "checkIntersection", "call_checkIntersection", 2 },
@@ -159,7 +161,7 @@ pub const SVGSVGElement = struct {
             .{ "animationsPaused", "call_animationsPaused", 0 },
             .{ "getCurrentTime", "call_getCurrentTime", 0 },
             .{ "setCurrentTime", "call_setCurrentTime", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -307,7 +309,7 @@ pub const SVGSVGElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGSVGElement", implemented, .{
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
@@ -316,10 +318,10 @@ pub const SVGSVGElement = struct {
             .{ "currentTranslate", "get_currentTranslate", null },
             .{ "viewBox", "get_viewBox", null },
             .{ "preserveAspectRatio", "get_preserveAspectRatio", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGSVGElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -340,40 +342,40 @@ pub const SVGSVGElement = struct {
     );
 
     const delegates = .{
-        .get_currentScale = &get_currentScale,
-        .get_currentTranslate = &get_currentTranslate,
-        .get_height = &get_height,
-        .get_preserveAspectRatio = &get_preserveAspectRatio,
-        .get_viewBox = &get_viewBox,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_currentScale = if (implemented.get_currentScale) &get_currentScale else null,
+        .get_currentTranslate = if (implemented.get_currentTranslate) &get_currentTranslate else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_preserveAspectRatio = if (implemented.get_preserveAspectRatio) &get_preserveAspectRatio else null,
+        .get_viewBox = if (implemented.get_viewBox) &get_viewBox else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
-        .set_currentScale = &set_currentScale,
+        .set_currentScale = if (implemented.set_currentScale) &set_currentScale else null,
 
-        .call_animationsPaused = &call_animationsPaused,
-        .call_checkEnclosure = &call_checkEnclosure,
-        .call_checkIntersection = &call_checkIntersection,
-        .call_createSVGAngle = &call_createSVGAngle,
-        .call_createSVGLength = &call_createSVGLength,
-        .call_createSVGMatrix = &call_createSVGMatrix,
-        .call_createSVGNumber = &call_createSVGNumber,
-        .call_createSVGPoint = &call_createSVGPoint,
-        .call_createSVGRect = &call_createSVGRect,
-        .call_createSVGTransform = &call_createSVGTransform,
-        .call_createSVGTransformFromMatrix = &call_createSVGTransformFromMatrix,
-        .call_deselectAll = &call_deselectAll,
-        .call_forceRedraw = &call_forceRedraw,
-        .call_getCurrentTime = &call_getCurrentTime,
-        .call_getElementById = &call_getElementById,
-        .call_getEnclosureList = &call_getEnclosureList,
-        .call_getIntersectionList = &call_getIntersectionList,
-        .call_pauseAnimations = &call_pauseAnimations,
-        .call_setCurrentTime = &call_setCurrentTime,
-        .call_suspendRedraw = &call_suspendRedraw,
-        .call_unpauseAnimations = &call_unpauseAnimations,
-        .call_unsuspendRedraw = &call_unsuspendRedraw,
-        .call_unsuspendRedrawAll = &call_unsuspendRedrawAll,
+        .call_animationsPaused = if (implemented.call_animationsPaused) &call_animationsPaused else null,
+        .call_checkEnclosure = if (implemented.call_checkEnclosure) &call_checkEnclosure else null,
+        .call_checkIntersection = if (implemented.call_checkIntersection) &call_checkIntersection else null,
+        .call_createSVGAngle = if (implemented.call_createSVGAngle) &call_createSVGAngle else null,
+        .call_createSVGLength = if (implemented.call_createSVGLength) &call_createSVGLength else null,
+        .call_createSVGMatrix = if (implemented.call_createSVGMatrix) &call_createSVGMatrix else null,
+        .call_createSVGNumber = if (implemented.call_createSVGNumber) &call_createSVGNumber else null,
+        .call_createSVGPoint = if (implemented.call_createSVGPoint) &call_createSVGPoint else null,
+        .call_createSVGRect = if (implemented.call_createSVGRect) &call_createSVGRect else null,
+        .call_createSVGTransform = if (implemented.call_createSVGTransform) &call_createSVGTransform else null,
+        .call_createSVGTransformFromMatrix = if (implemented.call_createSVGTransformFromMatrix) &call_createSVGTransformFromMatrix else null,
+        .call_deselectAll = if (implemented.call_deselectAll) &call_deselectAll else null,
+        .call_forceRedraw = if (implemented.call_forceRedraw) &call_forceRedraw else null,
+        .call_getCurrentTime = if (implemented.call_getCurrentTime) &call_getCurrentTime else null,
+        .call_getElementById = if (implemented.call_getElementById) &call_getElementById else null,
+        .call_getEnclosureList = if (implemented.call_getEnclosureList) &call_getEnclosureList else null,
+        .call_getIntersectionList = if (implemented.call_getIntersectionList) &call_getIntersectionList else null,
+        .call_pauseAnimations = if (implemented.call_pauseAnimations) &call_pauseAnimations else null,
+        .call_setCurrentTime = if (implemented.call_setCurrentTime) &call_setCurrentTime else null,
+        .call_suspendRedraw = if (implemented.call_suspendRedraw) &call_suspendRedraw else null,
+        .call_unpauseAnimations = if (implemented.call_unpauseAnimations) &call_unpauseAnimations else null,
+        .call_unsuspendRedraw = if (implemented.call_unsuspendRedraw) &call_unsuspendRedraw else null,
+        .call_unsuspendRedrawAll = if (implemented.call_unsuspendRedrawAll) &call_unsuspendRedrawAll else null,
 
         .deinit = &deinit,
     };
@@ -468,6 +470,7 @@ pub const SVGSVGElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x) @compileError("SVGSVGElementImpl declares no get_x: SVGSVGElement.x is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_x) |cached| {
@@ -481,6 +484,7 @@ pub const SVGSVGElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y) @compileError("SVGSVGElementImpl declares no get_y: SVGSVGElement.y is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_y) |cached| {
@@ -494,6 +498,7 @@ pub const SVGSVGElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_width) @compileError("SVGSVGElementImpl declares no get_width: SVGSVGElement.width is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_width) |cached| {
@@ -507,6 +512,7 @@ pub const SVGSVGElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_height) @compileError("SVGSVGElementImpl declares no get_height: SVGSVGElement.height is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_height) |cached| {
@@ -519,15 +525,18 @@ pub const SVGSVGElement = struct {
     }
 
     pub fn get_currentScale(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_currentScale) @compileError("SVGSVGElementImpl declares no get_currentScale: SVGSVGElement.currentScale is not implemented");
         return try SVGSVGElementImpl.get_currentScale(instance);
     }
 
     pub fn set_currentScale(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_currentScale) @compileError("SVGSVGElementImpl declares no set_currentScale: SVGSVGElement.currentScale is not implemented");
         try SVGSVGElementImpl.set_currentScale(instance, value);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_currentTranslate(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_currentTranslate) @compileError("SVGSVGElementImpl declares no get_currentTranslate: SVGSVGElement.currentTranslate is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_currentTranslate) |cached| {
@@ -566,111 +575,142 @@ pub const SVGSVGElement = struct {
     }
 
     pub fn call_getEnclosureList(instance: *runtime.Instance, rect: *runtime.Instance, referenceElement: ?*runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getEnclosureList) @compileError("SVGSVGElementImpl declares no call_getEnclosureList: SVGSVGElement.getEnclosureList is not implemented");
+
         return try SVGSVGElementImpl.call_getEnclosureList(instance, rect, referenceElement);
     }
 
     pub fn call_getElementById(instance: *runtime.Instance, elementId: runtime.DOMString) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getElementById) @compileError("SVGSVGElementImpl declares no call_getElementById: SVGSVGElement.getElementById is not implemented");
+
         return try SVGSVGElementImpl.call_getElementById(instance, elementId);
     }
 
     pub fn call_setCurrentTime(instance: *runtime.Instance, seconds: f32) anyerror!void {
+        if (comptime !implemented.call_setCurrentTime) @compileError("SVGSVGElementImpl declares no call_setCurrentTime: SVGSVGElement.setCurrentTime is not implemented");
+
         return try SVGSVGElementImpl.call_setCurrentTime(instance, seconds);
     }
 
     pub fn call_suspendRedraw(instance: *runtime.Instance, maxWaitMilliseconds: u32) anyerror!u32 {
+        if (comptime !implemented.call_suspendRedraw) @compileError("SVGSVGElementImpl declares no call_suspendRedraw: SVGSVGElement.suspendRedraw is not implemented");
+
         return try SVGSVGElementImpl.call_suspendRedraw(instance, maxWaitMilliseconds);
     }
 
     pub fn call_checkEnclosure(instance: *runtime.Instance, element: *runtime.Instance, rect: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_checkEnclosure) @compileError("SVGSVGElementImpl declares no call_checkEnclosure: SVGSVGElement.checkEnclosure is not implemented");
+
         return try SVGSVGElementImpl.call_checkEnclosure(instance, element, rect);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createSVGAngle(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createSVGAngle) @compileError("SVGSVGElementImpl declares no call_createSVGAngle: SVGSVGElement.createSVGAngle is not implemented");
         // [NewObject] - Caller owns the returned object
         return try SVGSVGElementImpl.call_createSVGAngle(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createSVGMatrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createSVGMatrix) @compileError("SVGSVGElementImpl declares no call_createSVGMatrix: SVGSVGElement.createSVGMatrix is not implemented");
         // [NewObject] - Caller owns the returned object
         return try SVGSVGElementImpl.call_createSVGMatrix(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createSVGTransformFromMatrix(instance: *runtime.Instance, matrix: webidl.Opt(DOMMatrix2DInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createSVGTransformFromMatrix) @compileError("SVGSVGElementImpl declares no call_createSVGTransformFromMatrix: SVGSVGElement.createSVGTransformFromMatrix is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try SVGSVGElementImpl.call_createSVGTransformFromMatrix(instance, matrix);
     }
 
     pub fn call_forceRedraw(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_forceRedraw) @compileError("SVGSVGElementImpl declares no call_forceRedraw: SVGSVGElement.forceRedraw is not implemented");
         return try SVGSVGElementImpl.call_forceRedraw(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createSVGTransform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createSVGTransform) @compileError("SVGSVGElementImpl declares no call_createSVGTransform: SVGSVGElement.createSVGTransform is not implemented");
         // [NewObject] - Caller owns the returned object
         return try SVGSVGElementImpl.call_createSVGTransform(instance);
     }
 
     pub fn call_getCurrentTime(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.call_getCurrentTime) @compileError("SVGSVGElementImpl declares no call_getCurrentTime: SVGSVGElement.getCurrentTime is not implemented");
         return try SVGSVGElementImpl.call_getCurrentTime(instance);
     }
 
     pub fn call_pauseAnimations(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_pauseAnimations) @compileError("SVGSVGElementImpl declares no call_pauseAnimations: SVGSVGElement.pauseAnimations is not implemented");
         return try SVGSVGElementImpl.call_pauseAnimations(instance);
     }
 
     pub fn call_unsuspendRedraw(instance: *runtime.Instance, suspendHandleID: u32) anyerror!void {
+        if (comptime !implemented.call_unsuspendRedraw) @compileError("SVGSVGElementImpl declares no call_unsuspendRedraw: SVGSVGElement.unsuspendRedraw is not implemented");
+
         return try SVGSVGElementImpl.call_unsuspendRedraw(instance, suspendHandleID);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createSVGLength(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createSVGLength) @compileError("SVGSVGElementImpl declares no call_createSVGLength: SVGSVGElement.createSVGLength is not implemented");
         // [NewObject] - Caller owns the returned object
         return try SVGSVGElementImpl.call_createSVGLength(instance);
     }
 
     pub fn call_getIntersectionList(instance: *runtime.Instance, rect: *runtime.Instance, referenceElement: ?*runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getIntersectionList) @compileError("SVGSVGElementImpl declares no call_getIntersectionList: SVGSVGElement.getIntersectionList is not implemented");
+
         return try SVGSVGElementImpl.call_getIntersectionList(instance, rect, referenceElement);
     }
 
     pub fn call_unsuspendRedrawAll(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_unsuspendRedrawAll) @compileError("SVGSVGElementImpl declares no call_unsuspendRedrawAll: SVGSVGElement.unsuspendRedrawAll is not implemented");
         return try SVGSVGElementImpl.call_unsuspendRedrawAll(instance);
     }
 
     pub fn call_deselectAll(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_deselectAll) @compileError("SVGSVGElementImpl declares no call_deselectAll: SVGSVGElement.deselectAll is not implemented");
         return try SVGSVGElementImpl.call_deselectAll(instance);
     }
 
     pub fn call_unpauseAnimations(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_unpauseAnimations) @compileError("SVGSVGElementImpl declares no call_unpauseAnimations: SVGSVGElement.unpauseAnimations is not implemented");
         return try SVGSVGElementImpl.call_unpauseAnimations(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createSVGNumber(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createSVGNumber) @compileError("SVGSVGElementImpl declares no call_createSVGNumber: SVGSVGElement.createSVGNumber is not implemented");
         // [NewObject] - Caller owns the returned object
         return try SVGSVGElementImpl.call_createSVGNumber(instance);
     }
 
     pub fn call_animationsPaused(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_animationsPaused) @compileError("SVGSVGElementImpl declares no call_animationsPaused: SVGSVGElement.animationsPaused is not implemented");
         return try SVGSVGElementImpl.call_animationsPaused(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createSVGRect(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createSVGRect) @compileError("SVGSVGElementImpl declares no call_createSVGRect: SVGSVGElement.createSVGRect is not implemented");
         // [NewObject] - Caller owns the returned object
         return try SVGSVGElementImpl.call_createSVGRect(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_createSVGPoint(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createSVGPoint) @compileError("SVGSVGElementImpl declares no call_createSVGPoint: SVGSVGElement.createSVGPoint is not implemented");
         // [NewObject] - Caller owns the returned object
         return try SVGSVGElementImpl.call_createSVGPoint(instance);
     }
 
     pub fn call_checkIntersection(instance: *runtime.Instance, element: *runtime.Instance, rect: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_checkIntersection) @compileError("SVGSVGElementImpl declares no call_checkIntersection: SVGSVGElement.checkIntersection is not implemented");
+
         return try SVGSVGElementImpl.call_checkIntersection(instance, element, rect);
     }
 
@@ -708,5 +748,44 @@ pub const SVGSVGElement = struct {
         "call_createSVGNumber",
         "call_createSVGRect",
         "call_createSVGPoint",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(SVGSVGElementImpl, "get_x"),
+        .get_y = @hasDecl(SVGSVGElementImpl, "get_y"),
+        .get_width = @hasDecl(SVGSVGElementImpl, "get_width"),
+        .get_height = @hasDecl(SVGSVGElementImpl, "get_height"),
+        .get_currentScale = @hasDecl(SVGSVGElementImpl, "get_currentScale"),
+        .set_currentScale = @hasDecl(SVGSVGElementImpl, "set_currentScale"),
+        .get_currentTranslate = @hasDecl(SVGSVGElementImpl, "get_currentTranslate"),
+        .get_viewBox = mixins.SVGFitToViewBox.implemented.get_viewBox,
+        .get_preserveAspectRatio = mixins.SVGFitToViewBox.implemented.get_preserveAspectRatio,
+        .call_getEnclosureList = @hasDecl(SVGSVGElementImpl, "call_getEnclosureList"),
+        .call_getElementById = @hasDecl(SVGSVGElementImpl, "call_getElementById"),
+        .call_setCurrentTime = @hasDecl(SVGSVGElementImpl, "call_setCurrentTime"),
+        .call_suspendRedraw = @hasDecl(SVGSVGElementImpl, "call_suspendRedraw"),
+        .call_checkEnclosure = @hasDecl(SVGSVGElementImpl, "call_checkEnclosure"),
+        .call_createSVGAngle = @hasDecl(SVGSVGElementImpl, "call_createSVGAngle"),
+        .call_createSVGMatrix = @hasDecl(SVGSVGElementImpl, "call_createSVGMatrix"),
+        .call_createSVGTransformFromMatrix = @hasDecl(SVGSVGElementImpl, "call_createSVGTransformFromMatrix"),
+        .call_forceRedraw = @hasDecl(SVGSVGElementImpl, "call_forceRedraw"),
+        .call_createSVGTransform = @hasDecl(SVGSVGElementImpl, "call_createSVGTransform"),
+        .call_getCurrentTime = @hasDecl(SVGSVGElementImpl, "call_getCurrentTime"),
+        .call_pauseAnimations = @hasDecl(SVGSVGElementImpl, "call_pauseAnimations"),
+        .call_unsuspendRedraw = @hasDecl(SVGSVGElementImpl, "call_unsuspendRedraw"),
+        .call_createSVGLength = @hasDecl(SVGSVGElementImpl, "call_createSVGLength"),
+        .call_getIntersectionList = @hasDecl(SVGSVGElementImpl, "call_getIntersectionList"),
+        .call_unsuspendRedrawAll = @hasDecl(SVGSVGElementImpl, "call_unsuspendRedrawAll"),
+        .call_deselectAll = @hasDecl(SVGSVGElementImpl, "call_deselectAll"),
+        .call_unpauseAnimations = @hasDecl(SVGSVGElementImpl, "call_unpauseAnimations"),
+        .call_createSVGNumber = @hasDecl(SVGSVGElementImpl, "call_createSVGNumber"),
+        .call_animationsPaused = @hasDecl(SVGSVGElementImpl, "call_animationsPaused"),
+        .call_createSVGRect = @hasDecl(SVGSVGElementImpl, "call_createSVGRect"),
+        .call_createSVGPoint = @hasDecl(SVGSVGElementImpl, "call_createSVGPoint"),
+        .call_checkIntersection = @hasDecl(SVGSVGElementImpl, "call_checkIntersection"),
     };
 };

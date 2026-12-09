@@ -38,13 +38,14 @@ pub const ScreenDetails = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ScreenDetails", implemented, .{
             .{ "screens", "get_screens", null },
             .{ "currentScreen", "get_currentScreen", null },
             .{ "onscreenschange", "get_onscreenschange", "set_onscreenschange" },
             .{ "oncurrentscreenchange", "get_oncurrentscreenchange", "set_oncurrentscreenchange" },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -52,8 +53,9 @@ pub const ScreenDetails = struct {
             "screens",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -67,15 +69,15 @@ pub const ScreenDetails = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ScreenDetails", implemented, .{
             .{ "screens", "get_screens", null },
             .{ "currentScreen", "get_currentScreen", null },
             .{ "onscreenschange", "get_onscreenschange", "set_onscreenschange" },
             .{ "oncurrentscreenchange", "get_oncurrentscreenchange", "set_oncurrentscreenchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ScreenDetails", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -89,13 +91,13 @@ pub const ScreenDetails = struct {
     );
 
     const delegates = .{
-        .get_currentScreen = &get_currentScreen,
-        .get_oncurrentscreenchange = &get_oncurrentscreenchange,
-        .get_onscreenschange = &get_onscreenschange,
-        .get_screens = &get_screens,
+        .get_currentScreen = if (implemented.get_currentScreen) &get_currentScreen else null,
+        .get_oncurrentscreenchange = if (implemented.get_oncurrentscreenchange) &get_oncurrentscreenchange else null,
+        .get_onscreenschange = if (implemented.get_onscreenschange) &get_onscreenschange else null,
+        .get_screens = if (implemented.get_screens) &get_screens else null,
 
-        .set_oncurrentscreenchange = &set_oncurrentscreenchange,
-        .set_onscreenschange = &set_onscreenschange,
+        .set_oncurrentscreenchange = if (implemented.set_oncurrentscreenchange) &set_oncurrentscreenchange else null,
+        .set_onscreenschange = if (implemented.set_onscreenschange) &set_onscreenschange else null,
 
         .deinit = &deinit,
     };
@@ -188,10 +190,12 @@ pub const ScreenDetails = struct {
     }
 
     pub fn get_screens(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_screens) @compileError("ScreenDetailsImpl declares no get_screens: ScreenDetails.screens is not implemented");
         return try ScreenDetailsImpl.get_screens(instance);
     }
 
     pub fn get_currentScreen(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_currentScreen) @compileError("ScreenDetailsImpl declares no get_currentScreen: ScreenDetails.currentScreen is not implemented");
         return try ScreenDetailsImpl.get_currentScreen(instance);
     }
 
@@ -219,4 +223,17 @@ pub const ScreenDetails = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onscreenschange", "set_oncurrentscreenchange" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_screens = @hasDecl(ScreenDetailsImpl, "get_screens"),
+        .get_currentScreen = @hasDecl(ScreenDetailsImpl, "get_currentScreen"),
+        .get_onscreenschange = true,
+        .set_onscreenschange = true,
+        .get_oncurrentscreenchange = true,
+        .set_oncurrentscreenchange = true,
+    };
 };

@@ -38,13 +38,14 @@ pub const RTCDtlsTransport = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("RTCDtlsTransport", implemented, .{
             .{ "iceTransport", "get_iceTransport", null },
             .{ "state", "get_state", null },
             .{ "onstatechange", "get_onstatechange", "set_onstatechange" },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -52,10 +53,11 @@ pub const RTCDtlsTransport = struct {
             "iceTransport",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getRemoteCertificates", "call_getRemoteCertificates", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -71,15 +73,15 @@ pub const RTCDtlsTransport = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("RTCDtlsTransport", implemented, .{
             .{ "iceTransport", "get_iceTransport", null },
             .{ "state", "get_state", null },
             .{ "onstatechange", "get_onstatechange", "set_onstatechange" },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("RTCDtlsTransport", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -94,15 +96,15 @@ pub const RTCDtlsTransport = struct {
     );
 
     const delegates = .{
-        .get_iceTransport = &get_iceTransport,
-        .get_onerror = &get_onerror,
-        .get_onstatechange = &get_onstatechange,
-        .get_state = &get_state,
+        .get_iceTransport = if (implemented.get_iceTransport) &get_iceTransport else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onstatechange = if (implemented.get_onstatechange) &get_onstatechange else null,
+        .get_state = if (implemented.get_state) &get_state else null,
 
-        .set_onerror = &set_onerror,
-        .set_onstatechange = &set_onstatechange,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onstatechange = if (implemented.set_onstatechange) &set_onstatechange else null,
 
-        .call_getRemoteCertificates = &call_getRemoteCertificates,
+        .call_getRemoteCertificates = if (implemented.call_getRemoteCertificates) &call_getRemoteCertificates else null,
 
         .deinit = &deinit,
     };
@@ -197,6 +199,7 @@ pub const RTCDtlsTransport = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_iceTransport(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_iceTransport) @compileError("RTCDtlsTransportImpl declares no get_iceTransport: RTCDtlsTransport.iceTransport is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_iceTransport) |cached| {
@@ -209,6 +212,7 @@ pub const RTCDtlsTransport = struct {
     }
 
     pub fn get_state(instance: *runtime.Instance) anyerror!RTCDtlsTransportState {
+        if (comptime !implemented.get_state) @compileError("RTCDtlsTransportImpl declares no get_state: RTCDtlsTransport.state is not implemented");
         return try RTCDtlsTransportImpl.get_state(instance);
     }
 
@@ -235,9 +239,24 @@ pub const RTCDtlsTransport = struct {
     }
 
     pub fn call_getRemoteCertificates(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getRemoteCertificates) @compileError("RTCDtlsTransportImpl declares no call_getRemoteCertificates: RTCDtlsTransport.getRemoteCertificates is not implemented");
         return try RTCDtlsTransportImpl.call_getRemoteCertificates(instance);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onstatechange", "set_onerror" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_iceTransport = @hasDecl(RTCDtlsTransportImpl, "get_iceTransport"),
+        .get_state = @hasDecl(RTCDtlsTransportImpl, "get_state"),
+        .get_onstatechange = true,
+        .set_onstatechange = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .call_getRemoteCertificates = @hasDecl(RTCDtlsTransportImpl, "call_getRemoteCertificates"),
+    };
 };

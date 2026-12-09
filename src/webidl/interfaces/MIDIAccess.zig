@@ -47,16 +47,18 @@ pub const MIDIAccess = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{ "DedicatedWorker", "SharedWorker", "ServiceWorker" };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MIDIAccess", implemented, .{
             .{ "inputs", "get_inputs", null },
             .{ "outputs", "get_outputs", null },
             .{ "onstatechange", "get_onstatechange", "set_onstatechange" },
             .{ "sysexEnabled", "get_sysexEnabled", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -70,15 +72,15 @@ pub const MIDIAccess = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MIDIAccess", implemented, .{
             .{ "inputs", "get_inputs", null },
             .{ "outputs", "get_outputs", null },
             .{ "onstatechange", "get_onstatechange", "set_onstatechange" },
             .{ "sysexEnabled", "get_sysexEnabled", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MIDIAccess", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -92,12 +94,12 @@ pub const MIDIAccess = struct {
     );
 
     const delegates = .{
-        .get_inputs = &get_inputs,
-        .get_onstatechange = &get_onstatechange,
-        .get_outputs = &get_outputs,
-        .get_sysexEnabled = &get_sysexEnabled,
+        .get_inputs = if (implemented.get_inputs) &get_inputs else null,
+        .get_onstatechange = if (implemented.get_onstatechange) &get_onstatechange else null,
+        .get_outputs = if (implemented.get_outputs) &get_outputs else null,
+        .get_sysexEnabled = if (implemented.get_sysexEnabled) &get_sysexEnabled else null,
 
-        .set_onstatechange = &set_onstatechange,
+        .set_onstatechange = if (implemented.set_onstatechange) &set_onstatechange else null,
 
         .deinit = &deinit,
     };
@@ -190,10 +192,12 @@ pub const MIDIAccess = struct {
     }
 
     pub fn get_inputs(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_inputs) @compileError("MIDIAccessImpl declares no get_inputs: MIDIAccess.inputs is not implemented");
         return try MIDIAccessImpl.get_inputs(instance);
     }
 
     pub fn get_outputs(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_outputs) @compileError("MIDIAccessImpl declares no get_outputs: MIDIAccess.outputs is not implemented");
         return try MIDIAccessImpl.get_outputs(instance);
     }
 
@@ -210,9 +214,22 @@ pub const MIDIAccess = struct {
     }
 
     pub fn get_sysexEnabled(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_sysexEnabled) @compileError("MIDIAccessImpl declares no get_sysexEnabled: MIDIAccess.sysexEnabled is not implemented");
         return try MIDIAccessImpl.get_sysexEnabled(instance);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onstatechange"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_inputs = @hasDecl(MIDIAccessImpl, "get_inputs"),
+        .get_outputs = @hasDecl(MIDIAccessImpl, "get_outputs"),
+        .get_onstatechange = true,
+        .set_onstatechange = true,
+        .get_sysexEnabled = @hasDecl(MIDIAccessImpl, "get_sysexEnabled"),
+    };
 };

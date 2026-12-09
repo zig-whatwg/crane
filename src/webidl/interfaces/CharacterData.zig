@@ -49,16 +49,18 @@ pub const CharacterData = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CharacterData", implemented, .{
             .{ "data", "get_data", "set_data" },
             .{ "length", "get_length", null },
             .{ "previousElementSibling", "get_previousElementSibling", null },
             .{ "nextElementSibling", "get_nextElementSibling", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "substringData", "call_substringData", 2 },
             .{ "appendData", "call_appendData", 1 },
             .{ "insertData", "call_insertData", 2 },
@@ -80,7 +82,7 @@ pub const CharacterData = struct {
             .{ "after", "call_after", 0 },
             .{ "replaceWith", "call_replaceWith", 0 },
             .{ "remove", "call_remove", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -131,15 +133,15 @@ pub const CharacterData = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CharacterData", implemented, .{
             .{ "data", "get_data", "set_data" },
             .{ "length", "get_length", null },
             .{ "previousElementSibling", "get_previousElementSibling", null },
             .{ "nextElementSibling", "get_nextElementSibling", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CharacterData", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -161,34 +163,34 @@ pub const CharacterData = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
-        .get_length = &get_length,
-        .get_nextElementSibling = &get_nextElementSibling,
-        .get_previousElementSibling = &get_previousElementSibling,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_nextElementSibling = if (implemented.get_nextElementSibling) &get_nextElementSibling else null,
+        .get_previousElementSibling = if (implemented.get_previousElementSibling) &get_previousElementSibling else null,
 
-        .set_data = &set_data,
+        .set_data = if (implemented.set_data) &set_data else null,
 
-        .call_after = &call_after,
-        .call_afterHTML = &call_afterHTML,
-        .call_afterHTMLUnsafe = &call_afterHTMLUnsafe,
-        .call_appendData = &call_appendData,
-        .call_before = &call_before,
-        .call_beforeHTML = &call_beforeHTML,
-        .call_beforeHTMLUnsafe = &call_beforeHTMLUnsafe,
-        .call_deleteData = &call_deleteData,
-        .call_insertData = &call_insertData,
-        .call_remove = &call_remove,
-        .call_replaceData = &call_replaceData,
-        .call_replaceWith = &call_replaceWith,
-        .call_replaceWithHTML = &call_replaceWithHTML,
-        .call_replaceWithHTMLUnsafe = &call_replaceWithHTMLUnsafe,
-        .call_streamAfterHTML = &call_streamAfterHTML,
-        .call_streamAfterHTMLUnsafe = &call_streamAfterHTMLUnsafe,
-        .call_streamBeforeHTML = &call_streamBeforeHTML,
-        .call_streamBeforeHTMLUnsafe = &call_streamBeforeHTMLUnsafe,
-        .call_streamReplaceWithHTML = &call_streamReplaceWithHTML,
-        .call_streamReplaceWithHTMLUnsafe = &call_streamReplaceWithHTMLUnsafe,
-        .call_substringData = &call_substringData,
+        .call_after = if (implemented.call_after) &call_after else null,
+        .call_afterHTML = if (implemented.call_afterHTML) &call_afterHTML else null,
+        .call_afterHTMLUnsafe = if (implemented.call_afterHTMLUnsafe) &call_afterHTMLUnsafe else null,
+        .call_appendData = if (implemented.call_appendData) &call_appendData else null,
+        .call_before = if (implemented.call_before) &call_before else null,
+        .call_beforeHTML = if (implemented.call_beforeHTML) &call_beforeHTML else null,
+        .call_beforeHTMLUnsafe = if (implemented.call_beforeHTMLUnsafe) &call_beforeHTMLUnsafe else null,
+        .call_deleteData = if (implemented.call_deleteData) &call_deleteData else null,
+        .call_insertData = if (implemented.call_insertData) &call_insertData else null,
+        .call_remove = if (implemented.call_remove) &call_remove else null,
+        .call_replaceData = if (implemented.call_replaceData) &call_replaceData else null,
+        .call_replaceWith = if (implemented.call_replaceWith) &call_replaceWith else null,
+        .call_replaceWithHTML = if (implemented.call_replaceWithHTML) &call_replaceWithHTML else null,
+        .call_replaceWithHTMLUnsafe = if (implemented.call_replaceWithHTMLUnsafe) &call_replaceWithHTMLUnsafe else null,
+        .call_streamAfterHTML = if (implemented.call_streamAfterHTML) &call_streamAfterHTML else null,
+        .call_streamAfterHTMLUnsafe = if (implemented.call_streamAfterHTMLUnsafe) &call_streamAfterHTMLUnsafe else null,
+        .call_streamBeforeHTML = if (implemented.call_streamBeforeHTML) &call_streamBeforeHTML else null,
+        .call_streamBeforeHTMLUnsafe = if (implemented.call_streamBeforeHTMLUnsafe) &call_streamBeforeHTMLUnsafe else null,
+        .call_streamReplaceWithHTML = if (implemented.call_streamReplaceWithHTML) &call_streamReplaceWithHTML else null,
+        .call_streamReplaceWithHTMLUnsafe = if (implemented.call_streamReplaceWithHTMLUnsafe) &call_streamReplaceWithHTMLUnsafe else null,
+        .call_substringData = if (implemented.call_substringData) &call_substringData else null,
 
         .deinit = &deinit,
     };
@@ -282,15 +284,18 @@ pub const CharacterData = struct {
 
     /// Extended attributes: [LegacyNullToEmptyString]
     pub fn get_data(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_data) @compileError("CharacterDataImpl declares no get_data: CharacterData.data is not implemented");
         return try CharacterDataImpl.get_data(instance);
     }
 
     /// Extended attributes: [LegacyNullToEmptyString]
     pub fn set_data(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_data) @compileError("CharacterDataImpl declares no set_data: CharacterData.data is not implemented");
         try CharacterDataImpl.set_data(instance, value);
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("CharacterDataImpl declares no get_length: CharacterData.length is not implemented");
         return try CharacterDataImpl.get_length(instance);
     }
 
@@ -319,24 +324,34 @@ pub const CharacterData = struct {
     pub const call_beforeHTML = mixins.NonDocumentTypeChildNode.call_beforeHTML;
 
     pub fn call_appendData(instance: *runtime.Instance, data: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_appendData) @compileError("CharacterDataImpl declares no call_appendData: CharacterData.appendData is not implemented");
+
         return try CharacterDataImpl.call_appendData(instance, data);
     }
 
     pub fn call_substringData(instance: *runtime.Instance, offset: u32, count: u32) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_substringData) @compileError("CharacterDataImpl declares no call_substringData: CharacterData.substringData is not implemented");
+
         return try CharacterDataImpl.call_substringData(instance, offset, count);
     }
 
     pub fn call_insertData(instance: *runtime.Instance, offset: u32, data: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_insertData) @compileError("CharacterDataImpl declares no call_insertData: CharacterData.insertData is not implemented");
+
         return try CharacterDataImpl.call_insertData(instance, offset, data);
     }
 
     pub fn call_replaceData(instance: *runtime.Instance, offset: u32, count: u32, data: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_replaceData) @compileError("CharacterDataImpl declares no call_replaceData: CharacterData.replaceData is not implemented");
+
         return try CharacterDataImpl.call_replaceData(instance, offset, count, data);
     }
 
     pub const call_replaceWithHTMLUnsafe = mixins.NonDocumentTypeChildNode.call_replaceWithHTMLUnsafe;
 
     pub fn call_deleteData(instance: *runtime.Instance, offset: u32, count: u32) anyerror!void {
+        if (comptime !implemented.call_deleteData) @compileError("CharacterDataImpl declares no call_deleteData: CharacterData.deleteData is not implemented");
+
         return try CharacterDataImpl.call_deleteData(instance, offset, count);
     }
 
@@ -384,5 +399,38 @@ pub const CharacterData = struct {
         "call_replaceWithHTMLUnsafe",
         "call_replaceWith",
         "call_streamReplaceWithHTMLUnsafe",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_data = @hasDecl(CharacterDataImpl, "get_data"),
+        .set_data = @hasDecl(CharacterDataImpl, "set_data"),
+        .get_length = @hasDecl(CharacterDataImpl, "get_length"),
+        .get_previousElementSibling = mixins.NonDocumentTypeChildNode.implemented.get_previousElementSibling,
+        .get_nextElementSibling = mixins.NonDocumentTypeChildNode.implemented.get_nextElementSibling,
+        .call_before = mixins.ChildNode.implemented.call_before,
+        .call_replaceWithHTML = mixins.NonDocumentTypeChildNode.implemented.call_replaceWithHTML,
+        .call_afterHTMLUnsafe = mixins.NonDocumentTypeChildNode.implemented.call_afterHTMLUnsafe,
+        .call_streamReplaceWithHTML = mixins.NonDocumentTypeChildNode.implemented.call_streamReplaceWithHTML,
+        .call_remove = mixins.ChildNode.implemented.call_remove,
+        .call_afterHTML = mixins.NonDocumentTypeChildNode.implemented.call_afterHTML,
+        .call_beforeHTMLUnsafe = mixins.NonDocumentTypeChildNode.implemented.call_beforeHTMLUnsafe,
+        .call_streamAfterHTMLUnsafe = mixins.NonDocumentTypeChildNode.implemented.call_streamAfterHTMLUnsafe,
+        .call_after = mixins.ChildNode.implemented.call_after,
+        .call_beforeHTML = mixins.NonDocumentTypeChildNode.implemented.call_beforeHTML,
+        .call_appendData = @hasDecl(CharacterDataImpl, "call_appendData"),
+        .call_substringData = @hasDecl(CharacterDataImpl, "call_substringData"),
+        .call_insertData = @hasDecl(CharacterDataImpl, "call_insertData"),
+        .call_replaceData = @hasDecl(CharacterDataImpl, "call_replaceData"),
+        .call_replaceWithHTMLUnsafe = mixins.NonDocumentTypeChildNode.implemented.call_replaceWithHTMLUnsafe,
+        .call_deleteData = @hasDecl(CharacterDataImpl, "call_deleteData"),
+        .call_streamBeforeHTML = mixins.NonDocumentTypeChildNode.implemented.call_streamBeforeHTML,
+        .call_streamAfterHTML = mixins.NonDocumentTypeChildNode.implemented.call_streamAfterHTML,
+        .call_replaceWith = mixins.ChildNode.implemented.call_replaceWith,
+        .call_streamBeforeHTMLUnsafe = mixins.NonDocumentTypeChildNode.implemented.call_streamBeforeHTMLUnsafe,
+        .call_streamReplaceWithHTMLUnsafe = mixins.NonDocumentTypeChildNode.implemented.call_streamReplaceWithHTMLUnsafe,
     };
 };

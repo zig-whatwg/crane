@@ -42,8 +42,9 @@ pub const FileReader = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FileReader", implemented, .{
             .{ "readyState", "get_readyState", null },
             .{ "result", "get_result", null },
             .{ "error", "get_error", null },
@@ -53,16 +54,17 @@ pub const FileReader = struct {
             .{ "onabort", "get_onabort", "set_onabort" },
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "onloadend", "get_onloadend", "set_onloadend" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "readAsArrayBuffer", "call_readAsArrayBuffer", 1 },
             .{ "readAsBinaryString", "call_readAsBinaryString", 1 },
             .{ "readAsText", "call_readAsText", 1 },
             .{ "readAsDataURL", "call_readAsDataURL", 1 },
             .{ "abort", "call_abort", 0 },
-        };
+        });
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -89,7 +91,7 @@ pub const FileReader = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("FileReader", implemented, .{
             .{ "readyState", "get_readyState", null },
             .{ "result", "get_result", null },
             .{ "error", "get_error", null },
@@ -99,12 +101,12 @@ pub const FileReader = struct {
             .{ "onabort", "get_onabort", "set_onabort" },
             .{ "onerror", "get_onerror", "set_onerror" },
             .{ "onloadend", "get_onloadend", "set_onloadend" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FileReader", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -138,28 +140,28 @@ pub const FileReader = struct {
         .get_DONE = &get_DONE,
         .get_EMPTY = &get_EMPTY,
         .get_LOADING = &get_LOADING,
-        .get_error = &get_error,
-        .get_onabort = &get_onabort,
-        .get_onerror = &get_onerror,
-        .get_onload = &get_onload,
-        .get_onloadend = &get_onloadend,
-        .get_onloadstart = &get_onloadstart,
-        .get_onprogress = &get_onprogress,
-        .get_readyState = &get_readyState,
-        .get_result = &get_result,
+        .get_error = if (implemented.get_error) &get_error else null,
+        .get_onabort = if (implemented.get_onabort) &get_onabort else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onload = if (implemented.get_onload) &get_onload else null,
+        .get_onloadend = if (implemented.get_onloadend) &get_onloadend else null,
+        .get_onloadstart = if (implemented.get_onloadstart) &get_onloadstart else null,
+        .get_onprogress = if (implemented.get_onprogress) &get_onprogress else null,
+        .get_readyState = if (implemented.get_readyState) &get_readyState else null,
+        .get_result = if (implemented.get_result) &get_result else null,
 
-        .set_onabort = &set_onabort,
-        .set_onerror = &set_onerror,
-        .set_onload = &set_onload,
-        .set_onloadend = &set_onloadend,
-        .set_onloadstart = &set_onloadstart,
-        .set_onprogress = &set_onprogress,
+        .set_onabort = if (implemented.set_onabort) &set_onabort else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onload = if (implemented.set_onload) &set_onload else null,
+        .set_onloadend = if (implemented.set_onloadend) &set_onloadend else null,
+        .set_onloadstart = if (implemented.set_onloadstart) &set_onloadstart else null,
+        .set_onprogress = if (implemented.set_onprogress) &set_onprogress else null,
 
-        .call_abort = &call_abort,
-        .call_readAsArrayBuffer = &call_readAsArrayBuffer,
-        .call_readAsBinaryString = &call_readAsBinaryString,
-        .call_readAsDataURL = &call_readAsDataURL,
-        .call_readAsText = &call_readAsText,
+        .call_abort = if (implemented.call_abort) &call_abort else null,
+        .call_readAsArrayBuffer = if (implemented.call_readAsArrayBuffer) &call_readAsArrayBuffer else null,
+        .call_readAsBinaryString = if (implemented.call_readAsBinaryString) &call_readAsBinaryString else null,
+        .call_readAsDataURL = if (implemented.call_readAsDataURL) &call_readAsDataURL else null,
+        .call_readAsText = if (implemented.call_readAsText) &call_readAsText else null,
 
         .deinit = &deinit,
     };
@@ -257,6 +259,7 @@ pub const FileReader = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("FileReaderImpl declares no call_constructor: FileReader's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(FileReaderImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -274,14 +277,17 @@ pub const FileReader = struct {
     }
 
     pub fn get_readyState(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_readyState) @compileError("FileReaderImpl declares no get_readyState: FileReader.readyState is not implemented");
         return try FileReaderImpl.get_readyState(instance);
     }
 
     pub fn get_result(instance: *runtime.Instance) anyerror!?DOMStringOrArrayBuffer {
+        if (comptime !implemented.get_result) @compileError("FileReaderImpl declares no get_result: FileReader.result is not implemented");
         return try FileReaderImpl.get_result(instance);
     }
 
     pub fn get_error(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_error) @compileError("FileReaderImpl declares no get_error: FileReader.error is not implemented");
         return try FileReaderImpl.get_error(instance);
     }
 
@@ -348,22 +354,31 @@ pub const FileReader = struct {
     }
 
     pub fn call_readAsDataURL(instance: *runtime.Instance, blob: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_readAsDataURL) @compileError("FileReaderImpl declares no call_readAsDataURL: FileReader.readAsDataURL is not implemented");
+
         return try FileReaderImpl.call_readAsDataURL(instance, blob);
     }
 
     pub fn call_abort(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_abort) @compileError("FileReaderImpl declares no call_abort: FileReader.abort is not implemented");
         return try FileReaderImpl.call_abort(instance);
     }
 
     pub fn call_readAsArrayBuffer(instance: *runtime.Instance, blob: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_readAsArrayBuffer) @compileError("FileReaderImpl declares no call_readAsArrayBuffer: FileReader.readAsArrayBuffer is not implemented");
+
         return try FileReaderImpl.call_readAsArrayBuffer(instance, blob);
     }
 
     pub fn call_readAsBinaryString(instance: *runtime.Instance, blob: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_readAsBinaryString) @compileError("FileReaderImpl declares no call_readAsBinaryString: FileReader.readAsBinaryString is not implemented");
+
         return try FileReaderImpl.call_readAsBinaryString(instance, blob);
     }
 
     pub fn call_readAsText(instance: *runtime.Instance, blob: *runtime.Instance, encoding: webidl.Opt(runtime.DOMString)) anyerror!void {
+        if (comptime !implemented.call_readAsText) @compileError("FileReaderImpl declares no call_readAsText: FileReader.readAsText is not implemented");
+
         return try FileReaderImpl.call_readAsText(instance, blob, encoding);
     }
 
@@ -379,5 +394,33 @@ pub const FileReader = struct {
         .{ "call_readAsArrayBuffer", 0, "Blob" },
         .{ "call_readAsBinaryString", 0, "Blob" },
         .{ "call_readAsText", 0, "Blob" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_readyState = @hasDecl(FileReaderImpl, "get_readyState"),
+        .get_result = @hasDecl(FileReaderImpl, "get_result"),
+        .get_error = @hasDecl(FileReaderImpl, "get_error"),
+        .get_onloadstart = true,
+        .set_onloadstart = true,
+        .get_onprogress = true,
+        .set_onprogress = true,
+        .get_onload = true,
+        .set_onload = true,
+        .get_onabort = true,
+        .set_onabort = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_onloadend = true,
+        .set_onloadend = true,
+        .call_readAsDataURL = @hasDecl(FileReaderImpl, "call_readAsDataURL"),
+        .call_abort = @hasDecl(FileReaderImpl, "call_abort"),
+        .call_readAsArrayBuffer = @hasDecl(FileReaderImpl, "call_readAsArrayBuffer"),
+        .call_readAsBinaryString = @hasDecl(FileReaderImpl, "call_readAsBinaryString"),
+        .call_readAsText = @hasDecl(FileReaderImpl, "call_readAsText"),
+        .call_constructor = @hasDecl(FileReaderImpl, "call_constructor"),
     };
 };

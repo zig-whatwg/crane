@@ -24,5 +24,14 @@ pub fn installHooks() void {
 
 /// Extended attributes: [SameObject]
 pub fn get_saveData(instance: *runtime.Instance) anyerror!bool {
+    if (comptime !implemented.get_saveData) @compileError("NetworkInformationSaveDataImpl declares no get_saveData: NetworkInformationSaveData.saveData is not implemented");
     return try NetworkInformationSaveDataImpl.get_saveData(instance);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_saveData = @hasDecl(NetworkInformationSaveDataImpl, "get_saveData"),
+};

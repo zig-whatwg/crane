@@ -26,14 +26,16 @@ pub const SVGAnimatedBoolean = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGAnimatedBoolean", implemented, .{
             .{ "baseVal", "get_baseVal", "set_baseVal" },
             .{ "animVal", "get_animVal", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -42,13 +44,13 @@ pub const SVGAnimatedBoolean = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGAnimatedBoolean", implemented, .{
             .{ "baseVal", "get_baseVal", "set_baseVal" },
             .{ "animVal", "get_animVal", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGAnimatedBoolean", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -62,10 +64,10 @@ pub const SVGAnimatedBoolean = struct {
     );
 
     const delegates = .{
-        .get_animVal = &get_animVal,
-        .get_baseVal = &get_baseVal,
+        .get_animVal = if (implemented.get_animVal) &get_animVal else null,
+        .get_baseVal = if (implemented.get_baseVal) &get_baseVal else null,
 
-        .set_baseVal = &set_baseVal,
+        .set_baseVal = if (implemented.set_baseVal) &set_baseVal else null,
 
         .deinit = &deinit,
     };
@@ -156,14 +158,27 @@ pub const SVGAnimatedBoolean = struct {
     }
 
     pub fn get_baseVal(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_baseVal) @compileError("SVGAnimatedBooleanImpl declares no get_baseVal: SVGAnimatedBoolean.baseVal is not implemented");
         return try SVGAnimatedBooleanImpl.get_baseVal(instance);
     }
 
     pub fn set_baseVal(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_baseVal) @compileError("SVGAnimatedBooleanImpl declares no set_baseVal: SVGAnimatedBoolean.baseVal is not implemented");
         try SVGAnimatedBooleanImpl.set_baseVal(instance, value);
     }
 
     pub fn get_animVal(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_animVal) @compileError("SVGAnimatedBooleanImpl declares no get_animVal: SVGAnimatedBoolean.animVal is not implemented");
         return try SVGAnimatedBooleanImpl.get_animVal(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_baseVal = @hasDecl(SVGAnimatedBooleanImpl, "get_baseVal"),
+        .set_baseVal = @hasDecl(SVGAnimatedBooleanImpl, "set_baseVal"),
+        .get_animVal = @hasDecl(SVGAnimatedBooleanImpl, "get_animVal"),
+    };
 };

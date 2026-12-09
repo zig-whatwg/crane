@@ -37,16 +37,18 @@ pub const CSSRotate = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSRotate", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "z", "get_z", "set_z" },
             .{ "angle", "get_angle", "set_angle" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -57,17 +59,17 @@ pub const CSSRotate = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSRotate", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "z", "get_z", "set_z" },
             .{ "angle", "get_angle", "set_angle" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSRotate", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -79,15 +81,15 @@ pub const CSSRotate = struct {
     );
 
     const delegates = .{
-        .get_angle = &get_angle,
-        .get_x = &get_x,
-        .get_y = &get_y,
-        .get_z = &get_z,
+        .get_angle = if (implemented.get_angle) &get_angle else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
+        .get_z = if (implemented.get_z) &get_z else null,
 
-        .set_angle = &set_angle,
-        .set_x = &set_x,
-        .set_y = &set_y,
-        .set_z = &set_z,
+        .set_angle = if (implemented.set_angle) &set_angle else null,
+        .set_x = if (implemented.set_x) &set_x else null,
+        .set_y = if (implemented.set_y) &set_y else null,
+        .set_z = if (implemented.set_z) &set_z else null,
 
         .deinit = &deinit,
     };
@@ -207,6 +209,7 @@ pub const CSSRotate = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, args: ConstructorArgs) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSRotateImpl declares no call_constructor: CSSRotate's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSRotateImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -232,34 +235,42 @@ pub const CSSRotate = struct {
     };
 
     pub fn get_x(instance: *runtime.Instance) anyerror!CSSNumberish {
+        if (comptime !implemented.get_x) @compileError("CSSRotateImpl declares no get_x: CSSRotate.x is not implemented");
         return try CSSRotateImpl.get_x(instance);
     }
 
     pub fn set_x(instance: *runtime.Instance, value: CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_x) @compileError("CSSRotateImpl declares no set_x: CSSRotate.x is not implemented");
         try CSSRotateImpl.set_x(instance, value);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!CSSNumberish {
+        if (comptime !implemented.get_y) @compileError("CSSRotateImpl declares no get_y: CSSRotate.y is not implemented");
         return try CSSRotateImpl.get_y(instance);
     }
 
     pub fn set_y(instance: *runtime.Instance, value: CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_y) @compileError("CSSRotateImpl declares no set_y: CSSRotate.y is not implemented");
         try CSSRotateImpl.set_y(instance, value);
     }
 
     pub fn get_z(instance: *runtime.Instance) anyerror!CSSNumberish {
+        if (comptime !implemented.get_z) @compileError("CSSRotateImpl declares no get_z: CSSRotate.z is not implemented");
         return try CSSRotateImpl.get_z(instance);
     }
 
     pub fn set_z(instance: *runtime.Instance, value: CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_z) @compileError("CSSRotateImpl declares no set_z: CSSRotate.z is not implemented");
         try CSSRotateImpl.set_z(instance, value);
     }
 
     pub fn get_angle(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_angle) @compileError("CSSRotateImpl declares no get_angle: CSSRotate.angle is not implemented");
         return try CSSRotateImpl.get_angle(instance);
     }
 
     pub fn set_angle(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_angle) @compileError("CSSRotateImpl declares no set_angle: CSSRotate.angle is not implemented");
         try CSSRotateImpl.set_angle(instance, value);
     }
 
@@ -269,5 +280,21 @@ pub const CSSRotate = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_angle", 0, "CSSNumericValue" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(CSSRotateImpl, "get_x"),
+        .set_x = @hasDecl(CSSRotateImpl, "set_x"),
+        .get_y = @hasDecl(CSSRotateImpl, "get_y"),
+        .set_y = @hasDecl(CSSRotateImpl, "set_y"),
+        .get_z = @hasDecl(CSSRotateImpl, "get_z"),
+        .set_z = @hasDecl(CSSRotateImpl, "set_z"),
+        .get_angle = @hasDecl(CSSRotateImpl, "get_angle"),
+        .set_angle = @hasDecl(CSSRotateImpl, "set_angle"),
+        .call_constructor = @hasDecl(CSSRotateImpl, "call_constructor"),
     };
 };

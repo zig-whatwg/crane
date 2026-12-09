@@ -41,11 +41,13 @@ pub const SubtleCrypto = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SubtleCrypto", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "encrypt", "call_encrypt", 3 },
             .{ "decrypt", "call_decrypt", 3 },
             .{ "sign", "call_sign", 3 },
@@ -63,12 +65,12 @@ pub const SubtleCrypto = struct {
             .{ "decapsulateKey", "call_decapsulateKey", 6 },
             .{ "decapsulateBits", "call_decapsulateBits", 3 },
             .{ "getPublicKey", "call_getPublicKey", 2 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "supports", "call_static_supports", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -96,10 +98,10 @@ pub const SubtleCrypto = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("SubtleCrypto", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SubtleCrypto", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -142,23 +144,23 @@ pub const SubtleCrypto = struct {
     );
 
     const delegates = .{
-        .call_decapsulateBits = &call_decapsulateBits,
-        .call_decapsulateKey = &call_decapsulateKey,
-        .call_decrypt = &call_decrypt,
-        .call_deriveBits = &call_deriveBits,
-        .call_deriveKey = &call_deriveKey,
-        .call_digest = &call_digest,
-        .call_encapsulateBits = &call_encapsulateBits,
-        .call_encapsulateKey = &call_encapsulateKey,
-        .call_encrypt = &call_encrypt,
-        .call_exportKey = &call_exportKey,
-        .call_generateKey = &call_generateKey,
-        .call_getPublicKey = &call_getPublicKey,
-        .call_importKey = &call_importKey,
-        .call_sign = &call_sign,
-        .call_unwrapKey = &call_unwrapKey,
-        .call_verify = &call_verify,
-        .call_wrapKey = &call_wrapKey,
+        .call_decapsulateBits = if (implemented.call_decapsulateBits) &call_decapsulateBits else null,
+        .call_decapsulateKey = if (implemented.call_decapsulateKey) &call_decapsulateKey else null,
+        .call_decrypt = if (implemented.call_decrypt) &call_decrypt else null,
+        .call_deriveBits = if (implemented.call_deriveBits) &call_deriveBits else null,
+        .call_deriveKey = if (implemented.call_deriveKey) &call_deriveKey else null,
+        .call_digest = if (implemented.call_digest) &call_digest else null,
+        .call_encapsulateBits = if (implemented.call_encapsulateBits) &call_encapsulateBits else null,
+        .call_encapsulateKey = if (implemented.call_encapsulateKey) &call_encapsulateKey else null,
+        .call_encrypt = if (implemented.call_encrypt) &call_encrypt else null,
+        .call_exportKey = if (implemented.call_exportKey) &call_exportKey else null,
+        .call_generateKey = if (implemented.call_generateKey) &call_generateKey else null,
+        .call_getPublicKey = if (implemented.call_getPublicKey) &call_getPublicKey else null,
+        .call_importKey = if (implemented.call_importKey) &call_importKey else null,
+        .call_sign = if (implemented.call_sign) &call_sign else null,
+        .call_unwrapKey = if (implemented.call_unwrapKey) &call_unwrapKey else null,
+        .call_verify = if (implemented.call_verify) &call_verify else null,
+        .call_wrapKey = if (implemented.call_wrapKey) &call_wrapKey else null,
 
         .deinit = &deinit,
     };
@@ -249,80 +251,116 @@ pub const SubtleCrypto = struct {
     }
 
     pub fn call_deriveBits(instance: *runtime.Instance, algorithm: AlgorithmIdentifier, baseKey: *runtime.Instance, length: webidl.Opt(?u32)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_deriveBits) @compileError("SubtleCryptoImpl declares no call_deriveBits: SubtleCrypto.deriveBits is not implemented");
+
         return try SubtleCryptoImpl.call_deriveBits(instance, algorithm, baseKey, length);
     }
 
     pub fn call_encrypt(instance: *runtime.Instance, algorithm: AlgorithmIdentifier, key: *runtime.Instance, data: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_encrypt) @compileError("SubtleCryptoImpl declares no call_encrypt: SubtleCrypto.encrypt is not implemented");
+
         return try SubtleCryptoImpl.call_encrypt(instance, algorithm, key, data);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=(Window,Worker)]
     pub fn call_decapsulateKey(instance: *runtime.Instance, decapsulationAlgorithm: AlgorithmIdentifier, decapsulationKey: *runtime.Instance, ciphertext: BufferSource, sharedKeyAlgorithm: AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_decapsulateKey) @compileError("SubtleCryptoImpl declares no call_decapsulateKey: SubtleCrypto.decapsulateKey is not implemented");
+
         return try SubtleCryptoImpl.call_decapsulateKey(instance, decapsulationAlgorithm, decapsulationKey, ciphertext, sharedKeyAlgorithm, extractable, keyUsages);
     }
 
     pub fn call_wrapKey(instance: *runtime.Instance, format: KeyFormat, key: *runtime.Instance, wrappingKey: *runtime.Instance, wrapAlgorithm: AlgorithmIdentifier) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_wrapKey) @compileError("SubtleCryptoImpl declares no call_wrapKey: SubtleCrypto.wrapKey is not implemented");
+
         return try SubtleCryptoImpl.call_wrapKey(instance, format, key, wrappingKey, wrapAlgorithm);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=(Window,Worker)]
     pub fn call_decapsulateBits(instance: *runtime.Instance, decapsulationAlgorithm: AlgorithmIdentifier, decapsulationKey: *runtime.Instance, ciphertext: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_decapsulateBits) @compileError("SubtleCryptoImpl declares no call_decapsulateBits: SubtleCrypto.decapsulateBits is not implemented");
+
         return try SubtleCryptoImpl.call_decapsulateBits(instance, decapsulationAlgorithm, decapsulationKey, ciphertext);
     }
 
     pub fn call_digest(instance: *runtime.Instance, algorithm: AlgorithmIdentifier, data: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_digest) @compileError("SubtleCryptoImpl declares no call_digest: SubtleCrypto.digest is not implemented");
+
         return try SubtleCryptoImpl.call_digest(instance, algorithm, data);
     }
 
     pub fn call_sign(instance: *runtime.Instance, algorithm: AlgorithmIdentifier, key: *runtime.Instance, data: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_sign) @compileError("SubtleCryptoImpl declares no call_sign: SubtleCrypto.sign is not implemented");
+
         return try SubtleCryptoImpl.call_sign(instance, algorithm, key, data);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=(Window,Worker)]
     pub fn call_static_supports(instance: *runtime.Instance, operation: runtime.DOMString, algorithm: AlgorithmIdentifier, length: webidl.Opt(?u32)) anyerror!bool {
+        if (comptime !implemented.call_static_supports) @compileError("SubtleCryptoImpl declares no call_static_supports: SubtleCrypto.supports is not implemented");
+
         return try SubtleCryptoImpl.call_static_supports(instance, operation, algorithm, length);
     }
 
     pub fn call_deriveKey(instance: *runtime.Instance, algorithm: AlgorithmIdentifier, baseKey: *runtime.Instance, derivedKeyType: AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_deriveKey) @compileError("SubtleCryptoImpl declares no call_deriveKey: SubtleCrypto.deriveKey is not implemented");
+
         return try SubtleCryptoImpl.call_deriveKey(instance, algorithm, baseKey, derivedKeyType, extractable, keyUsages);
     }
 
     pub fn call_verify(instance: *runtime.Instance, algorithm: AlgorithmIdentifier, key: *runtime.Instance, signature: BufferSource, data: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_verify) @compileError("SubtleCryptoImpl declares no call_verify: SubtleCrypto.verify is not implemented");
+
         return try SubtleCryptoImpl.call_verify(instance, algorithm, key, signature, data);
     }
 
     pub fn call_importKey(instance: *runtime.Instance, format: KeyFormat, keyData: BufferSourceOrJsonWebKey, algorithm: AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_importKey) @compileError("SubtleCryptoImpl declares no call_importKey: SubtleCrypto.importKey is not implemented");
+
         return try SubtleCryptoImpl.call_importKey(instance, format, keyData, algorithm, extractable, keyUsages);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=(Window,Worker)]
     pub fn call_encapsulateKey(instance: *runtime.Instance, encapsulationAlgorithm: AlgorithmIdentifier, encapsulationKey: *runtime.Instance, sharedKeyAlgorithm: AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_encapsulateKey) @compileError("SubtleCryptoImpl declares no call_encapsulateKey: SubtleCrypto.encapsulateKey is not implemented");
+
         return try SubtleCryptoImpl.call_encapsulateKey(instance, encapsulationAlgorithm, encapsulationKey, sharedKeyAlgorithm, extractable, keyUsages);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=(Window,Worker)]
     pub fn call_getPublicKey(instance: *runtime.Instance, key: *runtime.Instance, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getPublicKey) @compileError("SubtleCryptoImpl declares no call_getPublicKey: SubtleCrypto.getPublicKey is not implemented");
+
         return try SubtleCryptoImpl.call_getPublicKey(instance, key, keyUsages);
     }
 
     pub fn call_decrypt(instance: *runtime.Instance, algorithm: AlgorithmIdentifier, key: *runtime.Instance, data: BufferSource) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_decrypt) @compileError("SubtleCryptoImpl declares no call_decrypt: SubtleCrypto.decrypt is not implemented");
+
         return try SubtleCryptoImpl.call_decrypt(instance, algorithm, key, data);
     }
 
     pub fn call_generateKey(instance: *runtime.Instance, algorithm: AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_generateKey) @compileError("SubtleCryptoImpl declares no call_generateKey: SubtleCrypto.generateKey is not implemented");
+
         return try SubtleCryptoImpl.call_generateKey(instance, algorithm, extractable, keyUsages);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=(Window,Worker)]
     pub fn call_encapsulateBits(instance: *runtime.Instance, encapsulationAlgorithm: AlgorithmIdentifier, encapsulationKey: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_encapsulateBits) @compileError("SubtleCryptoImpl declares no call_encapsulateBits: SubtleCrypto.encapsulateBits is not implemented");
+
         return try SubtleCryptoImpl.call_encapsulateBits(instance, encapsulationAlgorithm, encapsulationKey);
     }
 
     pub fn call_unwrapKey(instance: *runtime.Instance, format: KeyFormat, wrappedKey: BufferSource, unwrappingKey: *runtime.Instance, unwrapAlgorithm: AlgorithmIdentifier, unwrappedKeyAlgorithm: AlgorithmIdentifier, extractable: bool, keyUsages: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_unwrapKey) @compileError("SubtleCryptoImpl declares no call_unwrapKey: SubtleCrypto.unwrapKey is not implemented");
+
         return try SubtleCryptoImpl.call_unwrapKey(instance, format, wrappedKey, unwrappingKey, unwrapAlgorithm, unwrappedKeyAlgorithm, extractable, keyUsages);
     }
 
     pub fn call_exportKey(instance: *runtime.Instance, format: KeyFormat, key: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_exportKey) @compileError("SubtleCryptoImpl declares no call_exportKey: SubtleCrypto.exportKey is not implemented");
+
         return try SubtleCryptoImpl.call_exportKey(instance, format, key);
     }
 
@@ -375,5 +413,30 @@ pub const SubtleCrypto = struct {
         "call_encapsulateBits",
         "call_unwrapKey",
         "call_exportKey",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_deriveBits = @hasDecl(SubtleCryptoImpl, "call_deriveBits"),
+        .call_encrypt = @hasDecl(SubtleCryptoImpl, "call_encrypt"),
+        .call_decapsulateKey = @hasDecl(SubtleCryptoImpl, "call_decapsulateKey"),
+        .call_wrapKey = @hasDecl(SubtleCryptoImpl, "call_wrapKey"),
+        .call_decapsulateBits = @hasDecl(SubtleCryptoImpl, "call_decapsulateBits"),
+        .call_digest = @hasDecl(SubtleCryptoImpl, "call_digest"),
+        .call_sign = @hasDecl(SubtleCryptoImpl, "call_sign"),
+        .call_static_supports = @hasDecl(SubtleCryptoImpl, "call_static_supports"),
+        .call_deriveKey = @hasDecl(SubtleCryptoImpl, "call_deriveKey"),
+        .call_verify = @hasDecl(SubtleCryptoImpl, "call_verify"),
+        .call_importKey = @hasDecl(SubtleCryptoImpl, "call_importKey"),
+        .call_encapsulateKey = @hasDecl(SubtleCryptoImpl, "call_encapsulateKey"),
+        .call_getPublicKey = @hasDecl(SubtleCryptoImpl, "call_getPublicKey"),
+        .call_decrypt = @hasDecl(SubtleCryptoImpl, "call_decrypt"),
+        .call_generateKey = @hasDecl(SubtleCryptoImpl, "call_generateKey"),
+        .call_encapsulateBits = @hasDecl(SubtleCryptoImpl, "call_encapsulateBits"),
+        .call_unwrapKey = @hasDecl(SubtleCryptoImpl, "call_unwrapKey"),
+        .call_exportKey = @hasDecl(SubtleCryptoImpl, "call_exportKey"),
     };
 };

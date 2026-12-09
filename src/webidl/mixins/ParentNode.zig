@@ -31,27 +31,34 @@ pub const NodeOrString = impl.NodeOrString;
 
 /// Extended attributes: [SameObject]
 pub fn get_children(instance: *runtime.Instance) anyerror!*runtime.Instance {
+    if (comptime !implemented.get_children) @compileError("ParentNodeImpl declares no get_children: ParentNode.children is not implemented");
     return try ParentNodeImpl.get_children(instance);
 }
 
 pub fn get_firstElementChild(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+    if (comptime !implemented.get_firstElementChild) @compileError("ParentNodeImpl declares no get_firstElementChild: ParentNode.firstElementChild is not implemented");
     return try ParentNodeImpl.get_firstElementChild(instance);
 }
 
 pub fn get_lastElementChild(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+    if (comptime !implemented.get_lastElementChild) @compileError("ParentNodeImpl declares no get_lastElementChild: ParentNode.lastElementChild is not implemented");
     return try ParentNodeImpl.get_lastElementChild(instance);
 }
 
 pub fn get_childElementCount(instance: *runtime.Instance) anyerror!u32 {
+    if (comptime !implemented.get_childElementCount) @compileError("ParentNodeImpl declares no get_childElementCount: ParentNode.childElementCount is not implemented");
     return try ParentNodeImpl.get_childElementCount(instance);
 }
 
 pub fn call_querySelector(instance: *runtime.Instance, selectors: runtime.DOMString) anyerror!?*runtime.Instance {
+    if (comptime !implemented.call_querySelector) @compileError("ParentNodeImpl declares no call_querySelector: ParentNode.querySelector is not implemented");
+
     return try ParentNodeImpl.call_querySelector(instance, selectors);
 }
 
 /// Extended attributes: [NewObject]
 pub fn call_querySelectorAll(instance: *runtime.Instance, selectors: runtime.DOMString) anyerror!*runtime.Instance {
+    if (comptime !implemented.call_querySelectorAll) @compileError("ParentNodeImpl declares no call_querySelectorAll: ParentNode.querySelectorAll is not implemented");
     // [NewObject] - Caller owns the returned object
 
     return try ParentNodeImpl.call_querySelectorAll(instance, selectors);
@@ -59,6 +66,7 @@ pub fn call_querySelectorAll(instance: *runtime.Instance, selectors: runtime.DOM
 
 /// Extended attributes: [CEReactions], [Unscopable]
 pub fn call_prepend(instance: *runtime.Instance, nodes: []const mixins.ParentNode.NodeOrString) anyerror!void {
+    if (comptime !implemented.call_prepend) @compileError("ParentNodeImpl declares no call_prepend: ParentNode.prepend is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -68,6 +76,7 @@ pub fn call_prepend(instance: *runtime.Instance, nodes: []const mixins.ParentNod
 
 /// Extended attributes: [CEReactions]
 pub fn call_moveBefore(instance: *runtime.Instance, node: *runtime.Instance, child: ?*runtime.Instance) anyerror!void {
+    if (comptime !implemented.call_moveBefore) @compileError("ParentNodeImpl declares no call_moveBefore: ParentNode.moveBefore is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -77,6 +86,7 @@ pub fn call_moveBefore(instance: *runtime.Instance, node: *runtime.Instance, chi
 
 /// Extended attributes: [CEReactions], [Unscopable]
 pub fn call_append(instance: *runtime.Instance, nodes: []const mixins.ParentNode.NodeOrString) anyerror!void {
+    if (comptime !implemented.call_append) @compileError("ParentNodeImpl declares no call_append: ParentNode.append is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -86,6 +96,7 @@ pub fn call_append(instance: *runtime.Instance, nodes: []const mixins.ParentNode
 
 /// Extended attributes: [CEReactions], [Unscopable]
 pub fn call_replaceChildren(instance: *runtime.Instance, nodes: []const mixins.ParentNode.NodeOrString) anyerror!void {
+    if (comptime !implemented.call_replaceChildren) @compileError("ParentNodeImpl declares no call_replaceChildren: ParentNode.replaceChildren is not implemented");
     // [CEReactions] - Trigger Custom Element lifecycle callbacks
     const ce_scope = runtime.CEReactions.begin(instance);
     defer runtime.CEReactions.end(ce_scope);
@@ -117,4 +128,21 @@ pub const ce_reactions = .{
     "call_moveBefore",
     "call_append",
     "call_replaceChildren",
+};
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .get_children = @hasDecl(ParentNodeImpl, "get_children"),
+    .get_firstElementChild = @hasDecl(ParentNodeImpl, "get_firstElementChild"),
+    .get_lastElementChild = @hasDecl(ParentNodeImpl, "get_lastElementChild"),
+    .get_childElementCount = @hasDecl(ParentNodeImpl, "get_childElementCount"),
+    .call_querySelector = @hasDecl(ParentNodeImpl, "call_querySelector"),
+    .call_querySelectorAll = @hasDecl(ParentNodeImpl, "call_querySelectorAll"),
+    .call_prepend = @hasDecl(ParentNodeImpl, "call_prepend"),
+    .call_moveBefore = @hasDecl(ParentNodeImpl, "call_moveBefore"),
+    .call_append = @hasDecl(ParentNodeImpl, "call_append"),
+    .call_replaceChildren = @hasDecl(ParentNodeImpl, "call_replaceChildren"),
 };

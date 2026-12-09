@@ -45,8 +45,9 @@ pub const IDBTransaction = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IDBTransaction", implemented, .{
             .{ "objectStoreNames", "get_objectStoreNames", null },
             .{ "mode", "get_mode", null },
             .{ "durability", "get_durability", null },
@@ -55,7 +56,7 @@ pub const IDBTransaction = struct {
             .{ "onabort", "get_onabort", "set_onabort" },
             .{ "oncomplete", "get_oncomplete", "set_oncomplete" },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -63,12 +64,13 @@ pub const IDBTransaction = struct {
             "db",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "objectStore", "call_objectStore", 1 },
             .{ "commit", "call_commit", 0 },
             .{ "abort", "call_abort", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -86,7 +88,7 @@ pub const IDBTransaction = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("IDBTransaction", implemented, .{
             .{ "objectStoreNames", "get_objectStoreNames", null },
             .{ "mode", "get_mode", null },
             .{ "durability", "get_durability", null },
@@ -95,10 +97,10 @@ pub const IDBTransaction = struct {
             .{ "onabort", "get_onabort", "set_onabort" },
             .{ "oncomplete", "get_oncomplete", "set_oncomplete" },
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IDBTransaction", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -113,22 +115,22 @@ pub const IDBTransaction = struct {
     );
 
     const delegates = .{
-        .get_db = &get_db,
-        .get_durability = &get_durability,
-        .get_error = &get_error,
-        .get_mode = &get_mode,
-        .get_objectStoreNames = &get_objectStoreNames,
-        .get_onabort = &get_onabort,
-        .get_oncomplete = &get_oncomplete,
-        .get_onerror = &get_onerror,
+        .get_db = if (implemented.get_db) &get_db else null,
+        .get_durability = if (implemented.get_durability) &get_durability else null,
+        .get_error = if (implemented.get_error) &get_error else null,
+        .get_mode = if (implemented.get_mode) &get_mode else null,
+        .get_objectStoreNames = if (implemented.get_objectStoreNames) &get_objectStoreNames else null,
+        .get_onabort = if (implemented.get_onabort) &get_onabort else null,
+        .get_oncomplete = if (implemented.get_oncomplete) &get_oncomplete else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
 
-        .set_onabort = &set_onabort,
-        .set_oncomplete = &set_oncomplete,
-        .set_onerror = &set_onerror,
+        .set_onabort = if (implemented.set_onabort) &set_onabort else null,
+        .set_oncomplete = if (implemented.set_oncomplete) &set_oncomplete else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
 
-        .call_abort = &call_abort,
-        .call_commit = &call_commit,
-        .call_objectStore = &call_objectStore,
+        .call_abort = if (implemented.call_abort) &call_abort else null,
+        .call_commit = if (implemented.call_commit) &call_commit else null,
+        .call_objectStore = if (implemented.call_objectStore) &call_objectStore else null,
 
         .deinit = &deinit,
     };
@@ -222,19 +224,23 @@ pub const IDBTransaction = struct {
     }
 
     pub fn get_objectStoreNames(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_objectStoreNames) @compileError("IDBTransactionImpl declares no get_objectStoreNames: IDBTransaction.objectStoreNames is not implemented");
         return try IDBTransactionImpl.get_objectStoreNames(instance);
     }
 
     pub fn get_mode(instance: *runtime.Instance) anyerror!IDBTransactionMode {
+        if (comptime !implemented.get_mode) @compileError("IDBTransactionImpl declares no get_mode: IDBTransaction.mode is not implemented");
         return try IDBTransactionImpl.get_mode(instance);
     }
 
     pub fn get_durability(instance: *runtime.Instance) anyerror!IDBTransactionDurability {
+        if (comptime !implemented.get_durability) @compileError("IDBTransactionImpl declares no get_durability: IDBTransaction.durability is not implemented");
         return try IDBTransactionImpl.get_durability(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_db(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_db) @compileError("IDBTransactionImpl declares no get_db: IDBTransaction.db is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_db) |cached| {
@@ -247,6 +253,7 @@ pub const IDBTransaction = struct {
     }
 
     pub fn get_error(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_error) @compileError("IDBTransactionImpl declares no get_error: IDBTransaction.error is not implemented");
         return try IDBTransactionImpl.get_error(instance);
     }
 
@@ -283,17 +290,42 @@ pub const IDBTransaction = struct {
     }
 
     pub fn call_abort(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_abort) @compileError("IDBTransactionImpl declares no call_abort: IDBTransaction.abort is not implemented");
         return try IDBTransactionImpl.call_abort(instance);
     }
 
     pub fn call_objectStore(instance: *runtime.Instance, name: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_objectStore) @compileError("IDBTransactionImpl declares no call_objectStore: IDBTransaction.objectStore is not implemented");
+
         return try IDBTransactionImpl.call_objectStore(instance, name);
     }
 
     pub fn call_commit(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_commit) @compileError("IDBTransactionImpl declares no call_commit: IDBTransaction.commit is not implemented");
         return try IDBTransactionImpl.call_commit(instance);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onabort", "set_oncomplete", "set_onerror" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_objectStoreNames = @hasDecl(IDBTransactionImpl, "get_objectStoreNames"),
+        .get_mode = @hasDecl(IDBTransactionImpl, "get_mode"),
+        .get_durability = @hasDecl(IDBTransactionImpl, "get_durability"),
+        .get_db = @hasDecl(IDBTransactionImpl, "get_db"),
+        .get_error = @hasDecl(IDBTransactionImpl, "get_error"),
+        .get_onabort = true,
+        .set_onabort = true,
+        .get_oncomplete = true,
+        .set_oncomplete = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .call_abort = @hasDecl(IDBTransactionImpl, "call_abort"),
+        .call_objectStore = @hasDecl(IDBTransactionImpl, "call_objectStore"),
+        .call_commit = @hasDecl(IDBTransactionImpl, "call_commit"),
+    };
 };

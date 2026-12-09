@@ -45,16 +45,18 @@ pub const Profiler = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{ "DedicatedWorker", "SharedWorker", "ServiceWorker" };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Profiler", implemented, .{
             .{ "sampleInterval", "get_sampleInterval", null },
             .{ "stopped", "get_stopped", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "stop", "call_stop", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -70,15 +72,15 @@ pub const Profiler = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Profiler", implemented, .{
             .{ "sampleInterval", "get_sampleInterval", null },
             .{ "stopped", "get_stopped", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Profiler", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -90,10 +92,10 @@ pub const Profiler = struct {
     );
 
     const delegates = .{
-        .get_sampleInterval = &get_sampleInterval,
-        .get_stopped = &get_stopped,
+        .get_sampleInterval = if (implemented.get_sampleInterval) &get_sampleInterval else null,
+        .get_stopped = if (implemented.get_stopped) &get_stopped else null,
 
-        .call_stop = &call_stop,
+        .call_stop = if (implemented.call_stop) &call_stop else null,
 
         .deinit = &deinit,
     };
@@ -191,6 +193,7 @@ pub const Profiler = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, options: ProfilerInitOptions) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ProfilerImpl declares no call_constructor: Profiler's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ProfilerImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -208,14 +211,17 @@ pub const Profiler = struct {
     }
 
     pub fn get_sampleInterval(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_sampleInterval) @compileError("ProfilerImpl declares no get_sampleInterval: Profiler.sampleInterval is not implemented");
         return try ProfilerImpl.get_sampleInterval(instance);
     }
 
     pub fn get_stopped(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_stopped) @compileError("ProfilerImpl declares no get_stopped: Profiler.stopped is not implemented");
         return try ProfilerImpl.get_stopped(instance);
     }
 
     pub fn call_stop(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_stop) @compileError("ProfilerImpl declares no call_stop: Profiler.stop is not implemented");
         return try ProfilerImpl.call_stop(instance);
     }
 
@@ -223,5 +229,16 @@ pub const Profiler = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_stop",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_sampleInterval = @hasDecl(ProfilerImpl, "get_sampleInterval"),
+        .get_stopped = @hasDecl(ProfilerImpl, "get_stopped"),
+        .call_stop = @hasDecl(ProfilerImpl, "call_stop"),
+        .call_constructor = @hasDecl(ProfilerImpl, "call_constructor"),
     };
 };

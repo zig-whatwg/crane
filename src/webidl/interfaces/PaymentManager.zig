@@ -31,15 +31,17 @@ pub const PaymentManager = struct {
             .Window = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PaymentManager", implemented, .{
             .{ "userHint", "get_userHint", "set_userHint" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "enableDelegations", "call_enableDelegations", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -50,12 +52,12 @@ pub const PaymentManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PaymentManager", implemented, .{
             .{ "userHint", "get_userHint", "set_userHint" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PaymentManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -69,11 +71,11 @@ pub const PaymentManager = struct {
     );
 
     const delegates = .{
-        .get_userHint = &get_userHint,
+        .get_userHint = if (implemented.get_userHint) &get_userHint else null,
 
-        .set_userHint = &set_userHint,
+        .set_userHint = if (implemented.set_userHint) &set_userHint else null,
 
-        .call_enableDelegations = &call_enableDelegations,
+        .call_enableDelegations = if (implemented.call_enableDelegations) &call_enableDelegations else null,
 
         .deinit = &deinit,
     };
@@ -164,14 +166,18 @@ pub const PaymentManager = struct {
     }
 
     pub fn get_userHint(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_userHint) @compileError("PaymentManagerImpl declares no get_userHint: PaymentManager.userHint is not implemented");
         return try PaymentManagerImpl.get_userHint(instance);
     }
 
     pub fn set_userHint(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_userHint) @compileError("PaymentManagerImpl declares no set_userHint: PaymentManager.userHint is not implemented");
         try PaymentManagerImpl.set_userHint(instance, value);
     }
 
     pub fn call_enableDelegations(instance: *runtime.Instance, delegations: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_enableDelegations) @compileError("PaymentManagerImpl declares no call_enableDelegations: PaymentManager.enableDelegations is not implemented");
+
         return try PaymentManagerImpl.call_enableDelegations(instance, delegations);
     }
 
@@ -179,5 +185,15 @@ pub const PaymentManager = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_enableDelegations",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_userHint = @hasDecl(PaymentManagerImpl, "get_userHint"),
+        .set_userHint = @hasDecl(PaymentManagerImpl, "set_userHint"),
+        .call_enableDelegations = @hasDecl(PaymentManagerImpl, "call_enableDelegations"),
     };
 };

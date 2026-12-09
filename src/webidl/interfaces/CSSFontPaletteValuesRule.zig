@@ -30,16 +30,18 @@ pub const CSSFontPaletteValuesRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSFontPaletteValuesRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "fontFamily", "get_fontFamily", null },
             .{ "basePalette", "get_basePalette", null },
             .{ "overrideColors", "get_overrideColors", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -48,15 +50,15 @@ pub const CSSFontPaletteValuesRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSFontPaletteValuesRule", implemented, .{
             .{ "name", "get_name", null },
             .{ "fontFamily", "get_fontFamily", null },
             .{ "basePalette", "get_basePalette", null },
             .{ "overrideColors", "get_overrideColors", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSFontPaletteValuesRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,10 +72,10 @@ pub const CSSFontPaletteValuesRule = struct {
     );
 
     const delegates = .{
-        .get_basePalette = &get_basePalette,
-        .get_fontFamily = &get_fontFamily,
-        .get_name = &get_name,
-        .get_overrideColors = &get_overrideColors,
+        .get_basePalette = if (implemented.get_basePalette) &get_basePalette else null,
+        .get_fontFamily = if (implemented.get_fontFamily) &get_fontFamily else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_overrideColors = if (implemented.get_overrideColors) &get_overrideColors else null,
 
         .deinit = &deinit,
     };
@@ -166,18 +168,33 @@ pub const CSSFontPaletteValuesRule = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_name) @compileError("CSSFontPaletteValuesRuleImpl declares no get_name: CSSFontPaletteValuesRule.name is not implemented");
         return try CSSFontPaletteValuesRuleImpl.get_name(instance);
     }
 
     pub fn get_fontFamily(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_fontFamily) @compileError("CSSFontPaletteValuesRuleImpl declares no get_fontFamily: CSSFontPaletteValuesRule.fontFamily is not implemented");
         return try CSSFontPaletteValuesRuleImpl.get_fontFamily(instance);
     }
 
     pub fn get_basePalette(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_basePalette) @compileError("CSSFontPaletteValuesRuleImpl declares no get_basePalette: CSSFontPaletteValuesRule.basePalette is not implemented");
         return try CSSFontPaletteValuesRuleImpl.get_basePalette(instance);
     }
 
     pub fn get_overrideColors(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_overrideColors) @compileError("CSSFontPaletteValuesRuleImpl declares no get_overrideColors: CSSFontPaletteValuesRule.overrideColors is not implemented");
         return try CSSFontPaletteValuesRuleImpl.get_overrideColors(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(CSSFontPaletteValuesRuleImpl, "get_name"),
+        .get_fontFamily = @hasDecl(CSSFontPaletteValuesRuleImpl, "get_fontFamily"),
+        .get_basePalette = @hasDecl(CSSFontPaletteValuesRuleImpl, "get_basePalette"),
+        .get_overrideColors = @hasDecl(CSSFontPaletteValuesRuleImpl, "get_overrideColors"),
+    };
 };

@@ -685,6 +685,22 @@ pub fn call_constructor(instance: *runtime.Instance, input: typedefs.RequestInfo
         if (fetch_body.isUnusable(bodyOwner(input_request.?).?)) return error.TypeError;
     }
 
+    // Step 27: "If init["priority"] exists, then: 1. If request's internal
+    // priority is not null, then update request's internal priority in an
+    // implementation-defined manner. 2. Otherwise, set request's priority to
+    // init["priority"]." Crane's update: the new hint in place of the one the
+    // internal priority was made with (fetch.internal.load_priority).
+    if (init_opts.priority) |value| {
+        const hint: fetch.internal.request.Priority = switch (value) {
+            ._high_ => .high,
+            ._low_ => .low,
+            ._auto_ => .auto,
+        };
+        if (base_request.internal_priority) |internal_priority| {
+            base_request.internal_priority = internal_priority.withHint(hint);
+        } else base_request.priority = hint;
+    }
+
     // Replace the default request with our configured one
     const state = instance.getState(State);
     const internal = state.own._internal.?;

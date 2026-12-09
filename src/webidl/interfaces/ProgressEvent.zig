@@ -36,15 +36,17 @@ pub const ProgressEvent = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ProgressEvent", implemented, .{
             .{ "lengthComputable", "get_lengthComputable", null },
             .{ "loaded", "get_loaded", null },
             .{ "total", "get_total", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -59,16 +61,16 @@ pub const ProgressEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ProgressEvent", implemented, .{
             .{ "lengthComputable", "get_lengthComputable", null },
             .{ "loaded", "get_loaded", null },
             .{ "total", "get_total", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ProgressEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -83,9 +85,9 @@ pub const ProgressEvent = struct {
     );
 
     const delegates = .{
-        .get_lengthComputable = &get_lengthComputable,
-        .get_loaded = &get_loaded,
-        .get_total = &get_total,
+        .get_lengthComputable = if (implemented.get_lengthComputable) &get_lengthComputable else null,
+        .get_loaded = if (implemented.get_loaded) &get_loaded else null,
+        .get_total = if (implemented.get_total) &get_total else null,
 
         .deinit = &deinit,
     };
@@ -183,6 +185,7 @@ pub const ProgressEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(ProgressEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ProgressEventImpl declares no call_constructor: ProgressEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ProgressEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -200,14 +203,28 @@ pub const ProgressEvent = struct {
     }
 
     pub fn get_lengthComputable(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_lengthComputable) @compileError("ProgressEventImpl declares no get_lengthComputable: ProgressEvent.lengthComputable is not implemented");
         return try ProgressEventImpl.get_lengthComputable(instance);
     }
 
     pub fn get_loaded(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_loaded) @compileError("ProgressEventImpl declares no get_loaded: ProgressEvent.loaded is not implemented");
         return try ProgressEventImpl.get_loaded(instance);
     }
 
     pub fn get_total(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_total) @compileError("ProgressEventImpl declares no get_total: ProgressEvent.total is not implemented");
         return try ProgressEventImpl.get_total(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_lengthComputable = @hasDecl(ProgressEventImpl, "get_lengthComputable"),
+        .get_loaded = @hasDecl(ProgressEventImpl, "get_loaded"),
+        .get_total = @hasDecl(ProgressEventImpl, "get_total"),
+        .call_constructor = @hasDecl(ProgressEventImpl, "call_constructor"),
+    };
 };

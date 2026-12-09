@@ -45,15 +45,17 @@ pub const MediaDevices = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaDevices", implemented, .{
             .{ "ondevicechange", "get_ondevicechange", "set_ondevicechange" },
             .{ "defaultSemantics", "get_defaultSemantics", null },
             .{ "oncaptureaction", "get_oncaptureaction", "set_oncaptureaction" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "enumerateDevices", "call_enumerateDevices", 0 },
             .{ "selectAudioOutput", "call_selectAudioOutput", 0 },
             .{ "setCaptureHandleConfig", "call_setCaptureHandleConfig", 0 },
@@ -62,7 +64,7 @@ pub const MediaDevices = struct {
             .{ "getUserMedia", "call_getUserMedia", 0 },
             .{ "getViewportMedia", "call_getViewportMedia", 0 },
             .{ "getDisplayMedia", "call_getDisplayMedia", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -85,14 +87,14 @@ pub const MediaDevices = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaDevices", implemented, .{
             .{ "ondevicechange", "get_ondevicechange", "set_ondevicechange" },
             .{ "defaultSemantics", "get_defaultSemantics", null },
             .{ "oncaptureaction", "get_oncaptureaction", "set_oncaptureaction" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaDevices", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -106,21 +108,21 @@ pub const MediaDevices = struct {
     );
 
     const delegates = .{
-        .get_defaultSemantics = &get_defaultSemantics,
-        .get_oncaptureaction = &get_oncaptureaction,
-        .get_ondevicechange = &get_ondevicechange,
+        .get_defaultSemantics = if (implemented.get_defaultSemantics) &get_defaultSemantics else null,
+        .get_oncaptureaction = if (implemented.get_oncaptureaction) &get_oncaptureaction else null,
+        .get_ondevicechange = if (implemented.get_ondevicechange) &get_ondevicechange else null,
 
-        .set_oncaptureaction = &set_oncaptureaction,
-        .set_ondevicechange = &set_ondevicechange,
+        .set_oncaptureaction = if (implemented.set_oncaptureaction) &set_oncaptureaction else null,
+        .set_ondevicechange = if (implemented.set_ondevicechange) &set_ondevicechange else null,
 
-        .call_enumerateDevices = &call_enumerateDevices,
-        .call_getDisplayMedia = &call_getDisplayMedia,
-        .call_getSupportedConstraints = &call_getSupportedConstraints,
-        .call_getUserMedia = &call_getUserMedia,
-        .call_getViewportMedia = &call_getViewportMedia,
-        .call_selectAudioOutput = &call_selectAudioOutput,
-        .call_setCaptureHandleConfig = &call_setCaptureHandleConfig,
-        .call_setSupportedCaptureActions = &call_setSupportedCaptureActions,
+        .call_enumerateDevices = if (implemented.call_enumerateDevices) &call_enumerateDevices else null,
+        .call_getDisplayMedia = if (implemented.call_getDisplayMedia) &call_getDisplayMedia else null,
+        .call_getSupportedConstraints = if (implemented.call_getSupportedConstraints) &call_getSupportedConstraints else null,
+        .call_getUserMedia = if (implemented.call_getUserMedia) &call_getUserMedia else null,
+        .call_getViewportMedia = if (implemented.call_getViewportMedia) &call_getViewportMedia else null,
+        .call_selectAudioOutput = if (implemented.call_selectAudioOutput) &call_selectAudioOutput else null,
+        .call_setCaptureHandleConfig = if (implemented.call_setCaptureHandleConfig) &call_setCaptureHandleConfig else null,
+        .call_setSupportedCaptureActions = if (implemented.call_setSupportedCaptureActions) &call_setSupportedCaptureActions else null,
 
         .deinit = &deinit,
     };
@@ -225,6 +227,7 @@ pub const MediaDevices = struct {
     }
 
     pub fn get_defaultSemantics(instance: *runtime.Instance) anyerror!GetUserMediaSemantics {
+        if (comptime !implemented.get_defaultSemantics) @compileError("MediaDevicesImpl declares no get_defaultSemantics: MediaDevices.defaultSemantics is not implemented");
         return try MediaDevicesImpl.get_defaultSemantics(instance);
     }
 
@@ -239,34 +242,48 @@ pub const MediaDevices = struct {
     }
 
     pub fn call_setCaptureHandleConfig(instance: *runtime.Instance, config: webidl.Opt(CaptureHandleConfig)) anyerror!void {
+        if (comptime !implemented.call_setCaptureHandleConfig) @compileError("MediaDevicesImpl declares no call_setCaptureHandleConfig: MediaDevices.setCaptureHandleConfig is not implemented");
+
         return try MediaDevicesImpl.call_setCaptureHandleConfig(instance, config);
     }
 
     pub fn call_enumerateDevices(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_enumerateDevices) @compileError("MediaDevicesImpl declares no call_enumerateDevices: MediaDevices.enumerateDevices is not implemented");
         return try MediaDevicesImpl.call_enumerateDevices(instance);
     }
 
     pub fn call_setSupportedCaptureActions(instance: *runtime.Instance, actions: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_setSupportedCaptureActions) @compileError("MediaDevicesImpl declares no call_setSupportedCaptureActions: MediaDevices.setSupportedCaptureActions is not implemented");
+
         return try MediaDevicesImpl.call_setSupportedCaptureActions(instance, actions);
     }
 
     pub fn call_selectAudioOutput(instance: *runtime.Instance, options: webidl.Opt(AudioOutputOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_selectAudioOutput) @compileError("MediaDevicesImpl declares no call_selectAudioOutput: MediaDevices.selectAudioOutput is not implemented");
+
         return try MediaDevicesImpl.call_selectAudioOutput(instance, options);
     }
 
     pub fn call_getViewportMedia(instance: *runtime.Instance, options: webidl.Opt(DisplayMediaStreamOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getViewportMedia) @compileError("MediaDevicesImpl declares no call_getViewportMedia: MediaDevices.getViewportMedia is not implemented");
+
         return try MediaDevicesImpl.call_getViewportMedia(instance, options);
     }
 
     pub fn call_getDisplayMedia(instance: *runtime.Instance, options: webidl.Opt(DisplayMediaStreamOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getDisplayMedia) @compileError("MediaDevicesImpl declares no call_getDisplayMedia: MediaDevices.getDisplayMedia is not implemented");
+
         return try MediaDevicesImpl.call_getDisplayMedia(instance, options);
     }
 
     pub fn call_getUserMedia(instance: *runtime.Instance, constraints: webidl.Opt(MediaStreamConstraints)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getUserMedia) @compileError("MediaDevicesImpl declares no call_getUserMedia: MediaDevices.getUserMedia is not implemented");
+
         return try MediaDevicesImpl.call_getUserMedia(instance, constraints);
     }
 
     pub fn call_getSupportedConstraints(instance: *runtime.Instance) anyerror!MediaTrackSupportedConstraints {
+        if (comptime !implemented.call_getSupportedConstraints) @compileError("MediaDevicesImpl declares no call_getSupportedConstraints: MediaDevices.getSupportedConstraints is not implemented");
         return try MediaDevicesImpl.call_getSupportedConstraints(instance);
     }
 
@@ -281,5 +298,25 @@ pub const MediaDevices = struct {
         "call_getViewportMedia",
         "call_getDisplayMedia",
         "call_getUserMedia",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_ondevicechange = true,
+        .set_ondevicechange = true,
+        .get_defaultSemantics = @hasDecl(MediaDevicesImpl, "get_defaultSemantics"),
+        .get_oncaptureaction = true,
+        .set_oncaptureaction = true,
+        .call_setCaptureHandleConfig = @hasDecl(MediaDevicesImpl, "call_setCaptureHandleConfig"),
+        .call_enumerateDevices = @hasDecl(MediaDevicesImpl, "call_enumerateDevices"),
+        .call_setSupportedCaptureActions = @hasDecl(MediaDevicesImpl, "call_setSupportedCaptureActions"),
+        .call_selectAudioOutput = @hasDecl(MediaDevicesImpl, "call_selectAudioOutput"),
+        .call_getViewportMedia = @hasDecl(MediaDevicesImpl, "call_getViewportMedia"),
+        .call_getDisplayMedia = @hasDecl(MediaDevicesImpl, "call_getDisplayMedia"),
+        .call_getUserMedia = @hasDecl(MediaDevicesImpl, "call_getUserMedia"),
+        .call_getSupportedConstraints = @hasDecl(MediaDevicesImpl, "call_getSupportedConstraints"),
     };
 };

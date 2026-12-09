@@ -32,16 +32,18 @@ pub const VisibilityStateEntry = struct {
             .Window = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("VisibilityStateEntry", implemented, .{
             .{ "name", "get_name", null },
             .{ "entryType", "get_entryType", null },
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -52,15 +54,15 @@ pub const VisibilityStateEntry = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("VisibilityStateEntry", implemented, .{
             .{ "name", "get_name", null },
             .{ "entryType", "get_entryType", null },
             .{ "startTime", "get_startTime", null },
             .{ "duration", "get_duration", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("VisibilityStateEntry", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -74,10 +76,10 @@ pub const VisibilityStateEntry = struct {
     );
 
     const delegates = .{
-        .get_duration = &get_duration,
-        .get_entryType = &get_entryType,
-        .get_name = &get_name,
-        .get_startTime = &get_startTime,
+        .get_duration = if (implemented.get_duration) &get_duration else null,
+        .get_entryType = if (implemented.get_entryType) &get_entryType else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_startTime = if (implemented.get_startTime) &get_startTime else null,
 
         .deinit = &deinit,
     };
@@ -170,18 +172,33 @@ pub const VisibilityStateEntry = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("VisibilityStateEntryImpl declares no get_name: VisibilityStateEntry.name is not implemented");
         return try VisibilityStateEntryImpl.get_name(instance);
     }
 
     pub fn get_entryType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_entryType) @compileError("VisibilityStateEntryImpl declares no get_entryType: VisibilityStateEntry.entryType is not implemented");
         return try VisibilityStateEntryImpl.get_entryType(instance);
     }
 
     pub fn get_startTime(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_startTime) @compileError("VisibilityStateEntryImpl declares no get_startTime: VisibilityStateEntry.startTime is not implemented");
         return try VisibilityStateEntryImpl.get_startTime(instance);
     }
 
     pub fn get_duration(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_duration) @compileError("VisibilityStateEntryImpl declares no get_duration: VisibilityStateEntry.duration is not implemented");
         return try VisibilityStateEntryImpl.get_duration(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(VisibilityStateEntryImpl, "get_name"),
+        .get_entryType = @hasDecl(VisibilityStateEntryImpl, "get_entryType"),
+        .get_startTime = @hasDecl(VisibilityStateEntryImpl, "get_startTime"),
+        .get_duration = @hasDecl(VisibilityStateEntryImpl, "get_duration"),
+    };
 };

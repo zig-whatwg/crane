@@ -96,8 +96,9 @@ pub const HTMLTableCellElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLTableCellElement", implemented, .{
             .{ "colSpan", "get_colSpan", "set_colSpan" },
             .{ "rowSpan", "get_rowSpan", "set_rowSpan" },
             .{ "headers", "get_headers", "set_headers" },
@@ -113,10 +114,11 @@ pub const HTMLTableCellElement = struct {
             .{ "noWrap", "get_noWrap", "set_noWrap" },
             .{ "vAlign", "get_vAlign", "set_vAlign" },
             .{ "bgColor", "get_bgColor", "set_bgColor" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -242,7 +244,7 @@ pub const HTMLTableCellElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLTableCellElement", implemented, .{
             .{ "colSpan", "get_colSpan", "set_colSpan" },
             .{ "rowSpan", "get_rowSpan", "set_rowSpan" },
             .{ "headers", "get_headers", "set_headers" },
@@ -258,12 +260,12 @@ pub const HTMLTableCellElement = struct {
             .{ "noWrap", "get_noWrap", "set_noWrap" },
             .{ "vAlign", "get_vAlign", "set_vAlign" },
             .{ "bgColor", "get_bgColor", "set_bgColor" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLTableCellElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -280,36 +282,36 @@ pub const HTMLTableCellElement = struct {
     );
 
     const delegates = .{
-        .get_abbr = &get_abbr,
-        .get_align = &get_align,
-        .get_axis = &get_axis,
-        .get_bgColor = &get_bgColor,
-        .get_cellIndex = &get_cellIndex,
-        .get_ch = &get_ch,
-        .get_chOff = &get_chOff,
-        .get_colSpan = &get_colSpan,
-        .get_headers = &get_headers,
-        .get_height = &get_height,
-        .get_noWrap = &get_noWrap,
-        .get_rowSpan = &get_rowSpan,
-        .get_scope = &get_scope,
-        .get_vAlign = &get_vAlign,
-        .get_width = &get_width,
+        .get_abbr = if (implemented.get_abbr) &get_abbr else null,
+        .get_align = if (implemented.get_align) &get_align else null,
+        .get_axis = if (implemented.get_axis) &get_axis else null,
+        .get_bgColor = if (implemented.get_bgColor) &get_bgColor else null,
+        .get_cellIndex = if (implemented.get_cellIndex) &get_cellIndex else null,
+        .get_ch = if (implemented.get_ch) &get_ch else null,
+        .get_chOff = if (implemented.get_chOff) &get_chOff else null,
+        .get_colSpan = if (implemented.get_colSpan) &get_colSpan else null,
+        .get_headers = if (implemented.get_headers) &get_headers else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_noWrap = if (implemented.get_noWrap) &get_noWrap else null,
+        .get_rowSpan = if (implemented.get_rowSpan) &get_rowSpan else null,
+        .get_scope = if (implemented.get_scope) &get_scope else null,
+        .get_vAlign = if (implemented.get_vAlign) &get_vAlign else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_abbr = &set_abbr,
-        .set_align = &set_align,
-        .set_axis = &set_axis,
-        .set_bgColor = &set_bgColor,
-        .set_ch = &set_ch,
-        .set_chOff = &set_chOff,
-        .set_colSpan = &set_colSpan,
-        .set_headers = &set_headers,
-        .set_height = &set_height,
-        .set_noWrap = &set_noWrap,
-        .set_rowSpan = &set_rowSpan,
-        .set_scope = &set_scope,
-        .set_vAlign = &set_vAlign,
-        .set_width = &set_width,
+        .set_abbr = if (implemented.set_abbr) &set_abbr else null,
+        .set_align = if (implemented.set_align) &set_align else null,
+        .set_axis = if (implemented.set_axis) &set_axis else null,
+        .set_bgColor = if (implemented.set_bgColor) &set_bgColor else null,
+        .set_ch = if (implemented.set_ch) &set_ch else null,
+        .set_chOff = if (implemented.set_chOff) &set_chOff else null,
+        .set_colSpan = if (implemented.set_colSpan) &set_colSpan else null,
+        .set_headers = if (implemented.set_headers) &set_headers else null,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_noWrap = if (implemented.set_noWrap) &set_noWrap else null,
+        .set_rowSpan = if (implemented.set_rowSpan) &set_rowSpan else null,
+        .set_scope = if (implemented.set_scope) &set_scope else null,
+        .set_vAlign = if (implemented.set_vAlign) &set_vAlign else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
         .deinit = &deinit,
     };
@@ -407,6 +409,7 @@ pub const HTMLTableCellElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLTableCellElementImpl declares no call_constructor: HTMLTableCellElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLTableCellElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -474,16 +477,19 @@ pub const HTMLTableCellElement = struct {
     }
 
     pub fn get_cellIndex(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_cellIndex) @compileError("HTMLTableCellElementImpl declares no get_cellIndex: HTMLTableCellElement.cellIndex is not implemented");
         return try HTMLTableCellElementImpl.get_cellIndex(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_scope(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_scope) @compileError("HTMLTableCellElementImpl declares no get_scope: HTMLTableCellElement.scope is not implemented");
         return try HTMLTableCellElementImpl.get_scope(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_scope(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_scope) @compileError("HTMLTableCellElementImpl declares no set_scope: HTMLTableCellElement.scope is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -676,5 +682,42 @@ pub const HTMLTableCellElement = struct {
         "set_noWrap",
         "set_vAlign",
         "set_bgColor",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_colSpan = true,
+        .set_colSpan = true,
+        .get_rowSpan = true,
+        .set_rowSpan = true,
+        .get_headers = true,
+        .set_headers = true,
+        .get_cellIndex = @hasDecl(HTMLTableCellElementImpl, "get_cellIndex"),
+        .get_scope = @hasDecl(HTMLTableCellElementImpl, "get_scope"),
+        .set_scope = @hasDecl(HTMLTableCellElementImpl, "set_scope"),
+        .get_abbr = true,
+        .set_abbr = true,
+        .get_align = true,
+        .set_align = true,
+        .get_axis = true,
+        .set_axis = true,
+        .get_height = true,
+        .set_height = true,
+        .get_width = true,
+        .set_width = true,
+        .get_ch = true,
+        .set_ch = true,
+        .get_chOff = true,
+        .set_chOff = true,
+        .get_noWrap = true,
+        .set_noWrap = true,
+        .get_vAlign = true,
+        .set_vAlign = true,
+        .get_bgColor = true,
+        .set_bgColor = true,
+        .call_constructor = @hasDecl(HTMLTableCellElementImpl, "call_constructor"),
     };
 };

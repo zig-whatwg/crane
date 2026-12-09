@@ -99,8 +99,9 @@ pub const HTMLModelElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLModelElement", implemented, .{
             .{ "ready", "get_ready", null },
             .{ "boundingBoxCenter", "get_boundingBoxCenter", null },
             .{ "boundingBoxExtents", "get_boundingBoxExtents", null },
@@ -108,10 +109,11 @@ pub const HTMLModelElement = struct {
             .{ "environmentMap", "get_environmentMap", "set_environmentMap" },
             .{ "environmentMapReady", "get_environmentMapReady", null },
             .{ "stageMode", "get_stageMode", "set_stageMode" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -237,7 +239,7 @@ pub const HTMLModelElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLModelElement", implemented, .{
             .{ "ready", "get_ready", null },
             .{ "boundingBoxCenter", "get_boundingBoxCenter", null },
             .{ "boundingBoxExtents", "get_boundingBoxExtents", null },
@@ -245,10 +247,10 @@ pub const HTMLModelElement = struct {
             .{ "environmentMap", "get_environmentMap", "set_environmentMap" },
             .{ "environmentMapReady", "get_environmentMapReady", null },
             .{ "stageMode", "get_stageMode", "set_stageMode" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLModelElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -262,17 +264,17 @@ pub const HTMLModelElement = struct {
     );
 
     const delegates = .{
-        .get_boundingBoxCenter = &get_boundingBoxCenter,
-        .get_boundingBoxExtents = &get_boundingBoxExtents,
-        .get_entityTransform = &get_entityTransform,
-        .get_environmentMap = &get_environmentMap,
-        .get_environmentMapReady = &get_environmentMapReady,
-        .get_ready = &get_ready,
-        .get_stageMode = &get_stageMode,
+        .get_boundingBoxCenter = if (implemented.get_boundingBoxCenter) &get_boundingBoxCenter else null,
+        .get_boundingBoxExtents = if (implemented.get_boundingBoxExtents) &get_boundingBoxExtents else null,
+        .get_entityTransform = if (implemented.get_entityTransform) &get_entityTransform else null,
+        .get_environmentMap = if (implemented.get_environmentMap) &get_environmentMap else null,
+        .get_environmentMapReady = if (implemented.get_environmentMapReady) &get_environmentMapReady else null,
+        .get_ready = if (implemented.get_ready) &get_ready else null,
+        .get_stageMode = if (implemented.get_stageMode) &get_stageMode else null,
 
-        .set_entityTransform = &set_entityTransform,
-        .set_environmentMap = &set_environmentMap,
-        .set_stageMode = &set_stageMode,
+        .set_entityTransform = if (implemented.set_entityTransform) &set_entityTransform else null,
+        .set_environmentMap = if (implemented.set_environmentMap) &set_environmentMap else null,
+        .set_stageMode = if (implemented.set_stageMode) &set_stageMode else null,
 
         .deinit = &deinit,
     };
@@ -365,34 +367,42 @@ pub const HTMLModelElement = struct {
     }
 
     pub fn get_ready(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_ready) @compileError("HTMLModelElementImpl declares no get_ready: HTMLModelElement.ready is not implemented");
         return try HTMLModelElementImpl.get_ready(instance);
     }
 
     pub fn get_boundingBoxCenter(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_boundingBoxCenter) @compileError("HTMLModelElementImpl declares no get_boundingBoxCenter: HTMLModelElement.boundingBoxCenter is not implemented");
         return try HTMLModelElementImpl.get_boundingBoxCenter(instance);
     }
 
     pub fn get_boundingBoxExtents(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_boundingBoxExtents) @compileError("HTMLModelElementImpl declares no get_boundingBoxExtents: HTMLModelElement.boundingBoxExtents is not implemented");
         return try HTMLModelElementImpl.get_boundingBoxExtents(instance);
     }
 
     pub fn get_entityTransform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_entityTransform) @compileError("HTMLModelElementImpl declares no get_entityTransform: HTMLModelElement.entityTransform is not implemented");
         return try HTMLModelElementImpl.get_entityTransform(instance);
     }
 
     pub fn set_entityTransform(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_entityTransform) @compileError("HTMLModelElementImpl declares no set_entityTransform: HTMLModelElement.entityTransform is not implemented");
         try HTMLModelElementImpl.set_entityTransform(instance, value);
     }
 
     pub fn get_environmentMap(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_environmentMap) @compileError("HTMLModelElementImpl declares no get_environmentMap: HTMLModelElement.environmentMap is not implemented");
         return try HTMLModelElementImpl.get_environmentMap(instance);
     }
 
     pub fn set_environmentMap(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
+        if (comptime !implemented.set_environmentMap) @compileError("HTMLModelElementImpl declares no set_environmentMap: HTMLModelElement.environmentMap is not implemented");
         try HTMLModelElementImpl.set_environmentMap(instance, value);
     }
 
     pub fn get_environmentMapReady(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_environmentMapReady) @compileError("HTMLModelElementImpl declares no get_environmentMapReady: HTMLModelElement.environmentMapReady is not implemented");
         return try HTMLModelElementImpl.get_environmentMapReady(instance);
     }
 
@@ -424,5 +434,22 @@ pub const HTMLModelElement = struct {
     pub const promise_returning = .{
         "get_ready",
         "get_environmentMapReady",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_ready = @hasDecl(HTMLModelElementImpl, "get_ready"),
+        .get_boundingBoxCenter = @hasDecl(HTMLModelElementImpl, "get_boundingBoxCenter"),
+        .get_boundingBoxExtents = @hasDecl(HTMLModelElementImpl, "get_boundingBoxExtents"),
+        .get_entityTransform = @hasDecl(HTMLModelElementImpl, "get_entityTransform"),
+        .set_entityTransform = @hasDecl(HTMLModelElementImpl, "set_entityTransform"),
+        .get_environmentMap = @hasDecl(HTMLModelElementImpl, "get_environmentMap"),
+        .set_environmentMap = @hasDecl(HTMLModelElementImpl, "set_environmentMap"),
+        .get_environmentMapReady = @hasDecl(HTMLModelElementImpl, "get_environmentMapReady"),
+        .get_stageMode = true,
+        .set_stageMode = true,
     };
 };

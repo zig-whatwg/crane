@@ -35,12 +35,13 @@ pub const GPUAdapter = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPUAdapter", implemented, .{
             .{ "features", "get_features", null },
             .{ "limits", "get_limits", null },
             .{ "info", "get_info", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -50,10 +51,11 @@ pub const GPUAdapter = struct {
             "info",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "requestDevice", "call_requestDevice", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -64,14 +66,14 @@ pub const GPUAdapter = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPUAdapter", implemented, .{
             .{ "features", "get_features", null },
             .{ "limits", "get_limits", null },
             .{ "info", "get_info", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPUAdapter", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -88,11 +90,11 @@ pub const GPUAdapter = struct {
     );
 
     const delegates = .{
-        .get_features = &get_features,
-        .get_info = &get_info,
-        .get_limits = &get_limits,
+        .get_features = if (implemented.get_features) &get_features else null,
+        .get_info = if (implemented.get_info) &get_info else null,
+        .get_limits = if (implemented.get_limits) &get_limits else null,
 
-        .call_requestDevice = &call_requestDevice,
+        .call_requestDevice = if (implemented.call_requestDevice) &call_requestDevice else null,
 
         .deinit = &deinit,
     };
@@ -185,6 +187,7 @@ pub const GPUAdapter = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_features(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_features) @compileError("GPUAdapterImpl declares no get_features: GPUAdapter.features is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_features) |cached| {
@@ -198,6 +201,7 @@ pub const GPUAdapter = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_limits(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_limits) @compileError("GPUAdapterImpl declares no get_limits: GPUAdapter.limits is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_limits) |cached| {
@@ -211,6 +215,7 @@ pub const GPUAdapter = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_info(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_info) @compileError("GPUAdapterImpl declares no get_info: GPUAdapter.info is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_info) |cached| {
@@ -223,6 +228,8 @@ pub const GPUAdapter = struct {
     }
 
     pub fn call_requestDevice(instance: *runtime.Instance, descriptor: webidl.Opt(GPUDeviceDescriptor)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestDevice) @compileError("GPUAdapterImpl declares no call_requestDevice: GPUAdapter.requestDevice is not implemented");
+
         return try GPUAdapterImpl.call_requestDevice(instance, descriptor);
     }
 
@@ -230,5 +237,16 @@ pub const GPUAdapter = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_requestDevice",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_features = @hasDecl(GPUAdapterImpl, "get_features"),
+        .get_limits = @hasDecl(GPUAdapterImpl, "get_limits"),
+        .get_info = @hasDecl(GPUAdapterImpl, "get_info"),
+        .call_requestDevice = @hasDecl(GPUAdapterImpl, "call_requestDevice"),
     };
 };

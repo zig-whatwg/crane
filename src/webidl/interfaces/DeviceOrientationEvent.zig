@@ -35,21 +35,23 @@ pub const DeviceOrientationEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DeviceOrientationEvent", implemented, .{
             .{ "alpha", "get_alpha", null },
             .{ "beta", "get_beta", null },
             .{ "gamma", "get_gamma", null },
             .{ "absolute", "get_absolute", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "requestPermission", "call_static_requestPermission", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -66,17 +68,17 @@ pub const DeviceOrientationEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DeviceOrientationEvent", implemented, .{
             .{ "alpha", "get_alpha", null },
             .{ "beta", "get_beta", null },
             .{ "gamma", "get_gamma", null },
             .{ "absolute", "get_absolute", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DeviceOrientationEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -88,10 +90,10 @@ pub const DeviceOrientationEvent = struct {
     );
 
     const delegates = .{
-        .get_absolute = &get_absolute,
-        .get_alpha = &get_alpha,
-        .get_beta = &get_beta,
-        .get_gamma = &get_gamma,
+        .get_absolute = if (implemented.get_absolute) &get_absolute else null,
+        .get_alpha = if (implemented.get_alpha) &get_alpha else null,
+        .get_beta = if (implemented.get_beta) &get_beta else null,
+        .get_gamma = if (implemented.get_gamma) &get_gamma else null,
 
         .deinit = &deinit,
     };
@@ -189,6 +191,7 @@ pub const DeviceOrientationEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(DeviceOrientationEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DeviceOrientationEventImpl declares no call_constructor: DeviceOrientationEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DeviceOrientationEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -206,22 +209,28 @@ pub const DeviceOrientationEvent = struct {
     }
 
     pub fn get_alpha(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_alpha) @compileError("DeviceOrientationEventImpl declares no get_alpha: DeviceOrientationEvent.alpha is not implemented");
         return try DeviceOrientationEventImpl.get_alpha(instance);
     }
 
     pub fn get_beta(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_beta) @compileError("DeviceOrientationEventImpl declares no get_beta: DeviceOrientationEvent.beta is not implemented");
         return try DeviceOrientationEventImpl.get_beta(instance);
     }
 
     pub fn get_gamma(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_gamma) @compileError("DeviceOrientationEventImpl declares no get_gamma: DeviceOrientationEvent.gamma is not implemented");
         return try DeviceOrientationEventImpl.get_gamma(instance);
     }
 
     pub fn get_absolute(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_absolute) @compileError("DeviceOrientationEventImpl declares no get_absolute: DeviceOrientationEvent.absolute is not implemented");
         return try DeviceOrientationEventImpl.get_absolute(instance);
     }
 
     pub fn call_static_requestPermission(instance: *runtime.Instance, absolute: webidl.Opt(bool)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_requestPermission) @compileError("DeviceOrientationEventImpl declares no call_static_requestPermission: DeviceOrientationEvent.requestPermission is not implemented");
+
         return try DeviceOrientationEventImpl.call_static_requestPermission(instance, absolute);
     }
 
@@ -229,5 +238,18 @@ pub const DeviceOrientationEvent = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_static_requestPermission",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_alpha = @hasDecl(DeviceOrientationEventImpl, "get_alpha"),
+        .get_beta = @hasDecl(DeviceOrientationEventImpl, "get_beta"),
+        .get_gamma = @hasDecl(DeviceOrientationEventImpl, "get_gamma"),
+        .get_absolute = @hasDecl(DeviceOrientationEventImpl, "get_absolute"),
+        .call_static_requestPermission = @hasDecl(DeviceOrientationEventImpl, "call_static_requestPermission"),
+        .call_constructor = @hasDecl(DeviceOrientationEventImpl, "call_constructor"),
     };
 };

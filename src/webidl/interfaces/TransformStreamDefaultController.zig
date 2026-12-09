@@ -26,17 +26,19 @@ pub const TransformStreamDefaultController = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TransformStreamDefaultController", implemented, .{
             .{ "desiredSize", "get_desiredSize", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "enqueue", "call_enqueue", 0 },
             .{ "error", "call_error", 0 },
             .{ "terminate", "call_terminate", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -49,12 +51,12 @@ pub const TransformStreamDefaultController = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TransformStreamDefaultController", implemented, .{
             .{ "desiredSize", "get_desiredSize", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TransformStreamDefaultController", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -68,11 +70,11 @@ pub const TransformStreamDefaultController = struct {
     );
 
     const delegates = .{
-        .get_desiredSize = &get_desiredSize,
+        .get_desiredSize = if (implemented.get_desiredSize) &get_desiredSize else null,
 
-        .call_enqueue = &call_enqueue,
-        .call_error = &call_error,
-        .call_terminate = &call_terminate,
+        .call_enqueue = if (implemented.call_enqueue) &call_enqueue else null,
+        .call_error = if (implemented.call_error) &call_error else null,
+        .call_terminate = if (implemented.call_terminate) &call_terminate else null,
 
         .deinit = &deinit,
     };
@@ -163,18 +165,35 @@ pub const TransformStreamDefaultController = struct {
     }
 
     pub fn get_desiredSize(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_desiredSize) @compileError("TransformStreamDefaultControllerImpl declares no get_desiredSize: TransformStreamDefaultController.desiredSize is not implemented");
         return try TransformStreamDefaultControllerImpl.get_desiredSize(instance);
     }
 
     pub fn call_enqueue(instance: *runtime.Instance, chunk: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_enqueue) @compileError("TransformStreamDefaultControllerImpl declares no call_enqueue: TransformStreamDefaultController.enqueue is not implemented");
+
         return try TransformStreamDefaultControllerImpl.call_enqueue(instance, chunk);
     }
 
     pub fn call_error(instance: *runtime.Instance, reason: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_error) @compileError("TransformStreamDefaultControllerImpl declares no call_error: TransformStreamDefaultController.error is not implemented");
+
         return try TransformStreamDefaultControllerImpl.call_error(instance, reason);
     }
 
     pub fn call_terminate(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_terminate) @compileError("TransformStreamDefaultControllerImpl declares no call_terminate: TransformStreamDefaultController.terminate is not implemented");
         return try TransformStreamDefaultControllerImpl.call_terminate(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_desiredSize = @hasDecl(TransformStreamDefaultControllerImpl, "get_desiredSize"),
+        .call_enqueue = @hasDecl(TransformStreamDefaultControllerImpl, "call_enqueue"),
+        .call_error = @hasDecl(TransformStreamDefaultControllerImpl, "call_error"),
+        .call_terminate = @hasDecl(TransformStreamDefaultControllerImpl, "call_terminate"),
+    };
 };

@@ -38,15 +38,17 @@ pub const CompositionEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CompositionEvent", implemented, .{
             .{ "data", "get_data", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "initCompositionEvent", "call_initCompositionEvent", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -64,14 +66,14 @@ pub const CompositionEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CompositionEvent", implemented, .{
             .{ "data", "get_data", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CompositionEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -83,9 +85,9 @@ pub const CompositionEvent = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
+        .get_data = if (implemented.get_data) &get_data else null,
 
-        .call_initCompositionEvent = &call_initCompositionEvent,
+        .call_initCompositionEvent = if (implemented.call_initCompositionEvent) &call_initCompositionEvent else null,
 
         .deinit = &deinit,
     };
@@ -183,6 +185,7 @@ pub const CompositionEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(CompositionEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CompositionEventImpl declares no call_constructor: CompositionEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CompositionEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -200,10 +203,13 @@ pub const CompositionEvent = struct {
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_data) @compileError("CompositionEventImpl declares no get_data: CompositionEvent.data is not implemented");
         return try CompositionEventImpl.get_data(instance);
     }
 
     pub fn call_initCompositionEvent(instance: *runtime.Instance, typeArg: runtime.DOMString, bubblesArg: webidl.Opt(bool), cancelableArg: webidl.Opt(bool), viewArg: webidl.Opt(?WindowProxy), dataArg: webidl.Opt(runtime.DOMString)) anyerror!void {
+        if (comptime !implemented.call_initCompositionEvent) @compileError("CompositionEventImpl declares no call_initCompositionEvent: CompositionEvent.initCompositionEvent is not implemented");
+
         return try CompositionEventImpl.call_initCompositionEvent(instance, typeArg, bubblesArg, cancelableArg, viewArg, dataArg);
     }
 
@@ -213,5 +219,15 @@ pub const CompositionEvent = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_initCompositionEvent", 3, "Window" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_data = @hasDecl(CompositionEventImpl, "get_data"),
+        .call_initCompositionEvent = @hasDecl(CompositionEventImpl, "call_initCompositionEvent"),
+        .call_constructor = @hasDecl(CompositionEventImpl, "call_constructor"),
     };
 };

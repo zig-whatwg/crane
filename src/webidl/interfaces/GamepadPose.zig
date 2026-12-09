@@ -26,8 +26,9 @@ pub const GamepadPose = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GamepadPose", implemented, .{
             .{ "hasOrientation", "get_hasOrientation", null },
             .{ "hasPosition", "get_hasPosition", null },
             .{ "position", "get_position", null },
@@ -36,10 +37,11 @@ pub const GamepadPose = struct {
             .{ "orientation", "get_orientation", null },
             .{ "angularVelocity", "get_angularVelocity", null },
             .{ "angularAcceleration", "get_angularAcceleration", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -48,7 +50,7 @@ pub const GamepadPose = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GamepadPose", implemented, .{
             .{ "hasOrientation", "get_hasOrientation", null },
             .{ "hasPosition", "get_hasPosition", null },
             .{ "position", "get_position", null },
@@ -57,10 +59,10 @@ pub const GamepadPose = struct {
             .{ "orientation", "get_orientation", null },
             .{ "angularVelocity", "get_angularVelocity", null },
             .{ "angularAcceleration", "get_angularAcceleration", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GamepadPose", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -74,14 +76,14 @@ pub const GamepadPose = struct {
     );
 
     const delegates = .{
-        .get_angularAcceleration = &get_angularAcceleration,
-        .get_angularVelocity = &get_angularVelocity,
-        .get_hasOrientation = &get_hasOrientation,
-        .get_hasPosition = &get_hasPosition,
-        .get_linearAcceleration = &get_linearAcceleration,
-        .get_linearVelocity = &get_linearVelocity,
-        .get_orientation = &get_orientation,
-        .get_position = &get_position,
+        .get_angularAcceleration = if (implemented.get_angularAcceleration) &get_angularAcceleration else null,
+        .get_angularVelocity = if (implemented.get_angularVelocity) &get_angularVelocity else null,
+        .get_hasOrientation = if (implemented.get_hasOrientation) &get_hasOrientation else null,
+        .get_hasPosition = if (implemented.get_hasPosition) &get_hasPosition else null,
+        .get_linearAcceleration = if (implemented.get_linearAcceleration) &get_linearAcceleration else null,
+        .get_linearVelocity = if (implemented.get_linearVelocity) &get_linearVelocity else null,
+        .get_orientation = if (implemented.get_orientation) &get_orientation else null,
+        .get_position = if (implemented.get_position) &get_position else null,
 
         .deinit = &deinit,
     };
@@ -172,34 +174,57 @@ pub const GamepadPose = struct {
     }
 
     pub fn get_hasOrientation(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_hasOrientation) @compileError("GamepadPoseImpl declares no get_hasOrientation: GamepadPose.hasOrientation is not implemented");
         return try GamepadPoseImpl.get_hasOrientation(instance);
     }
 
     pub fn get_hasPosition(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_hasPosition) @compileError("GamepadPoseImpl declares no get_hasPosition: GamepadPose.hasPosition is not implemented");
         return try GamepadPoseImpl.get_hasPosition(instance);
     }
 
     pub fn get_position(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_position) @compileError("GamepadPoseImpl declares no get_position: GamepadPose.position is not implemented");
         return try GamepadPoseImpl.get_position(instance);
     }
 
     pub fn get_linearVelocity(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_linearVelocity) @compileError("GamepadPoseImpl declares no get_linearVelocity: GamepadPose.linearVelocity is not implemented");
         return try GamepadPoseImpl.get_linearVelocity(instance);
     }
 
     pub fn get_linearAcceleration(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_linearAcceleration) @compileError("GamepadPoseImpl declares no get_linearAcceleration: GamepadPose.linearAcceleration is not implemented");
         return try GamepadPoseImpl.get_linearAcceleration(instance);
     }
 
     pub fn get_orientation(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_orientation) @compileError("GamepadPoseImpl declares no get_orientation: GamepadPose.orientation is not implemented");
         return try GamepadPoseImpl.get_orientation(instance);
     }
 
     pub fn get_angularVelocity(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_angularVelocity) @compileError("GamepadPoseImpl declares no get_angularVelocity: GamepadPose.angularVelocity is not implemented");
         return try GamepadPoseImpl.get_angularVelocity(instance);
     }
 
     pub fn get_angularAcceleration(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_angularAcceleration) @compileError("GamepadPoseImpl declares no get_angularAcceleration: GamepadPose.angularAcceleration is not implemented");
         return try GamepadPoseImpl.get_angularAcceleration(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_hasOrientation = @hasDecl(GamepadPoseImpl, "get_hasOrientation"),
+        .get_hasPosition = @hasDecl(GamepadPoseImpl, "get_hasPosition"),
+        .get_position = @hasDecl(GamepadPoseImpl, "get_position"),
+        .get_linearVelocity = @hasDecl(GamepadPoseImpl, "get_linearVelocity"),
+        .get_linearAcceleration = @hasDecl(GamepadPoseImpl, "get_linearAcceleration"),
+        .get_orientation = @hasDecl(GamepadPoseImpl, "get_orientation"),
+        .get_angularVelocity = @hasDecl(GamepadPoseImpl, "get_angularVelocity"),
+        .get_angularAcceleration = @hasDecl(GamepadPoseImpl, "get_angularAcceleration"),
+    };
 };

@@ -44,15 +44,17 @@ pub const CSSColor = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSColor", implemented, .{
             .{ "colorSpace", "get_colorSpace", "set_colorSpace" },
             .{ "channels", "get_channels", "set_channels" },
             .{ "alpha", "get_alpha", "set_alpha" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -65,16 +67,16 @@ pub const CSSColor = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSColor", implemented, .{
             .{ "colorSpace", "get_colorSpace", "set_colorSpace" },
             .{ "channels", "get_channels", "set_channels" },
             .{ "alpha", "get_alpha", "set_alpha" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSColor", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -86,13 +88,13 @@ pub const CSSColor = struct {
     );
 
     const delegates = .{
-        .get_alpha = &get_alpha,
-        .get_channels = &get_channels,
-        .get_colorSpace = &get_colorSpace,
+        .get_alpha = if (implemented.get_alpha) &get_alpha else null,
+        .get_channels = if (implemented.get_channels) &get_channels else null,
+        .get_colorSpace = if (implemented.get_colorSpace) &get_colorSpace else null,
 
-        .set_alpha = &set_alpha,
-        .set_channels = &set_channels,
-        .set_colorSpace = &set_colorSpace,
+        .set_alpha = if (implemented.set_alpha) &set_alpha else null,
+        .set_channels = if (implemented.set_channels) &set_channels else null,
+        .set_colorSpace = if (implemented.set_colorSpace) &set_colorSpace else null,
 
         .deinit = &deinit,
     };
@@ -190,6 +192,7 @@ pub const CSSColor = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, colorSpace: CSSKeywordish, channels: runtime.JSValue, alpha: webidl.Opt(CSSNumberish)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSColorImpl declares no call_constructor: CSSColor's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSColorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -207,26 +210,46 @@ pub const CSSColor = struct {
     }
 
     pub fn get_colorSpace(instance: *runtime.Instance) anyerror!CSSKeywordish {
+        if (comptime !implemented.get_colorSpace) @compileError("CSSColorImpl declares no get_colorSpace: CSSColor.colorSpace is not implemented");
         return try CSSColorImpl.get_colorSpace(instance);
     }
 
     pub fn set_colorSpace(instance: *runtime.Instance, value: CSSKeywordish) anyerror!void {
+        if (comptime !implemented.set_colorSpace) @compileError("CSSColorImpl declares no set_colorSpace: CSSColor.colorSpace is not implemented");
         try CSSColorImpl.set_colorSpace(instance, value);
     }
 
     pub fn get_channels(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_channels) @compileError("CSSColorImpl declares no get_channels: CSSColor.channels is not implemented");
         return try CSSColorImpl.get_channels(instance);
     }
 
     pub fn set_channels(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_channels) @compileError("CSSColorImpl declares no set_channels: CSSColor.channels is not implemented");
         try CSSColorImpl.set_channels(instance, value);
     }
 
     pub fn get_alpha(instance: *runtime.Instance) anyerror!CSSNumberish {
+        if (comptime !implemented.get_alpha) @compileError("CSSColorImpl declares no get_alpha: CSSColor.alpha is not implemented");
         return try CSSColorImpl.get_alpha(instance);
     }
 
     pub fn set_alpha(instance: *runtime.Instance, value: CSSNumberish) anyerror!void {
+        if (comptime !implemented.set_alpha) @compileError("CSSColorImpl declares no set_alpha: CSSColor.alpha is not implemented");
         try CSSColorImpl.set_alpha(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_colorSpace = @hasDecl(CSSColorImpl, "get_colorSpace"),
+        .set_colorSpace = @hasDecl(CSSColorImpl, "set_colorSpace"),
+        .get_channels = @hasDecl(CSSColorImpl, "get_channels"),
+        .set_channels = @hasDecl(CSSColorImpl, "set_channels"),
+        .get_alpha = @hasDecl(CSSColorImpl, "get_alpha"),
+        .set_alpha = @hasDecl(CSSColorImpl, "set_alpha"),
+        .call_constructor = @hasDecl(CSSColorImpl, "call_constructor"),
+    };
 };

@@ -34,13 +34,15 @@ pub const ReadableStream = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ReadableStream", implemented, .{
             .{ "locked", "get_locked", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "cancel", "call_cancel", 0 },
             .{ "getReader", "call_getReader", 0 },
             .{ "pipeThrough", "call_pipeThrough", 1 },
@@ -48,12 +50,12 @@ pub const ReadableStream = struct {
             .{ "tee", "call_tee", 0 },
             .{ "values", "call_values", 0 },
             .{ "getAsyncIterator", "call_getAsyncIterator", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "from", "call_static_from", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -71,14 +73,14 @@ pub const ReadableStream = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ReadableStream", implemented, .{
             .{ "locked", "get_locked", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ReadableStream", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// Async iterable declaration (for Symbol.asyncIterator support)
         pub const async_iterable = .{
@@ -97,15 +99,15 @@ pub const ReadableStream = struct {
     );
 
     const delegates = .{
-        .get_locked = &get_locked,
+        .get_locked = if (implemented.get_locked) &get_locked else null,
 
-        .call_cancel = &call_cancel,
-        .call_getAsyncIterator = &call_getAsyncIterator,
-        .call_getReader = &call_getReader,
-        .call_pipeThrough = &call_pipeThrough,
-        .call_pipeTo = &call_pipeTo,
-        .call_tee = &call_tee,
-        .call_values = &call_values,
+        .call_cancel = if (implemented.call_cancel) &call_cancel else null,
+        .call_getAsyncIterator = if (implemented.call_getAsyncIterator) &call_getAsyncIterator else null,
+        .call_getReader = if (implemented.call_getReader) &call_getReader else null,
+        .call_pipeThrough = if (implemented.call_pipeThrough) &call_pipeThrough else null,
+        .call_pipeTo = if (implemented.call_pipeTo) &call_pipeTo else null,
+        .call_tee = if (implemented.call_tee) &call_tee else null,
+        .call_values = if (implemented.call_values) &call_values else null,
 
         .deinit = &deinit,
     };
@@ -201,6 +203,7 @@ pub const ReadableStream = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, underlyingSource: webidl.Opt(runtime.JSValue), strategy: webidl.Opt(QueuingStrategy)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ReadableStreamImpl declares no call_constructor: ReadableStream's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ReadableStreamImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -218,38 +221,54 @@ pub const ReadableStream = struct {
     }
 
     pub fn get_locked(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_locked) @compileError("ReadableStreamImpl declares no get_locked: ReadableStream.locked is not implemented");
         return try ReadableStreamImpl.get_locked(instance);
     }
 
     pub fn call_values(instance: *runtime.Instance, options: webidl.Opt(ReadableStreamIteratorOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_values) @compileError("ReadableStreamImpl declares no call_values: ReadableStream.values is not implemented");
+
         return try ReadableStreamImpl.call_values(instance, options);
     }
 
     pub fn call_getReader(instance: *runtime.Instance, options: webidl.Opt(ReadableStreamGetReaderOptions)) anyerror!ReadableStreamReader {
+        if (comptime !implemented.call_getReader) @compileError("ReadableStreamImpl declares no call_getReader: ReadableStream.getReader is not implemented");
+
         return try ReadableStreamImpl.call_getReader(instance, options);
     }
 
     pub fn call_tee(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_tee) @compileError("ReadableStreamImpl declares no call_tee: ReadableStream.tee is not implemented");
         return try ReadableStreamImpl.call_tee(instance);
     }
 
     pub fn call_pipeThrough(instance: *runtime.Instance, transform: ReadableWritablePair, options: webidl.Opt(StreamPipeOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_pipeThrough) @compileError("ReadableStreamImpl declares no call_pipeThrough: ReadableStream.pipeThrough is not implemented");
+
         return try ReadableStreamImpl.call_pipeThrough(instance, transform, options);
     }
 
     pub fn call_static_from(instance: *runtime.Instance, asyncIterable: runtime.JSValue) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_from) @compileError("ReadableStreamImpl declares no call_static_from: ReadableStream.from is not implemented");
+
         return try ReadableStreamImpl.call_static_from(instance, asyncIterable);
     }
 
     pub fn call_pipeTo(instance: *runtime.Instance, destination: *runtime.Instance, options: webidl.Opt(StreamPipeOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_pipeTo) @compileError("ReadableStreamImpl declares no call_pipeTo: ReadableStream.pipeTo is not implemented");
+
         return try ReadableStreamImpl.call_pipeTo(instance, destination, options);
     }
 
     pub fn call_getAsyncIterator(instance: *runtime.Instance, options: webidl.Opt(ReadableStreamIteratorOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAsyncIterator) @compileError("ReadableStreamImpl declares no call_getAsyncIterator: ReadableStream.getAsyncIterator is not implemented");
+
         return try ReadableStreamImpl.call_getAsyncIterator(instance, options);
     }
 
     pub fn call_cancel(instance: *runtime.Instance, reason: webidl.Opt(runtime.JSValue)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_cancel) @compileError("ReadableStreamImpl declares no call_cancel: ReadableStream.cancel is not implemented");
+
         return try ReadableStreamImpl.call_cancel(instance, reason);
     }
 
@@ -266,5 +285,22 @@ pub const ReadableStream = struct {
     pub const promise_returning = .{
         "call_pipeTo",
         "call_cancel",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_locked = @hasDecl(ReadableStreamImpl, "get_locked"),
+        .call_values = @hasDecl(ReadableStreamImpl, "call_values"),
+        .call_getReader = @hasDecl(ReadableStreamImpl, "call_getReader"),
+        .call_tee = @hasDecl(ReadableStreamImpl, "call_tee"),
+        .call_pipeThrough = @hasDecl(ReadableStreamImpl, "call_pipeThrough"),
+        .call_static_from = @hasDecl(ReadableStreamImpl, "call_static_from"),
+        .call_pipeTo = @hasDecl(ReadableStreamImpl, "call_pipeTo"),
+        .call_getAsyncIterator = @hasDecl(ReadableStreamImpl, "call_getAsyncIterator"),
+        .call_cancel = @hasDecl(ReadableStreamImpl, "call_cancel"),
+        .call_constructor = @hasDecl(ReadableStreamImpl, "call_constructor"),
     };
 };

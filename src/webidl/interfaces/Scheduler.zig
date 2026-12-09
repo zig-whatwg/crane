@@ -31,14 +31,16 @@ pub const Scheduler = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Scheduler", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "postTask", "call_postTask", 1 },
             .{ "yield", "call_yield", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -50,10 +52,10 @@ pub const Scheduler = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Scheduler", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Scheduler", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -67,8 +69,8 @@ pub const Scheduler = struct {
     );
 
     const delegates = .{
-        .call_postTask = &call_postTask,
-        .call_yield = &call_yield,
+        .call_postTask = if (implemented.call_postTask) &call_postTask else null,
+        .call_yield = if (implemented.call_yield) &call_yield else null,
 
         .deinit = &deinit,
     };
@@ -159,10 +161,13 @@ pub const Scheduler = struct {
     }
 
     pub fn call_yield(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_yield) @compileError("SchedulerImpl declares no call_yield: Scheduler.yield is not implemented");
         return try SchedulerImpl.call_yield(instance);
     }
 
     pub fn call_postTask(instance: *runtime.Instance, callback: SchedulerPostTaskCallback, options: webidl.Opt(SchedulerPostTaskOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_postTask) @compileError("SchedulerImpl declares no call_postTask: Scheduler.postTask is not implemented");
+
         return try SchedulerImpl.call_postTask(instance, callback, options);
     }
 
@@ -171,5 +176,14 @@ pub const Scheduler = struct {
     pub const promise_returning = .{
         "call_yield",
         "call_postTask",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_yield = @hasDecl(SchedulerImpl, "call_yield"),
+        .call_postTask = @hasDecl(SchedulerImpl, "call_postTask"),
     };
 };

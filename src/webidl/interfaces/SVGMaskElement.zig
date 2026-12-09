@@ -95,15 +95,16 @@ pub const SVGMaskElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGMaskElement", implemented, .{
             .{ "maskUnits", "get_maskUnits", null },
             .{ "maskContentUnits", "get_maskContentUnits", null },
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -116,8 +117,9 @@ pub const SVGMaskElement = struct {
             "height",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -238,17 +240,17 @@ pub const SVGMaskElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGMaskElement", implemented, .{
             .{ "maskUnits", "get_maskUnits", null },
             .{ "maskContentUnits", "get_maskContentUnits", null },
             .{ "x", "get_x", null },
             .{ "y", "get_y", null },
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGMaskElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -268,12 +270,12 @@ pub const SVGMaskElement = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_maskContentUnits = &get_maskContentUnits,
-        .get_maskUnits = &get_maskUnits,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_maskContentUnits = if (implemented.get_maskContentUnits) &get_maskContentUnits else null,
+        .get_maskUnits = if (implemented.get_maskUnits) &get_maskUnits else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -368,6 +370,7 @@ pub const SVGMaskElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_maskUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_maskUnits) @compileError("SVGMaskElementImpl declares no get_maskUnits: SVGMaskElement.maskUnits is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_maskUnits) |cached| {
@@ -381,6 +384,7 @@ pub const SVGMaskElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_maskContentUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_maskContentUnits) @compileError("SVGMaskElementImpl declares no get_maskContentUnits: SVGMaskElement.maskContentUnits is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_maskContentUnits) |cached| {
@@ -394,6 +398,7 @@ pub const SVGMaskElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x) @compileError("SVGMaskElementImpl declares no get_x: SVGMaskElement.x is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_x) |cached| {
@@ -407,6 +412,7 @@ pub const SVGMaskElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y) @compileError("SVGMaskElementImpl declares no get_y: SVGMaskElement.y is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_y) |cached| {
@@ -420,6 +426,7 @@ pub const SVGMaskElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_width) @compileError("SVGMaskElementImpl declares no get_width: SVGMaskElement.width is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_width) |cached| {
@@ -433,6 +440,7 @@ pub const SVGMaskElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_height) @compileError("SVGMaskElementImpl declares no get_height: SVGMaskElement.height is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_height) |cached| {
@@ -443,4 +451,17 @@ pub const SVGMaskElement = struct {
         state.own.cached_height = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_maskUnits = @hasDecl(SVGMaskElementImpl, "get_maskUnits"),
+        .get_maskContentUnits = @hasDecl(SVGMaskElementImpl, "get_maskContentUnits"),
+        .get_x = @hasDecl(SVGMaskElementImpl, "get_x"),
+        .get_y = @hasDecl(SVGMaskElementImpl, "get_y"),
+        .get_width = @hasDecl(SVGMaskElementImpl, "get_width"),
+        .get_height = @hasDecl(SVGMaskElementImpl, "get_height"),
+    };
 };

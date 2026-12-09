@@ -76,8 +76,9 @@ pub const Overload = struct {
     function: []const u8,
     args: []const Arg,
     /// Whether the impl provides this overload. Resolution does not look at
-    /// it - the spec picks among all overloads - but the binding does, to fall
-    /// back to the first overload when the chosen one is not implemented yet.
+    /// it - the spec picks among all overloads - but the binding does: a call
+    /// resolved to an overload the impl lacks throws the TypeError an
+    /// unmatched call throws (GH #216), and its delegate is never bound.
     implemented: bool = true,
 };
 

@@ -40,17 +40,19 @@ pub const PresentationRequest = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PresentationRequest", implemented, .{
             .{ "onconnectionavailable", "get_onconnectionavailable", "set_onconnectionavailable" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "start", "call_start", 0 },
             .{ "reconnect", "call_reconnect", 1 },
             .{ "getAvailability", "call_getAvailability", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -68,14 +70,14 @@ pub const PresentationRequest = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PresentationRequest", implemented, .{
             .{ "onconnectionavailable", "get_onconnectionavailable", "set_onconnectionavailable" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PresentationRequest", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -87,13 +89,13 @@ pub const PresentationRequest = struct {
     );
 
     const delegates = .{
-        .get_onconnectionavailable = &get_onconnectionavailable,
+        .get_onconnectionavailable = if (implemented.get_onconnectionavailable) &get_onconnectionavailable else null,
 
-        .set_onconnectionavailable = &set_onconnectionavailable,
+        .set_onconnectionavailable = if (implemented.set_onconnectionavailable) &set_onconnectionavailable else null,
 
-        .call_getAvailability = &call_getAvailability,
-        .call_reconnect = &call_reconnect,
-        .call_start = &call_start,
+        .call_getAvailability = if (implemented.call_getAvailability) &call_getAvailability else null,
+        .call_reconnect = if (implemented.call_reconnect) &call_reconnect else null,
+        .call_start = if (implemented.call_start) &call_start else null,
 
         .deinit = &deinit,
     };
@@ -207,6 +209,7 @@ pub const PresentationRequest = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, args: ConstructorArgs) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("PresentationRequestImpl declares no call_constructor: PresentationRequest's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(PresentationRequestImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -236,14 +239,18 @@ pub const PresentationRequest = struct {
     }
 
     pub fn call_start(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_start) @compileError("PresentationRequestImpl declares no call_start: PresentationRequest.start is not implemented");
         return try PresentationRequestImpl.call_start(instance);
     }
 
     pub fn call_getAvailability(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAvailability) @compileError("PresentationRequestImpl declares no call_getAvailability: PresentationRequest.getAvailability is not implemented");
         return try PresentationRequestImpl.call_getAvailability(instance);
     }
 
     pub fn call_reconnect(instance: *runtime.Instance, presentationId: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_reconnect) @compileError("PresentationRequestImpl declares no call_reconnect: PresentationRequest.reconnect is not implemented");
+
         return try PresentationRequestImpl.call_reconnect(instance, presentationId);
     }
 
@@ -256,5 +263,18 @@ pub const PresentationRequest = struct {
         "call_start",
         "call_getAvailability",
         "call_reconnect",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onconnectionavailable = true,
+        .set_onconnectionavailable = true,
+        .call_start = @hasDecl(PresentationRequestImpl, "call_start"),
+        .call_getAvailability = @hasDecl(PresentationRequestImpl, "call_getAvailability"),
+        .call_reconnect = @hasDecl(PresentationRequestImpl, "call_reconnect"),
+        .call_constructor = @hasDecl(PresentationRequestImpl, "call_constructor"),
     };
 };

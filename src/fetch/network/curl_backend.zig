@@ -459,12 +459,12 @@ pub const LibcurlBackend = struct {
         // listed line - where Chrome's BuildRequestHeaders puts it - and on
         // HTTP/2 turns it into :authority. Connection is Fetch's (step 8.20's
         // `keep-alive`) and wire_order puts it first in the list, where
-        // Chrome sends it (second, after Host) - but curl 8.18 skips a custom
-        // Connection field among the custom headers and writes it in its
-        // last slot, H1_HD_CONNECTION (lib/http.c http_add_connection_hd):
-        // on HTTP/1.1 it goes out last, a known difference until queue 248's
-        // HTTP/2 batch patches Crane's curl fork ([ruling net2-10]); on
-        // HTTP/2 curl drops it as a connection-specific field. Were curl to
+        // Chrome sends it (second, after Host): the fork's
+        // CURLOPT_HTTP1_CONNECTION_IN_PLACE (kit/curl options.zig) keeps it
+        // there rather than in curl's last slot, H1_HD_CONNECTION ([ruling
+        // net2-10]); on HTTP/2 curl drops it as a connection-specific field.
+        // HTTP/2's pseudo-header fields go first in Chrome's order and
+        // RFC 9218's `priority` last (the request's `priority` below). Were curl to
         // add a field of its own among them (an `Accept: */*` for a list
         // without Accept, a form Content-Type, `Expect`), the order would
         // break: tests/fetch/net2_header_order_test.zig reads the field names
@@ -574,6 +574,11 @@ pub const LibcurlBackend = struct {
             // CURL_HTTP_VERSION_2TLS above: ALPN offers h2 (and so ALPS).
             .offers_http2 = request.http_version == .http_2,
         });
+
+        // The request's priority (Fetch "fetch" step 15's internal priority):
+        // on HTTP/2, RFC 9218's `priority` field and the HEADERS frame's
+        // dependency and weight, as Chrome sends them.
+        if (request.priority) |priority| kit_curl.options.setStreamUrgency(handle, priority.urgency, priority.incremental);
 
         // Content codings are Fetch's: the request's header list says what
         // is accepted (HTTP-network-or-cache fetch 8.20, from the content

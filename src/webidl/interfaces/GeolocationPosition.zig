@@ -29,16 +29,18 @@ pub const GeolocationPosition = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GeolocationPosition", implemented, .{
             .{ "coords", "get_coords", null },
             .{ "timestamp", "get_timestamp", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -49,13 +51,13 @@ pub const GeolocationPosition = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GeolocationPosition", implemented, .{
             .{ "coords", "get_coords", null },
             .{ "timestamp", "get_timestamp", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GeolocationPosition", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,14 +72,14 @@ pub const GeolocationPosition = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "coords", @import("interfaces").GeolocationPosition, "get_coords" },
-        .{ "timestamp", @import("interfaces").GeolocationPosition, "get_timestamp" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").GeolocationPosition.implemented.get_coords, .{ "coords", @import("interfaces").GeolocationPosition, "get_coords" } },
+        .{ @import("interfaces").GeolocationPosition.implemented.get_timestamp, .{ "timestamp", @import("interfaces").GeolocationPosition, "get_timestamp" } },
+    });
 
     const delegates = .{
-        .get_coords = &get_coords,
-        .get_timestamp = &get_timestamp,
+        .get_coords = if (implemented.get_coords) &get_coords else null,
+        .get_timestamp = if (implemented.get_timestamp) &get_timestamp else null,
 
         .deinit = &deinit,
     };
@@ -168,10 +170,22 @@ pub const GeolocationPosition = struct {
     }
 
     pub fn get_coords(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_coords) @compileError("GeolocationPositionImpl declares no get_coords: GeolocationPosition.coords is not implemented");
         return try GeolocationPositionImpl.get_coords(instance);
     }
 
     pub fn get_timestamp(instance: *runtime.Instance) anyerror!EpochTimeStamp {
+        if (comptime !implemented.get_timestamp) @compileError("GeolocationPositionImpl declares no get_timestamp: GeolocationPosition.timestamp is not implemented");
         return try GeolocationPositionImpl.get_timestamp(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_coords = @hasDecl(GeolocationPositionImpl, "get_coords"),
+        .get_timestamp = @hasDecl(GeolocationPositionImpl, "get_timestamp"),
+        .call_toJSON = true,
+    };
 };

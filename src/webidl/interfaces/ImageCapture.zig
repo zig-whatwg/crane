@@ -32,18 +32,20 @@ pub const ImageCapture = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ImageCapture", implemented, .{
             .{ "track", "get_track", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "takePhoto", "call_takePhoto", 0 },
             .{ "getPhotoCapabilities", "call_getPhotoCapabilities", 0 },
             .{ "getPhotoSettings", "call_getPhotoSettings", 0 },
             .{ "grabFrame", "call_grabFrame", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -57,14 +59,14 @@ pub const ImageCapture = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ImageCapture", implemented, .{
             .{ "track", "get_track", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ImageCapture", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -76,12 +78,12 @@ pub const ImageCapture = struct {
     );
 
     const delegates = .{
-        .get_track = &get_track,
+        .get_track = if (implemented.get_track) &get_track else null,
 
-        .call_getPhotoCapabilities = &call_getPhotoCapabilities,
-        .call_getPhotoSettings = &call_getPhotoSettings,
-        .call_grabFrame = &call_grabFrame,
-        .call_takePhoto = &call_takePhoto,
+        .call_getPhotoCapabilities = if (implemented.call_getPhotoCapabilities) &call_getPhotoCapabilities else null,
+        .call_getPhotoSettings = if (implemented.call_getPhotoSettings) &call_getPhotoSettings else null,
+        .call_grabFrame = if (implemented.call_grabFrame) &call_grabFrame else null,
+        .call_takePhoto = if (implemented.call_takePhoto) &call_takePhoto else null,
 
         .deinit = &deinit,
     };
@@ -177,6 +179,7 @@ pub const ImageCapture = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, videoTrack: *runtime.Instance) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ImageCaptureImpl declares no call_constructor: ImageCapture's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ImageCaptureImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -201,22 +204,28 @@ pub const ImageCapture = struct {
     };
 
     pub fn get_track(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_track) @compileError("ImageCaptureImpl declares no get_track: ImageCapture.track is not implemented");
         return try ImageCaptureImpl.get_track(instance);
     }
 
     pub fn call_takePhoto(instance: *runtime.Instance, photoSettings: webidl.Opt(PhotoSettings)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_takePhoto) @compileError("ImageCaptureImpl declares no call_takePhoto: ImageCapture.takePhoto is not implemented");
+
         return try ImageCaptureImpl.call_takePhoto(instance, photoSettings);
     }
 
     pub fn call_getPhotoCapabilities(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getPhotoCapabilities) @compileError("ImageCaptureImpl declares no call_getPhotoCapabilities: ImageCapture.getPhotoCapabilities is not implemented");
         return try ImageCaptureImpl.call_getPhotoCapabilities(instance);
     }
 
     pub fn call_getPhotoSettings(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getPhotoSettings) @compileError("ImageCaptureImpl declares no call_getPhotoSettings: ImageCapture.getPhotoSettings is not implemented");
         return try ImageCaptureImpl.call_getPhotoSettings(instance);
     }
 
     pub fn call_grabFrame(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_grabFrame) @compileError("ImageCaptureImpl declares no call_grabFrame: ImageCapture.grabFrame is not implemented");
         return try ImageCaptureImpl.call_grabFrame(instance);
     }
 
@@ -227,5 +236,18 @@ pub const ImageCapture = struct {
         "call_getPhotoCapabilities",
         "call_getPhotoSettings",
         "call_grabFrame",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_track = @hasDecl(ImageCaptureImpl, "get_track"),
+        .call_takePhoto = @hasDecl(ImageCaptureImpl, "call_takePhoto"),
+        .call_getPhotoCapabilities = @hasDecl(ImageCaptureImpl, "call_getPhotoCapabilities"),
+        .call_getPhotoSettings = @hasDecl(ImageCaptureImpl, "call_getPhotoSettings"),
+        .call_grabFrame = @hasDecl(ImageCaptureImpl, "call_grabFrame"),
+        .call_constructor = @hasDecl(ImageCaptureImpl, "call_constructor"),
     };
 };

@@ -22,13 +22,15 @@ pub const EventListener = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("EventListener", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "handleEvent", "call_handleEvent", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -39,10 +41,10 @@ pub const EventListener = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("EventListener", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("EventListener", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -56,7 +58,7 @@ pub const EventListener = struct {
     );
 
     const delegates = .{
-        .call_handleEvent = &call_handleEvent,
+        .call_handleEvent = if (implemented.call_handleEvent) &call_handleEvent else null,
 
         .deinit = &deinit,
     };
@@ -147,6 +149,8 @@ pub const EventListener = struct {
     }
 
     pub fn call_handleEvent(instance: *runtime.Instance, event: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_handleEvent) @compileError("EventListenerImpl declares no call_handleEvent: EventListener.handleEvent is not implemented");
+
         return try EventListenerImpl.call_handleEvent(instance, event);
     }
 
@@ -156,6 +160,14 @@ pub const EventListener = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_handleEvent", 0, "Event" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_handleEvent = @hasDecl(EventListenerImpl, "call_handleEvent"),
     };
 
     const engine = @import("engine");

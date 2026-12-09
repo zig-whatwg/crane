@@ -27,14 +27,16 @@ pub const GeolocationPositionError = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GeolocationPositionError", implemented, .{
             .{ "code", "get_code", null },
             .{ "message", "get_message", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -50,13 +52,13 @@ pub const GeolocationPositionError = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GeolocationPositionError", implemented, .{
             .{ "code", "get_code", null },
             .{ "message", "get_message", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GeolocationPositionError", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -92,8 +94,8 @@ pub const GeolocationPositionError = struct {
         .get_PERMISSION_DENIED = &get_PERMISSION_DENIED,
         .get_POSITION_UNAVAILABLE = &get_POSITION_UNAVAILABLE,
         .get_TIMEOUT = &get_TIMEOUT,
-        .get_code = &get_code,
-        .get_message = &get_message,
+        .get_code = if (implemented.get_code) &get_code else null,
+        .get_message = if (implemented.get_message) &get_message else null,
 
         .deinit = &deinit,
     };
@@ -184,10 +186,21 @@ pub const GeolocationPositionError = struct {
     }
 
     pub fn get_code(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_code) @compileError("GeolocationPositionErrorImpl declares no get_code: GeolocationPositionError.code is not implemented");
         return try GeolocationPositionErrorImpl.get_code(instance);
     }
 
     pub fn get_message(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_message) @compileError("GeolocationPositionErrorImpl declares no get_message: GeolocationPositionError.message is not implemented");
         return try GeolocationPositionErrorImpl.get_message(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_code = @hasDecl(GeolocationPositionErrorImpl, "get_code"),
+        .get_message = @hasDecl(GeolocationPositionErrorImpl, "get_message"),
+    };
 };

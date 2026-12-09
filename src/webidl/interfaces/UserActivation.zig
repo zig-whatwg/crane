@@ -26,14 +26,16 @@ pub const UserActivation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("UserActivation", implemented, .{
             .{ "hasBeenActive", "get_hasBeenActive", null },
             .{ "isActive", "get_isActive", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -42,13 +44,13 @@ pub const UserActivation = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("UserActivation", implemented, .{
             .{ "hasBeenActive", "get_hasBeenActive", null },
             .{ "isActive", "get_isActive", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("UserActivation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -62,8 +64,8 @@ pub const UserActivation = struct {
     );
 
     const delegates = .{
-        .get_hasBeenActive = &get_hasBeenActive,
-        .get_isActive = &get_isActive,
+        .get_hasBeenActive = if (implemented.get_hasBeenActive) &get_hasBeenActive else null,
+        .get_isActive = if (implemented.get_isActive) &get_isActive else null,
 
         .deinit = &deinit,
     };
@@ -154,10 +156,21 @@ pub const UserActivation = struct {
     }
 
     pub fn get_hasBeenActive(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_hasBeenActive) @compileError("UserActivationImpl declares no get_hasBeenActive: UserActivation.hasBeenActive is not implemented");
         return try UserActivationImpl.get_hasBeenActive(instance);
     }
 
     pub fn get_isActive(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isActive) @compileError("UserActivationImpl declares no get_isActive: UserActivation.isActive is not implemented");
         return try UserActivationImpl.get_isActive(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_hasBeenActive = @hasDecl(UserActivationImpl, "get_hasBeenActive"),
+        .get_isActive = @hasDecl(UserActivationImpl, "get_isActive"),
+    };
 };

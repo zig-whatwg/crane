@@ -46,8 +46,9 @@ pub const NetworkInformation = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NetworkInformation", implemented, .{
             .{ "type", "get_type", null },
             .{ "effectiveType", "get_effectiveType", null },
             .{ "downlinkMax", "get_downlinkMax", null },
@@ -55,7 +56,7 @@ pub const NetworkInformation = struct {
             .{ "rtt", "get_rtt", null },
             .{ "onchange", "get_onchange", "set_onchange" },
             .{ "saveData", "get_saveData", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -63,8 +64,9 @@ pub const NetworkInformation = struct {
             "saveData",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -78,7 +80,7 @@ pub const NetworkInformation = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NetworkInformation", implemented, .{
             .{ "type", "get_type", null },
             .{ "effectiveType", "get_effectiveType", null },
             .{ "downlinkMax", "get_downlinkMax", null },
@@ -86,10 +88,10 @@ pub const NetworkInformation = struct {
             .{ "rtt", "get_rtt", null },
             .{ "onchange", "get_onchange", "set_onchange" },
             .{ "saveData", "get_saveData", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NetworkInformation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -104,15 +106,15 @@ pub const NetworkInformation = struct {
     );
 
     const delegates = .{
-        .get_downlink = &get_downlink,
-        .get_downlinkMax = &get_downlinkMax,
-        .get_effectiveType = &get_effectiveType,
-        .get_onchange = &get_onchange,
-        .get_rtt = &get_rtt,
-        .get_saveData = &get_saveData,
-        .get_type = &get_type,
+        .get_downlink = if (implemented.get_downlink) &get_downlink else null,
+        .get_downlinkMax = if (implemented.get_downlinkMax) &get_downlinkMax else null,
+        .get_effectiveType = if (implemented.get_effectiveType) &get_effectiveType else null,
+        .get_onchange = if (implemented.get_onchange) &get_onchange else null,
+        .get_rtt = if (implemented.get_rtt) &get_rtt else null,
+        .get_saveData = if (implemented.get_saveData) &get_saveData else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_onchange = &set_onchange,
+        .set_onchange = if (implemented.set_onchange) &set_onchange else null,
 
         .deinit = &deinit,
     };
@@ -206,22 +208,27 @@ pub const NetworkInformation = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!ConnectionType {
+        if (comptime !implemented.get_type) @compileError("NetworkInformationImpl declares no get_type: NetworkInformation.type is not implemented");
         return try NetworkInformationImpl.get_type(instance);
     }
 
     pub fn get_effectiveType(instance: *runtime.Instance) anyerror!EffectiveConnectionType {
+        if (comptime !implemented.get_effectiveType) @compileError("NetworkInformationImpl declares no get_effectiveType: NetworkInformation.effectiveType is not implemented");
         return try NetworkInformationImpl.get_effectiveType(instance);
     }
 
     pub fn get_downlinkMax(instance: *runtime.Instance) anyerror!Megabit {
+        if (comptime !implemented.get_downlinkMax) @compileError("NetworkInformationImpl declares no get_downlinkMax: NetworkInformation.downlinkMax is not implemented");
         return try NetworkInformationImpl.get_downlinkMax(instance);
     }
 
     pub fn get_downlink(instance: *runtime.Instance) anyerror!Megabit {
+        if (comptime !implemented.get_downlink) @compileError("NetworkInformationImpl declares no get_downlink: NetworkInformation.downlink is not implemented");
         return try NetworkInformationImpl.get_downlink(instance);
     }
 
     pub fn get_rtt(instance: *runtime.Instance) anyerror!Millisecond {
+        if (comptime !implemented.get_rtt) @compileError("NetworkInformationImpl declares no get_rtt: NetworkInformation.rtt is not implemented");
         return try NetworkInformationImpl.get_rtt(instance);
     }
 
@@ -251,4 +258,19 @@ pub const NetworkInformation = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onchange"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = @hasDecl(NetworkInformationImpl, "get_type"),
+        .get_effectiveType = @hasDecl(NetworkInformationImpl, "get_effectiveType"),
+        .get_downlinkMax = @hasDecl(NetworkInformationImpl, "get_downlinkMax"),
+        .get_downlink = @hasDecl(NetworkInformationImpl, "get_downlink"),
+        .get_rtt = @hasDecl(NetworkInformationImpl, "get_rtt"),
+        .get_onchange = true,
+        .set_onchange = true,
+        .get_saveData = mixins.NetworkInformationSaveData.implemented.get_saveData,
+    };
 };

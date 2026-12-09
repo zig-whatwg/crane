@@ -43,16 +43,18 @@ pub const CSSLab = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSLab", implemented, .{
             .{ "l", "get_l", "set_l" },
             .{ "a", "get_a", "set_a" },
             .{ "b", "get_b", "set_b" },
             .{ "alpha", "get_alpha", "set_alpha" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -65,17 +67,17 @@ pub const CSSLab = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSLab", implemented, .{
             .{ "l", "get_l", "set_l" },
             .{ "a", "get_a", "set_a" },
             .{ "b", "get_b", "set_b" },
             .{ "alpha", "get_alpha", "set_alpha" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSLab", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -87,15 +89,15 @@ pub const CSSLab = struct {
     );
 
     const delegates = .{
-        .get_a = &get_a,
-        .get_alpha = &get_alpha,
-        .get_b = &get_b,
-        .get_l = &get_l,
+        .get_a = if (implemented.get_a) &get_a else null,
+        .get_alpha = if (implemented.get_alpha) &get_alpha else null,
+        .get_b = if (implemented.get_b) &get_b else null,
+        .get_l = if (implemented.get_l) &get_l else null,
 
-        .set_a = &set_a,
-        .set_alpha = &set_alpha,
-        .set_b = &set_b,
-        .set_l = &set_l,
+        .set_a = if (implemented.set_a) &set_a else null,
+        .set_alpha = if (implemented.set_alpha) &set_alpha else null,
+        .set_b = if (implemented.set_b) &set_b else null,
+        .set_l = if (implemented.set_l) &set_l else null,
 
         .deinit = &deinit,
     };
@@ -193,6 +195,7 @@ pub const CSSLab = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, l: CSSColorPercent, a: CSSColorNumber, b: CSSColorNumber, alpha: webidl.Opt(CSSColorPercent)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSLabImpl declares no call_constructor: CSSLab's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSLabImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -210,34 +213,58 @@ pub const CSSLab = struct {
     }
 
     pub fn get_l(instance: *runtime.Instance) anyerror!CSSColorPercent {
+        if (comptime !implemented.get_l) @compileError("CSSLabImpl declares no get_l: CSSLab.l is not implemented");
         return try CSSLabImpl.get_l(instance);
     }
 
     pub fn set_l(instance: *runtime.Instance, value: CSSColorPercent) anyerror!void {
+        if (comptime !implemented.set_l) @compileError("CSSLabImpl declares no set_l: CSSLab.l is not implemented");
         try CSSLabImpl.set_l(instance, value);
     }
 
     pub fn get_a(instance: *runtime.Instance) anyerror!CSSColorNumber {
+        if (comptime !implemented.get_a) @compileError("CSSLabImpl declares no get_a: CSSLab.a is not implemented");
         return try CSSLabImpl.get_a(instance);
     }
 
     pub fn set_a(instance: *runtime.Instance, value: CSSColorNumber) anyerror!void {
+        if (comptime !implemented.set_a) @compileError("CSSLabImpl declares no set_a: CSSLab.a is not implemented");
         try CSSLabImpl.set_a(instance, value);
     }
 
     pub fn get_b(instance: *runtime.Instance) anyerror!CSSColorNumber {
+        if (comptime !implemented.get_b) @compileError("CSSLabImpl declares no get_b: CSSLab.b is not implemented");
         return try CSSLabImpl.get_b(instance);
     }
 
     pub fn set_b(instance: *runtime.Instance, value: CSSColorNumber) anyerror!void {
+        if (comptime !implemented.set_b) @compileError("CSSLabImpl declares no set_b: CSSLab.b is not implemented");
         try CSSLabImpl.set_b(instance, value);
     }
 
     pub fn get_alpha(instance: *runtime.Instance) anyerror!CSSColorPercent {
+        if (comptime !implemented.get_alpha) @compileError("CSSLabImpl declares no get_alpha: CSSLab.alpha is not implemented");
         return try CSSLabImpl.get_alpha(instance);
     }
 
     pub fn set_alpha(instance: *runtime.Instance, value: CSSColorPercent) anyerror!void {
+        if (comptime !implemented.set_alpha) @compileError("CSSLabImpl declares no set_alpha: CSSLab.alpha is not implemented");
         try CSSLabImpl.set_alpha(instance, value);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_l = @hasDecl(CSSLabImpl, "get_l"),
+        .set_l = @hasDecl(CSSLabImpl, "set_l"),
+        .get_a = @hasDecl(CSSLabImpl, "get_a"),
+        .set_a = @hasDecl(CSSLabImpl, "set_a"),
+        .get_b = @hasDecl(CSSLabImpl, "get_b"),
+        .set_b = @hasDecl(CSSLabImpl, "set_b"),
+        .get_alpha = @hasDecl(CSSLabImpl, "get_alpha"),
+        .set_alpha = @hasDecl(CSSLabImpl, "set_alpha"),
+        .call_constructor = @hasDecl(CSSLabImpl, "call_constructor"),
+    };
 };
