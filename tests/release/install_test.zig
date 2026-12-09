@@ -46,6 +46,51 @@ const How = enum {
     file_terminal,
 };
 
+/// What a fixture nightly publishes beside the program (Fixture.releaseWith).
+const ReleaseOptions = struct {
+    /// The archive's bin/ name (bin/crane in the archives before the
+    /// channel rename).
+    binary: []const u8 = "crane-nightly",
+    /// The program's debug information: the CLI release's -symbols asset.
+    symbols: bool = false,
+    /// The C library's own release, libcrane-<tag>.
+    library: bool = false,
+    /// A real static library to ship as lib/libcrane.a (the pkg-config
+    /// test's); a placeholder file otherwise.
+    library_archive: ?[]const u8 = null,
+    /// lib/crane-link.txt's line.
+    link_line: []const u8 = "-lm",
+};
+
+/// A pseudo-terminal session (Fixture.runTerminal): its TERM (null: unset),
+/// its size, and what is typed on it - each step's keys once its `wait`
+/// text is on the terminal, after the previous step's.
+const Terminal = struct {
+    term: ?[]const u8 = "xterm-256color",
+    rows: u16 = 24,
+    cols: u16 = 80,
+    steps: []const Step = &.{},
+    /// Whether the mark settles (a second of frames - several on a pool
+    /// Mac, whose sleeps stretch at a test's QoS); without, the
+    /// installer's CRANE_NO_ANIMATION shows it at rest.
+    animate: bool = false,
+};
+
+const Step = struct {
+    wait: []const u8,
+    keys: []const u8,
+};
+
+const TerminalRun = struct {
+    /// The installer's exit status (255 when it never finished).
+    code: u8,
+    /// Everything written on the terminal.
+    screen: []const u8,
+    /// `stty -g` on the terminal before the installer ran, and after.
+    before: []const u8,
+    after: []const u8,
+};
+
 const Fixture = struct {
     a: std.mem.Allocator,
     tmp: testing.TmpDir,
@@ -105,22 +150,35 @@ const Fixture = struct {
     /// The nightly `tag` for `targets`: each archive as the release tool
     /// writes it, whose binary prints which asset it came from; and its
     /// SHA256SUMS.txt. `binary` is the archive's bin/ name (bin/crane in the
-    /// archives before the channel rename).
+    /// archives before the channel rename). No symbols and no library, as
+    /// the nightlies before 2026-12-08 were published.
     fn release(f: Fixture, tag: []const u8, targets: []const []const u8, binary: []const u8) !void {
+        return f.releaseWith(tag, targets, .{ .binary = binary });
+    }
+
+    /// The nightly `tag` for `targets` as the release tool publishes it
+    /// since 2026-12-08 (`o` says what): the CLI release - the program's
+    /// archive and, with `symbols`, its -symbols asset beside it, one
+    /// SHA256SUMS.txt for both - and, with `library`, the library's own
+    /// release libcrane-<tag> with its own SHA256SUMS.txt.
+    fn releaseWith(f: Fixture, tag: []const u8, targets: []const []const u8, o: ReleaseOptions) !void {
         const io = testing.io;
         const dir = try std.fmt.allocPrint(f.a, "releases/{s}", .{tag});
         try f.tmp.dir.createDirPath(io, dir);
+        const lib_dir = try std.fmt.allocPrint(f.a, "releases/libcrane-{s}", .{tag});
+        if (o.library) try f.tmp.dir.createDirPath(io, lib_dir);
         var sums: std.ArrayList(u8) = .empty;
+        var lib_sums: std.ArrayList(u8) = .empty;
         for (targets) |target| {
             const name = try std.fmt.allocPrint(f.a, "crane-{s}-{s}", .{ tag, target });
             const src = try std.fmt.allocPrint(f.a, "src/{s}", .{name});
             try f.tmp.dir.createDirPath(io, src);
-            const exe = try std.fmt.allocPrint(f.a, "{s}/{s}", .{ src, binary });
+            const exe = try std.fmt.allocPrint(f.a, "{s}/{s}", .{ src, o.binary });
             try f.tmp.dir.writeFile(io, .{ .sub_path = exe, .data = try std.fmt.allocPrint(f.a,
                 \\#!/bin/sh
                 \\echo "{s} {s} (fixture {s})"
                 \\
-            , .{ binary, tag["nightly-".len..], target }) });
+            , .{ o.binary, tag["nightly-".len..], target }) });
             {
                 var file = try f.tmp.dir.openFile(io, exe, .{});
                 defer file.close(io);
@@ -130,15 +188,63 @@ const Fixture = struct {
             try f.tmp.dir.writeFile(io, .{ .sub_path = snap, .data = "snapshot" });
             const asset = try std.fmt.allocPrint(f.a, "{s}/{s}.tar.gz", .{ dir, name });
             _ = try package.write(testing.allocator, io, f.path(asset), name, &.{
-                .{ .from = f.path(exe), .to = try std.fmt.allocPrint(f.a, "bin/{s}", .{binary}) },
+                .{ .from = f.path(exe), .to = try std.fmt.allocPrint(f.a, "bin/{s}", .{o.binary}) },
                 .{ .from = f.path(snap), .to = "bin/whatwg_snapshot.bin" },
             });
-            const bytes = try f.tmp.dir.readFileAlloc(io, asset, f.a, .limited(1 << 20));
-            var digest: [32]u8 = undefined;
-            std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-            try sums.print(f.a, "{x}  {s}.tar.gz\n", .{ &digest, name });
+            try f.sum(&sums, asset);
+            if (o.symbols) {
+                // The release tool's: a macOS program's dSYM bundle, a Linux
+                // program's .debug file, in the program's own top-level
+                // directory so it unpacks beside it.
+                const debug = if (std.mem.startsWith(u8, target, "macos"))
+                    try std.fmt.allocPrint(f.a, "{s}.dSYM", .{o.binary})
+                else
+                    try std.fmt.allocPrint(f.a, "{s}.debug", .{o.binary});
+                const debug_src = try std.fmt.allocPrint(f.a, "src/{s}-symbols/{s}", .{ name, debug });
+                const contents = if (std.mem.startsWith(u8, target, "macos"))
+                    try std.fmt.allocPrint(f.a, "{s}/Contents/Resources/DWARF/{s}", .{ debug_src, o.binary })
+                else
+                    debug_src;
+                try f.tmp.dir.createDirPath(io, std.fs.path.dirname(contents).?);
+                try f.tmp.dir.writeFile(io, .{ .sub_path = contents, .data = try std.fmt.allocPrint(f.a, "debug information of {s}", .{name}) });
+                const symbols_asset = try std.fmt.allocPrint(f.a, "{s}/{s}-symbols.tar.gz", .{ dir, name });
+                _ = try package.write(testing.allocator, io, f.path(symbols_asset), name, &.{
+                    .{ .from = f.path(debug_src), .to = try std.fmt.allocPrint(f.a, "bin/{s}", .{debug}) },
+                });
+                try f.sum(&sums, symbols_asset);
+            }
+            if (o.library) {
+                const lib_name = try std.fmt.allocPrint(f.a, "libcrane-{s}-{s}", .{ tag, target });
+                const lib_src = try std.fmt.allocPrint(f.a, "src/{s}", .{lib_name});
+                try f.tmp.dir.createDirPath(io, lib_src);
+                const archive = try std.fmt.allocPrint(f.a, "{s}/libcrane.a", .{lib_src});
+                if (o.library_archive) |real| {
+                    try f.tmp.dir.writeFile(io, .{ .sub_path = archive, .data = try std.Io.Dir.cwd().readFileAlloc(io, real, f.a, .limited(16 << 20)) });
+                } else try f.tmp.dir.writeFile(io, .{ .sub_path = archive, .data = try std.fmt.allocPrint(f.a, "libcrane of {s}", .{lib_name}) });
+                const link_line = try std.fmt.allocPrint(f.a, "{s}/crane-link.txt", .{lib_src});
+                try f.tmp.dir.writeFile(io, .{ .sub_path = link_line, .data = try std.fmt.allocPrint(f.a, "{s}\n", .{o.link_line}) });
+                const header = try std.fmt.allocPrint(f.a, "{s}/crane.h", .{lib_src});
+                try f.tmp.dir.writeFile(io, .{ .sub_path = header, .data = "/* fixture crane.h */\nconst char *crane_fixture_answer(void);\n" });
+                const lib_asset = try std.fmt.allocPrint(f.a, "{s}/{s}.tar.gz", .{ lib_dir, lib_name });
+                _ = try package.write(testing.allocator, io, f.path(lib_asset), lib_name, &.{
+                    .{ .from = f.path(archive), .to = "lib/libcrane.a" },
+                    .{ .from = f.path(link_line), .to = "lib/crane-link.txt" },
+                    .{ .from = f.path(snap), .to = "lib/whatwg_snapshot.bin" },
+                    .{ .from = f.path(header), .to = "include/crane.h" },
+                });
+                try f.sum(&lib_sums, lib_asset);
+            }
         }
         try f.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(f.a, "{s}/SHA256SUMS.txt", .{dir}), .data = sums.items });
+        if (o.library) try f.tmp.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(f.a, "{s}/SHA256SUMS.txt", .{lib_dir}), .data = lib_sums.items });
+    }
+
+    /// `asset`'s SHA256SUMS.txt line, appended to `sums`.
+    fn sum(f: Fixture, sums: *std.ArrayList(u8), asset: []const u8) !void {
+        const bytes = try f.tmp.dir.readFileAlloc(testing.io, asset, f.a, .limited(16 << 20));
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        try sums.print(f.a, "{x}  {s}\n", .{ &digest, std.fs.path.basename(asset) });
     }
 
     /// GitHub's answers listing `tags` (newest first, as GitHub orders them
@@ -180,7 +286,10 @@ const Fixture = struct {
         try f.tmp.dir.writeFile(io, .{ .sub_path = "releases.atom", .data = atom.items });
     }
 
-    fn run(f: Fixture, machine: Machine, how: How, args: []const []const u8, extra_env: []const [2][]const u8) !Run {
+    /// The installer's environment: the test's HOME, the stubs first on
+    /// PATH, the fixture's releases, no TERM (no terminal to draw on) and
+    /// no CI, then `extra_env`.
+    fn environ(f: Fixture, machine: Machine, extra_env: []const [2][]const u8) !std.process.Environ.Map {
         var env: std.process.Environ.Map = .init(f.a);
         try env.put("HOME", f.path("home"));
         try env.put("PATH", try std.fmt.allocPrint(f.a, "{s}:/usr/bin:/bin", .{f.path("stubs")}));
@@ -193,6 +302,11 @@ const Fixture = struct {
         try env.put("CRANE_INSTALL_BASE", try std.fmt.allocPrint(f.a, "file://{s}", .{f.path("releases")}));
         try env.put("SHELL", "/bin/sh");
         for (extra_env) |kv| try env.put(kv[0], kv[1]);
+        return env;
+    }
+
+    fn run(f: Fixture, machine: Machine, how: How, args: []const []const u8, extra_env: []const [2][]const u8) !Run {
+        var env = try f.environ(machine, extra_env);
         var argv: std.ArrayList([]const u8) = .empty;
         spawn: switch (how) {
             .file => try argv.appendSlice(f.a, &.{ "/bin/sh", fixtures.install_script }),
@@ -272,6 +386,90 @@ const Fixture = struct {
         }, .stdout = out.items, .stderr = "" };
     }
 
+    /// Run the installer on a pseudo-terminal of its own - script(1), as
+    /// `file_terminal` - with TERM, size and keys as `t` says. A wrapper on
+    /// that terminal records `stty -g` before and after the installer and
+    /// its exit status; the wrapper catches SIGINT, so a Ctrl-C typed on the
+    /// terminal ends the installer but not the record. The keyboard stays
+    /// open until the terminal closes (BSD script would type an end-of-file
+    /// character when it closed).
+    fn runTerminal(f: Fixture, machine: Machine, args: []const []const u8, extra_env: []const [2][]const u8, t: Terminal) !TerminalRun {
+        const io = testing.io;
+        try f.tmp.dir.writeFile(io, .{ .sub_path = "term.sh", .data =
+            \\trap : INT
+            \\stty rows "$CRANE_TEST_ROWS" cols "$CRANE_TEST_COLS"
+            \\stty -g >"$CRANE_TEST_DIR/stty.before"
+            \\rm -f "$CRANE_TEST_DIR/status" "$CRANE_TEST_DIR/stty.after"
+            \\/bin/sh "$CRANE_TEST_SCRIPT" "$@"
+            \\echo $? >"$CRANE_TEST_DIR/status"
+            \\stty -g >"$CRANE_TEST_DIR/stty.after"
+            \\
+        });
+        var env = try f.environ(machine, extra_env);
+        if (t.term) |term| try env.put("TERM", term);
+        if (!t.animate and env.get("CRANE_NO_ANIMATION") == null) try env.put("CRANE_NO_ANIMATION", "1");
+        try env.put("CRANE_TEST_ROWS", try std.fmt.allocPrint(f.a, "{d}", .{t.rows}));
+        try env.put("CRANE_TEST_COLS", try std.fmt.allocPrint(f.a, "{d}", .{t.cols}));
+        try env.put("CRANE_TEST_DIR", f.base);
+        try env.put("CRANE_TEST_SCRIPT", fixtures.install_script);
+        var argv: std.ArrayList([]const u8) = .empty;
+        if (builtin.os.tag.isDarwin()) {
+            try argv.appendSlice(f.a, &.{ "script", "-q", "/dev/null", "/bin/sh", f.path("term.sh") });
+            try argv.appendSlice(f.a, args);
+        } else {
+            var command: std.ArrayList(u8) = .empty;
+            try command.print(f.a, "/bin/sh '{s}'", .{f.path("term.sh")});
+            for (args) |arg| try command.print(f.a, " '{s}'", .{arg});
+            try argv.appendSlice(f.a, &.{ "script", "-qec", command.items, "/dev/null" });
+        }
+        var child = try std.process.spawn(io, .{ .argv = argv.items, .environ_map = &env, .stdin = .pipe, .stdout = .pipe, .stderr = .ignore });
+        defer child.kill(io);
+        const out_fd = child.stdout.?.handle;
+        var out: std.ArrayList(u8) = .empty;
+        var chunk: [4096]u8 = undefined;
+        var step: usize = 0;
+        var from: usize = 0;
+        while (true) {
+            var fds = [_]std.c.pollfd{.{ .fd = out_fd, .events = std.c.POLL.IN, .revents = 0 }};
+            if (std.c.poll(&fds, 1, 30_000) <= 0) {
+                std.debug.print("terminal timed out at step {d}; the screen:\n{s}\n", .{ step, out.items });
+                return error.TerminalTimedOut;
+            }
+            const n = std.c.read(out_fd, &chunk, chunk.len);
+            if (n <= 0) break;
+            try out.appendSlice(f.a, chunk[0..@intCast(n)]);
+            while (step < t.steps.len) {
+                const at = std.mem.indexOfPos(u8, out.items, from, t.steps[step].wait) orelse break;
+                from = at + t.steps[step].wait.len;
+                var rest = t.steps[step].keys;
+                while (rest.len > 0) {
+                    const w = std.c.write(child.stdin.?.handle, rest.ptr, rest.len);
+                    if (w <= 0) break;
+                    rest = rest[@intCast(w)..];
+                }
+                step += 1;
+            }
+        }
+        if (child.stdin) |in| {
+            in.close(io);
+            child.stdin = null;
+        }
+        child.stdout.?.close(io);
+        child.stdout = null;
+        _ = try child.wait(io);
+        if (step < t.steps.len) {
+            std.debug.print("the terminal closed before step {d} ({s}); the screen:\n{s}\n", .{ step, t.steps[step].wait, out.items });
+            return error.StepNeverReached;
+        }
+        const status = f.tmp.dir.readFileAlloc(io, "status", f.a, .limited(64)) catch "255";
+        return .{
+            .code = std.fmt.parseInt(u8, std.mem.trim(u8, status, " \r\n"), 10) catch 255,
+            .screen = out.items,
+            .before = std.mem.trim(u8, f.tmp.dir.readFileAlloc(io, "stty.before", f.a, .limited(4096)) catch "", " \r\n"),
+            .after = std.mem.trim(u8, f.tmp.dir.readFileAlloc(io, "stty.after", f.a, .limited(4096)) catch "", " \r\n"),
+        };
+    }
+
     /// The curl calls the script made (CRANE_TEST_CURL_LOG), one line of
     /// arguments each.
     fn curlCalls(f: Fixture) ![]const []const u8 {
@@ -344,6 +542,35 @@ fn expectContains(haystack: []const u8, needle: []const u8) !void {
     }
 }
 
+/// The terminal's settings after the installer are those it had before
+/// (`stty -g`, field by field). One bit is not a setting: macOS's kernel
+/// sets PENDIN (lflag 0x20000000, sys/termios.h: "retype pending input
+/// (state)") whenever a terminal goes back to canonical mode, and clears it
+/// at the next read - BSD's ttioctl, TIOCSETA - so it is masked there.
+fn expectSameTerminal(r: TerminalRun) !void {
+    if (r.before.len == 0 or r.after.len == 0) {
+        std.debug.print("stty -g before: '{s}', after: '{s}'\n", .{ r.before, r.after });
+        return error.TerminalNotRecorded;
+    }
+    var before = std.mem.splitScalar(u8, r.before, ':');
+    var after = std.mem.splitScalar(u8, r.after, ':');
+    while (true) {
+        const b = before.next();
+        const a = after.next();
+        if (b == null and a == null) return;
+        if (b == null or a == null) return error.TerminalChanged;
+        if (std.mem.eql(u8, b.?, a.?)) continue;
+        if (builtin.os.tag.isDarwin() and std.mem.startsWith(u8, b.?, "lflag=") and std.mem.startsWith(u8, a.?, "lflag=")) {
+            const pendin: u64 = 0x20000000;
+            const lb = try std.fmt.parseInt(u64, b.?["lflag=".len..], 16);
+            const la = try std.fmt.parseInt(u64, a.?["lflag=".len..], 16);
+            if (lb & ~pendin == la & ~pendin) continue;
+        }
+        std.debug.print("stty -g before: {s}\nstty -g after:  {s}\n", .{ r.before, r.after });
+        return error.TerminalChanged;
+    }
+}
+
 const all_targets = [_][]const u8{ "linux-arm64", "linux-x86_64", "macos-arm64", "macos-x86_64" };
 
 test "install: the newest nightly for each OS and architecture, linked as crane-nightly; Rosetta takes arm64" {
@@ -363,7 +590,7 @@ test "install: the newest nightly for each OS and architecture, linked as crane-
         defer f.deinit();
         try f.listing(&.{ "nightly-2026-12-02", "nightly-2026-12-03", "nightly-2026-12-01" });
         for ([_][]const u8{ "nightly-2026-12-01", "nightly-2026-12-02", "nightly-2026-12-03" }) |tag| try f.release(tag, &all_targets, "crane-nightly");
-        const r = try f.run(case.machine, .file, &.{}, &.{});
+        const r = try f.run(case.machine, .file, &.{"--cli"}, &.{});
         try expectOk(r);
         const want = try std.fmt.allocPrint(f.a, "crane-nightly 2026-12-03 (fixture {s})", .{case.target});
         try testing.expectEqualStrings(want, try f.launch("home/.local/bin/crane-nightly"));
@@ -384,7 +611,7 @@ test "install: piped to bash or sh, as the one-liner runs it, with its arguments
         try f.listing(&.{ "nightly-2026-12-03", "nightly-2026-12-02" });
         try f.release("nightly-2026-12-02", &all_targets, "crane-nightly");
         try f.release("nightly-2026-12-03", &all_targets, "crane-nightly");
-        try expectOk(try f.run(.{ .s = "Linux", .m = "x86_64" }, how, &.{}, &.{}));
+        try expectOk(try f.run(.{ .s = "Linux", .m = "x86_64" }, how, &.{"--cli"}, &.{}));
         try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
         try expectOk(try f.run(.{ .s = "Linux", .m = "x86_64" }, how, &.{ "--version", "nightly-2026-12-02" }, &.{}));
         try testing.expectEqualStrings("crane-nightly 2026-12-02 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
@@ -407,7 +634,7 @@ test "install: no asset for this OS or architecture says what it detected and wh
         defer f.deinit();
         try f.listing(&.{"nightly-2026-12-03"});
         try f.release("nightly-2026-12-03", case.targets, "crane-nightly");
-        const r = try f.run(case.machine, .file, &.{}, &.{});
+        const r = try f.run(case.machine, .file, &.{"--cli"}, &.{});
         try testing.expect(r.code != 0);
         try expectContains(r.stderr, case.detected);
         try expectContains(r.stderr, "https://github.com/zig-whatwg/crane#building-from-source");
@@ -429,7 +656,7 @@ test "install: an archive whose SHA-256 is not SHA256SUMS.txt's is refused, and 
     const bytes = try f.tmp.dir.readFileAlloc(testing.io, asset, f.a, .limited(1 << 20));
     bytes[bytes.len - 1] ^= 0xff;
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = asset, .data = bytes });
-    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{}, &.{});
+    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--cli"}, &.{});
     try testing.expect(r.code != 0);
     try expectContains(r.stderr, "SHA-256");
     try testing.expect(!f.exists("home/.crane/nightly/nightly-2026-12-03"));
@@ -468,13 +695,13 @@ test "install: a re-install switches current and keeps one previous nightly; --l
     try expectOk(try f.run(linux, .file, &.{ "--version", "nightly-2026-12-01" }, &.{}));
     try expectOk(try f.run(linux, .file, &.{ "--version", "nightly-2026-12-02" }, &.{}));
     try testing.expect(f.exists("home/.crane/nightly/nightly-2026-12-01"));
-    try expectOk(try f.run(linux, .file, &.{}, &.{}));
+    try expectOk(try f.run(linux, .file, &.{"--cli"}, &.{}));
     // 12-03 current, 12-02 kept to roll back to, 12-01 gone.
     try testing.expectEqualStrings("nightly-2026-12-03", try f.linkTarget("home/.crane/nightly/current"));
     try testing.expect(f.exists("home/.crane/nightly/nightly-2026-12-02"));
     try testing.expect(!f.exists("home/.crane/nightly/nightly-2026-12-01"));
     // The same nightly again: still installed, still current, its previous kept.
-    try expectOk(try f.run(linux, .file, &.{}, &.{}));
+    try expectOk(try f.run(linux, .file, &.{"--cli"}, &.{}));
     try testing.expectEqualStrings("nightly-2026-12-03", try f.linkTarget("home/.crane/nightly/current"));
     try testing.expect(f.exists("home/.crane/nightly/nightly-2026-12-02"));
     try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
@@ -505,7 +732,7 @@ test "install: --uninstall removes the nightlies and the crane-nightly link only
     try f.tmp.dir.createDirPath(testing.io, "home/.crane");
     try f.tmp.dir.writeFile(testing.io, .{ .sub_path = "home/.crane/keep", .data = "" });
     const mac: Machine = .{ .s = "Darwin", .m = "arm64" };
-    try expectOk(try f.run(mac, .file, &.{}, &.{}));
+    try expectOk(try f.run(mac, .file, &.{"--cli"}, &.{}));
     try testing.expectEqualStrings("#!/bin/sh\necho release\n", try f.tmp.dir.readFileAlloc(testing.io, "home/.local/bin/crane", f.a, .limited(1024)));
     try expectOk(try f.run(mac, .file, &.{"--uninstall"}, &.{}));
     try testing.expect(!f.exists("home/.crane/nightly"));
@@ -523,7 +750,7 @@ test "install: an archive from before the rename (bin/crane) is still linked as 
     defer f.deinit();
     try f.listing(&.{"nightly-2026-12-03"});
     try f.release("nightly-2026-12-03", &all_targets, "crane");
-    try expectOk(try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{}, &.{}));
+    try expectOk(try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--cli"}, &.{}));
     try testing.expectEqualStrings("crane 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
     try testing.expectEqualStrings(f.path("home/.crane/nightly/current/bin/crane"), try f.linkTarget("home/.local/bin/crane-nightly"));
     // No `crane` on PATH from the nightly.
@@ -538,7 +765,7 @@ test "install: GitHub's API unavailable (rate limit), the releases feed names th
     try f.listing(&.{ "nightly-2026-12-02", "nightly-2026-12-03" });
     try f.release("nightly-2026-12-03", &all_targets, "crane-nightly");
     const gone = try std.fmt.allocPrint(f.a, "file://{s}", .{f.path("no-such-api.json")});
-    try expectOk(try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{}, &.{.{ "CRANE_INSTALL_API", gone }}));
+    try expectOk(try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--cli"}, &.{.{ "CRANE_INSTALL_API", gone }}));
     try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
 }
 
@@ -571,7 +798,7 @@ test "install: --help says what it does and touches nothing" {
     defer f.deinit();
     const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--help"}, &.{});
     try expectOk(r);
-    for ([_][]const u8{ "crane-nightly", "--version", "--uninstall", "--list", "--rollback", "--bin-dir", "--modify-path", "CRANE_INSTALL_DIR" }) |word| try expectContains(r.stdout, word);
+    for ([_][]const u8{ "crane-nightly", "--version", "--uninstall", "--list", "--rollback", "--bin-dir", "--modify-path", "CRANE_INSTALL_DIR", "--components=<list>", crash_flag_note }) |word| try expectContains(r.stdout, word);
     try testing.expect(!f.exists("home/.crane"));
     const unknown = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--frobnicate"}, &.{});
     try testing.expect(unknown.code != 0);
@@ -593,7 +820,7 @@ test "install: the archive's download is named with its size first, and stays qu
     var f: Fixture = try .init(arena.allocator());
     defer f.deinit();
     const nightly = try oneNightly(&f);
-    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{}, &.{.{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }});
+    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--cli"}, &.{.{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }});
     try expectOk(r);
     try expectContains(r.stdout, try std.fmt.allocPrint(f.a, "Downloading {s} ({s})\n", .{ nightly.asset, try f.sizeText(nightly.bytes) }));
     // No progress bar: curl's meter would be on stderr.
@@ -634,7 +861,7 @@ test "install: a HEAD request that fails (a signed asset URL may refuse one) sti
     var f: Fixture = try .init(arena.allocator());
     defer f.deinit();
     const nightly = try oneNightly(&f);
-    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{}, &.{ .{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }, .{ "CRANE_TEST_CURL_FAIL_HEAD", "1" } });
+    const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file, &.{"--cli"}, &.{ .{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }, .{ "CRANE_TEST_CURL_FAIL_HEAD", "1" } });
     try expectOk(r);
     try expectContains(r.stdout, try std.fmt.allocPrint(f.a, "Downloading {s}\n", .{nightly.asset}));
     try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
@@ -695,17 +922,18 @@ test "install: --crash-reports=on|off sets crash reports without asking, in the 
     try expectContains(bad.stderr, "on or off");
 }
 
-test "install: with no terminal (CI, a log) nothing is asked and crash reports stay off" {
+test "install: with flags and no terminal (CI, a log) nothing is asked, crash reports stay off, and one line says so" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     var f: Fixture = try .init(arena.allocator());
     defer f.deinit();
     _ = try oneNightly(&f);
     for ([_]How{ .file, .bash_stdin }) |how| {
-        const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, how, &.{}, &.{});
+        const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, how, &.{"--cli"}, &.{});
         try expectOk(r);
         try testing.expect(std.mem.indexOf(u8, r.stderr, crash_question) == null);
         try testing.expect(std.mem.indexOf(u8, r.stdout, crash_question) == null);
+        try expectContains(r.stdout, "crash reports: off (not asked: no terminal; --crash-reports=on|off sets it)\n");
         try testing.expectEqual(@as(?[]const u8, null), try readSettings(f, "Linux"));
     }
 }
@@ -723,15 +951,516 @@ test "install: on a terminal it asks once, on the terminal: y turns crash report
         var f: Fixture = try .init(arena.allocator());
         defer f.deinit();
         _ = try oneNightly(&f);
-        const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{}, &.{.{ "CRANE_TEST_INPUT", case[0] }});
+        const r = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{"--cli"}, &.{.{ "CRANE_TEST_INPUT", case[0] }});
         try expectOk(r);
+        try expectContains(r.stdout, crash_note_short);
         try expectContains(r.stdout, crash_question);
         try testing.expectEqualStrings(case[1], (try readSettings(f, "Linux")).?);
-        // Asked once: the next install does not ask again, whatever is typed.
-        const again = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{}, &.{.{ "CRANE_TEST_INPUT", "y\n" }});
+        // Asked once: the next install does not ask again, whatever is
+        // typed, and names the saved answer instead (queue 323).
+        const again = try f.run(.{ .s = "Linux", .m = "x86_64" }, .file_terminal, &.{"--cli"}, &.{.{ "CRANE_TEST_INPUT", "y\n" }});
         try expectOk(again);
         try testing.expect(std.mem.indexOf(u8, again.stdout, crash_question) == null);
+        const saved = case[1]["crash-reports=".len .. case[1].len - 1];
+        try expectContains(again.stdout, try std.fmt.allocPrint(f.a, "crash reports: {s} (your saved choice; crane-nightly crash-reports on|off changes it)", .{saved}));
         try testing.expectEqualStrings(case[1], (try readSettings(f, "Linux")).?);
+    }
+}
+
+// ---- Components, the menu and the flags that replace it (GitHub #215) ----
+
+/// What the installer prints when it cannot draw its menu and was given no
+/// option: the flags, and examples of the one-liner with them.
+const flag_words = [_][]const u8{ "--components=cli,lib,symbols", "--cli", "--lib", "--symbols", "--crash-reports=on|off", crash_flag_note, "| bash -s -- --cli" };
+
+/// Where crash reports go and what they hold, wherever the choice is
+/// offered ([ruling inst1-5]): the flags' line, the line before the y/N
+/// question, and the menu's lines under its row beside the mark and alone.
+const crash_flag_note = "(to Sentry; no personal data; default off)";
+const crash_note_short = "Crash reports go to Sentry (sentry.io) and hold only the build, OS, crash kind and stack offsets - no URLs, pages, files or identifiers.";
+const crash_note_beside = [_][]const u8{
+    "Sent to the Crane developers' Sentry",
+    "(sentry.io): build, OS, crash kind,",
+    "stack offsets. Never URLs, pages,",
+    "files, environment, location or IDs.",
+    "See crane-nightly crash-reports show",
+};
+const crash_note_alone = [_][]const u8{
+    "Sent to the Crane developers' Sentry (sentry.io): the",
+    "build, OS, crash kind and stack offsets. Never URLs,",
+    "pages, files, environment, location or IDs of you.",
+    "See crane-nightly crash-reports show",
+};
+
+/// The menu's last line: once it is on the terminal, the menu reads keys.
+const menu_ready = "q quits";
+
+const linux_x86: Machine = .{ .s = "Linux", .m = "x86_64" };
+const nightly_dir = "home/.crane/nightly/nightly-2026-12-03";
+
+/// A fixture with the 12-03 nightly published as the release tool does
+/// since 12-08: the program, its symbols and the library, every target.
+fn fullNightly(f: *Fixture) !void {
+    try f.listing(&.{"nightly-2026-12-03"});
+    try f.releaseWith("nightly-2026-12-03", &all_targets, .{ .symbols = true, .library = true });
+}
+
+fn expectNothingInstalled(f: Fixture) !void {
+    try testing.expect(!f.exists("home/.crane"));
+    try testing.expect(!f.exists("home/.local/bin/crane-nightly"));
+}
+
+fn expectLibrary(f: Fixture, dir: []const u8) !void {
+    for ([_][]const u8{ "lib/libcrane.a", "lib/crane-link.txt", "lib/whatwg_snapshot.bin", "include/crane.h", "lib/pkgconfig/crane.pc" }) |rel| {
+        const p = try std.fmt.allocPrint(f.a, "{s}/{s}", .{ dir, rel });
+        if (!f.exists(p)) {
+            std.debug.print("missing {s}\n", .{p});
+            return error.LibraryNotInstalled;
+        }
+    }
+}
+
+test "install: with no option and no terminal it installs nothing and prints the flags to use, with examples (exit 2)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    for ([_]How{ .file, .bash_stdin, .sh_stdin }) |how| {
+        const r = try f.run(linux_x86, how, &.{}, &.{.{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }});
+        try testing.expectEqual(@as(u8, 2), r.code);
+        // Unset; bash, macOS's sh, sets an unset TERM to dumb.
+        if (std.mem.indexOf(u8, r.stderr, "TERM is not set") == null) try expectContains(r.stderr, "TERM is dumb");
+        for (flag_words) |word| try expectContains(r.stderr, word);
+        try expectNothingInstalled(f);
+        // Nothing fetched either.
+        try testing.expect(!f.exists("curl.log"));
+        try f.expectNoTemp();
+    }
+}
+
+test "install: a terminal that cannot draw the menu (TERM=dumb, CI set, a window under 60x20, no /dev/tty) gets the flags instead, and nothing is installed" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const cases = [_]struct { t: Terminal, env: []const [2][]const u8, why: []const u8 }{
+        .{ .t = .{ .term = "dumb" }, .env = &.{}, .why = "TERM is dumb" },
+        .{ .t = .{}, .env = &.{.{ "CI", "true" }}, .why = "CI is set" },
+        .{ .t = .{ .rows = 10, .cols = 40 }, .env = &.{}, .why = "40x10" },
+        .{ .t = .{ .rows = 30, .cols = 59 }, .env = &.{}, .why = "59x30" },
+    };
+    for (cases) |case| {
+        const r = try f.runTerminal(linux_x86, &.{}, case.env, case.t);
+        try testing.expectEqual(@as(u8, 2), r.code);
+        try expectContains(r.screen, case.why);
+        for (flag_words) |word| try expectContains(r.screen, word);
+        try testing.expect(std.mem.indexOf(u8, r.screen, menu_ready) == null);
+        try expectNothingInstalled(f);
+        try expectSameTerminal(r);
+    }
+    // No terminal at all (`docker run` without -t, ssh without one): a
+    // session of its own has no /dev/tty. util-linux's setsid(1) makes one.
+    if (builtin.os.tag != .linux) return;
+    const env = try f.environ(linux_x86, &.{.{ "TERM", "xterm-256color" }});
+    const result = std.process.run(f.a, testing.io, .{ .argv = &.{ "setsid", "-w", "/bin/sh", fixtures.install_script }, .environ_map = &env }) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    try testing.expectEqual(@as(u8, 2), switch (result.term) {
+        .exited => |c| c,
+        else => 255,
+    });
+    try expectContains(result.stderr, "/dev/tty");
+    for (flag_words) |word| try expectContains(result.stderr, word);
+    try expectNothingInstalled(f);
+}
+
+test "install: --lib installs the C library alone - libcrane.a, crane.h, the link line and a pkg-config file made from it - checked against the library's own SHA256SUMS.txt, and names its paths" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const r = try f.run(linux_x86, .file, &.{"--lib"}, &.{.{ "CRANE_TEST_CURL_LOG", f.path("curl.log") }});
+    try expectOk(r);
+    try expectLibrary(f, nightly_dir);
+    try testing.expect(!f.exists(nightly_dir ++ "/bin"));
+    try testing.expect(!f.exists("home/.local/bin/crane-nightly"));
+    try testing.expectEqualStrings("nightly-2026-12-03", try f.linkTarget("home/.crane/nightly/current"));
+    const pc = try f.tmp.dir.readFileAlloc(testing.io, nightly_dir ++ "/lib/pkgconfig/crane.pc", f.a, .limited(1 << 16));
+    try expectContains(pc, try std.fmt.allocPrint(f.a, "prefix={s}\n", .{f.path(nightly_dir)}));
+    try expectContains(pc, "libdir=${prefix}/lib\n");
+    try expectContains(pc, "includedir=${prefix}/include\n");
+    try expectContains(pc, "Name: crane\n");
+    try expectContains(pc, "Version: 2026.12.03\n");
+    try expectContains(pc, "Cflags: -I${includedir}\n");
+    try expectContains(pc, "Libs: -L${libdir} -lcrane -lm\n");
+    try expectContains(r.stdout, try std.fmt.allocPrint(f.a, "export PKG_CONFIG_PATH=\"{s}:$PKG_CONFIG_PATH\"\n", .{f.path("home/.crane/nightly/current/lib/pkgconfig")}));
+    try expectContains(r.stdout, f.path("home/.crane/nightly/current/lib/libcrane.a"));
+    try expectContains(r.stdout, f.path("home/.crane/nightly/current/include/crane.h"));
+    var checked = false;
+    for (try f.curlCalls()) |call| {
+        if (std.mem.indexOf(u8, call, "libcrane-nightly-2026-12-03/SHA256SUMS.txt") != null) checked = true;
+    }
+    try testing.expect(checked);
+    try f.expectNoTemp();
+}
+
+test "install: --symbols puts the program's debug information beside it, where a crash's backtrace looks for it (a macOS dSYM, a Linux .debug)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const cases = [_]struct { machine: Machine, debug: []const u8 }{
+        .{ .machine = .{ .s = "Darwin", .m = "arm64" }, .debug = "bin/crane-nightly.dSYM/Contents/Resources/DWARF/crane-nightly" },
+        .{ .machine = linux_x86, .debug = "bin/crane-nightly.debug" },
+    };
+    for (cases) |case| {
+        var f: Fixture = try .init(arena.allocator());
+        defer f.deinit();
+        try fullNightly(&f);
+        try expectOk(try f.run(case.machine, .file, &.{ "--cli", "--symbols" }, &.{}));
+        try testing.expect(f.exists(try std.fmt.allocPrint(f.a, "{s}/{s}", .{ nightly_dir, case.debug })));
+        try testing.expect(f.exists(nightly_dir ++ "/bin/crane-nightly"));
+        try testing.expect(f.exists("home/.local/bin/crane-nightly"));
+        try testing.expect(!f.exists(nightly_dir ++ "/lib"));
+    }
+}
+
+test "install: --components=cli,lib,symbols installs all three, as --cli --lib --symbols does; an unknown component is refused" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    for ([_][]const []const u8{ &.{"--components=cli,lib,symbols"}, &.{ "--components", "symbols,lib,cli" }, &.{ "--cli", "--lib", "--symbols" } }) |args| {
+        var f: Fixture = try .init(arena.allocator());
+        defer f.deinit();
+        try fullNightly(&f);
+        try expectOk(try f.run(linux_x86, .file, args, &.{}));
+        try expectLibrary(f, nightly_dir);
+        try testing.expect(f.exists(nightly_dir ++ "/bin/crane-nightly.debug"));
+        try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+    }
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const bad = try f.run(linux_x86, .file, &.{"--components=cli,frobs"}, &.{});
+    try testing.expect(bad.code != 0);
+    try expectContains(bad.stderr, "frobs");
+    try expectNothingInstalled(f);
+}
+
+test "install: components add to their nightly's directory; a newer nightly holds only what is chosen, and without the program the crane-nightly link goes, with a line; --rollback brings it back" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try f.listing(&.{ "nightly-2026-12-02", "nightly-2026-12-03" });
+    for ([_][]const u8{ "nightly-2026-12-02", "nightly-2026-12-03" }) |tag| try f.releaseWith(tag, &all_targets, .{ .symbols = true, .library = true });
+    try expectOk(try f.run(linux_x86, .file, &.{ "--cli", "--version", "nightly-2026-12-02" }, &.{}));
+    // The library for the same nightly joins its program.
+    try expectOk(try f.run(linux_x86, .file, &.{ "--lib", "--version", "nightly-2026-12-02" }, &.{}));
+    try expectLibrary(f, "home/.crane/nightly/nightly-2026-12-02");
+    try testing.expectEqualStrings("crane-nightly 2026-12-02 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+    // A newer nightly, the library alone: no program there, so no link.
+    const r = try f.run(linux_x86, .file, &.{"--lib"}, &.{});
+    try expectOk(r);
+    try expectLibrary(f, nightly_dir);
+    try testing.expect(!f.exists(nightly_dir ++ "/bin"));
+    try testing.expectEqualStrings("nightly-2026-12-03", try f.linkTarget("home/.crane/nightly/current"));
+    try testing.expectEqualStrings("nightly-2026-12-02", try f.linkTarget("home/.crane/nightly/previous"));
+    try testing.expect(!f.exists("home/.local/bin/crane-nightly"));
+    try expectContains(r.stdout, try std.fmt.allocPrint(f.a, "removed {s}", .{f.path("home/.local/bin/crane-nightly")}));
+    try expectContains(r.stdout, "--rollback");
+    // --rollback: the nightly with the program again, linked.
+    try expectOk(try f.run(linux_x86, .file, &.{"--rollback"}, &.{}));
+    try testing.expectEqualStrings("crane-nightly 2026-12-02 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+}
+
+test "install: a nightly published without a library or symbols (those before 2026-12-08) refuses the one asked for by name, and installs nothing" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try f.listing(&.{"nightly-2026-12-03"});
+    try f.release("nightly-2026-12-03", &all_targets, "crane-nightly");
+    const lib = try f.run(linux_x86, .file, &.{ "--cli", "--lib" }, &.{});
+    try testing.expect(lib.code != 0);
+    try expectContains(lib.stderr, "libcrane-nightly-2026-12-03");
+    try expectNothingInstalled(f);
+    const symbols = try f.run(linux_x86, .file, &.{ "--cli", "--symbols" }, &.{});
+    try testing.expect(symbols.code != 0);
+    try expectContains(symbols.stderr, "debug symbols");
+    try expectNothingInstalled(f);
+    try f.expectNoTemp();
+}
+
+test "install: a library whose SHA-256 is not its release's SHA256SUMS.txt's is refused, and nothing is installed" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const asset = "releases/libcrane-nightly-2026-12-03/libcrane-nightly-2026-12-03-linux-x86_64.tar.gz";
+    const bytes = try f.tmp.dir.readFileAlloc(testing.io, asset, f.a, .limited(1 << 20));
+    bytes[bytes.len - 1] ^= 0xff;
+    try f.tmp.dir.writeFile(testing.io, .{ .sub_path = asset, .data = bytes });
+    const r = try f.run(linux_x86, .file, &.{ "--cli", "--lib" }, &.{});
+    try testing.expect(r.code != 0);
+    try expectContains(r.stderr, "SHA-256");
+    try testing.expect(!f.exists(nightly_dir));
+    try testing.expect(!f.exists("home/.local/bin/crane-nightly"));
+    try f.expectNoTemp();
+}
+
+test "install: --list names what each nightly holds; --uninstall removes every component" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    try expectOk(try f.run(linux_x86, .file, &.{"--components=cli,lib,symbols"}, &.{}));
+    const listed = try f.run(linux_x86, .file, &.{"--list"}, &.{});
+    try expectOk(listed);
+    try expectContains(listed.stdout, "nightly-2026-12-03 (current): program, library, debug symbols\n");
+    try expectOk(try f.run(linux_x86, .file, &.{"--uninstall"}, &.{}));
+    try expectNothingInstalled(f);
+}
+
+test "install: with flags, a saved crash-report choice is named in one line (queue 323)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    _ = try oneNightly(&f);
+    const settings = settingsFile(f, "Linux");
+    try std.Io.Dir.cwd().createDirPath(testing.io, std.fs.path.dirname(settings).?);
+    try std.Io.Dir.cwd().writeFile(testing.io, .{ .sub_path = settings, .data = "crash-reports=on\n" });
+    const r = try f.run(linux_x86, .file, &.{"--cli"}, &.{});
+    try expectOk(r);
+    try expectContains(r.stdout, "crash reports: on (your saved choice; crane-nightly crash-reports on|off changes it)\n");
+    try testing.expectEqualStrings("crash-reports=on\n", (try readSettings(f, "Linux")).?);
+}
+
+test "install: a C program builds against the installed library with pkg-config alone, and runs (when cc, ar and pkg-config are installed)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    const io = testing.io;
+    var tools: std.process.Environ.Map = .init(f.a);
+    try tools.put("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin");
+    try tools.put("HOME", f.path("home"));
+    const have = try std.process.run(f.a, io, .{ .argv = &.{ "/bin/sh", "-c", "command -v cc && command -v ar && command -v pkg-config" }, .environ_map = &tools });
+    if (have.term != .exited or have.term.exited != 0) return error.SkipZigTest;
+    // A static library standing in for libcrane.a: the one function the
+    // fixture crane.h declares.
+    try f.tmp.dir.createDirPath(io, "c");
+    try f.tmp.dir.writeFile(io, .{ .sub_path = "c/crane.c", .data = "const char *crane_fixture_answer(void) { return \"ran 42\"; }\n" });
+    try f.tmp.dir.writeFile(io, .{ .sub_path = "c/app.c", .data = "#include <stdio.h>\n#include \"crane.h\"\nint main(void) { puts(crane_fixture_answer()); return 0; }\n" });
+    const build = try std.process.run(f.a, io, .{ .argv = &.{ "/bin/sh", "-c", "cd \"$1\" && cc -c crane.c -o crane.o && ar rcs libcrane.a crane.o", "sh", f.path("c") }, .environ_map = &tools });
+    if (build.term != .exited or build.term.exited != 0) {
+        std.debug.print("cc/ar:\n{s}{s}\n", .{ build.stdout, build.stderr });
+        return error.FixtureLibraryFailed;
+    }
+    try f.listing(&.{"nightly-2026-12-03"});
+    try f.releaseWith("nightly-2026-12-03", &.{"linux-x86_64"}, .{ .library = true, .library_archive = f.path("c/libcrane.a"), .link_line = "-lm" });
+    const r = try f.run(linux_x86, .file, &.{"--lib"}, &.{});
+    try expectOk(r);
+    // The PKG_CONFIG_PATH line the installer printed, as a person pastes it.
+    const start = (std.mem.indexOf(u8, r.stdout, "export PKG_CONFIG_PATH=") orelse return error.NoPkgConfigLine);
+    const line = r.stdout[start .. std.mem.indexOfScalarPos(u8, r.stdout, start, '\n') orelse r.stdout.len];
+    const compile = try std.process.run(f.a, io, .{
+        .argv = &.{ "/bin/sh", "-c", try std.fmt.allocPrint(f.a, "{s} && cd \"$1\" && cc app.c $(pkg-config --cflags --libs crane) -o app && ./app", .{line}), "sh", f.path("c") },
+        .environ_map = &tools,
+    });
+    if (compile.term != .exited or compile.term.exited != 0) {
+        std.debug.print("compile:\n{s}{s}\n", .{ compile.stdout, compile.stderr });
+        return error.ConsumerFailed;
+    }
+    try testing.expectEqualStrings("ran 42\n", compile.stdout);
+}
+
+test "install: on a terminal with no option, the menu - the logo, the nightly, the three components with their sizes, the crash-report row; Enter installs what is checked, the program by default" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const r = try f.runTerminal(linux_x86, &.{}, &.{}, .{ .steps = &.{.{ .wait = menu_ready, .keys = "\r" }} });
+    try testing.expectEqual(@as(u8, 0), r.code);
+    for ([_][]const u8{ "C R A N E", "nightly-2026-12-03", "linux-x86_64", "> [x] Program", "  [ ] Library", "  [ ] Debug symbols", "  [ ] Crash reports", "not set" }) |word| try expectContains(r.screen, word);
+    for ([_][]const u8{ "crane-nightly-2026-12-03-linux-x86_64.tar.gz", "crane-nightly-2026-12-03-linux-x86_64-symbols.tar.gz" }) |asset| {
+        const st = try f.tmp.dir.statFile(testing.io, try std.fmt.allocPrint(f.a, "releases/nightly-2026-12-03/{s}", .{asset}), .{});
+        try expectContains(r.screen, try f.sizeText(st.size));
+    }
+    try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+    try testing.expect(!f.exists(nightly_dir ++ "/lib"));
+    // The row was shown: that is the one time it is asked; off unless checked.
+    try testing.expectEqualStrings("crash-reports=off\n", (try readSettings(f, "Linux")).?);
+    // Drawn on the alternate screen with the cursor hidden; both undone, and
+    // the terminal's settings as they were.
+    try expectContains(r.screen, "\x1b[?1049h\x1b[?25l");
+    const hidden = std.mem.lastIndexOf(u8, r.screen, "\x1b[?25l").?;
+    try testing.expect(std.mem.indexOfPos(u8, r.screen, hidden, "\x1b[?25h") != null);
+    try testing.expect(std.mem.indexOfPos(u8, r.screen, hidden, "\x1b[?1049l") != null);
+    try expectSameTerminal(r);
+}
+
+test "install: in the menu, Space and the arrow keys choose: the library without the program" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const r = try f.runTerminal(linux_x86, &.{}, &.{}, .{ .steps = &.{
+        .{ .wait = menu_ready, .keys = " " },
+        .{ .wait = "> [ ] Program", .keys = "\x1b[B" },
+        .{ .wait = "> [ ] Library", .keys = " " },
+        .{ .wait = "> [x] Library", .keys = "\r" },
+    } });
+    try testing.expectEqual(@as(u8, 0), r.code);
+    try expectLibrary(f, nightly_dir);
+    try testing.expect(!f.exists(nightly_dir ++ "/bin"));
+    try testing.expect(!f.exists("home/.local/bin/crane-nightly"));
+    try expectSameTerminal(r);
+}
+
+test "install: in the menu j and k move too; q cancels with nothing installed (exit 1), the terminal restored" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const r = try f.runTerminal(linux_x86, &.{}, &.{}, .{ .steps = &.{
+        .{ .wait = menu_ready, .keys = "j" },
+        .{ .wait = "> [ ] Library", .keys = "k" },
+        .{ .wait = "> [x] Program", .keys = "q" },
+    } });
+    try testing.expectEqual(@as(u8, 1), r.code);
+    try expectNothingInstalled(f);
+    try testing.expectEqual(@as(?[]const u8, null), try readSettings(f, "Linux"));
+    try expectSameTerminal(r);
+    const hidden = std.mem.lastIndexOf(u8, r.screen, "\x1b[?25l").?;
+    try testing.expect(std.mem.indexOfPos(u8, r.screen, hidden, "\x1b[?25h") != null);
+    try f.expectNoTemp();
+}
+
+test "install: Ctrl-C in the menu installs nothing and restores the terminal (stty -g before == after)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const r = try f.runTerminal(linux_x86, &.{}, &.{}, .{ .steps = &.{.{ .wait = menu_ready, .keys = "\x03" }} });
+    try testing.expectEqual(@as(u8, 130), r.code);
+    try expectNothingInstalled(f);
+    try testing.expect(r.before.len > 0);
+    try expectSameTerminal(r);
+    const hidden = std.mem.lastIndexOf(u8, r.screen, "\x1b[?25l").?;
+    try testing.expect(std.mem.indexOfPos(u8, r.screen, hidden, "\x1b[?25h") != null);
+    try testing.expect(std.mem.indexOfPos(u8, r.screen, hidden, "\x1b[?1049l") != null);
+    try f.expectNoTemp();
+}
+
+test "install: the menu checks what the current nightly holds, and its crash-report row saves what it shows" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    try expectOk(try f.run(linux_x86, .file, &.{"--components=cli,lib"}, &.{}));
+    const r = try f.runTerminal(linux_x86, &.{}, &.{}, .{ .steps = &.{
+        .{ .wait = "  [x] Library", .keys = "jjj" },
+        .{ .wait = "> [ ] Crash reports", .keys = " " },
+        .{ .wait = "> [x] Crash reports", .keys = "\r" },
+    } });
+    try testing.expectEqual(@as(u8, 0), r.code);
+    try testing.expectEqualStrings("crash-reports=on\n", (try readSettings(f, "Linux")).?);
+    try expectLibrary(f, nightly_dir);
+    try testing.expect(f.exists("home/.local/bin/crane-nightly"));
+    try testing.expect(!f.exists(nightly_dir ++ "/bin/crane-nightly.debug"));
+}
+
+test "install: on a capable terminal a selection flag skips the menu; --version alone shows it for that nightly" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try f.listing(&.{ "nightly-2026-12-02", "nightly-2026-12-03" });
+    for ([_][]const u8{ "nightly-2026-12-02", "nightly-2026-12-03" }) |tag| try f.releaseWith(tag, &all_targets, .{ .symbols = true, .library = true });
+    const flags = try f.runTerminal(linux_x86, &.{ "--cli", "--crash-reports=off" }, &.{}, .{});
+    try testing.expectEqual(@as(u8, 0), flags.code);
+    try testing.expect(std.mem.indexOf(u8, flags.screen, menu_ready) == null);
+    try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+    const menu = try f.runTerminal(linux_x86, &.{ "--version", "nightly-2026-12-02" }, &.{}, .{ .steps = &.{.{ .wait = menu_ready, .keys = "\r" }} });
+    try testing.expectEqual(@as(u8, 0), menu.code);
+    try expectContains(menu.screen, "nightly-2026-12-02");
+    try testing.expectEqualStrings("crane-nightly 2026-12-02 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+}
+
+test "install: in the menu a component the nightly lacks says so and cannot be checked" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try f.listing(&.{"nightly-2026-12-03"});
+    try f.release("nightly-2026-12-03", &all_targets, "crane-nightly");
+    const r = try f.runTerminal(linux_x86, &.{}, &.{}, .{ .steps = &.{
+        .{ .wait = menu_ready, .keys = "j" },
+        .{ .wait = "> [ ] Library", .keys = " " },
+        .{ .wait = "not published for nightly-2026-12-03", .keys = "\r" },
+    } });
+    try testing.expectEqual(@as(u8, 0), r.code);
+    try testing.expect(!f.exists(nightly_dir ++ "/lib"));
+    try testing.expectEqualStrings("crane-nightly 2026-12-03 (fixture linux-x86_64)", try f.launch("home/.local/bin/crane-nightly"));
+}
+
+test "install: from 80x24 the mark settles beside the menu, once (CRANE_NO_ANIMATION: at rest); below 80x24 the menu has no mark" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const quit: []const Step = &.{.{ .wait = menu_ready, .keys = "q" }};
+    // Each of the settle's 30 frames is drawn from the top-left corner.
+    const settled = try f.runTerminal(linux_x86, &.{}, &.{}, .{ .steps = quit, .animate = true });
+    try testing.expectEqual(@as(u8, 1), settled.code);
+    try testing.expectEqual(@as(usize, 30), std.mem.count(u8, settled.screen, "\x1b[1;1H"));
+    try expectContains(settled.screen, "-==-");
+    for ([_][]const u8{ "C R A N E", "The browser, minus the pixels.", "nightly-2026-12-03" }) |word| try expectContains(settled.screen, word);
+    // Under the crash-report row, beside the mark: where reports go and
+    // what they hold ([ruling inst1-5]), each line whole in the column.
+    for (crash_note_beside) |line| try expectContains(settled.screen, line);
+    const still = try f.runTerminal(linux_x86, &.{}, &.{.{ "CRANE_NO_ANIMATION", "1" }}, .{ .steps = quit });
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, still.screen, "\x1b[1;1H"));
+    try expectContains(still.screen, "-==-");
+    for ([_]Terminal{ .{ .rows = 24, .cols = 79, .steps = quit }, .{ .rows = 23, .cols = 80, .steps = quit }, .{ .rows = 20, .cols = 60, .steps = quit } }) |t| {
+        const small = try f.runTerminal(linux_x86, &.{}, &.{}, t);
+        try testing.expectEqual(@as(u8, 1), small.code);
+        try testing.expect(std.mem.indexOf(u8, small.screen, "\x1b[1;1H") == null);
+        try testing.expect(std.mem.indexOf(u8, small.screen, "-==-") == null);
+        for ([_][]const u8{ "C R A N E", "> [x] Program", "  [ ] Crash reports" }) |word| try expectContains(small.screen, word);
+        for (crash_note_alone) |line| try expectContains(small.screen, line);
+        try expectSameTerminal(small);
+    }
+}
+
+test "install: the menu's colours - 24-bit with COLORTERM=truecolor, the 256-colour ramp, the light ramp on a light background, none with NO_COLOR" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var f: Fixture = try .init(arena.allocator());
+    defer f.deinit();
+    try fullNightly(&f);
+    const cases = [_]struct { env: []const [2][]const u8, mark: ?[]const u8, selected: []const u8 }{
+        .{ .env = &.{.{ "COLORTERM", "truecolor" }}, .mark = "38;2;232;230;224m@", .selected = "\x1b[38;2;143;184;240m> [x] Program" },
+        .{ .env = &.{}, .mark = "38;5;254m@", .selected = "\x1b[38;5;111m> [x] Program" },
+        .{ .env = &.{ .{ "COLORTERM", "truecolor" }, .{ "COLORFGBG", "0;15" } }, .mark = "38;2;26;27;30m@", .selected = "\x1b[7m> [x] Program" },
+        .{ .env = &.{.{ "NO_COLOR", "1" }}, .mark = null, .selected = "\x1b[7m> [x] Program" },
+    };
+    for (cases) |case| {
+        const r = try f.runTerminal(linux_x86, &.{}, case.env, .{ .steps = &.{.{ .wait = menu_ready, .keys = "q" }} });
+        try testing.expectEqual(@as(u8, 1), r.code);
+        try expectContains(r.screen, case.selected);
+        if (case.mark) |sgr| try expectContains(r.screen, sgr) else try testing.expect(std.mem.indexOf(u8, r.screen, "38;") == null);
     }
 }
 

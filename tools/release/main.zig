@@ -125,7 +125,7 @@ const window_common = @import("window_common");
 const nightly_hold = @import("release_nightly_hold");
 const Channel = @import("crane_channel").Channel;
 
-const repo_slug = "zig-whatwg/crane";
+const repo_slug = notes_text.repo_slug;
 const repo_url = "https://github.com/" ++ repo_slug ++ ".git";
 const engine_version = "15.7.112.43";
 
@@ -543,7 +543,7 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
         .short_sha = short_sha,
         .staging = staging,
         .chosen = chosen.items,
-        .done_note = try std.fmt.allocPrint(c.arena, "{s}: done with this host", .{tag}),
+        .done_note = try nightly_hold.doneNote(c.arena, tag, c.dry_run),
     };
     const failed = phases.run(nr.runner(), builders.items);
     if (failed != 0) {
@@ -931,7 +931,7 @@ const Holds = struct { here: bool = false, mac: bool = false };
 /// the nightly: an ALERT says a window may start in front of its builds
 /// there.
 fn holdQueue(c: *Context, tag: []const u8, held: *bool, where: nightly_hold.Where) void {
-    const args = nightly_hold.holdArgs(c.arena, tag) catch return;
+    const args = nightly_hold.holdArgs(c.arena, tag, c.dry_run) catch return;
     if (c.keeper(where, args)) |_| {
         held.* = true;
     } else |err| switch (where) {
@@ -945,7 +945,7 @@ fn holdQueue(c: *Context, tag: []const u8, held: *bool, where: nightly_hold.Wher
 fn releaseQueue(c: *Context, held: *bool, where: nightly_hold.Where, note: []const u8) void {
     if (!held.*) return;
     held.* = false;
-    c.keeper(where, &nightly_hold.unholdArgs(note)) catch {};
+    c.keeper(where, &nightly_hold.unholdArgs(note, c.dry_run)) catch {};
 }
 
 fn releaseQueues(c: *Context, holds: *Holds, note: []const u8) void {
@@ -1123,7 +1123,8 @@ fn slotExec(c: *Context, args: []const []const u8) !u8 {
 /// `ci-hook started|completed`: the GitHub Actions runner's job hooks
 /// (ACTIONS_RUNNER_HOOK_JOB_STARTED / _COMPLETED in ~/actions-runner/.env,
 /// written by install-runner). Every job on the runner holds a pool build
-/// slot for its whole length, whatever its workflow defines: GitHub runs a
+/// slot for its whole length - the reserved CI slot, ~/crane-slots/ci
+/// (pool_slot.zig, queue 282) - whatever its workflow defines: GitHub runs a
 /// workflow as the run's commit defines it, so a re-run of a run queued
 /// before the workflow took a slot would otherwise run unslotted (main's
 /// ruling, 2026-11-28). The holder is the job's Runner.Worker, which lives
@@ -1147,11 +1148,13 @@ fn ciHook(c: *Context, phase: []const u8) !u8 {
         // Run as the job's first step after the hook: the hook's slot is
         // this job's already; a second would nest (main, 12:43 PM ET).
         const slot = if (try pool_slot.liveSlotNamed(c.arena, c.io, host, name)) |n| held: {
-            c.log.line("ci-hook: the runner's job hook holds build slot {d} for {s} already: taking none", .{ n, name });
+            c.log.line("ci-hook: the runner's job hook holds build slot {s} for {s} already: taking none", .{ try pool_slot.slotName(c.arena, n), name });
             break :held n;
         } else (try pool_slot.claimAs(c.arena, c.io, host, c.env, name, worker, c.log)).slot orelse return 0;
+        // The reserved CI slot is `ci` (queue 282): CRANE_POOL_SLOT=ci.
+        const slot_name = try pool_slot.slotName(c.arena, slot);
         for ([_][]const u8{ "GITHUB_ENV", "GITHUB_OUTPUT" }) |file| if (c.env.get(file)) |path| {
-            const line = if (std.mem.eql(u8, file, "GITHUB_ENV")) try std.fmt.allocPrint(c.arena, "{s}={d}\n", .{ pool_slot.env_slot, slot }) else try std.fmt.allocPrint(c.arena, "slot={d}\n", .{slot});
+            const line = if (std.mem.eql(u8, file, "GITHUB_ENV")) try std.fmt.allocPrint(c.arena, "{s}={s}\n", .{ pool_slot.env_slot, slot_name }) else try std.fmt.allocPrint(c.arena, "slot={s}\n", .{slot_name});
             appendFile(c.io, path, line) catch |err| c.log.line("ci-hook: {s}: {t}; the job finds its slot by the holder's name", .{ file, err });
         };
         return 0;
@@ -1429,12 +1432,22 @@ fn libraryConsumerCheck(c: *Context, t: targets.Target, repo: []const u8, out: [
     const link_text = try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ root, "lib", "crane-link.txt" }), a, .limited(64 << 10));
     const exe = try std.fs.path.join(a, &.{ root, "c-consumer" });
     var argv: std.ArrayList([]const u8) = .empty;
+    var linker: []const u8 = "cc";
     switch (t.builder) {
         .macos => {
             const arch = if (std.mem.startsWith(u8, t.zig_target, "aarch64")) "arm64" else "x86_64";
             try argv.appendSlice(a, &.{ "cc", "-arch", arch, try std.fmt.allocPrint(a, "-mmacosx-version-min={s}", .{targets.macos_floor}) });
         },
-        .linux => {
+        // The host's own C compiler, as a user links it (GitHub #225: zig cc
+        // adds libm by itself, so the check passed while gcc/GNU ld failed
+        // the published line). A target this host's cc does not build for
+        // (linux-arm64 here: no aarch64 C toolchain, only the runtime
+        // libraries qemu needs) is linked with zig cc, and the log says so.
+        .linux => if (t.run == .native) {
+            try argv.append(a, "cc");
+        } else {
+            c.log.line("{s}: library consumer linked with zig cc: no {s} C toolchain on this host (the link line is the native target's code)", .{ t.name, t.zig_target });
+            linker = "zig cc";
             try argv.appendSlice(a, try c.paths.root.zigEnv(a));
             try argv.appendSlice(a, &.{ c.zig, "cc", "-target", t.zig_target, try std.fmt.allocPrint(a, "-mcpu={s}", .{t.cpu}) });
         },
@@ -1467,7 +1480,7 @@ fn libraryConsumerCheck(c: *Context, t: targets.Target, repo: []const u8, out: [
         c.log.line("{s}: library consumer printed {s}, not ran 42", .{ t.name, answer });
         return error.LibraryConsumer;
     }
-    c.log.line("{s}: library consumer: linked lib/libcrane.a + crane-link.txt ({s}) alone, ran 42", .{ t.name, std.mem.trim(u8, link_text, " \t\r\n") });
+    c.log.line("{s}: library consumer: linked lib/libcrane.a + crane-link.txt ({s}) alone with {s}, ran 42", .{ t.name, std.mem.trim(u8, link_text, " \t\r\n"), linker });
 }
 
 /// One of the night's pre-releases on GitHub (`series`: the CLI's, with its

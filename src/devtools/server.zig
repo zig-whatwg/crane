@@ -334,11 +334,20 @@ pub const Server = struct {
     }
 
     /// Every context's door, in a slice of `allocator` (the devtools thread):
-    /// where a browser session's held requests are (F3c2c).
+    /// where a browser session's held worker requests are (F3c2c).
     pub fn contextDoors(self: *Server, allocator: Allocator) Allocator.Error![]const *worker_relay.WorkerDoor {
         const doors = try allocator.alloc(*worker_relay.WorkerDoor, self.contexts.items.len);
         for (self.contexts.items, doors) |c, *d| d.* = c.door;
         return doors;
+    }
+
+    /// Every context's BrowserSide, in a slice of `allocator` (the devtools
+    /// thread, whose contexts hold them): where a browser session's held page
+    /// requests are (F3c2d).
+    pub fn contextSides(self: *Server, allocator: Allocator) Allocator.Error![]const *BrowserSide {
+        const sides = try allocator.alloc(*BrowserSide, self.contexts.items.len);
+        for (self.contexts.items, sides) |c, *d| d.* = c.side;
+        return sides;
     }
 
     /// Chrome's DevToolsActivePort file: the port, then the browser
@@ -1158,8 +1167,8 @@ pub const Server = struct {
         if (session.kind == .browser and fetch_interception.browserEnabled(self.browser_fetch, session)) {
             // Door by door, so nothing is allocated here: the first call
             // removes the entry, each one lets go in its door's workers.
-            fetch_interception.disableBrowser(self.browser_fetch, &.{}, session);
-            for (self.contexts.items) |c| fetch_interception.disableBrowser(self.browser_fetch, &[_]*worker_relay.WorkerDoor{c.door}, session);
+            fetch_interception.disableBrowser(self.browser_fetch, &.{}, &.{}, session);
+            for (self.contexts.items) |c| fetch_interception.disableBrowser(self.browser_fetch, &[_]*worker_relay.WorkerDoor{c.door}, &[_]*BrowserSide{c.side}, session);
         }
         // A worker session's half detaches on its worker's thread, after the
         // session's own tasks (one channel); the task takes the devtools

@@ -62,9 +62,22 @@ curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bas
 crane-nightly --version
 ```
 
-The [installer](install) finds the newest nightly, picks the archive for this machine (macOS or Linux, arm64 or x86_64; an x86_64 shell under Rosetta gets the arm64 build), names the archive and its size before downloading it (with curl's progress bar on a terminal), checks it against the nightly's `SHA256SUMS.txt`, unpacks it into `~/.crane/nightly/<tag>/` and links `~/.local/bin/crane-nightly` to it. It never touches a `crane`. When `~/.local/bin` is not on your PATH it prints the line to add; `--modify-path` adds it to your shell's startup file instead. It needs only `sh`, `curl`, `tar` and `sha256sum` or `shasum`; on any other OS or architecture it says what it found and points to [Building from source](#building-from-source).
+On a terminal the [installer](install) opens a menu: Crane's mark, settling as it does on the website, beside a checklist of the nightly's three parts - the program (checked), the C library and the debug symbols, each with its download size - and whether to send crash reports (to the Crane developers' Sentry, with no personal data: under the row it says what a report holds and never holds; see [Crash reports](#crash-reports)). Arrows or `j`/`k` move, Space checks, Enter installs, `q` quits. It finds the newest nightly, picks the assets for this machine (macOS or Linux, arm64 or x86_64; an x86_64 shell under Rosetta gets the arm64 build), names each and its size before downloading it (with curl's progress bar on a terminal), checks each against its release's `SHA256SUMS.txt` before installing any, and puts them in `~/.crane/nightly/<tag>/`:
 
-Options go after `bash -s --` (`curl -fsSL .../install | bash -s -- --version nightly-2026-12-03`): `--version <tag>` installs that nightly, `--bin-dir <dir>` links somewhere else, `--list` shows what is installed, `--rollback` returns to the nightly before the current one (kept until the next install), and `--uninstall` removes the nightlies and the link. `CRANE_INSTALL_DIR` moves `~/.crane/nightly`.
+- the program, `bin/crane-nightly`, linked as `~/.local/bin/crane-nightly` (it never touches a `crane`);
+- the C library (from the `libcrane-<tag>` release): `lib/libcrane.a`, `include/crane.h`, `lib/crane-link.txt`, `lib/whatwg_snapshot.bin`, and `lib/pkgconfig/crane.pc`, which the installer writes from `crane-link.txt`; it prints the `PKG_CONFIG_PATH` line to add (`~/.crane/nightly/current/lib/pkgconfig`), after which `cc app.c $(pkg-config --cflags --libs crane)` builds a C program against it;
+- the debug symbols, beside the program in `bin/` (`crane-nightly.dSYM` on macOS, `crane-nightly.debug` on Linux), where a crash's backtrace finds them.
+
+When `~/.local/bin` is not on your PATH it prints the line to add; `--modify-path` adds it to your shell's startup file instead. It needs only `sh`, `curl`, `tar` and `sha256sum` or `shasum` (and `stty` for the menu); on any other OS or architecture it says what it found and points to [Building from source](#building-from-source).
+
+Flags choose instead of the menu, for CI, Docker and plain terminals; options go after `bash -s --`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --cli
+curl -fsSL https://raw.githubusercontent.com/zig-whatwg/crane/main/install | bash -s -- --components=cli,lib,symbols --crash-reports=off
+```
+
+`--components=cli,lib,symbols` (or `--cli`, `--lib`, `--symbols`, which combine) and `--crash-reports=on|off` skip the menu. With no option and no terminal that can draw the menu (no `/dev/tty`, `TERM` unset or `dumb`, `CI` set, or a window under 60x20) the installer installs nothing and prints these flags (exit status 2). `--version <tag>` installs that nightly and `--bin-dir <dir>` links somewhere else (on a terminal the menu still opens; without one, these install the program), `--list` shows what is installed and what each nightly holds, `--rollback` returns to the nightly before the current one (kept until the next install), and `--uninstall` removes the nightlies, every part, and the link. Parts add to their nightly: `--lib` for the nightly you have installs the library beside its program. `CRANE_INSTALL_DIR` moves `~/.crane/nightly`.
 
 By hand:
 
@@ -87,7 +100,7 @@ The debug information is optional: `tar -xzf crane-$tag-$target-symbols.tar.gz` 
 
 ### Embedding Crane from C
 
-The `libcrane-<tag>` release has `libcrane-<tag>-<target>.tar.gz` for each target. `lib/libcrane.a` is one self-contained static library - Crane, its JavaScript engine, the engine's C++ runtime and the C libraries above - so a C program links nothing else of Crane's; it keeps its debug information, so it is large. `lib/crane-link.txt` holds the system libraries and frameworks to link beside it, `lib/whatwg_snapshot.bin` the engine's startup snapshot (pass its path as `snapshot_path`, [`include/crane.h`](include/crane.h)), and `include/crane.h` the API:
+The `libcrane-<tag>` release has `libcrane-<tag>-<target>.tar.gz` for each target. `lib/libcrane.a` is one self-contained static library - Crane, its JavaScript engine, the engine's C++ runtime and the C libraries above - so a C program links nothing else of Crane's; it keeps its debug information, so it is large. `lib/crane-link.txt` holds the system libraries and frameworks to link beside it (on Linux, glibc's `-lm -lpthread -ldl -lrt` too: a system `cc` links only what it is told), `lib/whatwg_snapshot.bin` the engine's startup snapshot (pass its path as `snapshot_path`, [`include/crane.h`](include/crane.h)), and `include/crane.h` the API:
 
 ```bash
 tag=libcrane-nightly-2026-12-08 target=linux-x86_64
@@ -95,7 +108,7 @@ tar -xzf $tag-$target.tar.gz
 cc app.c -I$tag-$target/include $tag-$target/lib/libcrane.a $(cat $tag-$target/lib/crane-link.txt) -o app
 ```
 
-[`examples/c-consumer/main.c`](examples/c-consumer/main.c) loads a page and prints `ran 42`; the nightly links and runs it against every library asset before it publishes one.
+[`examples/c-consumer/main.c`](examples/c-consumer/main.c) loads a page and prints `ran 42`; the nightly links and runs it against every library asset before it publishes one, with the system's own `cc` (`linux-arm64`, which the release host has no C toolchain for, with `zig cc`).
 
 #### macOS: "Apple could not verify ... is free of malware"
 
@@ -223,7 +236,7 @@ Each entry is one header line (the time in UTC, the process id, the binary, its 
 
 The browser console (`repl`) keeps the same record in the same file: a console built for a channel appends to that channel's crash log, and its entries' header lines name `repl` where the CLI's name `crane`. `repl --smoke-crash` makes a deliberate crash of the console.
 
-**Sending crash reports (opt-in, off by default).** Nothing leaves your machine unless you turn this on. The installer asks once, on your terminal: "Send crash reports to the Crane developers? [y/N]". With no terminal it does not ask, and the answer is no; `--crash-reports=on|off` answers without asking. Afterwards, `crane crash-reports on`, `off`, `status` or `show` changes it, says what applies, or prints exactly what would be sent. `CRANE_CRASH_REPORTS=0` turns it off whatever the settings say. One setting covers every channel (release and nightly), in `~/Library/Application Support/Crane/settings` on macOS and `$XDG_CONFIG_HOME/crane/settings` (default `~/.config/crane/settings`) on Linux. The console honours it too.
+**Sending crash reports (opt-in, off by default).** Nothing leaves your machine unless you turn this on. The installer asks once, on your terminal: its menu's crash-reports row (unchecked, "not set", until you check it), or, when flags chose what to install, "Send crash reports to the Crane developers? [y/N]". Both say first that reports go to Sentry and what they hold, and `--help` names it beside `--crash-reports`. With no terminal it does not ask, and the answer is no; `--crash-reports=on|off` answers without asking. Once answered, each install names the saved choice instead of asking again. Afterwards, `crane crash-reports on`, `off`, `status` or `show` changes it, says what applies, or prints exactly what would be sent. `CRANE_CRASH_REPORTS=0` turns it off whatever the settings say. One setting covers every channel (release and nightly), in `~/Library/Application Support/Crane/settings` on macOS and `$XDG_CONFIG_HOME/crane/settings` (default `~/.config/crane/settings`) on Linux. The console honours it too.
 
 When it is on, a crash still writes its entry to the crash log first. Then a separate, short-lived process sends one report to the Crane developers' crash service (Sentry), with a short timeout, and the crashed process does not wait for it. That process inherits only what it needs from Crane's environment: the home and settings directories, `CRANE_CRASH_REPORTS`, and the proxy variables (`https_proxy`, `http_proxy`, `all_proxy`, `no_proxy`, in either case), so a report goes out wherever Crane itself can reach. A report that could not be sent (offline, say) is sent the next time Crane starts. A report holds only:
 - the binary, its version, commit, build, channel, OS and architecture;

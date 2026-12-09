@@ -195,16 +195,21 @@ test "a claim on another process's behalf: its pid is the holder, and only a rel
     defer lines.text.deinit(testing.allocator);
     const worker = std.posix.getppid(); // alive: stands in for Runner.Worker
     const held = try pool_slot.claimAs(a, testing.io, h.host, &env, "ci-46161194646", worker, &lines);
-    try testing.expectEqual(@as(?u32, 1), held.slot);
-    const holder = try h.read("crane-slots/1/holder");
+    // A CI job's slot is the reserved one (queue 282, GitHub #13).
+    try testing.expectEqual(@as(?u32, pool_slot.ci_slot), held.slot);
+    const holder = try h.read("crane-slots/ci/holder");
     try testing.expect(std.mem.startsWith(u8, holder, try std.fmt.allocPrint(a, "{d} ci-46161194646 ", .{worker})));
+    try testing.expect(std.mem.indexOf(u8, lines.text.items, "ci-46161194646 holds build slot ci") != null);
     // Found again from its name and holder, as the completed hook finds it.
     const again = (try pool_slot.heldBy(a, testing.io, h.host, "ci-46161194646", worker)).?;
-    try testing.expectEqual(@as(?u32, 1), again.slot);
+    try testing.expectEqual(@as(?u32, pool_slot.ci_slot), again.slot);
     try testing.expect(again.t1 > 0);
     try testing.expect(try pool_slot.heldBy(a, testing.io, h.host, "ci-46161194646", worker + 1) == null);
     pool_slot.release(a, testing.io, h.host, again, &lines);
-    try testing.expect(!h.exists("crane-slots/1"));
+    try testing.expect(!h.exists("crane-slots/ci"));
+    const waits = try h.read("crane-waits.log");
+    try testing.expect(std.mem.indexOf(u8, waits, "slot mirror=ci-46161194646 slot=ci waited=") != null);
+    try testing.expect(std.mem.indexOf(u8, waits, "slot-release mirror=ci-46161194646 slot=ci held=") != null);
 }
 
 test "a job's steps inherit the slot its runner hook holds: a live holder named for the run" {
@@ -223,6 +228,95 @@ test "a job's steps inherit the slot its runner hook holds: a live holder named 
     try env.put("GITHUB_RUN_ID", "46170211407");
     try h.write("crane-slots/3/holder", std.fmt.comptimePrint("{d} ci-46170211407 epoch=1\n", .{dead_pid}));
     try testing.expect(try pool_slot.inherited(a, testing.io, h.host, &env) == null);
+    // The reserved CI slot (queue 282), where the hook's claim goes now.
+    try h.write("crane-slots/ci/holder", try std.fmt.allocPrint(a, "{d} ci-46170211407 epoch=1\n", .{std.posix.getppid()}));
+    try testing.expectEqualStrings("the CI runner's job hook (slot ci)", (try pool_slot.inherited(a, testing.io, h.host, &env)).?);
+    try testing.expectEqual(@as(?u32, pool_slot.ci_slot), try pool_slot.liveSlotNamed(a, testing.io, h.host, "ci-46170211407"));
+}
+
+// The reserved CI slot (queue 282, GitHub #13, [ruling infra1-10]): a CI
+// job's claim (holder `ci-<run id>`) takes ~/crane-slots/ci, outside
+// ~/crane-max-jobs, so the runner never takes one of the lanes' build slots
+// nor waits behind their builds; it holds no FIFO ticket (a lane waiter
+// never counts it as ahead); it still waits out a timed window, and a
+// window's drain still waits for it (crane-wq.sh drain_holds reads every
+// ~/crane-slots entry). Every other claim - the nightly's own among them -
+// takes the numbered slots exactly as before.
+
+test "a CI job's claim takes the reserved slot ci even while every numbered slot is busy" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    try h.write("crane-max-jobs", "1");
+    try h.write("crane-slots/1/holder", try std.fmt.allocPrint(a, "{d} lane-l epoch=1\n", .{std.posix.getppid()}));
+    const took = try h.attempt("ci-48018512245", "10.1");
+    try testing.expect(took == .took);
+    try testing.expectEqual(pool_slot.ci_slot, took.took);
+    const holder = try h.read("crane-slots/ci/holder");
+    try testing.expect(std.mem.startsWith(u8, holder, try std.fmt.allocPrint(a, "{d} ci-48018512245 epoch=", .{pool_slot.ownPid()})));
+    try testing.expect(std.mem.startsWith(u8, try h.read("crane-slots/1/holder"), try std.fmt.allocPrint(a, "{d} lane-l ", .{std.posix.getppid()})));
+    // A second CI claim while a live one holds it waits, naming the holder.
+    const second = try h.attempt("ci-1", "11.1");
+    try testing.expect(second == .wait);
+    try testing.expect(std.mem.indexOf(u8, second.wait, "the reserved CI slot is held by ci-48018512245") != null);
+}
+
+test "the nightly's own claim never takes the reserved CI slot: with every numbered slot busy it waits" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    try h.write("crane-max-jobs", "1");
+    try h.write("crane-slots/1/holder", try std.fmt.allocPrint(a, "{d} lane-l epoch=1\n", .{std.posix.getppid()}));
+    const waits = try h.attempt("nightly-linux-x86_64", "10.1");
+    try testing.expect(waits == .wait);
+    try testing.expectEqualStrings("1 of 1 build slots busy, 0 waiting ahead", waits.wait);
+    try testing.expect(!h.exists("crane-slots/ci"));
+}
+
+test "a CI job still waits out a timed window, and holds no FIFO ticket before or after" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    try h.write("crane-max-jobs", "1");
+    const mine = try std.fmt.allocPrint(a, "100.{d}", .{pool_slot.ownPid()});
+    try h.write("crane-pool-closed", "x-l 2026-12-08 09:33 UTC QUEUE ab window\n");
+    const closed = try pool_slot.waitStep(a, testing.io, h.host, "ci-48018512245", mine, pool_slot.ownPid(), 1_000);
+    try testing.expect(closed == .wait);
+    try testing.expect(std.mem.indexOf(u8, closed.wait, "closed for a timed window: x-l") != null);
+    try testing.expect(!h.exists("crane-slots/ci"));
+    try h.tmp.dir.deleteFile(testing.io, "crane-pool-closed");
+    // Open, with a lane build waiting for the one numbered slot: the CI job
+    // takes its own slot and no ticket, so the lane build is not behind it.
+    const open = try pool_slot.waitStep(a, testing.io, h.host, "ci-48018512245", mine, pool_slot.ownPid(), 1_000);
+    try testing.expect(open == .took);
+    try testing.expectEqual(pool_slot.ci_slot, open.took);
+    try testing.expect(!h.exists(try std.fmt.allocPrint(a, "crane-slotq/{s}", .{mine})));
+    const lane = try std.fmt.allocPrint(a, "200.{d}", .{pool_slot.ownPid()});
+    const lane_took = try h.attempt("lane-l", lane);
+    try testing.expect(lane_took == .took);
+    try testing.expectEqual(@as(u32, 1), lane_took.took);
+}
+
+test "a dead CI holder's reserved slot is reclaimed" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    try h.write("crane-slots/ci/holder", std.fmt.comptimePrint("{d} ci-1 epoch=1\n", .{dead_pid}));
+    const took = try h.attempt("ci-2", "10.1");
+    try testing.expect(took == .took);
+    try testing.expectEqual(pool_slot.ci_slot, took.took);
+    try testing.expect(std.mem.startsWith(u8, try h.read("crane-slots/ci/holder"), try std.fmt.allocPrint(a, "{d} ci-2 ", .{pool_slot.ownPid()})));
+}
+
+test "a slot's name: ci for the reserved CI slot, else its number" {
+    var h: Home = try .init();
+    defer h.deinit();
+    const a = h.arena.allocator();
+    try testing.expectEqualStrings("ci", try pool_slot.slotName(a, pool_slot.ci_slot));
+    try testing.expectEqualStrings("3", try pool_slot.slotName(a, 3));
+    try testing.expect(pool_slot.isCiName("ci-48018512245"));
+    try testing.expect(!pool_slot.isCiName("nightly-linux-x86_64"));
+    try testing.expect(!pool_slot.isCiName("cil-l"));
 }
 
 test "/proc/<pid>/stat: the command name, parentheses and spaces in it included, and the parent pid" {
@@ -275,13 +369,13 @@ test "a waiter holds no ticket while a window holds the host, so the drain canno
     const path = try std.fmt.allocPrint(a, "crane-slotq/{s}", .{mine});
     try h.write(path, ""); // it was waiting when the drain began
     try h.write("crane-pool-closed", "wq-drain 2026-11-28 21:18 UTC drain for prescan2-l2\n");
-    const closed = try pool_slot.waitStep(a, testing.io, h.host, "ci-46191589666", mine, pool_slot.ownPid(), 1_000);
+    const closed = try pool_slot.waitStep(a, testing.io, h.host, "nightly-linux-x86_64", mine, pool_slot.ownPid(), 1_000);
     try testing.expect(closed == .wait);
     try testing.expect(std.mem.indexOf(u8, closed.wait, "closed for a timed window") != null);
     try testing.expect(!h.exists(path));
     // The window ends: the same place back, and the slot.
     try h.tmp.dir.deleteFile(testing.io, "crane-pool-closed");
-    const open = try pool_slot.waitStep(a, testing.io, h.host, "ci-46191589666", mine, pool_slot.ownPid(), 1_000);
+    const open = try pool_slot.waitStep(a, testing.io, h.host, "nightly-linux-x86_64", mine, pool_slot.ownPid(), 1_000);
     try testing.expectEqual(@as(u32, 1), open.took);
 }
 

@@ -15,10 +15,14 @@
 //!   ELF - so a build for another OS writes that OS's archive;
 //! - writes the link line the rest needs (`linkLine`): `-l<lib>` for each
 //!   system library, `-framework <name>` for each framework, which the
-//!   release ships as lib/crane-link.txt.
+//!   release ships as lib/crane-link.txt. A glibc target's line also names
+//!   glibc's own split libraries (`glibc_split_libs`, GitHub #225): a Zig
+//!   link adds libm by itself, so the graph never names it, and a system
+//!   cc links only what it is told.
 //!
 //!   bundle_archive --zig=<zig> --out=<archive> --link-line=<file>
-//!                  [--lib=<name>]... [--framework=<name>]... <archive>...
+//!                  --target=<zig triple> [--lib=<name>]... [--framework=<name>]...
+//!                  <archive>...
 //!
 //! std only.
 
@@ -52,13 +56,44 @@ pub fn formatOf(bytes: []const u8) Format {
     return .gnu;
 }
 
-/// The link line a program needs beside the bundled archive: each system
-/// library as -l<name>, then each framework as -framework <name>, in the
-/// order given, each once; one line ending in a newline.
-pub fn linkLine(arena: Allocator, libs: []const []const u8, frameworks: []const []const u8) ![]const u8 {
+/// The OS and ABI tags of a Zig target triple, `<arch>-<os>[.<versions>]-<abi>[.<version>]`
+/// (std.Target.zigTriple), or null for another shape.
+pub fn triple(text: []const u8) ?struct { os: []const u8, abi: []const u8 } {
+    var it = std.mem.splitScalar(u8, text, '-');
+    _ = it.next() orelse return null;
+    const os = it.next() orelse return null;
+    const abi = it.next() orelse return null;
+    if (it.next() != null or os.len == 0 or abi.len == 0) return null;
+    return .{ .os = os[0 .. std.mem.indexOfScalar(u8, os, '.') orelse os.len], .abi = abi[0 .. std.mem.indexOfScalar(u8, abi, '.') orelse abi.len] };
+}
+
+/// glibc's libraries apart from libc itself, which a program linked by a
+/// system cc must name (GitHub #225: the 12-08 linux-x86_64 libcrane failed
+/// a gcc/GNU ld link on libm's nearbyint, pow, atan2...). The build graph
+/// never carries them: Zig's Module.linkSystemLibrary of a C library's own
+/// name (m, pthread, dl, rt, c: std.zig.target.isLibCLibName) only sets
+/// link_libc and records no system library - the kit's image_codecs links
+/// m and its BoringSSL pthread on Linux, and the 12-08 line still held only
+/// -lgcc_s - and a Zig link then adds libc and libm by itself
+/// ([ruling infra2-15]: this rule lives here, with the release's other
+/// per-target facts, not in build.zig or a platform protocol). Before glibc 2.34
+/// - the release's floor is 2.31 - libpthread, libdl and librt are
+/// libraries of their own; from 2.34 they are empty stubs, so naming them
+/// costs nothing there. libm is its own library in every glibc.
+pub const glibc_split_libs = [_][]const u8{ "m", "pthread", "dl", "rt" };
+
+/// The link line a program needs beside the bundled archive, for a target
+/// whose OS and ABI tags are `os` and `abi` (std.Target's names): each
+/// system library as -l<name> - the graph's, then for a glibc target
+/// (linux, an ABI of the gnu family) `glibc_split_libs` - then each
+/// framework as -framework <name>, in the order given, each once; one line
+/// ending in a newline.
+pub fn linkLine(arena: Allocator, os: []const u8, abi: []const u8, libs: []const []const u8, frameworks: []const []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var seen: std.StringHashMapUnmanaged(void) = .empty;
-    for (libs) |l| {
+    const glibc = std.mem.eql(u8, os, "linux") and std.mem.startsWith(u8, abi, "gnu");
+    const all_libs = if (glibc) try std.mem.concat(arena, []const u8, &.{ libs, &glibc_split_libs }) else libs;
+    for (all_libs) |l| {
         if ((try seen.getOrPut(arena, try std.fmt.allocPrint(arena, "l:{s}", .{l}))).found_existing) continue;
         if (out.items.len > 0) try out.append(arena, ' ');
         try out.print(arena, "-l{s}", .{l});
@@ -92,6 +127,7 @@ pub fn main(init: std.process.Init) !u8 {
     var zig: ?[]const u8 = null;
     var out: ?[]const u8 = null;
     var link_out: ?[]const u8 = null;
+    var target: ?[]const u8 = null;
     var libs: std.ArrayList([]const u8) = .empty;
     var frameworks: std.ArrayList([]const u8) = .empty;
     var inputs: std.ArrayList([]const u8) = .empty;
@@ -102,6 +138,8 @@ pub fn main(init: std.process.Init) !u8 {
             out = a["--out=".len..];
         } else if (std.mem.startsWith(u8, a, "--link-line=")) {
             link_out = a["--link-line=".len..];
+        } else if (std.mem.startsWith(u8, a, "--target=")) {
+            target = a["--target=".len..];
         } else if (std.mem.startsWith(u8, a, "--lib=")) {
             try libs.append(arena, a["--lib=".len..]);
         } else if (std.mem.startsWith(u8, a, "--framework=")) {
@@ -111,10 +149,13 @@ pub fn main(init: std.process.Init) !u8 {
             return 2;
         } else try inputs.append(arena, a);
     }
-    if (zig == null or out == null or link_out == null or inputs.items.len == 0) {
-        std.log.err("usage: bundle_archive --zig=<zig> --out=<archive> --link-line=<file> [--lib=<name>]... [--framework=<name>]... <archive>...", .{});
+    const parts = if (target) |t| triple(t) else null;
+    if (zig == null or out == null or link_out == null or parts == null or inputs.items.len == 0) {
+        std.log.err("usage: bundle_archive --zig=<zig> --out=<archive> --link-line=<file> --target=<zig triple> [--lib=<name>]... [--framework=<name>]... <archive>...", .{});
         return 2;
     }
+    const os = parts.?.os;
+    const abi = parts.?.abi;
 
     // The format from the first input (Crane's own archive).
     var head: [64 << 10]u8 = undefined;
@@ -133,6 +174,6 @@ pub fn main(init: std.process.Init) !u8 {
             return 1;
         }
     }
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = link_out.?, .data = try linkLine(arena, libs.items, frameworks.items) });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = link_out.?, .data = try linkLine(arena, os, abi, libs.items, frameworks.items) });
     return 0;
 }

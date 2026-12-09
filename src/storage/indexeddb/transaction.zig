@@ -261,7 +261,7 @@ pub const IDBTransaction = struct {
         for (self.owned_results.items) |*kept| kept.deinit(self.allocator);
         self.owned_results.deinit(self.allocator);
         self.finishServerRecord(null);
-        if (self.rollback_schema) |*schema_map| IDBDatabase.deinitSchema(schema_map, self.allocator);
+        if (self.rollback_schema) |*schema_map| IDBDatabase.deinitSchema(schema_map, self.db.schemaAllocator());
         if (self.rollback_names) |*names| IDBDatabase.deinitNames(self.allocator, names);
         if (self.owns_scope) {
             for (self.scope) |name| self.allocator.free(name);
@@ -426,7 +426,7 @@ pub const IDBTransaction = struct {
         self.db.lockSchema();
         defer self.db.unlockSchema();
         var snapshot = try self.db.cloneSchemaOf(if (self.mode == .versionchange) null else self.scope);
-        errdefer IDBDatabase.deinitSchema(&snapshot, self.allocator);
+        errdefer IDBDatabase.deinitSchema(&snapshot, self.db.schemaAllocator());
         const names = if (self.mode == .versionchange) try self.db.cloneConnectionNames() else null;
         self.rollback_schema = snapshot;
         self.rollback_names = names;
@@ -714,7 +714,7 @@ pub const IDBTransaction = struct {
         // ED 5.7: an upgrade's version becomes the database's when it
         // commits - in its server, with the scheduler record, under its lock.
         if (self.mode == .versionchange and self.server_id == null) self.db.publishVersion();
-        if (self.rollback_schema) |*schema_map| IDBDatabase.deinitSchema(schema_map, self.allocator);
+        if (self.rollback_schema) |*schema_map| IDBDatabase.deinitSchema(schema_map, self.db.schemaAllocator());
         self.rollback_schema = null;
         if (self.rollback_names) |*names| IDBDatabase.deinitNames(self.allocator, names);
         self.rollback_names = null;
@@ -801,7 +801,7 @@ pub const IDBTransaction = struct {
             var handles = self.object_stores.valueIterator();
             while (handles.next()) |handle| self.rollbackStoreHandle(handle.*);
             for (self.retired_stores.items) |handle| self.rollbackStoreHandle(handle);
-            IDBDatabase.deinitSchema(&changed, self.allocator);
+            IDBDatabase.deinitSchema(&changed, self.db.schemaAllocator());
         } else {
             // Disjoint scopes may commit independently. Restore only this
             // transaction's stores, preserving other committed changes.
@@ -814,7 +814,7 @@ pub const IDBTransaction = struct {
                 previous.key_ptr.* = previous.value_ptr.name;
             }
             self.rollback_schema = null;
-            IDBDatabase.deinitSchema(&backup, self.allocator);
+            IDBDatabase.deinitSchema(&backup, self.db.schemaAllocator());
         }
     }
 

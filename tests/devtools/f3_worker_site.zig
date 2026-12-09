@@ -142,6 +142,9 @@ pub const service_import_js = "importScripts('/import.js');\n" ++ service_js;
 pub const import_js = "self.imported = true;";
 
 pub const page_html = "<!doctype html><title>f3</title><p>page";
+/// A page that starts a shared worker whose script is never answered
+/// (`/hang`) as it loads (lane cdp3 3a: its network idleness).
+pub const idle_html = "<!doctype html><title>idle</title><script>new SharedWorker('/hang?idle')</script>";
 pub const json_body = "{\"ok\":true}";
 
 pub const Request = struct {
@@ -294,6 +297,8 @@ pub const Site = struct {
         const Page = struct { status: u16 = 200, reason: []const u8 = "OK", content_type: []const u8 = "text/javascript", body: []const u8 };
         const page: Page = if (std.mem.eql(u8, path, "/page.html") or std.mem.eql(u8, path, "/other/page.html"))
             .{ .content_type = "text/html", .body = page_html }
+        else if (std.mem.eql(u8, path, "/idle.html"))
+            .{ .content_type = "text/html", .body = idle_html }
         else if (std.mem.eql(u8, path, "/dw.js"))
             .{ .body = dedicated_js }
         else if (std.mem.eql(u8, path, "/nested.js"))
