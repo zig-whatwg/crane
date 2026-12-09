@@ -264,16 +264,16 @@ pub const ContactAddress = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_city = @hasDecl(ContactAddressImpl, "get_city"),
-        .get_country = @hasDecl(ContactAddressImpl, "get_country"),
-        .get_dependentLocality = @hasDecl(ContactAddressImpl, "get_dependentLocality"),
-        .get_organization = @hasDecl(ContactAddressImpl, "get_organization"),
-        .get_phone = @hasDecl(ContactAddressImpl, "get_phone"),
-        .get_postalCode = @hasDecl(ContactAddressImpl, "get_postalCode"),
-        .get_recipient = @hasDecl(ContactAddressImpl, "get_recipient"),
-        .get_region = @hasDecl(ContactAddressImpl, "get_region"),
-        .get_sortingCode = @hasDecl(ContactAddressImpl, "get_sortingCode"),
-        .get_addressLine = @hasDecl(ContactAddressImpl, "get_addressLine"),
+        .get_city = false, // ContactAddressImpl.get_city is a NotImplemented stub
+        .get_country = false, // ContactAddressImpl.get_country is a NotImplemented stub
+        .get_dependentLocality = false, // ContactAddressImpl.get_dependentLocality is a NotImplemented stub
+        .get_organization = false, // ContactAddressImpl.get_organization is a NotImplemented stub
+        .get_phone = false, // ContactAddressImpl.get_phone is a NotImplemented stub
+        .get_postalCode = false, // ContactAddressImpl.get_postalCode is a NotImplemented stub
+        .get_recipient = false, // ContactAddressImpl.get_recipient is a NotImplemented stub
+        .get_region = false, // ContactAddressImpl.get_region is a NotImplemented stub
+        .get_sortingCode = false, // ContactAddressImpl.get_sortingCode is a NotImplemented stub
+        .get_addressLine = false, // ContactAddressImpl.get_addressLine is a NotImplemented stub
         .call_toJSON = true,
     };
 };

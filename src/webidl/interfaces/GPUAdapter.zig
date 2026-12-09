@@ -244,9 +244,9 @@ pub const GPUAdapter = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_features = @hasDecl(GPUAdapterImpl, "get_features"),
-        .get_limits = @hasDecl(GPUAdapterImpl, "get_limits"),
-        .get_info = @hasDecl(GPUAdapterImpl, "get_info"),
-        .call_requestDevice = @hasDecl(GPUAdapterImpl, "call_requestDevice"),
+        .get_features = false, // GPUAdapterImpl.get_features is a NotImplemented stub
+        .get_limits = false, // GPUAdapterImpl.get_limits is a NotImplemented stub
+        .get_info = false, // GPUAdapterImpl.get_info is a NotImplemented stub
+        .call_requestDevice = false, // GPUAdapterImpl.call_requestDevice is a NotImplemented stub
     };
 };

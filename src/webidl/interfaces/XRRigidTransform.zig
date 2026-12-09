@@ -251,10 +251,10 @@ pub const XRRigidTransform = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_position = @hasDecl(XRRigidTransformImpl, "get_position"),
-        .get_orientation = @hasDecl(XRRigidTransformImpl, "get_orientation"),
-        .get_matrix = @hasDecl(XRRigidTransformImpl, "get_matrix"),
-        .get_inverse = @hasDecl(XRRigidTransformImpl, "get_inverse"),
+        .get_position = false, // XRRigidTransformImpl.get_position is a NotImplemented stub
+        .get_orientation = false, // XRRigidTransformImpl.get_orientation is a NotImplemented stub
+        .get_matrix = false, // XRRigidTransformImpl.get_matrix is a NotImplemented stub
+        .get_inverse = false, // XRRigidTransformImpl.get_inverse is a NotImplemented stub
         .call_constructor = @hasDecl(XRRigidTransformImpl, "call_constructor"),
     };
 };

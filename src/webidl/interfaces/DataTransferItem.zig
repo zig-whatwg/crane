@@ -219,9 +219,9 @@ pub const DataTransferItem = struct {
     pub const implemented = .{
         .get_kind = @hasDecl(DataTransferItemImpl, "get_kind"),
         .get_type = @hasDecl(DataTransferItemImpl, "get_type"),
-        .call_getAsString = @hasDecl(DataTransferItemImpl, "call_getAsString"),
+        .call_getAsString = false, // DataTransferItemImpl.call_getAsString is a NotImplemented stub
         .call_webkitGetAsEntry = @hasDecl(DataTransferItemImpl, "call_webkitGetAsEntry"),
         .call_getAsFile = @hasDecl(DataTransferItemImpl, "call_getAsFile"),
-        .call_getAsFileSystemHandle = @hasDecl(DataTransferItemImpl, "call_getAsFileSystemHandle"),
+        .call_getAsFileSystemHandle = false, // DataTransferItemImpl.call_getAsFileSystemHandle is a NotImplemented stub
     };
 };

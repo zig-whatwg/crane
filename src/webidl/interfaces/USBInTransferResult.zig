@@ -203,7 +203,7 @@ pub const USBInTransferResult = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_data = @hasDecl(USBInTransferResultImpl, "get_data"),
-        .get_status = @hasDecl(USBInTransferResultImpl, "get_status"),
+        .get_status = false, // USBInTransferResultImpl.get_status is a NotImplemented stub
         .call_constructor = @hasDecl(USBInTransferResultImpl, "call_constructor"),
     };
 };

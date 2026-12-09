@@ -34,5 +34,5 @@ pub fn get_gpu(instance: *runtime.Instance) anyerror!*runtime.Instance {
 /// writes itself. A member is exposed if and only if it does: the Meta
 /// tables keep only these rows (webidl.exposure).
 pub const implemented = .{
-    .get_gpu = @hasDecl(NavigatorGPUImpl, "get_gpu"),
+    .get_gpu = false, // NavigatorGPUImpl.get_gpu is a NotImplemented stub
 };

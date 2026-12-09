@@ -374,14 +374,14 @@ pub const WEBGL_shader_pixel_local_storage = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_framebufferTexturePixelLocalStorageWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_framebufferTexturePixelLocalStorageWEBGL"),
-        .call_endPixelLocalStorageWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_endPixelLocalStorageWEBGL"),
-        .call_isCoherent = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_isCoherent"),
-        .call_framebufferPixelLocalClearValueivWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_framebufferPixelLocalClearValueivWEBGL"),
-        .call_getFramebufferPixelLocalStorageParameterWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_getFramebufferPixelLocalStorageParameterWEBGL"),
-        .call_framebufferPixelLocalClearValuefvWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_framebufferPixelLocalClearValuefvWEBGL"),
-        .call_beginPixelLocalStorageWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_beginPixelLocalStorageWEBGL"),
-        .call_framebufferPixelLocalClearValueuivWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_framebufferPixelLocalClearValueuivWEBGL"),
-        .call_pixelLocalStorageBarrierWEBGL = @hasDecl(WEBGL_shader_pixel_local_storageImpl, "call_pixelLocalStorageBarrierWEBGL"),
+        .call_framebufferTexturePixelLocalStorageWEBGL = false, // WEBGL_shader_pixel_local_storageImpl.call_framebufferTexturePixelLocalStorageWEBGL is a NotImplemented stub
+        .call_endPixelLocalStorageWEBGL = false, // WEBGL_shader_pixel_local_storageImpl.call_endPixelLocalStorageWEBGL is a NotImplemented stub
+        .call_isCoherent = false, // WEBGL_shader_pixel_local_storageImpl.call_isCoherent is a NotImplemented stub
+        .call_framebufferPixelLocalClearValueivWEBGL = false, // WEBGL_shader_pixel_local_storageImpl.call_framebufferPixelLocalClearValueivWEBGL is a NotImplemented stub
+        .call_getFramebufferPixelLocalStorageParameterWEBGL = false, // WEBGL_shader_pixel_local_storageImpl.call_getFramebufferPixelLocalStorageParameterWEBGL is a NotImplemented stub
+        .call_framebufferPixelLocalClearValuefvWEBGL = false, // WEBGL_shader_pixel_local_storageImpl.call_framebufferPixelLocalClearValuefvWEBGL is a NotImplemented stub
+        .call_beginPixelLocalStorageWEBGL = false, // WEBGL_shader_pixel_local_storageImpl.call_beginPixelLocalStorageWEBGL is a NotImplemented stub
+        .call_framebufferPixelLocalClearValueuivWEBGL = false, // WEBGL_shader_pixel_local_storageImpl.call_framebufferPixelLocalClearValueuivWEBGL is a NotImplemented stub
+        .call_pixelLocalStorageBarrierWEBGL = false, // WEBGL_shader_pixel_local_storageImpl.call_pixelLocalStorageBarrierWEBGL is a NotImplemented stub
     };
 };

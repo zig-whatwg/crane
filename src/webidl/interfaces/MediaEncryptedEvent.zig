@@ -208,7 +208,7 @@ pub const MediaEncryptedEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_initDataType = @hasDecl(MediaEncryptedEventImpl, "get_initDataType"),
+        .get_initDataType = false, // MediaEncryptedEventImpl.get_initDataType is a NotImplemented stub
         .get_initData = @hasDecl(MediaEncryptedEventImpl, "get_initData"),
         .call_constructor = @hasDecl(MediaEncryptedEventImpl, "call_constructor"),
     };

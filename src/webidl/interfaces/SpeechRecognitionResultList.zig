@@ -62,7 +62,7 @@ pub const SpeechRecognitionResultList = struct {
         /// the function that runs each. The binding installs indexed and named
         /// property handlers from this table (webidl.SpecialOperations).
         pub const special_operations: webidl.SpecialOperations = .{
-            .indexed_getter = .{ .function = "call_item" },
+            .indexed_getter = .{ .function = "call_item", .implemented = false },
         };
     };
 
@@ -183,7 +183,7 @@ pub const SpeechRecognitionResultList = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(SpeechRecognitionResultListImpl, "get_length"),
-        .call_item = @hasDecl(SpeechRecognitionResultListImpl, "call_item"),
+        .get_length = false, // SpeechRecognitionResultListImpl.get_length is a NotImplemented stub
+        .call_item = false, // SpeechRecognitionResultListImpl.call_item is a NotImplemented stub
     };
 };

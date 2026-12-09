@@ -88,6 +88,6 @@ pub const NavigatorStorageBuckets = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_storageBuckets = @hasDecl(NavigatorStorageBucketsImpl, "get_storageBuckets"),
+        .get_storageBuckets = false, // NavigatorStorageBucketsImpl.get_storageBuckets is a NotImplemented stub
     };
 };

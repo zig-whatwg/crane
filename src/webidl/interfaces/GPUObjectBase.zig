@@ -81,7 +81,7 @@ pub const GPUObjectBase = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_label = @hasDecl(GPUObjectBaseImpl, "get_label"),
-        .set_label = @hasDecl(GPUObjectBaseImpl, "set_label"),
+        .get_label = false, // GPUObjectBaseImpl.get_label is a NotImplemented stub
+        .set_label = false, // GPUObjectBaseImpl.set_label is a NotImplemented stub
     };
 };

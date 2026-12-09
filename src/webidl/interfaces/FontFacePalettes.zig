@@ -191,6 +191,6 @@ pub const FontFacePalettes = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(FontFacePalettesImpl, "get_length"),
+        .get_length = false, // FontFacePalettesImpl.get_length is a NotImplemented stub
     };
 };

@@ -143,12 +143,12 @@ pub const GPURenderCommandsMixin = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_setVertexBuffer = @hasDecl(GPURenderCommandsMixinImpl, "call_setVertexBuffer"),
-        .call_setIndexBuffer = @hasDecl(GPURenderCommandsMixinImpl, "call_setIndexBuffer"),
-        .call_drawIndexedIndirect = @hasDecl(GPURenderCommandsMixinImpl, "call_drawIndexedIndirect"),
-        .call_draw = @hasDecl(GPURenderCommandsMixinImpl, "call_draw"),
-        .call_drawIndexed = @hasDecl(GPURenderCommandsMixinImpl, "call_drawIndexed"),
-        .call_drawIndirect = @hasDecl(GPURenderCommandsMixinImpl, "call_drawIndirect"),
-        .call_setPipeline = @hasDecl(GPURenderCommandsMixinImpl, "call_setPipeline"),
+        .call_setVertexBuffer = false, // GPURenderCommandsMixinImpl.call_setVertexBuffer is a NotImplemented stub
+        .call_setIndexBuffer = false, // GPURenderCommandsMixinImpl.call_setIndexBuffer is a NotImplemented stub
+        .call_drawIndexedIndirect = false, // GPURenderCommandsMixinImpl.call_drawIndexedIndirect is a NotImplemented stub
+        .call_draw = false, // GPURenderCommandsMixinImpl.call_draw is a NotImplemented stub
+        .call_drawIndexed = false, // GPURenderCommandsMixinImpl.call_drawIndexed is a NotImplemented stub
+        .call_drawIndirect = false, // GPURenderCommandsMixinImpl.call_drawIndirect is a NotImplemented stub
+        .call_setPipeline = false, // GPURenderCommandsMixinImpl.call_setPipeline is a NotImplemented stub
     };
 };

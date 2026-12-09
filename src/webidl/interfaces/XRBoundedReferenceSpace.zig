@@ -189,6 +189,6 @@ pub const XRBoundedReferenceSpace = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_boundsGeometry = @hasDecl(XRBoundedReferenceSpaceImpl, "get_boundsGeometry"),
+        .get_boundsGeometry = false, // XRBoundedReferenceSpaceImpl.get_boundsGeometry is a NotImplemented stub
     };
 };

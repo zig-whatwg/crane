@@ -190,7 +190,7 @@ pub const OverconstrainedError = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_constraint = @hasDecl(OverconstrainedErrorImpl, "get_constraint"),
+        .get_constraint = false, // OverconstrainedErrorImpl.get_constraint is a NotImplemented stub
         .call_constructor = @hasDecl(OverconstrainedErrorImpl, "call_constructor"),
     };
 };

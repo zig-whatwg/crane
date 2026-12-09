@@ -208,12 +208,12 @@ pub const RTCSctpTransport = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCSctpTransportImpl, "get_onstatechange")) return try RTCSctpTransportImpl.get_onstatechange(instance);
+        if (comptime !@hasDecl(RTCSctpTransportImpl, "get_onstatechange")) @compileError("RTCSctpTransportImpl.get_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstatechange");
     }
 
     pub fn set_onstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCSctpTransportImpl, "set_onstatechange")) return try RTCSctpTransportImpl.set_onstatechange(instance, value);
+        if (comptime !@hasDecl(RTCSctpTransportImpl, "set_onstatechange")) @compileError("RTCSctpTransportImpl.set_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstatechange", value);
     }
 
@@ -225,9 +225,9 @@ pub const RTCSctpTransport = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_transport = @hasDecl(RTCSctpTransportImpl, "get_transport"),
-        .get_state = @hasDecl(RTCSctpTransportImpl, "get_state"),
-        .get_maxMessageSize = @hasDecl(RTCSctpTransportImpl, "get_maxMessageSize"),
+        .get_transport = false, // RTCSctpTransportImpl.get_transport is a NotImplemented stub
+        .get_state = false, // RTCSctpTransportImpl.get_state is a NotImplemented stub
+        .get_maxMessageSize = false, // RTCSctpTransportImpl.get_maxMessageSize is a NotImplemented stub
         .get_maxChannels = @hasDecl(RTCSctpTransportImpl, "get_maxChannels"),
         .get_onstatechange = true,
         .set_onstatechange = true,

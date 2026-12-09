@@ -224,32 +224,32 @@ pub const Sensor = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onreading(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SensorImpl, "get_onreading")) return try SensorImpl.get_onreading(instance);
+        if (comptime !@hasDecl(SensorImpl, "get_onreading")) @compileError("SensorImpl.get_onreading was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onreading");
     }
 
     pub fn set_onreading(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SensorImpl, "set_onreading")) return try SensorImpl.set_onreading(instance, value);
+        if (comptime !@hasDecl(SensorImpl, "set_onreading")) @compileError("SensorImpl.set_onreading was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onreading", value);
     }
 
     pub fn get_onactivate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SensorImpl, "get_onactivate")) return try SensorImpl.get_onactivate(instance);
+        if (comptime !@hasDecl(SensorImpl, "get_onactivate")) @compileError("SensorImpl.get_onactivate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onactivate");
     }
 
     pub fn set_onactivate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SensorImpl, "set_onactivate")) return try SensorImpl.set_onactivate(instance, value);
+        if (comptime !@hasDecl(SensorImpl, "set_onactivate")) @compileError("SensorImpl.set_onactivate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onactivate", value);
     }
 
     pub fn get_onerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SensorImpl, "get_onerror")) return try SensorImpl.get_onerror(instance);
+        if (comptime !@hasDecl(SensorImpl, "get_onerror")) @compileError("SensorImpl.get_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onerror");
     }
 
     pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SensorImpl, "set_onerror")) return try SensorImpl.set_onerror(instance, value);
+        if (comptime !@hasDecl(SensorImpl, "set_onerror")) @compileError("SensorImpl.set_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onerror", value);
     }
 
@@ -271,8 +271,8 @@ pub const Sensor = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_activated = @hasDecl(SensorImpl, "get_activated"),
-        .get_hasReading = @hasDecl(SensorImpl, "get_hasReading"),
+        .get_activated = false, // SensorImpl.get_activated is a NotImplemented stub
+        .get_hasReading = false, // SensorImpl.get_hasReading is a NotImplemented stub
         .get_timestamp = @hasDecl(SensorImpl, "get_timestamp"),
         .get_onreading = true,
         .set_onreading = true,
@@ -280,7 +280,7 @@ pub const Sensor = struct {
         .set_onactivate = true,
         .get_onerror = true,
         .set_onerror = true,
-        .call_start = @hasDecl(SensorImpl, "call_start"),
-        .call_stop = @hasDecl(SensorImpl, "call_stop"),
+        .call_start = false, // SensorImpl.call_start is a NotImplemented stub
+        .call_stop = false, // SensorImpl.call_stop is a NotImplemented stub
     };
 };

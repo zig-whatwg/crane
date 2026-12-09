@@ -197,9 +197,9 @@ pub const MediaStreamTrackVideoStats = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_deliveredFrames = @hasDecl(MediaStreamTrackVideoStatsImpl, "get_deliveredFrames"),
-        .get_discardedFrames = @hasDecl(MediaStreamTrackVideoStatsImpl, "get_discardedFrames"),
-        .get_totalFrames = @hasDecl(MediaStreamTrackVideoStatsImpl, "get_totalFrames"),
+        .get_deliveredFrames = false, // MediaStreamTrackVideoStatsImpl.get_deliveredFrames is a NotImplemented stub
+        .get_discardedFrames = false, // MediaStreamTrackVideoStatsImpl.get_discardedFrames is a NotImplemented stub
+        .get_totalFrames = false, // MediaStreamTrackVideoStatsImpl.get_totalFrames is a NotImplemented stub
         .call_toJSON = true,
     };
 };

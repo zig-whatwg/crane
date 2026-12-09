@@ -274,13 +274,13 @@ pub const XRView = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_eye = @hasDecl(XRViewImpl, "get_eye"),
-        .get_index = @hasDecl(XRViewImpl, "get_index"),
+        .get_eye = false, // XRViewImpl.get_eye is a NotImplemented stub
+        .get_index = false, // XRViewImpl.get_index is a NotImplemented stub
         .get_recommendedViewportScale = @hasDecl(XRViewImpl, "get_recommendedViewportScale"),
         .get_camera = @hasDecl(XRViewImpl, "get_camera"),
-        .get_isFirstPersonObserver = @hasDecl(XRViewImpl, "get_isFirstPersonObserver"),
+        .get_isFirstPersonObserver = false, // XRViewImpl.get_isFirstPersonObserver is a NotImplemented stub
         .get_projectionMatrix = mixins.XRViewGeometry.implemented.get_projectionMatrix,
         .get_transform = mixins.XRViewGeometry.implemented.get_transform,
-        .call_requestViewportScale = @hasDecl(XRViewImpl, "call_requestViewportScale"),
+        .call_requestViewportScale = false, // XRViewImpl.call_requestViewportScale is a NotImplemented stub
     };
 };

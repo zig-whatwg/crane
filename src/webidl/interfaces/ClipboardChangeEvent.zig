@@ -214,8 +214,8 @@ pub const ClipboardChangeEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_types = @hasDecl(ClipboardChangeEventImpl, "get_types"),
-        .get_changeId = @hasDecl(ClipboardChangeEventImpl, "get_changeId"),
+        .get_types = false, // ClipboardChangeEventImpl.get_types is a NotImplemented stub
+        .get_changeId = false, // ClipboardChangeEventImpl.get_changeId is a NotImplemented stub
         .call_constructor = @hasDecl(ClipboardChangeEventImpl, "call_constructor"),
     };
 };

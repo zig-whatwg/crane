@@ -196,8 +196,8 @@ pub const CSSFunctionDescriptors = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_result = @hasDecl(CSSFunctionDescriptorsImpl, "get_result"),
-        .set_result = @hasDecl(CSSFunctionDescriptorsImpl, "set_result"),
+        .get_result = false, // CSSFunctionDescriptorsImpl.get_result is a NotImplemented stub
+        .set_result = false, // CSSFunctionDescriptorsImpl.set_result is a NotImplemented stub
     };
 
     pub const call_item = CSSStyleDeclaration.call_item;

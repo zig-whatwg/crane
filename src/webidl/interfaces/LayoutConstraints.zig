@@ -227,14 +227,14 @@ pub const LayoutConstraints = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_availableInlineSize = @hasDecl(LayoutConstraintsImpl, "get_availableInlineSize"),
-        .get_availableBlockSize = @hasDecl(LayoutConstraintsImpl, "get_availableBlockSize"),
+        .get_availableInlineSize = false, // LayoutConstraintsImpl.get_availableInlineSize is a NotImplemented stub
+        .get_availableBlockSize = false, // LayoutConstraintsImpl.get_availableBlockSize is a NotImplemented stub
         .get_fixedInlineSize = @hasDecl(LayoutConstraintsImpl, "get_fixedInlineSize"),
         .get_fixedBlockSize = @hasDecl(LayoutConstraintsImpl, "get_fixedBlockSize"),
-        .get_percentageInlineSize = @hasDecl(LayoutConstraintsImpl, "get_percentageInlineSize"),
-        .get_percentageBlockSize = @hasDecl(LayoutConstraintsImpl, "get_percentageBlockSize"),
+        .get_percentageInlineSize = false, // LayoutConstraintsImpl.get_percentageInlineSize is a NotImplemented stub
+        .get_percentageBlockSize = false, // LayoutConstraintsImpl.get_percentageBlockSize is a NotImplemented stub
         .get_blockFragmentationOffset = @hasDecl(LayoutConstraintsImpl, "get_blockFragmentationOffset"),
-        .get_blockFragmentationType = @hasDecl(LayoutConstraintsImpl, "get_blockFragmentationType"),
-        .get_data = @hasDecl(LayoutConstraintsImpl, "get_data"),
+        .get_blockFragmentationType = false, // LayoutConstraintsImpl.get_blockFragmentationType is a NotImplemented stub
+        .get_data = false, // LayoutConstraintsImpl.get_data is a NotImplemented stub
     };
 };

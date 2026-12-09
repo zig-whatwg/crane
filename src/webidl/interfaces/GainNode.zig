@@ -222,7 +222,7 @@ pub const GainNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_gain = @hasDecl(GainNodeImpl, "get_gain"),
+        .get_gain = false, // GainNodeImpl.get_gain is a NotImplemented stub
         .call_constructor = @hasDecl(GainNodeImpl, "call_constructor"),
     };
 };

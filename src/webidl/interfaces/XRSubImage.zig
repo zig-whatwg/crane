@@ -180,6 +180,6 @@ pub const XRSubImage = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_viewport = @hasDecl(XRSubImageImpl, "get_viewport"),
+        .get_viewport = false, // XRSubImageImpl.get_viewport is a NotImplemented stub
     };
 };

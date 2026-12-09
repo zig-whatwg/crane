@@ -434,10 +434,10 @@ pub const SVGPathElement = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_pathLength = @hasDecl(SVGPathElementImpl, "get_pathLength"),
-        .call_getTotalLength = @hasDecl(SVGPathElementImpl, "call_getTotalLength"),
+        .call_getTotalLength = false, // SVGPathElementImpl.call_getTotalLength is a NotImplemented stub
         .call_setPathData = mixins.SVGPathData.implemented.call_setPathData,
         .call_getPathSegmentAtLength = @hasDecl(SVGPathElementImpl, "call_getPathSegmentAtLength"),
         .call_getPathData = mixins.SVGPathData.implemented.call_getPathData,
-        .call_getPointAtLength = @hasDecl(SVGPathElementImpl, "call_getPointAtLength"),
+        .call_getPointAtLength = false, // SVGPathElementImpl.call_getPointAtLength is a NotImplemented stub
     };
 };

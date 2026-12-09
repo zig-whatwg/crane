@@ -201,8 +201,8 @@ pub const IdentityCredentialError = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_error = @hasDecl(IdentityCredentialErrorImpl, "get_error"),
-        .get_url = @hasDecl(IdentityCredentialErrorImpl, "get_url"),
+        .get_error = false, // IdentityCredentialErrorImpl.get_error is a NotImplemented stub
+        .get_url = false, // IdentityCredentialErrorImpl.get_url is a NotImplemented stub
         .call_constructor = @hasDecl(IdentityCredentialErrorImpl, "call_constructor"),
     };
 };

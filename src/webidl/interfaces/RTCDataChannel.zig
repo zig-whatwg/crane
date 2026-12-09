@@ -308,62 +308,62 @@ pub const RTCDataChannel = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onopen(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCDataChannelImpl, "get_onopen")) return try RTCDataChannelImpl.get_onopen(instance);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "get_onopen")) @compileError("RTCDataChannelImpl.get_onopen was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onopen");
     }
 
     pub fn set_onopen(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCDataChannelImpl, "set_onopen")) return try RTCDataChannelImpl.set_onopen(instance, value);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "set_onopen")) @compileError("RTCDataChannelImpl.set_onopen was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onopen", value);
     }
 
     pub fn get_onbufferedamountlow(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCDataChannelImpl, "get_onbufferedamountlow")) return try RTCDataChannelImpl.get_onbufferedamountlow(instance);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "get_onbufferedamountlow")) @compileError("RTCDataChannelImpl.get_onbufferedamountlow was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onbufferedamountlow");
     }
 
     pub fn set_onbufferedamountlow(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCDataChannelImpl, "set_onbufferedamountlow")) return try RTCDataChannelImpl.set_onbufferedamountlow(instance, value);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "set_onbufferedamountlow")) @compileError("RTCDataChannelImpl.set_onbufferedamountlow was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onbufferedamountlow", value);
     }
 
     pub fn get_onerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCDataChannelImpl, "get_onerror")) return try RTCDataChannelImpl.get_onerror(instance);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "get_onerror")) @compileError("RTCDataChannelImpl.get_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onerror");
     }
 
     pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCDataChannelImpl, "set_onerror")) return try RTCDataChannelImpl.set_onerror(instance, value);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "set_onerror")) @compileError("RTCDataChannelImpl.set_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onerror", value);
     }
 
     pub fn get_onclosing(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCDataChannelImpl, "get_onclosing")) return try RTCDataChannelImpl.get_onclosing(instance);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "get_onclosing")) @compileError("RTCDataChannelImpl.get_onclosing was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onclosing");
     }
 
     pub fn set_onclosing(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCDataChannelImpl, "set_onclosing")) return try RTCDataChannelImpl.set_onclosing(instance, value);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "set_onclosing")) @compileError("RTCDataChannelImpl.set_onclosing was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onclosing", value);
     }
 
     pub fn get_onclose(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCDataChannelImpl, "get_onclose")) return try RTCDataChannelImpl.get_onclose(instance);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "get_onclose")) @compileError("RTCDataChannelImpl.get_onclose was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onclose");
     }
 
     pub fn set_onclose(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCDataChannelImpl, "set_onclose")) return try RTCDataChannelImpl.set_onclose(instance, value);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "set_onclose")) @compileError("RTCDataChannelImpl.set_onclose was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onclose", value);
     }
 
     pub fn get_onmessage(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCDataChannelImpl, "get_onmessage")) return try RTCDataChannelImpl.get_onmessage(instance);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "get_onmessage")) @compileError("RTCDataChannelImpl.get_onmessage was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onmessage");
     }
 
     pub fn set_onmessage(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCDataChannelImpl, "set_onmessage")) return try RTCDataChannelImpl.set_onmessage(instance, value);
+        if (comptime !@hasDecl(RTCDataChannelImpl, "set_onmessage")) @compileError("RTCDataChannelImpl.set_onmessage was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onmessage", value);
     }
 
@@ -453,17 +453,17 @@ pub const RTCDataChannel = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_label = @hasDecl(RTCDataChannelImpl, "get_label"),
-        .get_ordered = @hasDecl(RTCDataChannelImpl, "get_ordered"),
+        .get_label = false, // RTCDataChannelImpl.get_label is a NotImplemented stub
+        .get_ordered = false, // RTCDataChannelImpl.get_ordered is a NotImplemented stub
         .get_maxPacketLifeTime = @hasDecl(RTCDataChannelImpl, "get_maxPacketLifeTime"),
         .get_maxRetransmits = @hasDecl(RTCDataChannelImpl, "get_maxRetransmits"),
-        .get_protocol = @hasDecl(RTCDataChannelImpl, "get_protocol"),
-        .get_negotiated = @hasDecl(RTCDataChannelImpl, "get_negotiated"),
+        .get_protocol = false, // RTCDataChannelImpl.get_protocol is a NotImplemented stub
+        .get_negotiated = false, // RTCDataChannelImpl.get_negotiated is a NotImplemented stub
         .get_id = @hasDecl(RTCDataChannelImpl, "get_id"),
-        .get_readyState = @hasDecl(RTCDataChannelImpl, "get_readyState"),
-        .get_bufferedAmount = @hasDecl(RTCDataChannelImpl, "get_bufferedAmount"),
-        .get_bufferedAmountLowThreshold = @hasDecl(RTCDataChannelImpl, "get_bufferedAmountLowThreshold"),
-        .set_bufferedAmountLowThreshold = @hasDecl(RTCDataChannelImpl, "set_bufferedAmountLowThreshold"),
+        .get_readyState = false, // RTCDataChannelImpl.get_readyState is a NotImplemented stub
+        .get_bufferedAmount = false, // RTCDataChannelImpl.get_bufferedAmount is a NotImplemented stub
+        .get_bufferedAmountLowThreshold = false, // RTCDataChannelImpl.get_bufferedAmountLowThreshold is a NotImplemented stub
+        .set_bufferedAmountLowThreshold = false, // RTCDataChannelImpl.set_bufferedAmountLowThreshold is a NotImplemented stub
         .get_onopen = true,
         .set_onopen = true,
         .get_onbufferedamountlow = true,
@@ -476,10 +476,10 @@ pub const RTCDataChannel = struct {
         .set_onclose = true,
         .get_onmessage = true,
         .set_onmessage = true,
-        .get_binaryType = @hasDecl(RTCDataChannelImpl, "get_binaryType"),
-        .set_binaryType = @hasDecl(RTCDataChannelImpl, "set_binaryType"),
-        .get_priority = @hasDecl(RTCDataChannelImpl, "get_priority"),
-        .call_send = webidl.exposure.overloadSet("RTCDataChannel", "send", .{ @hasDecl(RTCDataChannelImpl, "call_send"), @hasDecl(RTCDataChannelImpl, "call_send__1"), @hasDecl(RTCDataChannelImpl, "call_send__2"), @hasDecl(RTCDataChannelImpl, "call_send__3") }),
-        .call_close = @hasDecl(RTCDataChannelImpl, "call_close"),
+        .get_binaryType = false, // RTCDataChannelImpl.get_binaryType is a NotImplemented stub
+        .set_binaryType = false, // RTCDataChannelImpl.set_binaryType is a NotImplemented stub
+        .get_priority = false, // RTCDataChannelImpl.get_priority is a NotImplemented stub
+        .call_send = webidl.exposure.overloadSet("RTCDataChannel", "send", .{ false, @hasDecl(RTCDataChannelImpl, "call_send__1"), @hasDecl(RTCDataChannelImpl, "call_send__2"), @hasDecl(RTCDataChannelImpl, "call_send__3") }),
+        .call_close = false, // RTCDataChannelImpl.call_close is a NotImplemented stub
     };
 };

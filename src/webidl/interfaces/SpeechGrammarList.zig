@@ -66,7 +66,7 @@ pub const SpeechGrammarList = struct {
         /// the function that runs each. The binding installs indexed and named
         /// property handlers from this table (webidl.SpecialOperations).
         pub const special_operations: webidl.SpecialOperations = .{
-            .indexed_getter = .{ .function = "call_item" },
+            .indexed_getter = .{ .function = "call_item", .implemented = false },
         };
     };
 
@@ -232,10 +232,10 @@ pub const SpeechGrammarList = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(SpeechGrammarListImpl, "get_length"),
-        .call_addFromString = @hasDecl(SpeechGrammarListImpl, "call_addFromString"),
-        .call_addFromUri = @hasDecl(SpeechGrammarListImpl, "call_addFromUri"),
-        .call_item = @hasDecl(SpeechGrammarListImpl, "call_item"),
+        .get_length = false, // SpeechGrammarListImpl.get_length is a NotImplemented stub
+        .call_addFromString = false, // SpeechGrammarListImpl.call_addFromString is a NotImplemented stub
+        .call_addFromUri = false, // SpeechGrammarListImpl.call_addFromUri is a NotImplemented stub
+        .call_item = false, // SpeechGrammarListImpl.call_item is a NotImplemented stub
         .call_constructor = @hasDecl(SpeechGrammarListImpl, "call_constructor"),
     };
 };

@@ -246,16 +246,16 @@ pub const WebTransportDatagramDuplexStream = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_readable = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_readable"),
-        .get_maxDatagramSize = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_maxDatagramSize"),
-        .get_incomingMaxAge = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_incomingMaxAge"),
-        .set_incomingMaxAge = @hasDecl(WebTransportDatagramDuplexStreamImpl, "set_incomingMaxAge"),
-        .get_outgoingMaxAge = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_outgoingMaxAge"),
-        .set_outgoingMaxAge = @hasDecl(WebTransportDatagramDuplexStreamImpl, "set_outgoingMaxAge"),
-        .get_incomingMaxBufferedDatagrams = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_incomingMaxBufferedDatagrams"),
-        .set_incomingMaxBufferedDatagrams = @hasDecl(WebTransportDatagramDuplexStreamImpl, "set_incomingMaxBufferedDatagrams"),
-        .get_outgoingMaxBufferedDatagrams = @hasDecl(WebTransportDatagramDuplexStreamImpl, "get_outgoingMaxBufferedDatagrams"),
-        .set_outgoingMaxBufferedDatagrams = @hasDecl(WebTransportDatagramDuplexStreamImpl, "set_outgoingMaxBufferedDatagrams"),
-        .call_createWritable = @hasDecl(WebTransportDatagramDuplexStreamImpl, "call_createWritable"),
+        .get_readable = false, // WebTransportDatagramDuplexStreamImpl.get_readable is a NotImplemented stub
+        .get_maxDatagramSize = false, // WebTransportDatagramDuplexStreamImpl.get_maxDatagramSize is a NotImplemented stub
+        .get_incomingMaxAge = false, // hidden: WebTransportDatagramDuplexStreamImpl.set_incomingMaxAge is a NotImplemented stub
+        .set_incomingMaxAge = false, // WebTransportDatagramDuplexStreamImpl.set_incomingMaxAge is a NotImplemented stub
+        .get_outgoingMaxAge = false, // hidden: WebTransportDatagramDuplexStreamImpl.set_outgoingMaxAge is a NotImplemented stub
+        .set_outgoingMaxAge = false, // WebTransportDatagramDuplexStreamImpl.set_outgoingMaxAge is a NotImplemented stub
+        .get_incomingMaxBufferedDatagrams = false, // WebTransportDatagramDuplexStreamImpl.get_incomingMaxBufferedDatagrams is a NotImplemented stub
+        .set_incomingMaxBufferedDatagrams = false, // WebTransportDatagramDuplexStreamImpl.set_incomingMaxBufferedDatagrams is a NotImplemented stub
+        .get_outgoingMaxBufferedDatagrams = false, // WebTransportDatagramDuplexStreamImpl.get_outgoingMaxBufferedDatagrams is a NotImplemented stub
+        .set_outgoingMaxBufferedDatagrams = false, // WebTransportDatagramDuplexStreamImpl.set_outgoingMaxBufferedDatagrams is a NotImplemented stub
+        .call_createWritable = false, // WebTransportDatagramDuplexStreamImpl.call_createWritable is a NotImplemented stub
     };
 };

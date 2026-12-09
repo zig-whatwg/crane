@@ -180,6 +180,6 @@ pub const CrossOriginStorageManager = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getFileHandle = @hasDecl(CrossOriginStorageManagerImpl, "call_getFileHandle"),
+        .call_getFileHandle = false, // CrossOriginStorageManagerImpl.call_getFileHandle is a NotImplemented stub
     };
 };

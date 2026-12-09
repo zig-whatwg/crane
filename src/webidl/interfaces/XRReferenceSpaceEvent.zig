@@ -239,7 +239,7 @@ pub const XRReferenceSpaceEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_referenceSpace = @hasDecl(XRReferenceSpaceEventImpl, "get_referenceSpace"),
+        .get_referenceSpace = false, // XRReferenceSpaceEventImpl.get_referenceSpace is a NotImplemented stub
         .get_transform = @hasDecl(XRReferenceSpaceEventImpl, "get_transform"),
         .call_constructor = @hasDecl(XRReferenceSpaceEventImpl, "call_constructor"),
     };

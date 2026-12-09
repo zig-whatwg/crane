@@ -272,16 +272,16 @@ pub const StorageAccessHandle = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_sessionStorage = @hasDecl(StorageAccessHandleImpl, "get_sessionStorage"),
-        .get_localStorage = @hasDecl(StorageAccessHandleImpl, "get_localStorage"),
-        .get_indexedDB = @hasDecl(StorageAccessHandleImpl, "get_indexedDB"),
-        .get_locks = @hasDecl(StorageAccessHandleImpl, "get_locks"),
-        .get_caches = @hasDecl(StorageAccessHandleImpl, "get_caches"),
-        .call_getDirectory = @hasDecl(StorageAccessHandleImpl, "call_getDirectory"),
-        .call_BroadcastChannel = @hasDecl(StorageAccessHandleImpl, "call_BroadcastChannel"),
-        .call_SharedWorker = @hasDecl(StorageAccessHandleImpl, "call_SharedWorker"),
-        .call_createObjectURL = @hasDecl(StorageAccessHandleImpl, "call_createObjectURL"),
-        .call_estimate = @hasDecl(StorageAccessHandleImpl, "call_estimate"),
-        .call_revokeObjectURL = @hasDecl(StorageAccessHandleImpl, "call_revokeObjectURL"),
+        .get_sessionStorage = false, // StorageAccessHandleImpl.get_sessionStorage is a NotImplemented stub
+        .get_localStorage = false, // StorageAccessHandleImpl.get_localStorage is a NotImplemented stub
+        .get_indexedDB = false, // StorageAccessHandleImpl.get_indexedDB is a NotImplemented stub
+        .get_locks = false, // StorageAccessHandleImpl.get_locks is a NotImplemented stub
+        .get_caches = false, // StorageAccessHandleImpl.get_caches is a NotImplemented stub
+        .call_getDirectory = false, // StorageAccessHandleImpl.call_getDirectory is a NotImplemented stub
+        .call_BroadcastChannel = false, // StorageAccessHandleImpl.call_BroadcastChannel is a NotImplemented stub
+        .call_SharedWorker = false, // StorageAccessHandleImpl.call_SharedWorker is a NotImplemented stub
+        .call_createObjectURL = false, // StorageAccessHandleImpl.call_createObjectURL is a NotImplemented stub
+        .call_estimate = false, // StorageAccessHandleImpl.call_estimate is a NotImplemented stub
+        .call_revokeObjectURL = false, // StorageAccessHandleImpl.call_revokeObjectURL is a NotImplemented stub
     };
 };

@@ -113,8 +113,8 @@ pub const PowerfulFeatureObserver = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_initialPermissionStatus = @hasDecl(PowerfulFeatureObserverImpl, "get_initialPermissionStatus"),
-        .get_permissionStatus = @hasDecl(PowerfulFeatureObserverImpl, "get_permissionStatus"),
+        .get_initialPermissionStatus = false, // PowerfulFeatureObserverImpl.get_initialPermissionStatus is a NotImplemented stub
+        .get_permissionStatus = false, // PowerfulFeatureObserverImpl.get_permissionStatus is a NotImplemented stub
         .get_onpromptaction = true,
         .set_onpromptaction = true,
         .get_onpromptdismiss = true,

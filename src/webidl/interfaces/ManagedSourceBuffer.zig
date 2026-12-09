@@ -187,12 +187,12 @@ pub const ManagedSourceBuffer = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onbufferedchange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(ManagedSourceBufferImpl, "get_onbufferedchange")) return try ManagedSourceBufferImpl.get_onbufferedchange(instance);
+        if (comptime !@hasDecl(ManagedSourceBufferImpl, "get_onbufferedchange")) @compileError("ManagedSourceBufferImpl.get_onbufferedchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onbufferedchange");
     }
 
     pub fn set_onbufferedchange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(ManagedSourceBufferImpl, "set_onbufferedchange")) return try ManagedSourceBufferImpl.set_onbufferedchange(instance, value);
+        if (comptime !@hasDecl(ManagedSourceBufferImpl, "set_onbufferedchange")) @compileError("ManagedSourceBufferImpl.set_onbufferedchange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onbufferedchange", value);
     }
 

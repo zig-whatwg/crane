@@ -202,8 +202,8 @@ pub const LayoutChild = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_styleMap = @hasDecl(LayoutChildImpl, "get_styleMap"),
-        .call_intrinsicSizes = @hasDecl(LayoutChildImpl, "call_intrinsicSizes"),
-        .call_layoutNextFragment = @hasDecl(LayoutChildImpl, "call_layoutNextFragment"),
+        .get_styleMap = false, // LayoutChildImpl.get_styleMap is a NotImplemented stub
+        .call_intrinsicSizes = false, // LayoutChildImpl.call_intrinsicSizes is a NotImplemented stub
+        .call_layoutNextFragment = false, // LayoutChildImpl.call_layoutNextFragment is a NotImplemented stub
     };
 };

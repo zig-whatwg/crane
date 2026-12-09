@@ -196,9 +196,9 @@ pub const VisibilityStateEntry = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(VisibilityStateEntryImpl, "get_name"),
-        .get_entryType = @hasDecl(VisibilityStateEntryImpl, "get_entryType"),
-        .get_startTime = @hasDecl(VisibilityStateEntryImpl, "get_startTime"),
-        .get_duration = @hasDecl(VisibilityStateEntryImpl, "get_duration"),
+        .get_name = false, // VisibilityStateEntryImpl.get_name is a NotImplemented stub
+        .get_entryType = false, // VisibilityStateEntryImpl.get_entryType is a NotImplemented stub
+        .get_startTime = false, // VisibilityStateEntryImpl.get_startTime is a NotImplemented stub
+        .get_duration = false, // VisibilityStateEntryImpl.get_duration is a NotImplemented stub
     };
 };

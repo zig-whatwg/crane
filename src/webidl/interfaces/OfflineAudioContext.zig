@@ -293,12 +293,12 @@ pub const OfflineAudioContext = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_oncomplete(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(OfflineAudioContextImpl, "get_oncomplete")) return try OfflineAudioContextImpl.get_oncomplete(instance);
+        if (comptime !@hasDecl(OfflineAudioContextImpl, "get_oncomplete")) @compileError("OfflineAudioContextImpl.get_oncomplete was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncomplete");
     }
 
     pub fn set_oncomplete(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(OfflineAudioContextImpl, "set_oncomplete")) return try OfflineAudioContextImpl.set_oncomplete(instance, value);
+        if (comptime !@hasDecl(OfflineAudioContextImpl, "set_oncomplete")) @compileError("OfflineAudioContextImpl.set_oncomplete was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncomplete", value);
     }
 
@@ -348,13 +348,13 @@ pub const OfflineAudioContext = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(OfflineAudioContextImpl, "get_length"),
+        .get_length = false, // OfflineAudioContextImpl.get_length is a NotImplemented stub
         .get_oncomplete = true,
         .set_oncomplete = true,
-        .call_resume = @hasDecl(OfflineAudioContextImpl, "call_resume"),
-        .call_startRendering = @hasDecl(OfflineAudioContextImpl, "call_startRendering"),
-        .call_suspend = @hasDecl(OfflineAudioContextImpl, "call_suspend"),
-        .call_close = @hasDecl(OfflineAudioContextImpl, "call_close"),
+        .call_resume = false, // OfflineAudioContextImpl.call_resume is a NotImplemented stub
+        .call_startRendering = false, // OfflineAudioContextImpl.call_startRendering is a NotImplemented stub
+        .call_suspend = false, // OfflineAudioContextImpl.call_suspend is a NotImplemented stub
+        .call_close = false, // OfflineAudioContextImpl.call_close is a NotImplemented stub
         .call_constructor = @hasDecl(OfflineAudioContextImpl, "call_constructor"),
     };
 };

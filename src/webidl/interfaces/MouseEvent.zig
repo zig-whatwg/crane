@@ -435,7 +435,7 @@ pub const MouseEvent = struct {
         .get_offsetY = @hasDecl(MouseEventImpl, "get_offsetY"),
         .get_movementX = @hasDecl(MouseEventImpl, "get_movementX"),
         .get_movementY = @hasDecl(MouseEventImpl, "get_movementY"),
-        .call_getModifierState = @hasDecl(MouseEventImpl, "call_getModifierState"),
+        .call_getModifierState = false, // MouseEventImpl.call_getModifierState is a NotImplemented stub
         .call_initMouseEvent = @hasDecl(MouseEventImpl, "call_initMouseEvent"),
         .call_constructor = @hasDecl(MouseEventImpl, "call_constructor"),
     };

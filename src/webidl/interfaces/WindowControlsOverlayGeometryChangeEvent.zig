@@ -226,8 +226,8 @@ pub const WindowControlsOverlayGeometryChangeEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_titlebarAreaRect = @hasDecl(WindowControlsOverlayGeometryChangeEventImpl, "get_titlebarAreaRect"),
-        .get_visible = @hasDecl(WindowControlsOverlayGeometryChangeEventImpl, "get_visible"),
+        .get_titlebarAreaRect = false, // WindowControlsOverlayGeometryChangeEventImpl.get_titlebarAreaRect is a NotImplemented stub
+        .get_visible = false, // WindowControlsOverlayGeometryChangeEventImpl.get_visible is a NotImplemented stub
         .call_constructor = @hasDecl(WindowControlsOverlayGeometryChangeEventImpl, "call_constructor"),
     };
 };

@@ -322,17 +322,17 @@ pub const XRGPUBinding = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_nativeProjectionScaleFactor = @hasDecl(XRGPUBindingImpl, "get_nativeProjectionScaleFactor"),
-        .get_usesDepthValues = @hasDecl(XRGPUBindingImpl, "get_usesDepthValues"),
-        .call_createCylinderLayer = @hasDecl(XRGPUBindingImpl, "call_createCylinderLayer"),
-        .call_createCubeLayer = @hasDecl(XRGPUBindingImpl, "call_createCubeLayer"),
-        .call_getSubImage = @hasDecl(XRGPUBindingImpl, "call_getSubImage"),
-        .call_getViewSubImage = @hasDecl(XRGPUBindingImpl, "call_getViewSubImage"),
-        .call_getPreferredColorFormat = @hasDecl(XRGPUBindingImpl, "call_getPreferredColorFormat"),
-        .call_createQuadLayer = @hasDecl(XRGPUBindingImpl, "call_createQuadLayer"),
+        .get_nativeProjectionScaleFactor = false, // XRGPUBindingImpl.get_nativeProjectionScaleFactor is a NotImplemented stub
+        .get_usesDepthValues = false, // XRGPUBindingImpl.get_usesDepthValues is a NotImplemented stub
+        .call_createCylinderLayer = false, // XRGPUBindingImpl.call_createCylinderLayer is a NotImplemented stub
+        .call_createCubeLayer = false, // XRGPUBindingImpl.call_createCubeLayer is a NotImplemented stub
+        .call_getSubImage = false, // XRGPUBindingImpl.call_getSubImage is a NotImplemented stub
+        .call_getViewSubImage = false, // XRGPUBindingImpl.call_getViewSubImage is a NotImplemented stub
+        .call_getPreferredColorFormat = false, // XRGPUBindingImpl.call_getPreferredColorFormat is a NotImplemented stub
+        .call_createQuadLayer = false, // XRGPUBindingImpl.call_createQuadLayer is a NotImplemented stub
         .call_getDepthInformation = @hasDecl(XRGPUBindingImpl, "call_getDepthInformation"),
-        .call_createProjectionLayer = @hasDecl(XRGPUBindingImpl, "call_createProjectionLayer"),
-        .call_createEquirectLayer = @hasDecl(XRGPUBindingImpl, "call_createEquirectLayer"),
+        .call_createProjectionLayer = false, // XRGPUBindingImpl.call_createProjectionLayer is a NotImplemented stub
+        .call_createEquirectLayer = false, // XRGPUBindingImpl.call_createEquirectLayer is a NotImplemented stub
         .call_constructor = @hasDecl(XRGPUBindingImpl, "call_constructor"),
     };
 };

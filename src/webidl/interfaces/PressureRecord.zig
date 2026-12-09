@@ -198,9 +198,9 @@ pub const PressureRecord = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_source = @hasDecl(PressureRecordImpl, "get_source"),
-        .get_state = @hasDecl(PressureRecordImpl, "get_state"),
-        .get_time = @hasDecl(PressureRecordImpl, "get_time"),
+        .get_source = false, // PressureRecordImpl.get_source is a NotImplemented stub
+        .get_state = false, // PressureRecordImpl.get_state is a NotImplemented stub
+        .get_time = false, // PressureRecordImpl.get_time is a NotImplemented stub
         .call_toJSON = true,
     };
 };

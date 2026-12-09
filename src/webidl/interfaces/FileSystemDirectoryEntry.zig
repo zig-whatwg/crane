@@ -192,8 +192,8 @@ pub const FileSystemDirectoryEntry = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getDirectory = @hasDecl(FileSystemDirectoryEntryImpl, "call_getDirectory"),
-        .call_getFile = @hasDecl(FileSystemDirectoryEntryImpl, "call_getFile"),
-        .call_createReader = @hasDecl(FileSystemDirectoryEntryImpl, "call_createReader"),
+        .call_getDirectory = false, // FileSystemDirectoryEntryImpl.call_getDirectory is a NotImplemented stub
+        .call_getFile = false, // FileSystemDirectoryEntryImpl.call_getFile is a NotImplemented stub
+        .call_createReader = false, // FileSystemDirectoryEntryImpl.call_createReader is a NotImplemented stub
     };
 };

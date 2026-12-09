@@ -248,6 +248,6 @@ pub const ViewTransition = struct {
         .get_types = @hasDecl(ViewTransitionImpl, "get_types"),
         .get_transitionRoot = @hasDecl(ViewTransitionImpl, "get_transitionRoot"),
         .call_skipTransition = @hasDecl(ViewTransitionImpl, "call_skipTransition"),
-        .call_waitUntil = @hasDecl(ViewTransitionImpl, "call_waitUntil"),
+        .call_waitUntil = false, // ViewTransitionImpl.call_waitUntil is a NotImplemented stub
     };
 };

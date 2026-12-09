@@ -206,7 +206,7 @@ pub const BluetoothPermissionResult = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_devices = @hasDecl(BluetoothPermissionResultImpl, "get_devices"),
-        .set_devices = @hasDecl(BluetoothPermissionResultImpl, "set_devices"),
+        .get_devices = false, // BluetoothPermissionResultImpl.get_devices is a NotImplemented stub
+        .set_devices = false, // BluetoothPermissionResultImpl.set_devices is a NotImplemented stub
     };
 };

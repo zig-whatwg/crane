@@ -196,9 +196,9 @@ pub const CSSColorProfileRule = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(CSSColorProfileRuleImpl, "get_name"),
-        .get_src = @hasDecl(CSSColorProfileRuleImpl, "get_src"),
-        .get_renderingIntent = @hasDecl(CSSColorProfileRuleImpl, "get_renderingIntent"),
-        .get_components = @hasDecl(CSSColorProfileRuleImpl, "get_components"),
+        .get_name = false, // CSSColorProfileRuleImpl.get_name is a NotImplemented stub
+        .get_src = false, // CSSColorProfileRuleImpl.get_src is a NotImplemented stub
+        .get_renderingIntent = false, // CSSColorProfileRuleImpl.get_renderingIntent is a NotImplemented stub
+        .get_components = false, // CSSColorProfileRuleImpl.get_components is a NotImplemented stub
     };
 };

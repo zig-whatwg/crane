@@ -339,12 +339,12 @@ pub const BaseAudioContext = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onstatechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(BaseAudioContextImpl, "get_onstatechange")) return try BaseAudioContextImpl.get_onstatechange(instance);
+        if (comptime !@hasDecl(BaseAudioContextImpl, "get_onstatechange")) @compileError("BaseAudioContextImpl.get_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstatechange");
     }
 
     pub fn set_onstatechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(BaseAudioContextImpl, "set_onstatechange")) return try BaseAudioContextImpl.set_onstatechange(instance, value);
+        if (comptime !@hasDecl(BaseAudioContextImpl, "set_onstatechange")) @compileError("BaseAudioContextImpl.set_onstatechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstatechange", value);
     }
 
@@ -475,33 +475,33 @@ pub const BaseAudioContext = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_destination = @hasDecl(BaseAudioContextImpl, "get_destination"),
-        .get_sampleRate = @hasDecl(BaseAudioContextImpl, "get_sampleRate"),
-        .get_currentTime = @hasDecl(BaseAudioContextImpl, "get_currentTime"),
-        .get_listener = @hasDecl(BaseAudioContextImpl, "get_listener"),
-        .get_state = @hasDecl(BaseAudioContextImpl, "get_state"),
-        .get_renderQuantumSize = @hasDecl(BaseAudioContextImpl, "get_renderQuantumSize"),
+        .get_destination = false, // BaseAudioContextImpl.get_destination is a NotImplemented stub
+        .get_sampleRate = false, // BaseAudioContextImpl.get_sampleRate is a NotImplemented stub
+        .get_currentTime = false, // BaseAudioContextImpl.get_currentTime is a NotImplemented stub
+        .get_listener = false, // BaseAudioContextImpl.get_listener is a NotImplemented stub
+        .get_state = false, // BaseAudioContextImpl.get_state is a NotImplemented stub
+        .get_renderQuantumSize = false, // BaseAudioContextImpl.get_renderQuantumSize is a NotImplemented stub
         .get_audioWorklet = @hasDecl(BaseAudioContextImpl, "get_audioWorklet"),
         .get_onstatechange = true,
         .set_onstatechange = true,
-        .call_createScriptProcessor = @hasDecl(BaseAudioContextImpl, "call_createScriptProcessor"),
-        .call_createAnalyser = @hasDecl(BaseAudioContextImpl, "call_createAnalyser"),
-        .call_createDelay = @hasDecl(BaseAudioContextImpl, "call_createDelay"),
-        .call_createChannelMerger = @hasDecl(BaseAudioContextImpl, "call_createChannelMerger"),
-        .call_createOscillator = @hasDecl(BaseAudioContextImpl, "call_createOscillator"),
-        .call_createBiquadFilter = @hasDecl(BaseAudioContextImpl, "call_createBiquadFilter"),
-        .call_createIIRFilter = @hasDecl(BaseAudioContextImpl, "call_createIIRFilter"),
-        .call_createBufferSource = @hasDecl(BaseAudioContextImpl, "call_createBufferSource"),
-        .call_createChannelSplitter = @hasDecl(BaseAudioContextImpl, "call_createChannelSplitter"),
-        .call_createStereoPanner = @hasDecl(BaseAudioContextImpl, "call_createStereoPanner"),
-        .call_createConstantSource = @hasDecl(BaseAudioContextImpl, "call_createConstantSource"),
-        .call_createWaveShaper = @hasDecl(BaseAudioContextImpl, "call_createWaveShaper"),
-        .call_decodeAudioData = @hasDecl(BaseAudioContextImpl, "call_decodeAudioData"),
-        .call_createConvolver = @hasDecl(BaseAudioContextImpl, "call_createConvolver"),
-        .call_createGain = @hasDecl(BaseAudioContextImpl, "call_createGain"),
-        .call_createDynamicsCompressor = @hasDecl(BaseAudioContextImpl, "call_createDynamicsCompressor"),
-        .call_createPanner = @hasDecl(BaseAudioContextImpl, "call_createPanner"),
-        .call_createBuffer = @hasDecl(BaseAudioContextImpl, "call_createBuffer"),
-        .call_createPeriodicWave = @hasDecl(BaseAudioContextImpl, "call_createPeriodicWave"),
+        .call_createScriptProcessor = false, // BaseAudioContextImpl.call_createScriptProcessor is a NotImplemented stub
+        .call_createAnalyser = false, // BaseAudioContextImpl.call_createAnalyser is a NotImplemented stub
+        .call_createDelay = false, // BaseAudioContextImpl.call_createDelay is a NotImplemented stub
+        .call_createChannelMerger = false, // BaseAudioContextImpl.call_createChannelMerger is a NotImplemented stub
+        .call_createOscillator = false, // BaseAudioContextImpl.call_createOscillator is a NotImplemented stub
+        .call_createBiquadFilter = false, // BaseAudioContextImpl.call_createBiquadFilter is a NotImplemented stub
+        .call_createIIRFilter = false, // BaseAudioContextImpl.call_createIIRFilter is a NotImplemented stub
+        .call_createBufferSource = false, // BaseAudioContextImpl.call_createBufferSource is a NotImplemented stub
+        .call_createChannelSplitter = false, // BaseAudioContextImpl.call_createChannelSplitter is a NotImplemented stub
+        .call_createStereoPanner = false, // BaseAudioContextImpl.call_createStereoPanner is a NotImplemented stub
+        .call_createConstantSource = false, // BaseAudioContextImpl.call_createConstantSource is a NotImplemented stub
+        .call_createWaveShaper = false, // BaseAudioContextImpl.call_createWaveShaper is a NotImplemented stub
+        .call_decodeAudioData = false, // BaseAudioContextImpl.call_decodeAudioData is a NotImplemented stub
+        .call_createConvolver = false, // BaseAudioContextImpl.call_createConvolver is a NotImplemented stub
+        .call_createGain = false, // BaseAudioContextImpl.call_createGain is a NotImplemented stub
+        .call_createDynamicsCompressor = false, // BaseAudioContextImpl.call_createDynamicsCompressor is a NotImplemented stub
+        .call_createPanner = false, // BaseAudioContextImpl.call_createPanner is a NotImplemented stub
+        .call_createBuffer = false, // BaseAudioContextImpl.call_createBuffer is a NotImplemented stub
+        .call_createPeriodicWave = false, // BaseAudioContextImpl.call_createPeriodicWave is a NotImplemented stub
     };
 };

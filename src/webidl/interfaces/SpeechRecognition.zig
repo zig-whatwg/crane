@@ -375,112 +375,112 @@ pub const SpeechRecognition = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onaudiostart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "get_onaudiostart")) return try SpeechRecognitionImpl.get_onaudiostart(instance);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "get_onaudiostart")) @compileError("SpeechRecognitionImpl.get_onaudiostart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onaudiostart");
     }
 
     pub fn set_onaudiostart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "set_onaudiostart")) return try SpeechRecognitionImpl.set_onaudiostart(instance, value);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "set_onaudiostart")) @compileError("SpeechRecognitionImpl.set_onaudiostart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onaudiostart", value);
     }
 
     pub fn get_onsoundstart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "get_onsoundstart")) return try SpeechRecognitionImpl.get_onsoundstart(instance);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "get_onsoundstart")) @compileError("SpeechRecognitionImpl.get_onsoundstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onsoundstart");
     }
 
     pub fn set_onsoundstart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "set_onsoundstart")) return try SpeechRecognitionImpl.set_onsoundstart(instance, value);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "set_onsoundstart")) @compileError("SpeechRecognitionImpl.set_onsoundstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onsoundstart", value);
     }
 
     pub fn get_onspeechstart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "get_onspeechstart")) return try SpeechRecognitionImpl.get_onspeechstart(instance);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "get_onspeechstart")) @compileError("SpeechRecognitionImpl.get_onspeechstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onspeechstart");
     }
 
     pub fn set_onspeechstart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "set_onspeechstart")) return try SpeechRecognitionImpl.set_onspeechstart(instance, value);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "set_onspeechstart")) @compileError("SpeechRecognitionImpl.set_onspeechstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onspeechstart", value);
     }
 
     pub fn get_onspeechend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "get_onspeechend")) return try SpeechRecognitionImpl.get_onspeechend(instance);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "get_onspeechend")) @compileError("SpeechRecognitionImpl.get_onspeechend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onspeechend");
     }
 
     pub fn set_onspeechend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "set_onspeechend")) return try SpeechRecognitionImpl.set_onspeechend(instance, value);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "set_onspeechend")) @compileError("SpeechRecognitionImpl.set_onspeechend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onspeechend", value);
     }
 
     pub fn get_onsoundend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "get_onsoundend")) return try SpeechRecognitionImpl.get_onsoundend(instance);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "get_onsoundend")) @compileError("SpeechRecognitionImpl.get_onsoundend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onsoundend");
     }
 
     pub fn set_onsoundend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "set_onsoundend")) return try SpeechRecognitionImpl.set_onsoundend(instance, value);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "set_onsoundend")) @compileError("SpeechRecognitionImpl.set_onsoundend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onsoundend", value);
     }
 
     pub fn get_onaudioend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "get_onaudioend")) return try SpeechRecognitionImpl.get_onaudioend(instance);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "get_onaudioend")) @compileError("SpeechRecognitionImpl.get_onaudioend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onaudioend");
     }
 
     pub fn set_onaudioend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "set_onaudioend")) return try SpeechRecognitionImpl.set_onaudioend(instance, value);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "set_onaudioend")) @compileError("SpeechRecognitionImpl.set_onaudioend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onaudioend", value);
     }
 
     pub fn get_onresult(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "get_onresult")) return try SpeechRecognitionImpl.get_onresult(instance);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "get_onresult")) @compileError("SpeechRecognitionImpl.get_onresult was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onresult");
     }
 
     pub fn set_onresult(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "set_onresult")) return try SpeechRecognitionImpl.set_onresult(instance, value);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "set_onresult")) @compileError("SpeechRecognitionImpl.set_onresult was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onresult", value);
     }
 
     pub fn get_onnomatch(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "get_onnomatch")) return try SpeechRecognitionImpl.get_onnomatch(instance);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "get_onnomatch")) @compileError("SpeechRecognitionImpl.get_onnomatch was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onnomatch");
     }
 
     pub fn set_onnomatch(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "set_onnomatch")) return try SpeechRecognitionImpl.set_onnomatch(instance, value);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "set_onnomatch")) @compileError("SpeechRecognitionImpl.set_onnomatch was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onnomatch", value);
     }
 
     pub fn get_onerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "get_onerror")) return try SpeechRecognitionImpl.get_onerror(instance);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "get_onerror")) @compileError("SpeechRecognitionImpl.get_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onerror");
     }
 
     pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "set_onerror")) return try SpeechRecognitionImpl.set_onerror(instance, value);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "set_onerror")) @compileError("SpeechRecognitionImpl.set_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onerror", value);
     }
 
     pub fn get_onstart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "get_onstart")) return try SpeechRecognitionImpl.get_onstart(instance);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "get_onstart")) @compileError("SpeechRecognitionImpl.get_onstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstart");
     }
 
     pub fn set_onstart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "set_onstart")) return try SpeechRecognitionImpl.set_onstart(instance, value);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "set_onstart")) @compileError("SpeechRecognitionImpl.set_onstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstart", value);
     }
 
     pub fn get_onend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "get_onend")) return try SpeechRecognitionImpl.get_onend(instance);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "get_onend")) @compileError("SpeechRecognitionImpl.get_onend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onend");
     }
 
     pub fn set_onend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechRecognitionImpl, "set_onend")) return try SpeechRecognitionImpl.set_onend(instance, value);
+        if (comptime !@hasDecl(SpeechRecognitionImpl, "set_onend")) @compileError("SpeechRecognitionImpl.set_onend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onend", value);
     }
 
@@ -554,22 +554,22 @@ pub const SpeechRecognition = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_grammars = @hasDecl(SpeechRecognitionImpl, "get_grammars"),
-        .set_grammars = @hasDecl(SpeechRecognitionImpl, "set_grammars"),
-        .get_lang = @hasDecl(SpeechRecognitionImpl, "get_lang"),
-        .set_lang = @hasDecl(SpeechRecognitionImpl, "set_lang"),
-        .get_continuous = @hasDecl(SpeechRecognitionImpl, "get_continuous"),
-        .set_continuous = @hasDecl(SpeechRecognitionImpl, "set_continuous"),
-        .get_interimResults = @hasDecl(SpeechRecognitionImpl, "get_interimResults"),
-        .set_interimResults = @hasDecl(SpeechRecognitionImpl, "set_interimResults"),
-        .get_unspokenPunctuation = @hasDecl(SpeechRecognitionImpl, "get_unspokenPunctuation"),
-        .set_unspokenPunctuation = @hasDecl(SpeechRecognitionImpl, "set_unspokenPunctuation"),
-        .get_maxAlternatives = @hasDecl(SpeechRecognitionImpl, "get_maxAlternatives"),
-        .set_maxAlternatives = @hasDecl(SpeechRecognitionImpl, "set_maxAlternatives"),
-        .get_processLocally = @hasDecl(SpeechRecognitionImpl, "get_processLocally"),
-        .set_processLocally = @hasDecl(SpeechRecognitionImpl, "set_processLocally"),
-        .get_phrases = @hasDecl(SpeechRecognitionImpl, "get_phrases"),
-        .set_phrases = @hasDecl(SpeechRecognitionImpl, "set_phrases"),
+        .get_grammars = false, // SpeechRecognitionImpl.get_grammars is a NotImplemented stub
+        .set_grammars = false, // SpeechRecognitionImpl.set_grammars is a NotImplemented stub
+        .get_lang = false, // SpeechRecognitionImpl.get_lang is a NotImplemented stub
+        .set_lang = false, // SpeechRecognitionImpl.set_lang is a NotImplemented stub
+        .get_continuous = false, // SpeechRecognitionImpl.get_continuous is a NotImplemented stub
+        .set_continuous = false, // SpeechRecognitionImpl.set_continuous is a NotImplemented stub
+        .get_interimResults = false, // SpeechRecognitionImpl.get_interimResults is a NotImplemented stub
+        .set_interimResults = false, // SpeechRecognitionImpl.set_interimResults is a NotImplemented stub
+        .get_unspokenPunctuation = false, // SpeechRecognitionImpl.get_unspokenPunctuation is a NotImplemented stub
+        .set_unspokenPunctuation = false, // SpeechRecognitionImpl.set_unspokenPunctuation is a NotImplemented stub
+        .get_maxAlternatives = false, // SpeechRecognitionImpl.get_maxAlternatives is a NotImplemented stub
+        .set_maxAlternatives = false, // SpeechRecognitionImpl.set_maxAlternatives is a NotImplemented stub
+        .get_processLocally = false, // SpeechRecognitionImpl.get_processLocally is a NotImplemented stub
+        .set_processLocally = false, // SpeechRecognitionImpl.set_processLocally is a NotImplemented stub
+        .get_phrases = false, // SpeechRecognitionImpl.get_phrases is a NotImplemented stub
+        .set_phrases = false, // SpeechRecognitionImpl.set_phrases is a NotImplemented stub
         .get_onaudiostart = true,
         .set_onaudiostart = true,
         .get_onsoundstart = true,
@@ -592,11 +592,11 @@ pub const SpeechRecognition = struct {
         .set_onstart = true,
         .get_onend = true,
         .set_onend = true,
-        .call_abort = @hasDecl(SpeechRecognitionImpl, "call_abort"),
-        .call_start = webidl.exposure.overloadSet("SpeechRecognition", "start", .{ @hasDecl(SpeechRecognitionImpl, "call_start"), @hasDecl(SpeechRecognitionImpl, "call_start__1") }),
-        .call_stop = @hasDecl(SpeechRecognitionImpl, "call_stop"),
-        .call_static_install = @hasDecl(SpeechRecognitionImpl, "call_static_install"),
-        .call_static_available = @hasDecl(SpeechRecognitionImpl, "call_static_available"),
+        .call_abort = false, // SpeechRecognitionImpl.call_abort is a NotImplemented stub
+        .call_start = webidl.exposure.overloadSet("SpeechRecognition", "start", .{ false, @hasDecl(SpeechRecognitionImpl, "call_start__1") }),
+        .call_stop = false, // SpeechRecognitionImpl.call_stop is a NotImplemented stub
+        .call_static_install = false, // SpeechRecognitionImpl.call_static_install is a NotImplemented stub
+        .call_static_available = false, // SpeechRecognitionImpl.call_static_available is a NotImplemented stub
         .call_constructor = @hasDecl(SpeechRecognitionImpl, "call_constructor"),
     };
 };

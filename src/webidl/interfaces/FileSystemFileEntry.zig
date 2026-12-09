@@ -174,6 +174,6 @@ pub const FileSystemFileEntry = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_file = @hasDecl(FileSystemFileEntryImpl, "call_file"),
+        .call_file = false, // FileSystemFileEntryImpl.call_file is a NotImplemented stub
     };
 };

@@ -280,14 +280,14 @@ pub const RTCRtpSender = struct {
     pub const implemented = .{
         .get_track = @hasDecl(RTCRtpSenderImpl, "get_track"),
         .get_transport = @hasDecl(RTCRtpSenderImpl, "get_transport"),
-        .get_transform = @hasDecl(RTCRtpSenderImpl, "get_transform"),
-        .set_transform = @hasDecl(RTCRtpSenderImpl, "set_transform"),
+        .get_transform = false, // hidden: RTCRtpSenderImpl.set_transform is a NotImplemented stub
+        .set_transform = false, // RTCRtpSenderImpl.set_transform is a NotImplemented stub
         .get_dtmf = @hasDecl(RTCRtpSenderImpl, "get_dtmf"),
-        .call_getParameters = @hasDecl(RTCRtpSenderImpl, "call_getParameters"),
-        .call_setStreams = @hasDecl(RTCRtpSenderImpl, "call_setStreams"),
-        .call_getStats = @hasDecl(RTCRtpSenderImpl, "call_getStats"),
+        .call_getParameters = false, // RTCRtpSenderImpl.call_getParameters is a NotImplemented stub
+        .call_setStreams = false, // RTCRtpSenderImpl.call_setStreams is a NotImplemented stub
+        .call_getStats = false, // RTCRtpSenderImpl.call_getStats is a NotImplemented stub
         .call_static_getCapabilities = @hasDecl(RTCRtpSenderImpl, "call_static_getCapabilities"),
-        .call_replaceTrack = @hasDecl(RTCRtpSenderImpl, "call_replaceTrack"),
-        .call_setParameters = @hasDecl(RTCRtpSenderImpl, "call_setParameters"),
+        .call_replaceTrack = false, // RTCRtpSenderImpl.call_replaceTrack is a NotImplemented stub
+        .call_setParameters = false, // RTCRtpSenderImpl.call_setParameters is a NotImplemented stub
     };
 };

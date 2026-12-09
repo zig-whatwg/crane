@@ -280,16 +280,16 @@ pub const ShadowRealmGlobalScope = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_self = @hasDecl(ShadowRealmGlobalScopeImpl, "get_self"),
-        .set_self = @hasDecl(ShadowRealmGlobalScopeImpl, "get_self"),
-        .get_name = @hasDecl(ShadowRealmGlobalScopeImpl, "get_name"),
-        .get_origin = @hasDecl(ShadowRealmGlobalScopeImpl, "get_origin"),
-        .get_isSecureContext = @hasDecl(ShadowRealmGlobalScopeImpl, "get_isSecureContext"),
-        .get_crossOriginIsolated = @hasDecl(ShadowRealmGlobalScopeImpl, "get_crossOriginIsolated"),
-        .call_queueMicrotask = @hasDecl(ShadowRealmGlobalScopeImpl, "call_queueMicrotask"),
-        .call_structuredClone = @hasDecl(ShadowRealmGlobalScopeImpl, "call_structuredClone"),
-        .call_atob = @hasDecl(ShadowRealmGlobalScopeImpl, "call_atob"),
-        .call_btoa = @hasDecl(ShadowRealmGlobalScopeImpl, "call_btoa"),
-        .call_reportError = @hasDecl(ShadowRealmGlobalScopeImpl, "call_reportError"),
+        .get_self = false, // ShadowRealmGlobalScopeImpl.get_self is a NotImplemented stub
+        .set_self = false, // hidden: ShadowRealmGlobalScopeImpl.get_self is a NotImplemented stub
+        .get_name = false, // ShadowRealmGlobalScopeImpl.get_name is a NotImplemented stub
+        .get_origin = false, // ShadowRealmGlobalScopeImpl.get_origin is a NotImplemented stub
+        .get_isSecureContext = false, // ShadowRealmGlobalScopeImpl.get_isSecureContext is a NotImplemented stub
+        .get_crossOriginIsolated = false, // ShadowRealmGlobalScopeImpl.get_crossOriginIsolated is a NotImplemented stub
+        .call_queueMicrotask = false, // ShadowRealmGlobalScopeImpl.call_queueMicrotask is a NotImplemented stub
+        .call_structuredClone = false, // ShadowRealmGlobalScopeImpl.call_structuredClone is a NotImplemented stub
+        .call_atob = false, // ShadowRealmGlobalScopeImpl.call_atob is a NotImplemented stub
+        .call_btoa = false, // ShadowRealmGlobalScopeImpl.call_btoa is a NotImplemented stub
+        .call_reportError = false, // ShadowRealmGlobalScopeImpl.call_reportError is a NotImplemented stub
     };
 };

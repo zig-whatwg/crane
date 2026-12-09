@@ -194,8 +194,8 @@ pub const InputDeviceCapabilities = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_firesTouchEvents = @hasDecl(InputDeviceCapabilitiesImpl, "get_firesTouchEvents"),
-        .get_pointerMovementScrolls = @hasDecl(InputDeviceCapabilitiesImpl, "get_pointerMovementScrolls"),
+        .get_firesTouchEvents = false, // InputDeviceCapabilitiesImpl.get_firesTouchEvents is a NotImplemented stub
+        .get_pointerMovementScrolls = false, // InputDeviceCapabilitiesImpl.get_pointerMovementScrolls is a NotImplemented stub
         .call_constructor = @hasDecl(InputDeviceCapabilitiesImpl, "call_constructor"),
     };
 };

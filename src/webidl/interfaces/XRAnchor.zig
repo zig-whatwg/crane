@@ -190,8 +190,8 @@ pub const XRAnchor = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_anchorSpace = @hasDecl(XRAnchorImpl, "get_anchorSpace"),
-        .call_requestPersistentHandle = @hasDecl(XRAnchorImpl, "call_requestPersistentHandle"),
-        .call_delete = @hasDecl(XRAnchorImpl, "call_delete"),
+        .get_anchorSpace = false, // XRAnchorImpl.get_anchorSpace is a NotImplemented stub
+        .call_requestPersistentHandle = false, // XRAnchorImpl.call_requestPersistentHandle is a NotImplemented stub
+        .call_delete = false, // XRAnchorImpl.call_delete is a NotImplemented stub
     };
 };

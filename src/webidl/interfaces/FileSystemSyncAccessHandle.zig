@@ -215,11 +215,11 @@ pub const FileSystemSyncAccessHandle = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_getSize = @hasDecl(FileSystemSyncAccessHandleImpl, "call_getSize"),
-        .call_flush = @hasDecl(FileSystemSyncAccessHandleImpl, "call_flush"),
-        .call_read = @hasDecl(FileSystemSyncAccessHandleImpl, "call_read"),
-        .call_write = @hasDecl(FileSystemSyncAccessHandleImpl, "call_write"),
-        .call_truncate = @hasDecl(FileSystemSyncAccessHandleImpl, "call_truncate"),
-        .call_close = @hasDecl(FileSystemSyncAccessHandleImpl, "call_close"),
+        .call_getSize = false, // FileSystemSyncAccessHandleImpl.call_getSize is a NotImplemented stub
+        .call_flush = false, // FileSystemSyncAccessHandleImpl.call_flush is a NotImplemented stub
+        .call_read = false, // FileSystemSyncAccessHandleImpl.call_read is a NotImplemented stub
+        .call_write = false, // FileSystemSyncAccessHandleImpl.call_write is a NotImplemented stub
+        .call_truncate = false, // FileSystemSyncAccessHandleImpl.call_truncate is a NotImplemented stub
+        .call_close = false, // FileSystemSyncAccessHandleImpl.call_close is a NotImplemented stub
     };
 };

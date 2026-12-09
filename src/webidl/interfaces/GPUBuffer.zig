@@ -242,14 +242,14 @@ pub const GPUBuffer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_size = @hasDecl(GPUBufferImpl, "get_size"),
-        .get_usage = @hasDecl(GPUBufferImpl, "get_usage"),
-        .get_mapState = @hasDecl(GPUBufferImpl, "get_mapState"),
+        .get_size = false, // GPUBufferImpl.get_size is a NotImplemented stub
+        .get_usage = false, // GPUBufferImpl.get_usage is a NotImplemented stub
+        .get_mapState = false, // GPUBufferImpl.get_mapState is a NotImplemented stub
         .get_label = mixins.GPUObjectBase.implemented.get_label,
         .set_label = mixins.GPUObjectBase.implemented.set_label,
-        .call_unmap = @hasDecl(GPUBufferImpl, "call_unmap"),
-        .call_destroy = @hasDecl(GPUBufferImpl, "call_destroy"),
-        .call_mapAsync = @hasDecl(GPUBufferImpl, "call_mapAsync"),
-        .call_getMappedRange = @hasDecl(GPUBufferImpl, "call_getMappedRange"),
+        .call_unmap = false, // GPUBufferImpl.call_unmap is a NotImplemented stub
+        .call_destroy = false, // GPUBufferImpl.call_destroy is a NotImplemented stub
+        .call_mapAsync = false, // GPUBufferImpl.call_mapAsync is a NotImplemented stub
+        .call_getMappedRange = false, // GPUBufferImpl.call_getMappedRange is a NotImplemented stub
     };
 };

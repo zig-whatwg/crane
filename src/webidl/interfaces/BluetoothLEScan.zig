@@ -209,10 +209,10 @@ pub const BluetoothLEScan = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_filters = @hasDecl(BluetoothLEScanImpl, "get_filters"),
-        .get_keepRepeatedDevices = @hasDecl(BluetoothLEScanImpl, "get_keepRepeatedDevices"),
-        .get_acceptAllAdvertisements = @hasDecl(BluetoothLEScanImpl, "get_acceptAllAdvertisements"),
-        .get_active = @hasDecl(BluetoothLEScanImpl, "get_active"),
-        .call_stop = @hasDecl(BluetoothLEScanImpl, "call_stop"),
+        .get_filters = false, // BluetoothLEScanImpl.get_filters is a NotImplemented stub
+        .get_keepRepeatedDevices = false, // BluetoothLEScanImpl.get_keepRepeatedDevices is a NotImplemented stub
+        .get_acceptAllAdvertisements = false, // BluetoothLEScanImpl.get_acceptAllAdvertisements is a NotImplemented stub
+        .get_active = false, // BluetoothLEScanImpl.get_active is a NotImplemented stub
+        .call_stop = false, // BluetoothLEScanImpl.call_stop is a NotImplemented stub
     };
 };

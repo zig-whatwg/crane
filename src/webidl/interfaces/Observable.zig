@@ -383,26 +383,26 @@ pub const Observable = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_toArray = @hasDecl(ObservableImpl, "call_toArray"),
-        .call_filter = @hasDecl(ObservableImpl, "call_filter"),
-        .call_drop = @hasDecl(ObservableImpl, "call_drop"),
-        .call_catch = @hasDecl(ObservableImpl, "call_catch"),
-        .call_forEach = @hasDecl(ObservableImpl, "call_forEach"),
-        .call_reduce = @hasDecl(ObservableImpl, "call_reduce"),
-        .call_takeUntil = @hasDecl(ObservableImpl, "call_takeUntil"),
-        .call_map = @hasDecl(ObservableImpl, "call_map"),
-        .call_take = @hasDecl(ObservableImpl, "call_take"),
-        .call_last = @hasDecl(ObservableImpl, "call_last"),
-        .call_every = @hasDecl(ObservableImpl, "call_every"),
-        .call_some = @hasDecl(ObservableImpl, "call_some"),
-        .call_find = @hasDecl(ObservableImpl, "call_find"),
-        .call_finally = @hasDecl(ObservableImpl, "call_finally"),
-        .call_first = @hasDecl(ObservableImpl, "call_first"),
-        .call_subscribe = @hasDecl(ObservableImpl, "call_subscribe"),
-        .call_static_from = @hasDecl(ObservableImpl, "call_static_from"),
-        .call_switchMap = @hasDecl(ObservableImpl, "call_switchMap"),
-        .call_inspect = @hasDecl(ObservableImpl, "call_inspect"),
-        .call_flatMap = @hasDecl(ObservableImpl, "call_flatMap"),
+        .call_toArray = false, // ObservableImpl.call_toArray is a NotImplemented stub
+        .call_filter = false, // ObservableImpl.call_filter is a NotImplemented stub
+        .call_drop = false, // ObservableImpl.call_drop is a NotImplemented stub
+        .call_catch = false, // ObservableImpl.call_catch is a NotImplemented stub
+        .call_forEach = false, // ObservableImpl.call_forEach is a NotImplemented stub
+        .call_reduce = false, // ObservableImpl.call_reduce is a NotImplemented stub
+        .call_takeUntil = false, // ObservableImpl.call_takeUntil is a NotImplemented stub
+        .call_map = false, // ObservableImpl.call_map is a NotImplemented stub
+        .call_take = false, // ObservableImpl.call_take is a NotImplemented stub
+        .call_last = false, // ObservableImpl.call_last is a NotImplemented stub
+        .call_every = false, // ObservableImpl.call_every is a NotImplemented stub
+        .call_some = false, // ObservableImpl.call_some is a NotImplemented stub
+        .call_find = false, // ObservableImpl.call_find is a NotImplemented stub
+        .call_finally = false, // ObservableImpl.call_finally is a NotImplemented stub
+        .call_first = false, // ObservableImpl.call_first is a NotImplemented stub
+        .call_subscribe = false, // ObservableImpl.call_subscribe is a NotImplemented stub
+        .call_static_from = false, // ObservableImpl.call_static_from is a NotImplemented stub
+        .call_switchMap = false, // ObservableImpl.call_switchMap is a NotImplemented stub
+        .call_inspect = false, // ObservableImpl.call_inspect is a NotImplemented stub
+        .call_flatMap = false, // ObservableImpl.call_flatMap is a NotImplemented stub
         .call_constructor = @hasDecl(ObservableImpl, "call_constructor"),
     };
 };

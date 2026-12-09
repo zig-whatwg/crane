@@ -272,52 +272,52 @@ pub const EditContext = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_ontextupdate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(EditContextImpl, "get_ontextupdate")) return try EditContextImpl.get_ontextupdate(instance);
+        if (comptime !@hasDecl(EditContextImpl, "get_ontextupdate")) @compileError("EditContextImpl.get_ontextupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ontextupdate");
     }
 
     pub fn set_ontextupdate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(EditContextImpl, "set_ontextupdate")) return try EditContextImpl.set_ontextupdate(instance, value);
+        if (comptime !@hasDecl(EditContextImpl, "set_ontextupdate")) @compileError("EditContextImpl.set_ontextupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ontextupdate", value);
     }
 
     pub fn get_ontextformatupdate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(EditContextImpl, "get_ontextformatupdate")) return try EditContextImpl.get_ontextformatupdate(instance);
+        if (comptime !@hasDecl(EditContextImpl, "get_ontextformatupdate")) @compileError("EditContextImpl.get_ontextformatupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ontextformatupdate");
     }
 
     pub fn set_ontextformatupdate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(EditContextImpl, "set_ontextformatupdate")) return try EditContextImpl.set_ontextformatupdate(instance, value);
+        if (comptime !@hasDecl(EditContextImpl, "set_ontextformatupdate")) @compileError("EditContextImpl.set_ontextformatupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ontextformatupdate", value);
     }
 
     pub fn get_oncharacterboundsupdate(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(EditContextImpl, "get_oncharacterboundsupdate")) return try EditContextImpl.get_oncharacterboundsupdate(instance);
+        if (comptime !@hasDecl(EditContextImpl, "get_oncharacterboundsupdate")) @compileError("EditContextImpl.get_oncharacterboundsupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncharacterboundsupdate");
     }
 
     pub fn set_oncharacterboundsupdate(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(EditContextImpl, "set_oncharacterboundsupdate")) return try EditContextImpl.set_oncharacterboundsupdate(instance, value);
+        if (comptime !@hasDecl(EditContextImpl, "set_oncharacterboundsupdate")) @compileError("EditContextImpl.set_oncharacterboundsupdate was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncharacterboundsupdate", value);
     }
 
     pub fn get_oncompositionstart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(EditContextImpl, "get_oncompositionstart")) return try EditContextImpl.get_oncompositionstart(instance);
+        if (comptime !@hasDecl(EditContextImpl, "get_oncompositionstart")) @compileError("EditContextImpl.get_oncompositionstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncompositionstart");
     }
 
     pub fn set_oncompositionstart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(EditContextImpl, "set_oncompositionstart")) return try EditContextImpl.set_oncompositionstart(instance, value);
+        if (comptime !@hasDecl(EditContextImpl, "set_oncompositionstart")) @compileError("EditContextImpl.set_oncompositionstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncompositionstart", value);
     }
 
     pub fn get_oncompositionend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(EditContextImpl, "get_oncompositionend")) return try EditContextImpl.get_oncompositionend(instance);
+        if (comptime !@hasDecl(EditContextImpl, "get_oncompositionend")) @compileError("EditContextImpl.get_oncompositionend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oncompositionend");
     }
 
     pub fn set_oncompositionend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(EditContextImpl, "set_oncompositionend")) return try EditContextImpl.set_oncompositionend(instance, value);
+        if (comptime !@hasDecl(EditContextImpl, "set_oncompositionend")) @compileError("EditContextImpl.set_oncompositionend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oncompositionend", value);
     }
 
@@ -379,10 +379,10 @@ pub const EditContext = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_text = @hasDecl(EditContextImpl, "get_text"),
-        .get_selectionStart = @hasDecl(EditContextImpl, "get_selectionStart"),
-        .get_selectionEnd = @hasDecl(EditContextImpl, "get_selectionEnd"),
-        .get_characterBoundsRangeStart = @hasDecl(EditContextImpl, "get_characterBoundsRangeStart"),
+        .get_text = false, // EditContextImpl.get_text is a NotImplemented stub
+        .get_selectionStart = false, // EditContextImpl.get_selectionStart is a NotImplemented stub
+        .get_selectionEnd = false, // EditContextImpl.get_selectionEnd is a NotImplemented stub
+        .get_characterBoundsRangeStart = false, // EditContextImpl.get_characterBoundsRangeStart is a NotImplemented stub
         .get_ontextupdate = true,
         .set_ontextupdate = true,
         .get_ontextformatupdate = true,
@@ -393,13 +393,13 @@ pub const EditContext = struct {
         .set_oncompositionstart = true,
         .get_oncompositionend = true,
         .set_oncompositionend = true,
-        .call_updateCharacterBounds = @hasDecl(EditContextImpl, "call_updateCharacterBounds"),
-        .call_updateControlBounds = @hasDecl(EditContextImpl, "call_updateControlBounds"),
-        .call_attachedElements = @hasDecl(EditContextImpl, "call_attachedElements"),
-        .call_updateSelectionBounds = @hasDecl(EditContextImpl, "call_updateSelectionBounds"),
-        .call_updateSelection = @hasDecl(EditContextImpl, "call_updateSelection"),
-        .call_characterBounds = @hasDecl(EditContextImpl, "call_characterBounds"),
-        .call_updateText = @hasDecl(EditContextImpl, "call_updateText"),
+        .call_updateCharacterBounds = false, // EditContextImpl.call_updateCharacterBounds is a NotImplemented stub
+        .call_updateControlBounds = false, // EditContextImpl.call_updateControlBounds is a NotImplemented stub
+        .call_attachedElements = false, // EditContextImpl.call_attachedElements is a NotImplemented stub
+        .call_updateSelectionBounds = false, // EditContextImpl.call_updateSelectionBounds is a NotImplemented stub
+        .call_updateSelection = false, // EditContextImpl.call_updateSelection is a NotImplemented stub
+        .call_characterBounds = false, // EditContextImpl.call_characterBounds is a NotImplemented stub
+        .call_updateText = false, // EditContextImpl.call_updateText is a NotImplemented stub
         .call_constructor = @hasDecl(EditContextImpl, "call_constructor"),
     };
 };

@@ -216,8 +216,8 @@ pub const InteractionContentfulPaint = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_largestContentfulPaint = @hasDecl(InteractionContentfulPaintImpl, "get_largestContentfulPaint"),
-        .get_interactionId = @hasDecl(InteractionContentfulPaintImpl, "get_interactionId"),
+        .get_largestContentfulPaint = false, // InteractionContentfulPaintImpl.get_largestContentfulPaint is a NotImplemented stub
+        .get_interactionId = false, // InteractionContentfulPaintImpl.get_interactionId is a NotImplemented stub
         .get_paintTime = mixins.PaintTimingMixin.implemented.get_paintTime,
         .get_presentationTime = mixins.PaintTimingMixin.implemented.get_presentationTime,
         .call_toJSON = true,

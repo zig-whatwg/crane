@@ -227,12 +227,12 @@ pub const HIDDevice = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_oninputreport(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(HIDDeviceImpl, "get_oninputreport")) return try HIDDeviceImpl.get_oninputreport(instance);
+        if (comptime !@hasDecl(HIDDeviceImpl, "get_oninputreport")) @compileError("HIDDeviceImpl.get_oninputreport was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "oninputreport");
     }
 
     pub fn set_oninputreport(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(HIDDeviceImpl, "set_oninputreport")) return try HIDDeviceImpl.set_oninputreport(instance, value);
+        if (comptime !@hasDecl(HIDDeviceImpl, "set_oninputreport")) @compileError("HIDDeviceImpl.set_oninputreport was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "oninputreport", value);
     }
 
@@ -324,16 +324,16 @@ pub const HIDDevice = struct {
     pub const implemented = .{
         .get_oninputreport = true,
         .set_oninputreport = true,
-        .get_opened = @hasDecl(HIDDeviceImpl, "get_opened"),
-        .get_vendorId = @hasDecl(HIDDeviceImpl, "get_vendorId"),
-        .get_productId = @hasDecl(HIDDeviceImpl, "get_productId"),
-        .get_productName = @hasDecl(HIDDeviceImpl, "get_productName"),
-        .get_collections = @hasDecl(HIDDeviceImpl, "get_collections"),
-        .call_sendFeatureReport = @hasDecl(HIDDeviceImpl, "call_sendFeatureReport"),
-        .call_receiveFeatureReport = @hasDecl(HIDDeviceImpl, "call_receiveFeatureReport"),
-        .call_close = @hasDecl(HIDDeviceImpl, "call_close"),
-        .call_forget = @hasDecl(HIDDeviceImpl, "call_forget"),
-        .call_open = @hasDecl(HIDDeviceImpl, "call_open"),
-        .call_sendReport = @hasDecl(HIDDeviceImpl, "call_sendReport"),
+        .get_opened = false, // HIDDeviceImpl.get_opened is a NotImplemented stub
+        .get_vendorId = false, // HIDDeviceImpl.get_vendorId is a NotImplemented stub
+        .get_productId = false, // HIDDeviceImpl.get_productId is a NotImplemented stub
+        .get_productName = false, // HIDDeviceImpl.get_productName is a NotImplemented stub
+        .get_collections = false, // HIDDeviceImpl.get_collections is a NotImplemented stub
+        .call_sendFeatureReport = false, // HIDDeviceImpl.call_sendFeatureReport is a NotImplemented stub
+        .call_receiveFeatureReport = false, // HIDDeviceImpl.call_receiveFeatureReport is a NotImplemented stub
+        .call_close = false, // HIDDeviceImpl.call_close is a NotImplemented stub
+        .call_forget = false, // HIDDeviceImpl.call_forget is a NotImplemented stub
+        .call_open = false, // HIDDeviceImpl.call_open is a NotImplemented stub
+        .call_sendReport = false, // HIDDeviceImpl.call_sendReport is a NotImplemented stub
     };
 };

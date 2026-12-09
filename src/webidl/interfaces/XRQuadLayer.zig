@@ -235,12 +235,12 @@ pub const XRQuadLayer = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onredraw(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(XRQuadLayerImpl, "get_onredraw")) return try XRQuadLayerImpl.get_onredraw(instance);
+        if (comptime !@hasDecl(XRQuadLayerImpl, "get_onredraw")) @compileError("XRQuadLayerImpl.get_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onredraw");
     }
 
     pub fn set_onredraw(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(XRQuadLayerImpl, "set_onredraw")) return try XRQuadLayerImpl.set_onredraw(instance, value);
+        if (comptime !@hasDecl(XRQuadLayerImpl, "set_onredraw")) @compileError("XRQuadLayerImpl.set_onredraw was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onredraw", value);
     }
 
@@ -269,14 +269,14 @@ pub const XRQuadLayer = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_space = @hasDecl(XRQuadLayerImpl, "get_space"),
-        .set_space = @hasDecl(XRQuadLayerImpl, "set_space"),
-        .get_transform = @hasDecl(XRQuadLayerImpl, "get_transform"),
-        .set_transform = @hasDecl(XRQuadLayerImpl, "set_transform"),
-        .get_width = @hasDecl(XRQuadLayerImpl, "get_width"),
-        .set_width = @hasDecl(XRQuadLayerImpl, "set_width"),
-        .get_height = @hasDecl(XRQuadLayerImpl, "get_height"),
-        .set_height = @hasDecl(XRQuadLayerImpl, "set_height"),
+        .get_space = false, // XRQuadLayerImpl.get_space is a NotImplemented stub
+        .set_space = false, // XRQuadLayerImpl.set_space is a NotImplemented stub
+        .get_transform = false, // XRQuadLayerImpl.get_transform is a NotImplemented stub
+        .set_transform = false, // XRQuadLayerImpl.set_transform is a NotImplemented stub
+        .get_width = false, // XRQuadLayerImpl.get_width is a NotImplemented stub
+        .set_width = false, // XRQuadLayerImpl.set_width is a NotImplemented stub
+        .get_height = false, // XRQuadLayerImpl.get_height is a NotImplemented stub
+        .set_height = false, // XRQuadLayerImpl.set_height is a NotImplemented stub
         .get_onredraw = true,
         .set_onredraw = true,
     };

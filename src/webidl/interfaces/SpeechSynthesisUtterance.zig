@@ -306,72 +306,72 @@ pub const SpeechSynthesisUtterance = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onstart(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "get_onstart")) return try SpeechSynthesisUtteranceImpl.get_onstart(instance);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "get_onstart")) @compileError("SpeechSynthesisUtteranceImpl.get_onstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onstart");
     }
 
     pub fn set_onstart(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "set_onstart")) return try SpeechSynthesisUtteranceImpl.set_onstart(instance, value);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "set_onstart")) @compileError("SpeechSynthesisUtteranceImpl.set_onstart was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onstart", value);
     }
 
     pub fn get_onend(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "get_onend")) return try SpeechSynthesisUtteranceImpl.get_onend(instance);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "get_onend")) @compileError("SpeechSynthesisUtteranceImpl.get_onend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onend");
     }
 
     pub fn set_onend(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "set_onend")) return try SpeechSynthesisUtteranceImpl.set_onend(instance, value);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "set_onend")) @compileError("SpeechSynthesisUtteranceImpl.set_onend was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onend", value);
     }
 
     pub fn get_onerror(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "get_onerror")) return try SpeechSynthesisUtteranceImpl.get_onerror(instance);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "get_onerror")) @compileError("SpeechSynthesisUtteranceImpl.get_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onerror");
     }
 
     pub fn set_onerror(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "set_onerror")) return try SpeechSynthesisUtteranceImpl.set_onerror(instance, value);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "set_onerror")) @compileError("SpeechSynthesisUtteranceImpl.set_onerror was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onerror", value);
     }
 
     pub fn get_onpause(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "get_onpause")) return try SpeechSynthesisUtteranceImpl.get_onpause(instance);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "get_onpause")) @compileError("SpeechSynthesisUtteranceImpl.get_onpause was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onpause");
     }
 
     pub fn set_onpause(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "set_onpause")) return try SpeechSynthesisUtteranceImpl.set_onpause(instance, value);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "set_onpause")) @compileError("SpeechSynthesisUtteranceImpl.set_onpause was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onpause", value);
     }
 
     pub fn get_onresume(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "get_onresume")) return try SpeechSynthesisUtteranceImpl.get_onresume(instance);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "get_onresume")) @compileError("SpeechSynthesisUtteranceImpl.get_onresume was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onresume");
     }
 
     pub fn set_onresume(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "set_onresume")) return try SpeechSynthesisUtteranceImpl.set_onresume(instance, value);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "set_onresume")) @compileError("SpeechSynthesisUtteranceImpl.set_onresume was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onresume", value);
     }
 
     pub fn get_onmark(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "get_onmark")) return try SpeechSynthesisUtteranceImpl.get_onmark(instance);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "get_onmark")) @compileError("SpeechSynthesisUtteranceImpl.get_onmark was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onmark");
     }
 
     pub fn set_onmark(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "set_onmark")) return try SpeechSynthesisUtteranceImpl.set_onmark(instance, value);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "set_onmark")) @compileError("SpeechSynthesisUtteranceImpl.set_onmark was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onmark", value);
     }
 
     pub fn get_onboundary(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "get_onboundary")) return try SpeechSynthesisUtteranceImpl.get_onboundary(instance);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "get_onboundary")) @compileError("SpeechSynthesisUtteranceImpl.get_onboundary was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onboundary");
     }
 
     pub fn set_onboundary(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(SpeechSynthesisUtteranceImpl, "set_onboundary")) return try SpeechSynthesisUtteranceImpl.set_onboundary(instance, value);
+        if (comptime !@hasDecl(SpeechSynthesisUtteranceImpl, "set_onboundary")) @compileError("SpeechSynthesisUtteranceImpl.set_onboundary was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onboundary", value);
     }
 
@@ -400,18 +400,18 @@ pub const SpeechSynthesisUtterance = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_text = @hasDecl(SpeechSynthesisUtteranceImpl, "get_text"),
-        .set_text = @hasDecl(SpeechSynthesisUtteranceImpl, "set_text"),
-        .get_lang = @hasDecl(SpeechSynthesisUtteranceImpl, "get_lang"),
-        .set_lang = @hasDecl(SpeechSynthesisUtteranceImpl, "set_lang"),
-        .get_voice = @hasDecl(SpeechSynthesisUtteranceImpl, "get_voice"),
-        .set_voice = @hasDecl(SpeechSynthesisUtteranceImpl, "set_voice"),
-        .get_volume = @hasDecl(SpeechSynthesisUtteranceImpl, "get_volume"),
-        .set_volume = @hasDecl(SpeechSynthesisUtteranceImpl, "set_volume"),
-        .get_rate = @hasDecl(SpeechSynthesisUtteranceImpl, "get_rate"),
-        .set_rate = @hasDecl(SpeechSynthesisUtteranceImpl, "set_rate"),
-        .get_pitch = @hasDecl(SpeechSynthesisUtteranceImpl, "get_pitch"),
-        .set_pitch = @hasDecl(SpeechSynthesisUtteranceImpl, "set_pitch"),
+        .get_text = false, // SpeechSynthesisUtteranceImpl.get_text is a NotImplemented stub
+        .set_text = false, // SpeechSynthesisUtteranceImpl.set_text is a NotImplemented stub
+        .get_lang = false, // SpeechSynthesisUtteranceImpl.get_lang is a NotImplemented stub
+        .set_lang = false, // SpeechSynthesisUtteranceImpl.set_lang is a NotImplemented stub
+        .get_voice = false, // hidden: SpeechSynthesisUtteranceImpl.set_voice is a NotImplemented stub
+        .set_voice = false, // SpeechSynthesisUtteranceImpl.set_voice is a NotImplemented stub
+        .get_volume = false, // SpeechSynthesisUtteranceImpl.get_volume is a NotImplemented stub
+        .set_volume = false, // SpeechSynthesisUtteranceImpl.set_volume is a NotImplemented stub
+        .get_rate = false, // SpeechSynthesisUtteranceImpl.get_rate is a NotImplemented stub
+        .set_rate = false, // SpeechSynthesisUtteranceImpl.set_rate is a NotImplemented stub
+        .get_pitch = false, // SpeechSynthesisUtteranceImpl.get_pitch is a NotImplemented stub
+        .set_pitch = false, // SpeechSynthesisUtteranceImpl.set_pitch is a NotImplemented stub
         .get_onstart = true,
         .set_onstart = true,
         .get_onend = true,

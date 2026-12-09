@@ -255,12 +255,12 @@ pub const RTCRtpTransceiver = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_mid = @hasDecl(RTCRtpTransceiverImpl, "get_mid"),
-        .get_sender = @hasDecl(RTCRtpTransceiverImpl, "get_sender"),
-        .get_receiver = @hasDecl(RTCRtpTransceiverImpl, "get_receiver"),
-        .get_direction = @hasDecl(RTCRtpTransceiverImpl, "get_direction"),
-        .set_direction = @hasDecl(RTCRtpTransceiverImpl, "set_direction"),
+        .get_sender = false, // RTCRtpTransceiverImpl.get_sender is a NotImplemented stub
+        .get_receiver = false, // RTCRtpTransceiverImpl.get_receiver is a NotImplemented stub
+        .get_direction = false, // RTCRtpTransceiverImpl.get_direction is a NotImplemented stub
+        .set_direction = false, // RTCRtpTransceiverImpl.set_direction is a NotImplemented stub
         .get_currentDirection = @hasDecl(RTCRtpTransceiverImpl, "get_currentDirection"),
-        .call_stop = @hasDecl(RTCRtpTransceiverImpl, "call_stop"),
-        .call_setCodecPreferences = @hasDecl(RTCRtpTransceiverImpl, "call_setCodecPreferences"),
+        .call_stop = false, // RTCRtpTransceiverImpl.call_stop is a NotImplemented stub
+        .call_setCodecPreferences = false, // RTCRtpTransceiverImpl.call_setCodecPreferences is a NotImplemented stub
     };
 };

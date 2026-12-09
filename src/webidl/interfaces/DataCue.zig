@@ -225,9 +225,9 @@ pub const DataCue = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_value = @hasDecl(DataCueImpl, "get_value"),
-        .set_value = @hasDecl(DataCueImpl, "set_value"),
-        .get_type = @hasDecl(DataCueImpl, "get_type"),
+        .get_value = false, // DataCueImpl.get_value is a NotImplemented stub
+        .set_value = false, // DataCueImpl.set_value is a NotImplemented stub
+        .get_type = false, // DataCueImpl.get_type is a NotImplemented stub
         .call_constructor = @hasDecl(DataCueImpl, "call_constructor"),
     };
 };

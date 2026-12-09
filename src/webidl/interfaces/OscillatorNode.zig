@@ -271,11 +271,11 @@ pub const OscillatorNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(OscillatorNodeImpl, "get_type"),
-        .set_type = @hasDecl(OscillatorNodeImpl, "set_type"),
-        .get_frequency = @hasDecl(OscillatorNodeImpl, "get_frequency"),
-        .get_detune = @hasDecl(OscillatorNodeImpl, "get_detune"),
-        .call_setPeriodicWave = @hasDecl(OscillatorNodeImpl, "call_setPeriodicWave"),
+        .get_type = false, // OscillatorNodeImpl.get_type is a NotImplemented stub
+        .set_type = false, // OscillatorNodeImpl.set_type is a NotImplemented stub
+        .get_frequency = false, // OscillatorNodeImpl.get_frequency is a NotImplemented stub
+        .get_detune = false, // OscillatorNodeImpl.get_detune is a NotImplemented stub
+        .call_setPeriodicWave = false, // OscillatorNodeImpl.call_setPeriodicWave is a NotImplemented stub
         .call_constructor = @hasDecl(OscillatorNodeImpl, "call_constructor"),
     };
 };

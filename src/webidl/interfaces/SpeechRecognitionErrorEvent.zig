@@ -210,8 +210,8 @@ pub const SpeechRecognitionErrorEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_error = @hasDecl(SpeechRecognitionErrorEventImpl, "get_error"),
-        .get_message = @hasDecl(SpeechRecognitionErrorEventImpl, "get_message"),
+        .get_error = false, // SpeechRecognitionErrorEventImpl.get_error is a NotImplemented stub
+        .get_message = false, // SpeechRecognitionErrorEventImpl.get_message is a NotImplemented stub
         .call_constructor = @hasDecl(SpeechRecognitionErrorEventImpl, "call_constructor"),
     };
 };

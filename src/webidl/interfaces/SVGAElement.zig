@@ -138,9 +138,9 @@ pub const SVGAElement = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "relList", "value" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_relList, .{ "relList", "value" } },
+        });
 
         /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
         /// and only those implemented (GH #216: webidl.exposure)
@@ -454,25 +454,25 @@ pub const SVGAElement = struct {
 
     /// Extended attributes: [Reflect]
     pub fn get_download(instance: *runtime.Instance) anyerror!runtime.DOMString {
-        if (comptime @hasDecl(SVGAElementImpl, "get_download")) return try SVGAElementImpl.get_download(instance);
+        if (comptime !@hasDecl(SVGAElementImpl, "get_download")) @compileError("SVGAElementImpl.get_download was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return try reflection.get(runtime.DOMString, instance, .{ .name = "download" });
     }
 
     /// Extended attributes: [Reflect]
     pub fn set_download(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
-        if (comptime @hasDecl(SVGAElementImpl, "set_download")) return try SVGAElementImpl.set_download(instance, value);
+        if (comptime !@hasDecl(SVGAElementImpl, "set_download")) @compileError("SVGAElementImpl.set_download was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try reflection.set(runtime.DOMString, instance, .{ .name = "download" }, value);
     }
 
     /// Extended attributes: [Reflect]
     pub fn get_ping(instance: *runtime.Instance) anyerror!runtime.USVString {
-        if (comptime @hasDecl(SVGAElementImpl, "get_ping")) return try SVGAElementImpl.get_ping(instance);
+        if (comptime !@hasDecl(SVGAElementImpl, "get_ping")) @compileError("SVGAElementImpl.get_ping was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return try reflection.get(runtime.USVString, instance, .{ .name = "ping" });
     }
 
     /// Extended attributes: [Reflect]
     pub fn set_ping(instance: *runtime.Instance, value: runtime.USVString) anyerror!void {
-        if (comptime @hasDecl(SVGAElementImpl, "set_ping")) return try SVGAElementImpl.set_ping(instance, value);
+        if (comptime !@hasDecl(SVGAElementImpl, "set_ping")) @compileError("SVGAElementImpl.set_ping was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try reflection.set(runtime.USVString, instance, .{ .name = "ping" }, value);
     }
 

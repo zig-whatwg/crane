@@ -186,12 +186,12 @@ pub const RTCDTMFSender = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_ontonechange(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RTCDTMFSenderImpl, "get_ontonechange")) return try RTCDTMFSenderImpl.get_ontonechange(instance);
+        if (comptime !@hasDecl(RTCDTMFSenderImpl, "get_ontonechange")) @compileError("RTCDTMFSenderImpl.get_ontonechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ontonechange");
     }
 
     pub fn set_ontonechange(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RTCDTMFSenderImpl, "set_ontonechange")) return try RTCDTMFSenderImpl.set_ontonechange(instance, value);
+        if (comptime !@hasDecl(RTCDTMFSenderImpl, "set_ontonechange")) @compileError("RTCDTMFSenderImpl.set_ontonechange was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ontonechange", value);
     }
 
@@ -221,8 +221,8 @@ pub const RTCDTMFSender = struct {
     pub const implemented = .{
         .get_ontonechange = true,
         .set_ontonechange = true,
-        .get_canInsertDTMF = @hasDecl(RTCDTMFSenderImpl, "get_canInsertDTMF"),
-        .get_toneBuffer = @hasDecl(RTCDTMFSenderImpl, "get_toneBuffer"),
-        .call_insertDTMF = @hasDecl(RTCDTMFSenderImpl, "call_insertDTMF"),
+        .get_canInsertDTMF = false, // RTCDTMFSenderImpl.get_canInsertDTMF is a NotImplemented stub
+        .get_toneBuffer = false, // RTCDTMFSenderImpl.get_toneBuffer is a NotImplemented stub
+        .call_insertDTMF = false, // RTCDTMFSenderImpl.call_insertDTMF is a NotImplemented stub
     };
 };

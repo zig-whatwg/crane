@@ -256,16 +256,16 @@ pub const AudioListener = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_positionX = @hasDecl(AudioListenerImpl, "get_positionX"),
-        .get_positionY = @hasDecl(AudioListenerImpl, "get_positionY"),
-        .get_positionZ = @hasDecl(AudioListenerImpl, "get_positionZ"),
-        .get_forwardX = @hasDecl(AudioListenerImpl, "get_forwardX"),
-        .get_forwardY = @hasDecl(AudioListenerImpl, "get_forwardY"),
-        .get_forwardZ = @hasDecl(AudioListenerImpl, "get_forwardZ"),
-        .get_upX = @hasDecl(AudioListenerImpl, "get_upX"),
-        .get_upY = @hasDecl(AudioListenerImpl, "get_upY"),
-        .get_upZ = @hasDecl(AudioListenerImpl, "get_upZ"),
-        .call_setOrientation = @hasDecl(AudioListenerImpl, "call_setOrientation"),
-        .call_setPosition = @hasDecl(AudioListenerImpl, "call_setPosition"),
+        .get_positionX = false, // AudioListenerImpl.get_positionX is a NotImplemented stub
+        .get_positionY = false, // AudioListenerImpl.get_positionY is a NotImplemented stub
+        .get_positionZ = false, // AudioListenerImpl.get_positionZ is a NotImplemented stub
+        .get_forwardX = false, // AudioListenerImpl.get_forwardX is a NotImplemented stub
+        .get_forwardY = false, // AudioListenerImpl.get_forwardY is a NotImplemented stub
+        .get_forwardZ = false, // AudioListenerImpl.get_forwardZ is a NotImplemented stub
+        .get_upX = false, // AudioListenerImpl.get_upX is a NotImplemented stub
+        .get_upY = false, // AudioListenerImpl.get_upY is a NotImplemented stub
+        .get_upZ = false, // AudioListenerImpl.get_upZ is a NotImplemented stub
+        .call_setOrientation = false, // AudioListenerImpl.call_setOrientation is a NotImplemented stub
+        .call_setPosition = false, // AudioListenerImpl.call_setPosition is a NotImplemented stub
     };
 };

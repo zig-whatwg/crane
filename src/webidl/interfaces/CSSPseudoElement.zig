@@ -240,10 +240,10 @@ pub const CSSPseudoElement = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(CSSPseudoElementImpl, "get_type"),
-        .get_element = @hasDecl(CSSPseudoElementImpl, "get_element"),
-        .get_parent = @hasDecl(CSSPseudoElementImpl, "get_parent"),
-        .get_selectorText = @hasDecl(CSSPseudoElementImpl, "get_selectorText"),
+        .get_type = false, // CSSPseudoElementImpl.get_type is a NotImplemented stub
+        .get_element = false, // CSSPseudoElementImpl.get_element is a NotImplemented stub
+        .get_parent = false, // CSSPseudoElementImpl.get_parent is a NotImplemented stub
+        .get_selectorText = false, // CSSPseudoElementImpl.get_selectorText is a NotImplemented stub
         .call_convertQuadFromNode = mixins.GeometryUtils.implemented.call_convertQuadFromNode,
         .call_convertRectFromNode = mixins.GeometryUtils.implemented.call_convertRectFromNode,
         .call_getBoxQuads = mixins.GeometryUtils.implemented.call_getBoxQuads,

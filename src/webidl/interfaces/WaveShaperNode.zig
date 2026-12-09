@@ -244,10 +244,10 @@ pub const WaveShaperNode = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_curve = @hasDecl(WaveShaperNodeImpl, "get_curve"),
-        .set_curve = @hasDecl(WaveShaperNodeImpl, "set_curve"),
-        .get_oversample = @hasDecl(WaveShaperNodeImpl, "get_oversample"),
-        .set_oversample = @hasDecl(WaveShaperNodeImpl, "set_oversample"),
+        .get_curve = false, // hidden: WaveShaperNodeImpl.set_curve is a NotImplemented stub
+        .set_curve = false, // WaveShaperNodeImpl.set_curve is a NotImplemented stub
+        .get_oversample = false, // WaveShaperNodeImpl.get_oversample is a NotImplemented stub
+        .set_oversample = false, // WaveShaperNodeImpl.set_oversample is a NotImplemented stub
         .call_constructor = @hasDecl(WaveShaperNodeImpl, "call_constructor"),
     };
 };

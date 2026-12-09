@@ -143,6 +143,17 @@ fn sameContent(allocator: std.mem.Allocator, io: std.Io, dir_a: []const u8, dir_
     return std.mem.eql(u8, a, b);
 }
 
+/// What codegen-check prints after the files that differ: how to make the
+/// committed tree what codegen writes.
+pub const regenerate_message =
+    \\Generated files are never edited by hand. Fix src/webidl/codegen/ or the IDL
+    \\(specs/idl, specs/supplementary) - or, after writing the body of a NotImplemented
+    \\stub in src/webidl/impls/ (or making a function one), just regenerate - then
+    \\commit the result with the change:
+    \\  zig build codegen -- --dest-root src/webidl/
+    \\
+;
+
 /// The drift check: regenerate `sources` from scratch into `scratch_root`
 /// (emptied first, removed after), then compare it with the generated
 /// directories under `committed_root`.
@@ -159,7 +170,13 @@ pub fn check(
     try std.Io.Dir.cwd().deleteTree(io, scratch_root);
     defer std.Io.Dir.cwd().deleteTree(io, scratch_root) catch {};
 
-    var cfg = CodegenConfig{ .allocator = allocator, .dest_root = scratch_root };
+    // The scratch tree has no impls: codegen reads the committed tree's,
+    // which decide what is a NotImplemented stub (GH #216, stubs.zig) - so
+    // an impl whose stub was filled in, or a function made a stub, without
+    // a regeneration is drift too.
+    const impls_source = try std.fs.path.join(allocator, &.{ committed_root, "impls" });
+    defer allocator.free(impls_source);
+    var cfg = CodegenConfig{ .allocator = allocator, .dest_root = scratch_root, .impls_source = impls_source };
     defer cfg.deinit();
     try pipeline.processSources(allocator, sources, &cfg);
 

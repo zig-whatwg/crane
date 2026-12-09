@@ -205,9 +205,9 @@ pub const Global = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_value = @hasDecl(GlobalImpl, "get_value"),
-        .set_value = @hasDecl(GlobalImpl, "set_value"),
-        .call_valueOf = @hasDecl(GlobalImpl, "call_valueOf"),
+        .get_value = false, // GlobalImpl.get_value is a NotImplemented stub
+        .set_value = false, // GlobalImpl.set_value is a NotImplemented stub
+        .call_valueOf = false, // GlobalImpl.call_valueOf is a NotImplemented stub
         .call_constructor = @hasDecl(GlobalImpl, "call_constructor"),
     };
 };

@@ -219,6 +219,6 @@ pub const EXT_clip_control = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_clipControlEXT = @hasDecl(EXT_clip_controlImpl, "call_clipControlEXT"),
+        .call_clipControlEXT = false, // EXT_clip_controlImpl.call_clipControlEXT is a NotImplemented stub
     };
 };
