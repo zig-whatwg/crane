@@ -36,10 +36,16 @@ pub const Config = @import("server.zig").Config;
 pub const Session = @import("session.zig").Session;
 pub const protocol = @import("protocol.zig");
 pub const commands = @import("commands.zig");
+/// The remote end steps on the Browser's thread, transport-free: what an
+/// HTTP session and an in-process local end (the WPT runner) both run.
+pub const remote_end = @import("remote_end.zig");
+pub const RemoteEnd = remote_end.RemoteEnd;
 
 test {
     _ = @import("server.zig");
     _ = @import("session.zig");
     _ = @import("protocol.zig");
     _ = @import("commands.zig");
+    _ = @import("node_references.zig");
+    _ = @import("retrieval.zig");
 }
