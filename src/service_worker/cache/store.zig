@@ -99,6 +99,11 @@ pub const Operation = struct {
 
 /// A Browser's cache lock and the Cache objects alive per cache.
 pub const Storage = struct {
+    /// A Browser's caches are its Profile's when the Browser shares one
+    /// (runtime.BrowserScope.ScopeOwner; lane conc1 B3): their entries are
+    /// in the Profile's store platform (api.zig `storePlatformOf`).
+    pub const scope_owner = .profile;
+
     allocator: Allocator,
     mutex: std.Io.Mutex = .init,
     /// Cache objects alive, per cache id.

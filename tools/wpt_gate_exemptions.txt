@@ -3177,3 +3177,42 @@ safari.result   = wpt.fyi run 6479119966273536: 0/1 (Safari 27.2, 2358bd4835)
 matches         = firefox, safari
 ruling          = the integrator's ruling [ruling clip1-1] R3, 2026-12-05 2:47 AM ET, lane clip1: a clipboard-write permission state is not consulted (Firefox, Safari); entry to be confirmed at merge
 revisit         = when Chrome, Firefox or Safari changes its result on a newer aligned wpt.fyi run, or Crane's result moves
+
+# Crane's own tests (GH #240, lane cwl1; the integrator's [ruling cwl1-6], 2026-12-09): the worklist holds
+# tests/wpt/crane/ since this change. Each file's every failure needs a decoder or a renderer; the evidence is
+# main 0e1dc1c71's production runner on server1, four runs with one result (wpt-results/lanes/cwl1/ on the Mac).
+
+[crane/wm-webm-backend.html]
+kind      = needs-decoder
+why       = every subtest needs WebM decoded: canPlayType answers "" for video/webm and audio/webm (the default platform decodes WAV only; WebM is not claimed until it is really decoded), so common/media.js picks no .webm, the VP9 + Opus video ends in MEDIA_ERR_SRC_NOT_SUPPORTED (media error 4), and the typed VP8 <source> is skipped, so its playing never fires
+media     = /media/movie_5.webm, /media/test-v-128k-320x240-24fps-8kfr.webm (video/webm VP8, VP9 + Opus), an audio/webm Vorbis file
+assertion = FAIL canPlayType answers for WebM with the codecs this host validates: assert_equals: audio video/webm expected "maybe" but got ""; TIMEOUT a <source type="video/webm"> (VP8) is selected, fetched and played - Test timed out (0/8 pass)
+
+[crane/wm-selection-order.html]
+kind      = needs-decoder
+why       = both subtests select a <source type="video/webm">; canPlayType answers "" for video/webm, so resource selection rejects the candidate by its type at once (HTML 4.8.11.5 resource selection: a type the user agent knows it cannot render goes to "failed with elements") and fires error at the source before the script gives it a src, which is the order the test exists to check
+media     = /media/movie_5.webm, /media/test-v-128k-320x240-24fps-8kfr.webm (video/webm)
+assertion = FAIL a parsed <source> given its src by a later script is fetched and played, with no error first: assert_unreached: source error before its src was set: loadstart,source error
+
+[crane/wm-selection-order-csp.sub.html]
+kind      = needs-decoder
+why       = the parsed <source type="video/webm"> is rejected by its type (canPlayType "" for video/webm) before resource selection fetches its src, so the media-src violation the test waits for never happens and only the source's error fires
+media     = //{{domains[www2]}}/media/A4.webm (video/webm)
+assertion = FAIL the parsed source is selected after the script gives it a src: violation, then error: assert_array_equals: lengths differ, expected array ["violation media-src", "source error"] length 2, got ["source error"] length 1
+
+[crane/cp1-seeking-isolated.html]
+kind      = needs-decoder
+why       = the one subtest (the isolated :seeking case of css/selectors/media/media-playback-state.html, itself needs-decoder) waits for canplay on common/media.js getVideoURI('/media/counting'); the default platform decodes neither its MP4 nor its WebM, so canplay never fires
+media     = /media/counting.mp4 (video/mp4; /media/counting.webm when canPlayType answers for VP9 + Opus)
+assertion = TIMEOUT :seeking agrees with the media state during the seeking event - Test timed out
+
+[crane/cp1-stalled-isolated.sub.html]
+kind      = needs-decoder
+why       = the one subtest (the isolated :stalled case of css/selectors/media/media-loading-state.sub.html, itself needs-decoder) waits for the stalled event of the WebM video the stall script serves 4 KiB of and then holds; the default platform cannot decode WebM, so the element fails before it can stall
+media     = /css/selectors/media/support/stall-resume.py, serving /media/movie_300.webm (video/webm)
+assertion = TIMEOUT :stalled reads the existing media loading state - Test timed out
+
+[crane/img-client-size.html]
+kind      = needs-renderer
+why       = both subtests read an img's clientWidth and clientHeight, which are its layout box's (CSSOM View: 0 with no box); the default platform has no renderer, so a connected img has no box and every client size is 0
+assertion = FAIL a connected img's client size is its natural size: assert_equals: expected 32 but got 0; FAIL a width attribute sizes the box, the aspect ratio its height: assert_equals: expected 16 but got 0

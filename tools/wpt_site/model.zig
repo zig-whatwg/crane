@@ -137,6 +137,16 @@ pub fn gateOfRecord(status: ?[]const u8, c: Counts, crashtest: bool) Gate {
 // Totals
 // ============================================================================
 
+/// Crane's own tests (tests/wpt/crane/, GH #240): the worklist holds them and
+/// the 0.1 gate counts them, but they are not WPT tests - their checks are
+/// Crane's cases, never WPT subtests (tools/wpt_progress.py is_crane_test, the
+/// integrator's ruling cwl1-3). Their suite's directory key.
+pub const crane_suite = "crane/";
+
+pub fn isCraneTest(path: []const u8) bool {
+    return std.mem.startsWith(u8, path, crane_suite);
+}
+
 pub const Totals = struct {
     files: u64 = 0,
     clean: u64 = 0,
@@ -174,6 +184,13 @@ pub const Totals = struct {
 
     pub fn merge(t: *Totals, o: Totals) void {
         inline for (@typeInfo(Totals).@"struct".field_names) |f_name| @field(t, f_name) += @field(o, f_name);
+    }
+
+    /// `t` less `part`, a share of it, field by field.
+    pub fn without(t: Totals, part: Totals) Totals {
+        var r = t;
+        inline for (@typeInfo(Totals).@"struct".field_names) |f_name| @field(r, f_name) -|= @field(part, f_name);
+        return r;
     }
 
     pub fn blocking(t: Totals) u64 {
@@ -946,6 +963,21 @@ pub fn checkExemptionPaths(list: []const Exemption, known: *const std.StringHash
 // ============================================================================
 
 const testing = std.testing;
+
+test "totals: a share taken out of a whole, and Crane's own tests by their path" {
+    var whole: Totals = .{};
+    whole.add(.clean, .{ .passed = 3 });
+    whole.add(.timeout, .{ .timed_out = 1 });
+    var part: Totals = .{};
+    part.add(.timeout, .{ .timed_out = 1 });
+    const rest = whole.without(part);
+    try testing.expectEqual(@as(u64, 1), rest.files);
+    try testing.expectEqual(@as(u64, 0), rest.blocking());
+    try testing.expectEqual(@as(u64, 3), rest.subReported());
+    try testing.expect(isCraneTest("crane/x.html"));
+    try testing.expect(!isCraneTest("dom/crane/x.html"));
+    try testing.expect(!isCraneTest("cranes/x.html"));
+}
 
 test "gate: an OK run with nothing passing is NONE-PASSED, and it blocks" {
     const g = gateOf("OK", .{ .failed = 3 });
