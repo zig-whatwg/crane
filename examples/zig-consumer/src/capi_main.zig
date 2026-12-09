@@ -9,7 +9,7 @@ pub const std_options: std.Options = .{
 pub fn main(init: std.process.Init) !void {
     var proc_opts = std.mem.zeroes(c.crane_process_options_t);
     proc_opts.struct_size = @sizeOf(c.crane_process_options_t);
-    proc_opts.snapshot_path = "";
+    // snapshot_path null: the snapshot built into Crane.
     if (c.crane_process_init(&proc_opts) != c.CRANE_OK) return error.ProcessInitFailed;
     defer c.crane_process_shutdown();
 

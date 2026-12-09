@@ -184,12 +184,11 @@ const Fixture = struct {
                 defer file.close(io);
                 try file.setPermissions(io, .fromMode(0o755));
             }
-            const snap = try std.fmt.allocPrint(f.a, "{s}/whatwg_snapshot.bin", .{src});
-            try f.tmp.dir.writeFile(io, .{ .sub_path = snap, .data = "snapshot" });
+            // The program carries its startup snapshot (GitHub #211): the
+            // archive holds the binary alone, as the release tool packs it.
             const asset = try std.fmt.allocPrint(f.a, "{s}/{s}.tar.gz", .{ dir, name });
             _ = try package.write(testing.allocator, io, f.path(asset), name, &.{
                 .{ .from = f.path(exe), .to = try std.fmt.allocPrint(f.a, "bin/{s}", .{o.binary}) },
-                .{ .from = f.path(snap), .to = "bin/whatwg_snapshot.bin" },
             });
             try f.sum(&sums, asset);
             if (o.symbols) {
@@ -229,7 +228,6 @@ const Fixture = struct {
                 _ = try package.write(testing.allocator, io, f.path(lib_asset), lib_name, &.{
                     .{ .from = f.path(archive), .to = "lib/libcrane.a" },
                     .{ .from = f.path(link_line), .to = "lib/crane-link.txt" },
-                    .{ .from = f.path(snap), .to = "lib/whatwg_snapshot.bin" },
                     .{ .from = f.path(header), .to = "include/crane.h" },
                 });
                 try f.sum(&lib_sums, lib_asset);
@@ -595,7 +593,6 @@ test "install: the newest nightly for each OS and architecture, linked as crane-
         const want = try std.fmt.allocPrint(f.a, "crane-nightly 2026-12-03 (fixture {s})", .{case.target});
         try testing.expectEqualStrings(want, try f.launch("home/.local/bin/crane-nightly"));
         try testing.expectEqualStrings(f.path("home/.crane/nightly/current/bin/crane-nightly"), try f.linkTarget("home/.local/bin/crane-nightly"));
-        try testing.expect(f.exists("home/.crane/nightly/nightly-2026-12-03/bin/whatwg_snapshot.bin"));
         try testing.expectEqualStrings("nightly-2026-12-03", try f.linkTarget("home/.crane/nightly/current"));
         try expectContains(r.stdout, "nightly-2026-12-03");
         try f.expectNoTemp();
@@ -1011,7 +1008,7 @@ fn expectNothingInstalled(f: Fixture) !void {
 }
 
 fn expectLibrary(f: Fixture, dir: []const u8) !void {
-    for ([_][]const u8{ "lib/libcrane.a", "lib/crane-link.txt", "lib/whatwg_snapshot.bin", "include/crane.h", "lib/pkgconfig/crane.pc" }) |rel| {
+    for ([_][]const u8{ "lib/libcrane.a", "lib/crane-link.txt", "include/crane.h", "lib/pkgconfig/crane.pc" }) |rel| {
         const p = try std.fmt.allocPrint(f.a, "{s}/{s}", .{ dir, rel });
         if (!f.exists(p)) {
             std.debug.print("missing {s}\n", .{p});

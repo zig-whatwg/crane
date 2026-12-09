@@ -400,7 +400,7 @@ pkg_config_line() {
 library_note() {
 	now=$install_dir/current
 	say "the library: $now/lib/libcrane.a, its header $now/include/crane.h"
-	say "  the engine's startup snapshot (crane_process_options_t.snapshot_path): $now/lib/whatwg_snapshot.bin"
+	say "  the engine's startup snapshot is inside libcrane.a: crane_process_init needs no snapshot_path"
 	say "  pkg-config finds it as crane with this line in your shell's startup file:"
 	say "  $(pkg_config_line)"
 	say "  then: cc app.c \$(pkg-config --cflags --libs crane) -o app"
