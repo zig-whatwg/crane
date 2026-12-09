@@ -10,7 +10,7 @@
 //!
 //! // Try to initialize from snapshot (or fall back to fresh isolate)
 //! const result = try loader.initializeV8(allocator, .{
-//!     .snapshot_path = "whatwg_snapshot.bin",
+//!     .snapshot_path = "crane_snapshot.bin",
 //! });
 //!
 //! // Use result.isolate and result.context

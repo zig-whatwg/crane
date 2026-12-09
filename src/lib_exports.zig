@@ -240,8 +240,9 @@ pub export fn whatwg_browser_evaluate(
 /// deterministic and drop hash-flooding protection.)
 pub export fn whatwg_runtime_init() callconv(.c) void {
     // crane.Process: the engine and every hook, once (docs/instances.md),
-    // with no snapshot - this entry point takes no path, and none is
-    // searched for (browser process.zig): crane_process_init takes one.
+    // from the snapshot built into the library (browser process.zig
+    // `own_snapshot`, GitHub #211) - this entry point takes no path, and none
+    // is searched for: crane_process_init takes an override.
     browser.Process.ensureStarted(.{}) catch {};
 }
 
@@ -326,4 +327,27 @@ test "whatwg_browser_create and whatwg_browser_destroy pair up on the C heap" {
 
 test "whatwg_browser_destroy takes null" {
     whatwg_browser_destroy(null);
+}
+
+// GitHub #211: libcrane.a carries the engine's startup snapshot, as every
+// shipped program does - a C host that passes no snapshot_path starts from
+// it, as Node's embedded snapshot starts a node binary
+// (src/node_snapshotable.cc SnapshotBuilder::GetEmbeddedSnapshotData). This
+// suite's module is the products' graph (build.zig lib_exports_mod: the
+// browser module libcrane.a is made of), so its process starts as an
+// embedder's does.
+test "crane_process_init with no snapshot_path starts from the snapshot built into the library" {
+    const capi = browser.capi;
+    try std.testing.expectEqual(capi.Status.ok, capi.crane_process_init(&.{ .struct_size = @sizeOf(capi.ProcessOptions) }));
+    try std.testing.expect(browser.Process.hasSnapshot());
+    // A null options pointer is the same request.
+    try std.testing.expectEqual(capi.Status.ok, capi.crane_process_init(null));
+    try std.testing.expect(browser.Process.hasSnapshot());
+}
+
+test "a Browser made through the C library restores its realms from the built-in snapshot" {
+    const b = createBrowser(std.testing.allocator) orelse return error.BrowserCreateFailed;
+    defer whatwg_browser_destroy(b);
+    try std.testing.expect(browser.Process.hasSnapshot());
+    try std.testing.expect(b.isUsingSnapshot());
 }

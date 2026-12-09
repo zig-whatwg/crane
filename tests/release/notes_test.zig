@@ -164,3 +164,20 @@ test "NOTES.md says how to install the nightly beside a release: the one-line in
     try testing.expect(std.ascii.findIgnoreCase(text, "disable gatekeeper") == null);
     try expectClean(text);
 }
+
+test "both releases' NOTES.md say the snapshot is built in, and name no snapshot file (GitHub #211)" {
+    const a = testing.allocator;
+    const program = try notes.releaseNotes(a, "nightly-2026-12-08", "abc123def", "abc123def0000000000000000000000000000000", &.{
+        .{ .asset = "crane-nightly-2026-12-08-linux-x86_64.tar.gz", .summary = "built" },
+    }, "5:14 AM ET 2026-12-08");
+    defer a.free(program);
+    const library = try notes.libraryNotes(a, "libcrane-nightly-2026-12-08", "abc123def", "abc123def0000000000000000000000000000000", &.{
+        .{ .asset = "libcrane-nightly-2026-12-08-linux-x86_64.tar.gz", .summary = "built" },
+    }, "5:14 AM ET 2026-12-08");
+    defer a.free(library);
+    // A copied or moved binary starts with its snapshot: nothing to keep
+    // beside it, and nothing for an embedder to pass.
+    try testing.expect(std.mem.indexOf(u8, program, "startup snapshot is inside the binary") != null);
+    try testing.expect(std.mem.indexOf(u8, library, "startup snapshot is inside `lib/libcrane.a`") != null);
+    for ([_][]const u8{ program, library }) |text| try testing.expect(std.mem.indexOf(u8, text, "_snapshot.bin") == null);
+}

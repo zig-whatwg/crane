@@ -818,25 +818,13 @@ pub fn main(init: std.process.Init) !u8 {
         err_out.flush() catch {};
     };
 
-    // Only the snapshot beside this executable - never one in the current
-    // directory, which may be any build's - as Chrome reads snapshot_blob.bin
-    // only from its own directory (gin/v8_initializer.cc GetV8FilePath,
-    // DIR_ASSETS) - the real binary's, a symlink on PATH resolved - or in
-    // ../share/<channel>/ for a packaged install (tools/crane_channel.zig).
-    // "" is none: Process.init then searches nowhere else.
-    const snapshot_path = crane_channel.snapshotPathForThisExecutable(io, allocator, channel);
-    defer if (snapshot_path) |p| allocator.free(p);
-
-    var process = try browser_mod.Process.init(.{ .snapshot_path = snapshot_path orelse "" });
+    // The snapshot built into this executable (browser process.zig
+    // `own_snapshot`, GitHub #211), so a copied, moved or linked binary
+    // starts with it - never a file found beside it or in the current
+    // directory, which may be any build's. A build that carries none says
+    // why when the process starts.
+    var process = try browser_mod.Process.init(.{});
     defer process.deinit();
-    if (!browser_mod.Process.hasSnapshot()) {
-        // The engine said why it refused a file it was given, above.
-        if (snapshot_path) |p| {
-            cli_log.warn("{s} was not used; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{p});
-        } else {
-            cli_log.warn("no whatwg_snapshot.bin beside this executable; starting without a snapshot (each page's realm is built from scratch: a slower start)", .{});
-        }
-    }
 
     // The HTTP MCP server's token: CRANE_MCP_TOKEN, --mcp-token-file, or a
     // fresh one per start (GitHub #110). Stdio MCP (--mcp) has no HTTP

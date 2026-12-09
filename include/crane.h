@@ -19,9 +19,10 @@
  *
  *   cc app.c -I<dir>/include <dir>/lib/libcrane.a $(cat <dir>/lib/crane-link.txt)
  *
- * <dir>/lib/whatwg_snapshot.bin is the engine's startup snapshot for
- * crane_process_options_t.snapshot_path. examples/c-consumer/main.c is the
- * program the nightly links and runs against every library it publishes.
+ * The engine's startup snapshot is inside libcrane.a: a program starts
+ * from it with no file beside it (crane_process_options_t.snapshot_path is
+ * an optional override). examples/c-consumer/main.c is the program the
+ * nightly links and runs against every library it publishes.
  *
  * Copyright (c) Crane contributors. MIT License.
  */
@@ -67,9 +68,11 @@ typedef enum {
 
 typedef struct {
     uint32_t struct_size;
-    /* The engine's startup snapshot: pass the path of the
-     * whatwg_snapshot.bin shipped beside your program. NULL: none, with a
-     * warning; "": none. Never searched for. */
+    /* The engine's startup snapshot, an optional override. NULL: the one
+     * built into the library. A path: that snapshot file instead (a file
+     * the engine refuses falls back to the built-in one, with a warning).
+     * "": none (each page's realm built from scratch: a slower start).
+     * Never searched for. */
     const char *snapshot_path;
 } crane_process_options_t;
 
