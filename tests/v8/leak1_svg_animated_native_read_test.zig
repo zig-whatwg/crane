@@ -195,7 +195,7 @@ fn measure(comptime read: Read) !i64 {
         defer page.close();
         // Every template the read needs, made by a script read first.
         try page.expect(make_unwrapped_svg, "made");
-        try page.expect(scriptReadOf(read) ++ "; globalThis.d = null; 'dropped'", "dropped");
+        try page.expect(comptime scriptReadOf(read) ++ "; globalThis.d = null; 'dropped'", "dropped");
         try page.collect();
         const before = page.live();
         // The fixture alone leaves nothing.
