@@ -72,6 +72,9 @@ pub const SetCookieOptions = struct {
     partitioned: bool = false,
     /// Partition key for partitioned cookies
     partition_key: ?PartitionKey = null,
+    /// The creation URL as the cookie's source (http_integration
+    /// StoreOptions.source): the CookieStore's client's URL, `script`.
+    source: ?http_integration.CookieSource = null,
 };
 
 /// Options for deleting a cookie
@@ -306,6 +309,7 @@ pub fn setCookieObserved(
         .is_secure = true,
         .host = host,
         .http_only_allowed = false,
+        .source = options.source,
     });
     jar_held = false;
     jar.unlock();
