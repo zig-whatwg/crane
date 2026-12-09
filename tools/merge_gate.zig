@@ -1950,7 +1950,7 @@ pub fn parseCost(arena: Allocator, run: *CostRun, text: []const u8) !void {
 // ---------------------------------------------------------------------------
 // Rulings.
 
-pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky };
+pub const RulingKind = enum { @"wpt-loss", @"bug-gate", cost, @"cost-waived", @"ab-waived", exemption, @"build-difference", @"handle-baseline", @"handle-unsettled", @"worklist-removal", verify, @"evidence-stands", flaky, @"ab-base" };
 
 pub const Ruling = struct { id: []const u8, kind: RulingKind, key: []const u8, line_no: usize, used: bool = false };
 
@@ -1976,6 +1976,10 @@ pub fn parseRulings(arena: Allocator, text: []const u8, bad: *std.ArrayList([]co
         }
         if (kind == .@"evidence-stands" and EvidenceStands.parse(key) == null) {
             try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: evidence-stands wants <id>\\tevidence-stands\\t<path>\\t<the evidence's tree>\\t<why main's change cannot affect it>", .{n}));
+            continue;
+        }
+        if (kind == .@"ab-base" and AbBaseKey.parse(key) == null) {
+            try bad.append(arena, try std.fmt.allocPrint(arena, "rulings.txt:{d}: ab-base wants <id>\\tab-base\\t<the A/B's tip>\\t<its base>\\t<why main's later non-docs paths are disjoint from the lane's diff and the A/B's list>", .{n}));
             continue;
         }
         if (kind == .flaky and FlakyKey.parse(key) == null) {
@@ -2005,6 +2009,29 @@ pub const EvidenceStands = struct {
         const reason = mem.trim(u8, it.rest(), " ");
         if (path.len == 0 or tree.len == 0 or reason.len == 0) return null;
         return .{ .path = path, .tree = tree, .reason = reason };
+    }
+};
+
+/// An `ab-base` ruling's key ([ruling abfast1-8]): an A/B whose base is not
+/// its tip's merge base with main stands when main rules that main's later
+/// non-docs paths are disjoint from the lane's diff and from the A/B's list -
+/// `<the A/B's tip>\t<its base>\t<why>`, each commit as the A/B's header
+/// names it (any abbreviation of at least 7 digits).
+pub const AbBaseKey = struct {
+    tip: []const u8,
+    base: []const u8,
+    reason: []const u8,
+
+    pub fn parse(key: []const u8) ?AbBaseKey {
+        _ = key;
+        return null;
+    }
+
+    /// Whether the key names this A/B.
+    pub fn names(k: AbBaseKey, run: AbRun) bool {
+        _ = k;
+        _ = run;
+        return false;
     }
 };
 
@@ -5976,4 +6003,60 @@ test "the command line: --ab-plan needs --tip" {
     try testing.expectEqualStrings("/m", o.ab_dirs.?);
     try testing.expect(parseArgs(&.{"--ab-plan"}, &why) == null);
     try testing.expectEqualStrings("--ab-plan needs --tip", why);
+}
+
+test "an `ab-base` ruling: the A/B's tip, its base and why, each commit by any abbreviation" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var bad: std.ArrayList([]const u8) = .empty;
+    const rs = try parseRulings(ar, "x-3\tab-base\taaaaaaaaaa\t2222222\tmain's later paths are src/css/m.zig only, outside the lane's diff and its A/B's dom/ list\nx-4\tab-base\taaaaaaaaaa\t2222222\n", &bad);
+    try testing.expectEqual(@as(usize, 1), rs.len);
+    try testing.expectEqual(@as(usize, 1), bad.items.len);
+    try testing.expect(mem.indexOf(u8, bad.items[0], "rulings.txt:2: ab-base wants") != null);
+    const k = AbBaseKey.parse(rs[0].key).?;
+    try testing.expectEqualStrings("aaaaaaaaaa", k.tip);
+    try testing.expectEqualStrings("2222222", k.base);
+    var run: AbRun = .{ .file = "ab/ab.log" };
+    run.compare.tip = sha_a[0..10];
+    run.compare.base = "2222222222";
+    try testing.expect(k.names(run));
+    run.compare.base = "1111111111";
+    try testing.expect(!k.names(run));
+}
+
+test "the check: an A/B whose base is not its tip's merge base stands only by an `ab-base` ruling of main's naming that tip and that base" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_m, "src/css/m.zig\x00");
+    const policy: CostPolicy = .{ .hot = "src/dom/**\twhy\n" };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const header = "==== THE A/B 3:14 PM ET: base 2222222222 against tip " ++ sha_a[0..10] ++ "\n";
+    const compare = header ++ ab_compare_text["==== THE A/B 3:14 PM ET: base 2894bf80f against tip 178b7dfaa\n".len..];
+    const held = held_text ++ "- 3:05 PM ET main: [ruling lane1-3] ab-base: main's later paths (src/css/m.zig) are outside the lane's diff and its A/B's list\n";
+    const why = "main's later paths are src/css/m.zig only";
+    const ruled_ev = try abEvidenceRulings(ar, compare, rulings_text ++ "lane1-3\tab-base\t" ++ sha_a[0..10] ++ "\t2222222222\t" ++ why ++ "\n");
+    const r = try check(ar, g.git(), opts, ruled_ev, held, policy);
+    try testing.expect(!reportHas(&r, "MISSING A/B", ""));
+    try testing.expect(reportHas(&r, "OK A/B base", "2222222222 stands by [ruling lane1-3]: " ++ why));
+    // A ruling for another base clears nothing.
+    const other = try abEvidenceRulings(ar, compare, rulings_text ++ "lane1-3\tab-base\t" ++ sha_a[0..10] ++ "\t3333333333\t" ++ why ++ "\n");
+    const r2 = try check(ar, g.git(), opts, other, held, policy);
+    try testing.expect(reportHas(&r2, "MISSING A/B", "base 2222222222 is not its tip's merge base"));
+    // A lane's own id (no `[ruling ...]` line from main) clears nothing.
+    const self = try abEvidenceRulings(ar, compare, rulings_text ++ "lane1-9\tab-base\t" ++ sha_a[0..10] ++ "\t2222222222\t" ++ why ++ "\n");
+    const r3 = try check(ar, g.git(), opts, self, held, policy);
+    try testing.expect(reportHas(&r3, "MISSING A/B", "base 2222222222 is not its tip's merge base"));
+}
+
+/// The fixture's evidence at sha_a with its ab-compare.txt replaced and
+/// `rulings` as rulings.txt.
+fn abEvidenceRulings(ar: Allocator, compare: []const u8, rulings: []const u8) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, sha_a)) |f| try all.append(ar, if (mem.eql(u8, f.path, "ab/ab-compare.txt")) .{ .path = f.path, .text = compare } else f);
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings });
+    return readEvidence(ar, all.items);
 }
