@@ -274,6 +274,7 @@ pub const InternalState = struct {
     fn endLoadDelay(self: *InternalState) void {
         const held = self.load_delay orelse return;
         self.load_delay = null;
+        if (dom.document_lifecycle.load_delay_traced) dom.document_lifecycle.load_delay_log.debug("{d} ms img {x} ends its delay of doc {x}", .{ dom.document_lifecycle.loadDelayTraceMs(), @intFromPtr(self), @intFromPtr(held.instance) });
         if (held.isLive()) dom.document_lifecycle.undelayLoadEvent(held.instance);
     }
 
@@ -1118,7 +1119,10 @@ fn startLoad(instance: *runtime.Instance, selection: Selection, url_str: []const
     const may_fetch = selection == .fetch or (selection == .select_source and
         (attributeValue(instance, "srcset") != null or has_src or pictureParent(instance) != null));
     if (may_fetch and !isLazy(instance)) {
-        if (internal.document) |document| internal.delayLoad(document.instance);
+        if (internal.document) |document| {
+            if (dom.document_lifecycle.load_delay_traced) dom.document_lifecycle.load_delay_log.debug("{d} ms img {x} delays doc {x}: {s}", .{ dom.document_lifecycle.loadDelayTraceMs(), @intFromPtr(internal), @intFromPtr(document.instance), url_str[0..@min(url_str.len, 200)] });
+            internal.delayLoad(document.instance);
+        }
     }
 
     // Step 8: Queue a microtask for the rest of the algorithm.

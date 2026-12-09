@@ -124,7 +124,10 @@ pub const OperationKind = enum { put, add, get, get_key, count, delete, clear, a
 pub const Operation = struct {
     allocator: std.mem.Allocator,
     kind: OperationKind,
-    /// ED 4.5/4.6/4.9 capture the current realm for retrieval/iteration.
+    /// The targetRealm of ED 6.2/6.3/6.7: its request's realm, which
+    /// IDBTransaction.enqueueRequest sets - not the current realm ED
+    /// 4.5/4.6/4.9 name (a stated golden-rule-2 deviation, there); index
+    /// population's, which has no request, is its source's.
     /// Borrowed and not a root: these tasks run only on their own agent's
     /// event loop, so the inert Context record outlives them (Q22 contract).
     /// A queued step must check hasEngine() before using this realm.
@@ -437,7 +440,8 @@ pub fn retrieve(source: *runtime.Instance, request: *runtime.Instance, native_so
         if (!cursor.got_value) return completeRequest(request, .jsNull, null);
         cursor.key_only = operation.kind == .open_key_cursor;
         // ED 4.5/4.6 openCursor step 6: the platform cursor belongs to its
-        // source. Step 7's captured realm deserializes the iteration's value,
+        // source. Step 7's targetRealm (the request's realm, see
+        // IDBTransaction.enqueueRequest) deserializes the iteration's value,
         // initialized separately by attachCursor (integrator Q33/Q36).
         const cursor_realm = source.ctx;
         const wrapper = if (cursor.key_only) try interfaces.IDBCursor.init(cursor_realm.allocator, cursor_realm) else try interfaces.IDBCursorWithValue.init(cursor_realm.allocator, cursor_realm);
