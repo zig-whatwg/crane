@@ -438,6 +438,9 @@ pub const image_decodes = @import("image_decodes.zig");
 pub const image_bitmaps = @import("image_bitmaps.zig");
 /// HTML 4.12.5.1 / 4.12.5.3.1: a 2D rendering context's state, shared by its mixins.
 pub const canvas_2d = @import("canvas_2d.zig");
+/// HTML 4.12.5.1.6-4.12.5.1.8: a canvas path (a context's current default
+/// path, a Path2D's) and the 2D transformation matrix.
+pub const canvas_path = @import("canvas_path.zig");
 /// HTML 4.12.5.5: a bitmap serialized as a file, and its data: URL.
 pub const bitmap_serialization = @import("bitmap_serialization.zig");
 

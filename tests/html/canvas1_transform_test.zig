@@ -163,10 +163,10 @@ fn overflow() !void {
     const browser = try open();
     defer browser.deinit();
     // A scale multiplies only the columns it scales (WebKit
-    // AffineTransform::scaleNonUniform, Blink's ScaleNonUniform, Gecko's
-    // Matrix::PreScale): the zero elements stay zero when the scaled ones
-    // overflow, never NaN (0 x Infinity). 1e30 stays under Blink's float
-    // clamp of each argument, so all three reach Infinity the same way.
+    // AffineTransform::scale(sx, sy), which Blink's canvas scale() reaches
+    // through ScaleNonUniform): the zero elements stay zero when the scaled
+    // ones overflow, never NaN (0 x Infinity). 1e30 stays under Blink's
+    // float clamp of each argument, so both reach Infinity the same way.
     try expect(browser, "for (let i = 0; i < 11; i++) ctx.scale(1e30, 1); m(ctx)", "Infinity,0,0,1,0,0");
 }
 
