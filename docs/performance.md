@@ -1108,7 +1108,34 @@ about 80 minutes; adaptive, about 50; one that needs no memory pass, about 25; a
 dns1's curl change: the network rows and the baseline), a few minutes. Of the 83 real pairs replayed,
 the row map makes 15 targeted (each `src/webidl/impls/<Name>.zig` maps to the rows that call that
 interface; the interfaces every page reaches, the generated interfaces and the codegen stay whole-suite)
-and 68 whole-suite: the adaptive launches and the Linux hosts carry most of the saving.
+and 68 whole-suite: the adaptive launches carry most of the saving.
+
+**The full method's own spread from window to window** (lane costfast1, 2026-12-09). One pair of
+consoles - lane snap1's tip 639f3a99a against main 67495d3b9, both built on chat.local - timed in three
+windows on chat.local:
+
+| Row | snap1's window (12-08, full) | adaptive (12-09 9:40 AM ET) | full, the control (12-09 11:27 AM ET) |
+|---|---|---|---|
+| `dom.create-element` time | **1.036, over** | 0.954 (7 launches) | 0.995 |
+| `parser.dom-parser` instructions | **1.096, over** (sides on different levels) | 0.999 (7 launches, two levels shared) | 1.004 |
+| `events.add-remove-listener` time | 1.051 (launches overlap) | **1.115, over** | **1.035, over** |
+
+The adaptive window's verdict is the control's: one row over, `events.add-remove-listener`, and the
+adaptive rule replayed on the control's own journals reads the same row and no other. Both differ from
+snap1's window of the night before, and so does the full method from itself. Across six earlier pairs of
+windows that timed one pair of consoles twice (150 time rows), a row's ratio moved from window to window
+by |r1/r2 - 1| of .008 at the median, .023 at the 90th percentile, .034 at the 95th and .133 at the
+99th, and three rows were over in one window and not the other (`dom.inner-html-get` 1.002 over / 1.001,
+`events.add-remove-listener` 1.016 / 1.037 over, `url.anchor-search-get` 1.242 cleared / 1.230 over). A
+row near the bar is read by the window it lands in.
+
+**Proposed, not adopted: confirm a near-bar row in a second read** (queue item 373; it changes the
+bar's verdict rule, so it is the user's to decide). A time or instruction
+row OVER by the medians at most `bar + .035` (the 95th percentile of that spread: 1.065), or one the
+plain rule reads because the sides share no level (`parser.dom-parser` above), is read again in the
+same window after the verdict - its page alone, `--only=<page> --steps=D,C --launches=full`, a minute or
+two - and is over only when the second read is over too; both readings are printed. A row over by more
+goes to a ruling as today. Memory rows keep rules (a) and (b) and the 15-launch re-measure.
 
 **What a lane's check no longer sees, and what does.** A targeted pair does not measure rows outside
 its groups (a change of code layout moves unrelated micro rows: "A micro row is one build's layout"),
@@ -1299,9 +1326,34 @@ the arenas' free tops were most of the Linux spread). A Linux pair now reads:
   memory pass reads noisier than that, Linux pairs judge time, and a memory-relevant lane keeps its
   memory pass on a Mac.
 
-`crane-pool.sh cost-host` names the Linux timing host whose window queue is shorter (`--os macos`, the
-Mac); a lane builds and freezes both consoles there and queues its window there. The Macs keep main's
-daily full run, the published rounds and the browser comparisons.
+**The first Linux A/A failed** ([ruling costfast1-5], 2026-12-09). Two copies of one console of the
+lane's tip f55f8c3e9, built on server1 for `-Dcpu=baseline`, the whole suite at 7 + 9 launches with the
+glibc settings above, in an exclusive window (11:07 AM to 12:35 PM ET, load 0.5 to 2.7;
+wpt-results/lanes/costfast1/evidence/aa-server1/) read OVER THE BAR against itself:
+`url.anchor-href-set` time 1.031 with the launches apart (tip 24.9 to 25.4 ms, base 24.4 to 24.75).
+Four more time rows read above 1.03 by their medians and were within or cleared (`frames.srcdoc-load`
+1.032, `fetch.loopback-br` 1.034, `fetch.loopback-json` 1.053, `observers.intersection-construct` 1.145
+cleared by (a)), and every memory figure above the bar was cleared by (a) or (b). Against the Macs' A/As
+(mean / median |tip/base - 1| over the headline's rows):
+
+| | server1 | chat3.local (lane chat3cal1, aa2-d186db350) | chat.local (lane tools3, control-f598cee2b) |
+|---|---|---|---|
+| time | .0167 / .0090 | .0079 / .0044 | .0111 / .0068 |
+| steady (memory pass) | .0227 / .0022 | .0018 / .0009 | .0046 / .0010 |
+| peak (memory pass) | .0067 / .0022 | .0011 / .0005 | .0032 / .0009 |
+
+(server1's steady mean is one two-level row, `streams.body-pipe-to` 2.826 cleared by (a); its 90th
+percentile is .0100 against .0048 and .0087.) Every figure is about twice a Mac's, so `timing_hosts`
+stays chat.local and chat3.local; the Linux parts (the x86_64 console model, the glibc settings, a cost
+window queued on a Linux host) stay in place for the next A/A. Lane drain1 found that a Linux window ran
+in its ssh session's scope, where the CPU weight given other jobs is not honoured; the A/A runs again
+after windows move into their own scope ([ruling costfast1-6]), and a server that passes joins the list
+with that A/A as its evidence. Until then `crane-pool.sh cost-host` names the Mac with the shorter queue
+([ruling costfast1-7]).
+
+`crane-pool.sh cost-host` names the timing host whose window queue is shorter (`--os linux` for the
+servers, once one qualifies); a lane builds and freezes both consoles there and queues its window there.
+The Macs keep main's daily full run, the published rounds and the browser comparisons.
 
 ## Concurrent page loads: `perf_bench load`
 
