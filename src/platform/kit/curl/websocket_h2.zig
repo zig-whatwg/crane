@@ -23,6 +23,7 @@
 
 const std = @import("std");
 const ng = @import("nghttp2.zig");
+const options = @import("options.zig");
 
 pub const Field = struct {
     name: []const u8,
@@ -84,14 +85,26 @@ pub const Session = struct {
 
         const self = try allocator.create(Session);
         errdefer allocator.destroy(self);
+        // The CONNECT's HEADERS frame carries its priority, as Chrome's does
+        // (the zig-whatwg/nghttp2 fork's option; `connect`).
+        var option: ?*ng.Option = null;
+        if (ng.nghttp2_option_new(&option) != 0) return error.OutOfMemory;
+        defer ng.nghttp2_option_del(option.?);
+        ng.nghttp2_option_set_send_rfc7540_priorities(option.?, 1);
         var session: ?*ng.Session = null;
-        if (ng.nghttp2_session_client_new(&session, callbacks.?, self) != 0) return error.OutOfMemory;
+        if (ng.nghttp2_session_client_new2(&session, callbacks.?, self, option) != 0) return error.OutOfMemory;
         self.* = .{ .allocator = allocator, .session = session.? };
         errdefer ng.nghttp2_session_del(self.session);
         // The client's connection preface ends in its SETTINGS (RFC 9113
-        // 3.4). No server push: nothing here would take a pushed stream.
-        const settings = [_]ng.SettingsEntry{.{ .settings_id = ng.SETTINGS_ENABLE_PUSH, .value = 0 }};
+        // 3.4): Chrome 157's, in its order (kit/curl options.zig
+        // chrome_http2_settings_list says why) - ENABLE_PUSH 0 among them,
+        // as nothing here would take a pushed stream. Then the connection's
+        // receive window, raised as Chrome's is: a WINDOW_UPDATE of
+        // 15728640 - 65535.
+        var settings: [options.chrome_http2_settings_list.len]ng.SettingsEntry = undefined;
+        for (options.chrome_http2_settings_list, &settings) |setting, *entry| entry.* = .{ .settings_id = setting.id, .value = setting.value };
         if (ng.nghttp2_submit_settings(self.session, ng.FLAG_NONE, &settings, settings.len) != 0) return error.OutOfMemory;
+        if (ng.nghttp2_session_set_local_window_size(self.session, ng.FLAG_NONE, 0, @intCast(options.chrome_http2_connection_window)) != 0) return error.OutOfMemory;
         return self;
     }
 
@@ -141,11 +154,22 @@ pub const Session = struct {
     }
 
     /// Submit the extended CONNECT (RFC 8441 sections 4 and 5): the four
-    /// pseudo-header fields and :protocol "websocket", then
-    /// sec-websocket-version 13 and the caller's fields, names lowercased
-    /// (RFC 9113 8.2.1). No Upgrade, Connection, Host or Sec-WebSocket-Key
-    /// (section 5: "MUST NOT be included", and the key processing "has been
-    /// superseded by the :protocol pseudo-header field").
+    /// pseudo-header fields and :protocol "websocket", sec-websocket-version
+    /// 13 and the caller's fields, names lowercased (RFC 9113 8.2.1). No
+    /// Upgrade, Connection, Host or Sec-WebSocket-Key (section 5: "MUST NOT
+    /// be included", and the key processing "has been superseded by the
+    /// :protocol pseudo-header field").
+    ///
+    /// In Chrome 157's order (measured: wpt-results/lanes/net2/probes/
+    /// fingerprint-248, wsh2.py): :method :authority :scheme :path
+    /// :protocol (net/spdy/spdy_http_utils.cc
+    /// CreateSpdyHeadersFromHttpRequestForWebSocket), then the fields in
+    /// their HTTP/1.1 handshake order (websocket_handshake.zig), Fetch
+    /// Metadata where Crane sends it there ([ruling net2-9]); any other
+    /// field after them, in the caller's order. Its HEADERS frame is
+    /// LOWEST, as Chrome's WebSocket request is: weight 147, exclusive, on no
+    /// stream (the connection has no other) - and with urgency 3 and no
+    /// incremental flag, no `priority` field.
     pub fn connect(self: *Session, target: Target, fields: []const Field) Error!void {
         std.debug.assert(self.stream_id == 0);
         var nva: std.ArrayList(ng.Nv) = .empty;
@@ -158,24 +182,44 @@ pub const Session = struct {
         }
         try nva.appendSlice(self.allocator, &.{
             .of(":method", "CONNECT"),
-            .of(":protocol", "websocket"),
+            .of(":authority", target.authority),
             .of(":scheme", target.scheme),
             .of(":path", target.path),
-            .of(":authority", target.authority),
-            .of("sec-websocket-version", "13"),
+            .of(":protocol", "websocket"),
         });
-        for (fields) |field| {
-            const name = try std.ascii.allocLowerString(self.allocator, field.name);
-            names.append(self.allocator, name) catch |err| {
-                self.allocator.free(name);
-                return err;
-            };
-            try nva.append(self.allocator, .of(name, field.value));
-        }
+        for (before_version) |placed| for (fields) |field| {
+            if (std.ascii.eqlIgnoreCase(field.name, placed)) try self.appendField(&nva, &names, field);
+        };
+        try nva.append(self.allocator, .of("sec-websocket-version", "13"));
+        for (after_version) |placed| for (fields) |field| {
+            if (std.ascii.eqlIgnoreCase(field.name, placed)) try self.appendField(&nva, &names, field);
+        };
+        for (fields) |field| if (!isPlaced(field.name)) try self.appendField(&nva, &names, field);
         const provider: ng.DataProvider = .{ .source = .{ .ptr = self }, .read_callback = readData };
-        const id = ng.nghttp2_submit_request2(self.session, null, nva.items.ptr, nva.items.len, &provider, null);
+        // Chromium's Spdy3PriorityToHttp2Weight(LOWEST's 3): 147.
+        const priority: ng.PrioritySpec = .{ .stream_id = 0, .weight = 147, .exclusive = 1 };
+        const id = ng.nghttp2_submit_request2(self.session, &priority, nva.items.ptr, nva.items.len, &provider, null);
         if (id < 0) return if (id == -901) error.OutOfMemory else error.ProtocolError;
         self.stream_id = id;
+    }
+
+    /// The caller's fields that go before sec-websocket-version, and after
+    /// it, in Chrome's order.
+    const before_version = [_][]const u8{ "pragma", "cache-control", "user-agent", "origin" };
+    const after_version = [_][]const u8{ "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "accept-encoding", "accept-language", "cookie", "sec-websocket-extensions", "sec-websocket-protocol" };
+
+    fn isPlaced(name: []const u8) bool {
+        for (before_version ++ after_version) |placed| if (std.ascii.eqlIgnoreCase(name, placed)) return true;
+        return false;
+    }
+
+    fn appendField(self: *Session, nva: *std.ArrayList(ng.Nv), names: *std.ArrayList([]u8), field: Field) Error!void {
+        const name = try std.ascii.allocLowerString(self.allocator, field.name);
+        names.append(self.allocator, name) catch |err| {
+            self.allocator.free(name);
+            return err;
+        };
+        try nva.append(self.allocator, .of(name, field.value));
     }
 
     /// Queue WebSocket bytes for the server.

@@ -81,6 +81,12 @@ pub const CertVerifyOptions = struct {
 };
 
 /// Network request configuration.
+/// RFC 9218's urgency (0 most urgent, 7 least) and incremental flag.
+pub const StreamPriority = struct {
+    urgency: u3 = 3,
+    incremental: bool = false,
+};
+
 pub const NetworkRequest = struct {
     /// Request URL
     url: []const u8,
@@ -114,6 +120,11 @@ pub const NetworkRequest = struct {
     /// refuse it before a byte of it goes out: HTTP-network fetch step 8.3,
     /// for a body with a null source (made from a ReadableStream).
     require_http2: bool = false,
+    /// The request's priority on the wire (its internal priority, Fetch
+    /// "fetch" step 15): on HTTP/2, RFC 9218's `priority` field and the
+    /// HEADERS frame's dependency and weight, as Chrome sends them; nothing
+    /// on HTTP/1.1. Null: none (a request made outside Fetch).
+    priority: ?StreamPriority = null,
     /// HTTP-network fetch step 5's forceNewConnection: "obtain a connection"
     /// with new = "yes" - a new connection, never one from the pool - for
     /// HTTP-network-or-cache fetch step 17's retry of a 421 (Misdirected

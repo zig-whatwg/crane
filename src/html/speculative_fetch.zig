@@ -268,6 +268,7 @@ fn buildRequest(request: *fetch.internal.InternalRequest, found: *const Found) !
         .classic_script => {
             script_request.createPotentialCorsRequest(request, .script, found.cors);
             try setUpScriptRequest(request, found, true);
+            script_request.setClassicScriptPriority(request, found.async_or_defer);
         },
         // "Fetch a single module script": mode "cors", the credentials mode
         // of the crossorigin state ("same-origin" by default).
@@ -307,6 +308,7 @@ fn setUpScriptRequest(request: *fetch.internal.InternalRequest, found: *const Fo
     try request.setIntegrityMetadata(found.integrity);
     request.parser_metadata = if (parser_inserted) .parser_inserted else .not_parser_inserted;
     request.render_blocking = found.render_blocking;
+    request.priority = found.fetch_priority;
 }
 
 /// A speculative fetch's client: nobody reads its response but the document's
