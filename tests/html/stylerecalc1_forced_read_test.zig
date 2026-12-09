@@ -1081,9 +1081,22 @@ fn insertionMakesNoStyleState() !void {
             return error.StyleStateAtInsertion;
         }
     }
-    // The update resolves the four, and nothing else.
-    try expectResolutions(page, "four inserted elements at the next update", "$('card20').clientHeight;", 4, 8);
-    for (ids) |id| {
+    // An inserted element whose inline style script then sets has a style
+    // state with no style in it, and no mark (its declaration block lives
+    // there): the update resolves it too - an animation set so starts at
+    // the next update (WPT's dom/events/Event-dispatch-on-disabled-
+    // elements.html appends a control and sets style.animation, reading
+    // nothing).
+    try page.run(
+        \\globalThis.inline = document.createElement('b');
+        \\inline.id = 'inline';
+        \\$('feed').append(inline);
+        \\inline.style.color = 'rgb(1, 2, 3)';
+    );
+    // The update resolves the five, and nothing else.
+    try expectResolutions(page, "five inserted elements at the next update", "$('card20').clientHeight;", 5, 10);
+    const all = ids ++ [_][]const u8{"inline"};
+    for (all) |id| {
         const state = dom.style.element_style.existingOf(try element(page, id)) orelse return error.NotResolvedByTheUpdate;
         if (state.cached == null) return error.NotResolvedByTheUpdate;
     }
