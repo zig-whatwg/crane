@@ -1950,7 +1950,10 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // leaves its frame complete (LocalFrame::preventsParentFromBeingComplete),
     // so the parent completes once the cancelled load stops.
     const delays_from_commit = integration.iframe_element != null and replacesDelayingNavigation(integration, options);
-    if (integration.iframe_element != null and !delays_from_commit) integration.delaying_load = true;
+    if (integration.iframe_element != null and !delays_from_commit) {
+        if (document_lifecycle.load_delay_traced) traceFrameDelay(integration, "delays from navigate (step 16)", url);
+        integration.delaying_load = true;
+    }
 
     // Step 18: "If navigable's ongoing navigation is "traversal", then ...
     // return" - a navigable that is traversing ("apply the history step"
@@ -4169,7 +4172,10 @@ fn commitAfterFinalize(integration: *IFrameIntegration, record: *Navigation, wai
     // it from its commit, until its iframe load event steps (navigate step
     // 16's stated deviation; WebKit's FrameLoader::didOpenURL marks the
     // frame incomplete here).
-    if (record.delays_from_commit and integration.iframe_element != null) integration.delaying_load = true;
+    if (record.delays_from_commit and integration.iframe_element != null) {
+        if (document_lifecycle.load_delay_traced) traceFrameDelay(integration, "delays from its commit", "");
+        integration.delaying_load = true;
+    }
 
     // Step 5.1: the pageswap event the unload fires at the displayed
     // document, naming targetEntry - its id and keys reserved here, the
@@ -7069,15 +7075,38 @@ fn finishBusy(integration: *IFrameIntegration) void {
 /// document. The container document may be waiting on it.
 fn endLoadDelay(integration: *IFrameIntegration) void {
     if (!integration.delaying_load) return;
+    if (document_lifecycle.load_delay_traced) traceFrameDelay(integration, "ends its delay without its load event", "");
     integration.delaying_load = false;
     const element: *runtime.Instance = @ptrCast(@alignCast(integration.iframe_element orelse return));
     const document = nodeDocumentOf(element) orelse return;
     document_lifecycle.loadDelayMayHaveEnded(document);
 }
 
+/// One line of the load-delay trace (dom.document_lifecycle.load_delay_log):
+/// the frame `integration` starts or ends delaying its container's
+/// document, with `url` - the navigation's, when there is one - or the
+/// active document's. Called only behind `load_delay_traced`.
+fn traceFrameDelay(integration: *IFrameIntegration, what: []const u8, url: []const u8) void {
+    const element: ?*runtime.Instance = if (integration.iframe_element) |e| @ptrCast(@alignCast(e)) else null;
+    const container_document: ?*runtime.Instance = if (element) |e| nodeDocumentOf(e) else null;
+    const active = activeDocumentOf(integration);
+    const shown = if (url.len > 0) url else if (active) |doc| (dom_module.document_internals.documentURL(doc) orelse "") else "";
+    document_lifecycle.load_delay_log.debug("{d} ms frame {x} of doc {x} {s} (was {}; active doc {x}): {s}", .{
+        document_lifecycle.loadDelayTraceMs(),
+        @intFromPtr(integration),
+        @intFromPtr(container_document),
+        what,
+        integration.delaying_load,
+        @intFromPtr(active),
+        shown[0..@min(shown.len, 200)],
+    });
+}
+
 /// HTML §4.8.5: a container delays its node document when its active
 /// document is not ready for post-load tasks, its navigable is delaying
-/// load events, or anything delays its active document's load event.
+/// load events, or anything delays its active document's load event - the
+/// last, as the browsers read it, only while that document's own load is
+/// under way, and its child navigables' always (below).
 ///
 /// Every container whose node document is `document`, shadow trees
 /// included: "for each element element of that type, the user agent must
@@ -7108,7 +7137,42 @@ fn iframesDelayLoadEvent(document: *runtime.Instance) bool {
         if (lazyLoaded(integration)) continue;
         if (integration.delaying_load) return true;
         const active = activeDocumentOf(integration) orelse continue;
-        if (!document_lifecycle.isReadyForPostLoadTasks(active) or document_lifecycle.delaysLoadEvent(active)) return true;
+        if (!document_lifecycle.isReadyForPostLoadTasks(active)) return true;
+        // The third condition, "anything that delays the load event of" the
+        // active document, holds only while that document's own load is
+        // under way (Document's lifecycleLoadUnderWay). Once it is over, a
+        // resource it starts - an image, a script, a style sheet, media -
+        // no longer holds this document; a frame it inserts, at any depth,
+        // still does (the same rule, one level down). HTML 4.8.5 read
+        // literally holds this document for those resources too; golden
+        // rule 2, no newer spec (whatwg/html has no issue on it), the
+        // browsers agree on resources and split on frames - lane pages3's
+        // probe, 2026-12-09, a parent held 1.5 s by its own image, the
+        // child's post-load resource held 5 s:
+        // - an img the child appends after its load, an unattached Image,
+        //   one its load handler starts, one a grandchild starts after its
+        //   own load: the parent loads at 1.5-2.2 s in Chrome 157, Firefox
+        //   161 and Safari 27.2 (Crane before: 5.0 s);
+        // - an iframe the child inserts after its load: Chrome (5.1 s) and
+        //   Safari (6.3 s) wait, Firefox (1.5 s) does not - the majority
+        //   waits, and so does Crane;
+        // - an img during the child's parse: all wait.
+        // Blink: Document::ShouldComplete reads AllDescendantsAreComplete,
+        // each descendant frame's Frame::IsLoading, which a finished load
+        // clears (FrameLoader::DidFinishNavigation -> ProgressTracker::
+        // ProgressCompleted) and only a navigation or FrameLoader::
+        // DidExplicitOpen (document.open() while the parent still needs its
+        // load) sets again - an image the frame starts later moves only its
+        // own document's load event delay count. WebKit: FrameLoader::
+        // checkCompleted returns at once once m_isComplete, and the parent's
+        // allChildrenAreComplete reads each child's
+        // preventsParentFromBeingComplete. (crane/pages3-child-resource-
+        // after-load.html; GitHub #119: an ad pixel whose server never
+        // answered, started by a cookie-sync frame after its load, held a
+        // news site's load past 90 s.)
+        if (document_lifecycle.loadUnderWay(active)) {
+            if (document_lifecycle.delaysLoadEvent(active)) return true;
+        } else if (iframesDelayLoadEvent(active)) return true;
     }
     return false;
 }
@@ -7280,6 +7344,7 @@ const InitialAboutBlank = struct {
 /// waits for that navigation too, as it does in browsers.
 fn runIframeLoadEventSteps(element: *runtime.Instance) void {
     const internal = getInternal(element) orelse return;
+    if (document_lifecycle.load_delay_traced) traceFrameDelay(internal.integration, "load event steps end its delay", "");
     internal.integration.delaying_load = false;
     const realm = element.ctx;
     const had_engine = realm.hasEngine();

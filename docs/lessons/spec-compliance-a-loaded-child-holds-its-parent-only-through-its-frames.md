@@ -1,0 +1,15 @@
+# Spec Compliance: A loaded child document holds its parent's load only through its frames
+
+**Date**: 2026-12-09
+**Lesson**: Once a child document has finished loading, an image, script or style sheet it starts no longer delays its parent's load event in any browser; a frame it inserts still does in Chrome and Safari. HTML 4.8.5 read literally says both do.
+
+**Why**: HTML 4.8.5 says an iframe delays its node document's load event "for anything that delays the load event of the content navigable's active document", with no end. The browsers do not ask the child's document about its delays at all. They ask the child FRAME whether it is still loading. Blink's Document::ShouldComplete reads AllDescendantsAreComplete, which checks Frame::IsLoading on every descendant frame. IsLoading is cleared when the frame finishes loading (FrameLoader::DidFinishNavigation -> ProgressTracker::ProgressCompleted). Only a navigation or a document.open() while the parent still loads (FrameLoader::DidExplicitOpen) sets it again. WebKit's FrameLoader::checkCompleted returns at once once m_isComplete is set. A later image changes only the child document's own delay count, and no one reads it. A frame inserted later starts a navigation of its own, and that frame is loading.
+
+**What Happened**: GitHub #119: a news site never fired its load event in 90 s. Lane pages3's load_delay trace showed a cookie-sync iframe that had loaded at 5.7 s. A script in it started an ad pixel 1.3 s later, whose server never answered. Crane's iframesDelayLoadEvent asked the child whether anything delayed its load event, and the answer was yes, forever. Chrome 158 on the same page requested the same pixel, never finished it, and fired load at 5.3 s. A one-page probe settled it. Each parent was held 1.5 s by its own image, and the child's post-load resource was held 5 s:
+- An img appended after the child's load, an unattached Image, one started in the child's load handler, or one in a grandchild after its own load: the parent loads at 1.5-2.2 s in Chrome 157, Firefox 161 and Safari 27.2. Crane loaded at 5.0 s.
+- An iframe inserted after the child's load: Chrome (5.1 s) and Safari (6.3 s) wait for it, Firefox (1.5 s) does not.
+- Control, an img in the child's parse: all wait.
+
+**Fix**: `dom.document_lifecycle.loadUnderWay` (Document's lifecycleLoadUnderWay) is true from the start of the document's load until its load event task runs, and while a document.open() parser's "the end" is unfinished. iframesDelayLoadEvent counts the active document's own delays only while that holds. After that it counts only the document's child navigables, by the same rule. The document.open() part keeps crane/dw-iframe-written-script-* as they were (Blink's DidExplicitOpen). Test: crane/pages3-child-resource-after-load.html.
+
+**Takeaway**: **A spec predicate with no end ("anything that delays the load event of the child") is a question browsers ask about a load in progress, not about a document forever. Before keeping a hold that never lets go, probe whether the browsers still ask once the thing they asked about has finished.**
