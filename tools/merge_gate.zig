@@ -3147,7 +3147,7 @@ pub fn deriveCost(arena: Allocator, git: Git, base: []const u8, tip: []const u8,
         if (memory == null) for (paths) |path| {
             if (!cost_rows.callRuleReads(path)) continue;
             const diff = (try git.run(arena, &.{ "diff", "-U0", "--no-color", base, tip, "--", path })) orelse continue;
-            if (cost_rows.callInDiff(list, diff)) |hit| {
+            if (cost_rows.callInDiff(list, path, diff)) |hit| {
                 memory = try std.fmt.allocPrint(arena, "{s} names {s} ({s}): {s}", .{ path, hit.entry.text, hit.entry.why, mem.trim(u8, hit.line[0..@min(hit.line.len, 160)], " ") });
                 break;
             }

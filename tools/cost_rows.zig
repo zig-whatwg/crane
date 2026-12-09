@@ -150,7 +150,13 @@ fn appendNew(arena: Allocator, list: *std.ArrayList([]const u8), item: []const u
 
 /// One entry of the memory list: a path pattern, or (`call`) a call a diff
 /// line names.
-pub const Entry = struct { line_no: usize, text: []const u8, why: []const u8 };
+pub const Entry = struct {
+    line_no: usize,
+    text: []const u8,
+    why: []const u8,
+    /// A call only C and C++ source makes (`@cpp:<call>`): C++'s `new`.
+    cpp_only: bool = false,
+};
 
 pub const MemoryList = struct {
     patterns: []const Entry,
@@ -211,7 +217,8 @@ pub fn codeOf(line: []const u8) []const u8 {
 /// the list's calls, and that call.
 pub const CallHit = struct { line: []const u8, entry: *const Entry };
 
-pub fn callInDiff(list: MemoryList, diff: []const u8) ?CallHit {
+pub fn callInDiff(list: MemoryList, path: []const u8, diff: []const u8) ?CallHit {
+    _ = path;
     var it = mem.splitScalar(u8, diff, '\n');
     while (it.next()) |raw| {
         const l = mem.trimEnd(u8, raw, "\r");
@@ -383,9 +390,11 @@ test "a plan: the union of the hits' globs and the baseline; a wide hit is the w
 const sample_memory = "# memory-relevant\n" ++
     "src/runtime/**\twrappers and the heap\n" ++
     "**/*cache*.zig\tcaches\n" ++
-    "@alloc\tan allocation\n" ++
-    "@create(\tan object made\n" ++
-    "@ArrayList\ta growing list\n";
+    "@.alloc(\tan allocation\n" ++
+    "@.create(\tan object made\n" ++
+    "@ArrayList(\ta growing list made\n" ++
+    "@node_holds\ta node held for script\n" ++
+    "@cpp:new\ta C++ object made\n";
 
 test "the memory list: patterns and calls" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -393,15 +402,18 @@ test "the memory list: patterns and calls" {
     var problem: Problem = .{};
     const list = try parseMemory(arena.allocator(), sample_memory, &problem);
     try testing.expectEqual(@as(usize, 2), list.patterns.len);
-    try testing.expectEqual(@as(usize, 3), list.calls.len);
-    try testing.expectEqualStrings("create(", list.calls[1].text);
+    try testing.expectEqual(@as(usize, 5), list.calls.len);
+    try testing.expectEqualStrings(".create(", list.calls[1].text);
+    try testing.expect(!list.calls[1].cpp_only);
+    try testing.expectEqualStrings("new", list.calls[4].text);
+    try testing.expect(list.calls[4].cpp_only);
     try testing.expectEqualStrings("src/runtime/**", memoryPattern(list, "src/runtime/heap/root.zig").?.text);
     try testing.expectEqualStrings("**/*cache*.zig", memoryPattern(list, "src/selector/cache.zig").?.text);
     try testing.expect(memoryPattern(list, "src/css/parser.zig") == null);
     try testing.expectError(error.BadLine, parseMemory(arena.allocator(), "@\twhy\n", &problem));
 }
 
-test "rule (b): an added or removed line naming a call, comments and file headers not counted" {
+test "rule (b) ([ruling costfast1-3]): an ADDED line making an allocation or ownership call; removed lines, comments, parameters and file headers do not count" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     var problem: Problem = .{};
@@ -418,15 +430,29 @@ test "rule (b): an added or removed line naming a call, comments and file header
         \\+++ b/src/css/values.zig
         \\@@ -10,2 +10,2 @@ fn parse(alloc: Allocator) void {
         \\-    // the allocator is freed below
-        \\+    // no ArrayList here any more
+        \\-    var old: std.ArrayList(u8) = .empty;
+        \\-    const o = try allocator.create(Node);
+        \\+    // no ArrayList( here any more
+        \\+    fn parse(allocator: Allocator, alloc_size: usize) void {
         \\+    const n = x + 1;
+        \\+    const renewed = renew(x);
         \\
     ;
-    try testing.expect(callInDiff(list, diff) == null);
-    const diff2 = diff ++ "@@ -40 +40 @@\n-    var list: std.ArrayList(u8) = .empty;\n";
-    const hit = callInDiff(list, diff2).?;
-    try testing.expectEqualStrings("ArrayList", hit.entry.text);
-    try testing.expectEqualStrings("-    var list: std.ArrayList(u8) = .empty;", hit.line);
+    // Removed calls, a comment, a parameter named alloc and `renew(` in a Zig file: nothing.
+    try testing.expect(callInDiff(list, "src/css/values.zig", diff) == null);
+    const added = diff ++ "@@ -40 +40 @@\n+    var list: std.ArrayList(u8) = .empty;\n";
+    const hit = callInDiff(list, "src/css/values.zig", added).?;
+    try testing.expectEqualStrings("ArrayList(", hit.entry.text);
+    try testing.expectEqualStrings("+    var list: std.ArrayList(u8) = .empty;", hit.line);
+    try testing.expectEqualStrings(".create(", callInDiff(list, "src/css/values.zig", "+    const n = try gpa.create(Node);\n").?.entry.text);
+    // A whole word: node_holds, never a longer name.
+    try testing.expect(callInDiff(list, "src/dom/a.zig", "+    try node_holds.hold(n);\n") != null);
+    try testing.expect(callInDiff(list, "src/dom/a.zig", "+    const node_holds_count = 1;\n") == null);
+    // C++'s new: in a C++ file only, as a word.
+    try testing.expect(callInDiff(list, "src/runtime/engines/v8/v8_wrapper.cpp", "+  auto* s = new State();\n") != null);
+    try testing.expect(callInDiff(list, "src/runtime/engines/v8/v8_wrapper.cpp", "+  renew(x);\n") == null);
+    try testing.expect(callInDiff(list, "src/dom/a.zig", "+    return error.new_tab;\n") == null);
+    try testing.expect(callInDiff(list, "src/dom/a.zig", "+    log(\"a new tab\");\n") == null);
 }
 
 const sample_suite =
