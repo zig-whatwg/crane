@@ -14,19 +14,25 @@
 //! a cancel, a connect timeout during the lookup or the Browser's end held the
 //! network thread on Linux too.
 //!
-//! Browsers never wait for a lookup on their network loop: Chrome resolves on
-//! worker threads (net/dns/host_resolver_system_task.cc HostResolverSystemTask
-//! posts getaddrinfo to the thread pool) or with its own async DNS client, and
-//! a cancelled request's lookup runs on there while its result is dropped;
-//! Firefox resolves on nsHostResolver's thread pool; Safari through CFNetwork.
+//! Browsers never wait for a lookup on their network loop: Chrome posts
+//! getaddrinfo to a thread-pool worker (net/dns/host_resolver_system_task.cc
+//! PostSystemDnsResolutionTaskAndReply) or uses its own async DNS client, and
+//! a cancelled task's lookup runs on there while its result is dropped
+//! (~HostResolverSystemTask: "Any outstanding resolve attempts cannot be
+//! cancelled, but they will post back ... to find that this task is
+//! cancelled"; chromium 441df8442626); Firefox resolves on nsHostResolver's
+//! thread pool; Safari through CFNetwork.
 //!
 //! THE RESOLVER STUB is a symbol: this file exports `getaddrinfo` for the
 //! tests/fetch executable, which links libcurl statically, so curl's call
 //! binds to it. It is not a testing-adapter control because no platform code
 //! of Crane's resolves the name: curl calls getaddrinfo itself, from inside
-//! the transfer. Chrome's tests replace the system resolver at the same point
-//! (net/dns/mock_host_resolver.h: RuleBasedHostResolverProc behind
-//! ScopedDefaultHostResolverProc stands in for the getaddrinfo call). Every
+//! the transfer. Chrome's tests replace the system resolver at the same point:
+//! net/dns/host_resolver_proc.h HostResolverProc is "a getaddrinfo()-like
+//! procedure ... used by tests to control the underlying resolutions", whose
+//! chain ends in the system resolver as "the final fallback"
+//! (mock_host_resolver.h RuleBasedHostResolverProc,
+//! ScopedDefaultHostResolverProc; chromium 441df8442626). Every
 //! name but two reserved .test names (RFC 6761: they never resolve in DNS) is
 //! handed unchanged to the system's getaddrinfo, found with dlsym(RTLD_NEXT):
 //! the next definition after this executable's, libc's - or, under
@@ -45,6 +51,7 @@
 //! something took.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const testing = std.testing;
 const clock = @import("clock");
 const fetch = @import("fetch");
@@ -116,15 +123,36 @@ const Stub = struct {
         }
     }
 
+    /// The getaddrinfo this executable would call without the stub.
+    /// - Under -Dsanitize-thread on Linux, ThreadSanitizer's runtime is
+    ///   linked into the executable, and its `getaddrinfo` is a weak alias
+    ///   of its interceptor that the stub's strong one replaces; the
+    ///   interceptor itself stays reachable as `__interceptor_getaddrinfo`
+    ///   (compiler-rt interception.h, DECLARE_WRAPPER) and calls libc's
+    ///   (REAL(getaddrinfo), found with dlsym(RTLD_NEXT) from the runtime,
+    ///   which is in this executable: never the stub). It is the one to
+    ///   call: it hides getaddrinfo's own malloc and free from the race
+    ///   detector (tsan_interceptors_posix.cpp), as for any other caller.
+    /// - Otherwise libc's, through dlsym(RTLD_NEXT): the next definition
+    ///   after this executable's. On macOS a sanitizer runtime is a library
+    ///   of its own whose interceptor replaces libSystem's by interposing
+    ///   and calls libSystem's itself; whichever of the two dlsym answers,
+    ///   it is not this executable's.
+    /// Neither path reaches this executable's `getaddrinfo` again.
     fn nextGetaddrinfo(self: *Stub) *const Getaddrinfo {
         const known = self.next.load(.acquire);
         if (known != 0) return @ptrFromInt(known);
-        // RTLD_NEXT: (void *)-1 in glibc's and Darwin's dlfcn.h.
-        const rtld_next: *anyopaque = @ptrFromInt(std.math.maxInt(usize));
-        const found = std.c.dlsym(rtld_next, "getaddrinfo") orelse std.debug.panic("dlsym(RTLD_NEXT, getaddrinfo) found nothing", .{});
-        if (@intFromPtr(found) == @intFromPtr(&getaddrinfo)) std.debug.panic("dlsym(RTLD_NEXT, getaddrinfo) found the stub itself", .{});
+        const found: *const anyopaque = sanitizer: {
+            if (builtin.os.tag == .linux) {
+                if (@extern(?*const Getaddrinfo, .{ .name = "__interceptor_getaddrinfo", .linkage = .weak })) |interceptor| break :sanitizer interceptor;
+            }
+            // RTLD_NEXT: (void *)-1 in glibc's and Darwin's dlfcn.h.
+            const rtld_next: *anyopaque = @ptrFromInt(std.math.maxInt(usize));
+            break :sanitizer std.c.dlsym(rtld_next, "getaddrinfo") orelse std.debug.panic("dlsym(RTLD_NEXT, getaddrinfo) found nothing", .{});
+        };
+        if (@intFromPtr(found) == @intFromPtr(&getaddrinfo)) std.debug.panic("the next getaddrinfo is the stub itself", .{});
         self.next.store(@intFromPtr(found), .release);
-        return @ptrCast(found);
+        return @ptrCast(@alignCast(found));
     }
 };
 
