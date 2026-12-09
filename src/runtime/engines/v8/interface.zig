@@ -322,7 +322,7 @@ fn typeRetainsContextIn(comptime T: type, comptime walking: []const type) bool {
         if (isMemberwiseStruct(T)) {
             const inside = walking ++ [_]type{T};
             for (info.@"struct".field_types) |field_type| {
-                if (typeRetainsContextIn(field_type, &inside)) break :blk true;
+                if (typeRetainsContextIn(field_type, inside)) break :blk true;
             }
             break :blk false;
         }
