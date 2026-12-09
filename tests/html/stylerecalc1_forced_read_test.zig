@@ -1077,6 +1077,44 @@ test "a shadow root's children inserted and removed reach the positions of its o
     try helpers.onFreshThread(shadowRootChildrenChangeLocally);
 }
 
+/// Batch 6 (B): form controls and metas inserted or removed reach their own
+/// subtree unless something reads their presence elsewhere: a form's or
+/// fieldset's :valid/:invalid, a :default button, a radio group's
+/// :indeterminate (each only when the sheets use them), a legend (a
+/// fieldset's disabled descendants), a meta that sets the content language
+/// or the color schemes.
+fn formAndMetaInsertionsAreLocal() !void {
+    const page = try openHasCards("", "");
+    defer page.close();
+    try expectResolutions(page, "a subtree with a button and an input inserted", "globalThis.box = document.createElement('div'); box.innerHTML = '<button>b</button><input>'; $('feed').append(box); $('card20').clientHeight;", 1, 20);
+    try expectResolutions(page, "a meta inserted", "const m = document.createElement('meta'); m.name = 'description'; m.content = 'x'; document.head.append(m); $('card20').clientHeight;", 0, 5);
+    try expectResolutions(page, "the subtree removed", "box.remove(); $('card20').clientHeight;", 0, 5);
+}
+
+test "form controls and metas inserted or removed reach their own subtree when nothing reads their presence elsewhere" {
+    try helpers.onFreshThread(formAndMetaInsertionsAreLocal);
+}
+
+/// The same with :default in the sheets: a submit button inserted before a
+/// form's default button takes :default from it.
+fn defaultButtonFollowsInsertion() !void {
+    const page = try openHasCards("button:default { color: rgb(1, 2, 3); }", "<form id=\"fm\"><button id=\"b1\">1</button></form>");
+    defer page.close();
+    try page.run(
+        \\if (getComputedStyle($('b1')).color !== 'rgb(1, 2, 3)') throw new Error('b1 not default: ' + getComputedStyle($('b1')).color);
+        \\globalThis.b0 = document.createElement('button');
+        \\$('fm').prepend(b0);
+        \\if (getComputedStyle(b0).color !== 'rgb(1, 2, 3)') throw new Error('b0 not default: ' + getComputedStyle(b0).color);
+        \\if (getComputedStyle($('b1')).color === 'rgb(1, 2, 3)') throw new Error('b1 still default');
+        \\b0.remove();
+        \\if (getComputedStyle($('b1')).color !== 'rgb(1, 2, 3)') throw new Error('b1 not default again: ' + getComputedStyle($('b1')).color);
+    );
+}
+
+test "a button inserted before a form's default button takes :default from it, to exact values" {
+    try helpers.onFreshThread(defaultButtonFollowsInsertion);
+}
+
 fn unchangedValuesReachNoStyle() !void {
     const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
     defer page.close();
