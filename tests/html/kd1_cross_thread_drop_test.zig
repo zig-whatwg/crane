@@ -47,6 +47,7 @@ const browser_mod = @import("browser");
 const engine = @import("engine");
 const helpers = @import("edges_node_holders_helpers.zig");
 const loop_settle = @import("loop_settle.zig");
+const clock = @import("clock");
 
 fn openPage() !*browser_mod.Browser {
     const browser = try browser_mod.Browser.init(testing.allocator, .{ .snapshot_path = "" });
@@ -92,16 +93,26 @@ fn collect(browser: *browser_mod.Browser) !void {
     }
 }
 
+/// Whether another thread posts a task to the page's loop, waited for
+/// without turning the loop: the condition, with real time only as the
+/// guard - `loop_settle.bound_ms` of the clock, never a count of 1 ms sleeps,
+/// which a loaded host stretches (on a loaded Mac 120,000 of them outlasted
+/// the launcher's 300 s, and the failure named nothing).
+fn postArrives(browser: *browser_mod.Browser) bool {
+    const loop = browser.event_loop orelse return false;
+    const sink = loop.taskSink();
+    const deadline = clock.monotonicMillis() + @as(i64, @intCast(loop_settle.bound_ms));
+    while (!sink.hasPosted()) {
+        if (clock.monotonicMillis() >= deadline) return false;
+        std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch {};
+    }
+    return true;
+}
+
 /// Wait - without turning the page's loop - until another thread has posted
 /// a task to it: the condition, not a time (tests/AGENTS.md).
 fn waitForPost(browser: *browser_mod.Browser) !void {
-    const loop = browser.event_loop orelse return error.NoEventLoop;
-    const sink = loop.taskSink();
-    var waited_ms: u64 = 0;
-    while (!sink.hasPosted()) : (waited_ms += 1) {
-        if (waited_ms >= loop_settle.bound_ms) return error.TimedOut;
-        std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch {};
-    }
+    if (!postArrives(browser)) return error.TimedOut;
 }
 
 /// A frame of the page, and its Window kept by the parent (`fw`) when
@@ -210,14 +221,8 @@ const RemoveWhenReported = struct {
 
     fn runRemoval(context: ?*anyopaque) void {
         const self: *RemoveWhenReported = @ptrCast(@alignCast(context.?));
-        const loop = self.browser.event_loop orelse return;
-        const sink = loop.taskSink();
-        var waited_ms: u64 = 0;
-        while (!sink.hasPosted()) : (waited_ms += 1) {
-            // No outcome at all: a lost or stuck start, which `result` names.
-            if (waited_ms >= loop_settle.bound_ms) return;
-            std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch {};
-        }
+        // No outcome at all: a lost or stuck start, which `result` names.
+        if (!postArrives(self.browser)) return;
         run(self.browser, "f.remove(); f = null;") catch |err| {
             self.failure = err;
             return;
