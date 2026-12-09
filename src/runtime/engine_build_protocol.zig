@@ -161,9 +161,9 @@ pub const Facts = struct {
     /// The adapter's own test directory, which only a build of this engine
     /// runs; null when it has none.
     tests: ?Tests = null,
-    /// What a program that runs the engine reads beside itself when it
-    /// starts, made by this build (`addStartupData`); null when the engine
-    /// needs nothing.
+    /// What a program that runs the engine starts from, made by this build
+    /// (`addStartupData`) and built into every product (`ProductStartup`);
+    /// null when the engine needs nothing.
     startup: ?Startup = null,
     /// The scope that -Ddebug-scope names to show the adapter's own debug
     /// output (debug_options.debug_scope; its debug.zig reads it); null when
@@ -189,9 +189,10 @@ pub const ConfigureReads = struct {
 };
 
 /// An engine's startup data (`Facts.startup`): a file this build makes that
-/// every program running the engine reads beside itself when it starts, and
-/// a copy of it for the adapter's own tests. What it is, and the programs and
-/// steps that make it, are the adapter's (`addStartupData`).
+/// every program running the engine starts from - built into each product
+/// (`ProductStartup`; GitHub #211), read by path in a test build - and a copy
+/// of it for the adapter's own tests. What it is, and the programs and steps
+/// that make it, are the adapter's (`addStartupData`).
 pub const Startup = struct {
     /// The import name under which the adapter's own tests (`Tests.imports`)
     /// reach this build's copy: an options module whose `path` is the file.
@@ -213,6 +214,11 @@ pub const StartupRequest = struct {
     /// The tests' copy (`Startup.test_import`): the options module
     /// `Engine.startupTestOptions` made, to which the adapter adds `path`.
     test_options: *std.Build.Step.Options,
+    /// The products' copy (`Engine.startupProducts`): the adapter builds the
+    /// startup data it makes for the build's target into every product
+    /// (`ProductStartup.embed`), or says why there is none
+    /// (`ProductStartup.none`) - exactly one of the two.
+    products: ProductStartup,
     /// Where the adapter lists every file of its startup data a program
     /// reads when it starts - the tests' copy and the installed one. The
     /// root build declares each an input of every Run step that runs an
@@ -232,6 +238,70 @@ pub const StartupRequest = struct {
     /// environment into the configuration, and a cached configuration
     /// replays it to every later build (lane cfg1).
     run_environment: []const [2][]const u8 = &.{},
+};
+
+/// The startup data built into every product (GitHub #211): the module
+/// every products graph's browser module imports as "startup_data" (browser
+/// process.zig, build.zig ModuleConfig.startup_data) - one module for every
+/// product of the build: the CLI, the console, the WPT runners, gc_bench,
+/// libcrane.a and the Zig package. Its root, engine-neutral, reads two facts
+/// and, when there is one, the file the adapter embeds; a test build's graph
+/// imports the tests' copy under the same name instead, by path
+/// (`Startup.test_import`).
+///
+/// A program carries what it starts from, as V8's own embedded blob is
+/// compiled into d8 (src/snapshot/mksnapshot.cc WriteSnapshotFileData:
+/// `alignas(kPointerAlignment) static const uint8_t blob_data[]`, returned
+/// by Snapshot::DefaultSnapshotBlob) and Node's into node
+/// (src/node_snapshotable.cc FormatBlob, SnapshotBuilder::
+/// GetEmbeddedSnapshotData): a copied or moved binary starts with it.
+/// Chrome keeps its blob a file beside the binary (gni/v8.gni:
+/// v8_use_external_startup_data defaults to !is_ios) so its many renderer
+/// processes map one copy; Crane's Browsers share one process, and a
+/// program's read-only pages are mapped from its file all the same.
+pub const ProductStartup = struct {
+    /// What the browser module imports as "startup_data".
+    module: *std.Build.Module,
+    /// `embedded` (bool) and `none` (why there is no startup data; ""
+    /// when there is), which the root reads.
+    facts: *std.Build.Step.Options,
+
+    /// The module's root, relative to the build root.
+    pub const root_source = "src/runtime/engine_startup_data.zig";
+    /// The import name the embedded file is built in under (the root's
+    /// `@embedFile`).
+    pub const embed_import = "engine_startup_blob";
+    /// The import name of `facts`.
+    pub const facts_import = "engine_startup_facts";
+
+    /// A module whose facts the adapter (or `Engine.startupProducts`)
+    /// fills in.
+    pub fn create(b: *std.Build) ProductStartup {
+        const facts = b.addOptions();
+        // One module every products graph shares, rooted - as an options
+        // module is - at a file the build writes: a copy of `root_source`,
+        // so no graph takes it for one of its own src/ modules, which each
+        // get that graph's `invariant` (build.zig importInEveryModule).
+        const root = b.addWriteFiles().addCopyFile(b.path(root_source), "engine_startup_data.zig");
+        const module = b.createModule(.{ .root_source_file = root });
+        module.addImport(facts_import, facts.createModule());
+        return .{ .module = module, .facts = facts };
+    }
+
+    /// Build `file` - the startup data made for the build's target - into
+    /// every product.
+    pub fn embed(self: ProductStartup, file: std.Build.LazyPath) void {
+        self.module.addAnonymousImport(embed_import, .{ .root_source_file = file });
+        self.facts.addOption(bool, "embedded", true);
+        self.facts.addOption([]const u8, "none", "");
+    }
+
+    /// The products carry no startup data, and `why` - a program logs it
+    /// when it starts without (browser process.zig), never silently.
+    pub fn none(self: ProductStartup, why: []const u8) void {
+        self.facts.addOption(bool, "embedded", false);
+        self.facts.addOption([]const u8, "none", why);
+    }
 };
 
 /// A run of `exe`, a program an adapter builds for its startup data: plain
@@ -473,12 +543,24 @@ pub const Engine = struct {
         return b.addOptions();
     }
 
+    /// The startup data built into every product (`ProductStartup`), made
+    /// for `addStartupData` to fill: an engine with no startup data says so
+    /// here. Call it once, before the products' graphs are made; their
+    /// browser modules import its module.
+    pub fn startupProducts(engine: *const Engine, b: *std.Build) ProductStartup {
+        const products: ProductStartup = .create(b);
+        if (engine.facts.startup == null) products.none("this build's engine starts from no startup data");
+        return products;
+    }
+
     /// The engine's startup data (`Facts.startup`): the adapter's programs and
-    /// steps that make it, its install where a program reads it, and the
-    /// tests' copy into `request.test_options`. Returns the install, which
-    /// every program that runs the engine depends on; null when the engine
-    /// has none. An engine that cannot be built still adds its steps: what
-    /// links it fails with the adapter's reason (`link`).
+    /// steps that make it, the products' copy into `request.products`, the
+    /// tests' copy into `request.test_options`, and the install a host may
+    /// pass a program as an explicit file (the `snapshot` step's; no
+    /// product depends on it: each carries its own). Returns that install;
+    /// null when the engine has none, or makes none for the build's target.
+    /// An engine that cannot be built still adds its steps: what links it
+    /// fails with the adapter's reason (`link`).
     pub fn addStartupData(engine: *const Engine, b: *std.Build, request: StartupRequest) ?*std.Build.Step {
         if (engine.facts.startup == null) return null;
         return engine.vtable.addStartupData(engine.state, b, request);
