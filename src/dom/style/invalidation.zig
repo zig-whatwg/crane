@@ -1704,10 +1704,15 @@ fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase
     // select's contents.
     const readers = textReaders(parent);
     if (readers == .document_wide) return false;
-    // A parent with no style state may have lost a structural flag the
-    // matcher could not record (selector_matching.recordStructure).
-    const parent_state = element_style.existingOf(parent_element) orelse return false;
-    const flags = parent_state.structure;
+    // A parent whose style was never resolved records no structure (the
+    // matcher records it while it matches the parent's children:
+    // selector_matching.recordStructure), and no cached style under it can
+    // exist - a read of anything under it resolves it first (the lineage):
+    // its :empty and its children's positions reach no cached style (Blink's
+    // ContainerNode::ChildrenChanged checks the ChildrenAffectedBy* flags
+    // style recalc sets, none on an element never recalculated). The :has()
+    // anchors above it and the text readers are still reached.
+    const flags: element_style.ElementStyle.Structure = if (element_style.existingOf(parent_element)) |state| state.structure else .{};
     // The :has() anchors the change may reach: when an argument reads
     // positions or any element, or names something in the inserted or
     // removed subtree (Blink's StyleEngine::
