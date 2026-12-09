@@ -1213,7 +1213,9 @@ test "an attribute nothing but selectors reads reaches its element and the selec
 /// for the states its descendants take from it (`:has(> :lang(ar)) +
 /// span` on #o-div's children; `:has(> :in-range)` on the number input's
 /// fieldset, which readonly and disabled bar from validation, and `~ i`
-/// past its next sibling, which :read-only's `+` reaches anyway). Crane has
+/// past its next sibling, which :read-only's `+` reaches anyway; no
+/// :read-write rule sits in a :has(), whose walk would re-resolve the
+/// fieldset and every control in it whatever readonly's row says). Crane has
 /// no cellpadding hint yet (GitHub #238): the table rows' cellpadding has
 /// no reader to find.
 const attribute_oracle_setup =
@@ -1241,7 +1243,7 @@ const attribute_oracle_setup =
     \\:popover-open { color: rgb(16, 0, 0); } :modal { color: rgb(16, 1, 0); }
     \\:heading(2) { border-bottom-color: rgb(17, 0, 0); } :has(> :heading(2)) + span { margin-bottom: 1px; }
     \\:has(> :disabled) { order: 1; } :has(> :disabled) + * { z-index: 2; } :has(> :required) { orphans: 3; } :has(> :in-range) { text-indent: 1px; }
-    \\:has(> :out-of-range) { widows: 3; } :has(> :lang(ar)) + span { margin-left: 1px; } :has(> :dir(rtl)) + span { margin-right: 1px; } :has(> :read-write) + span { padding-left: 1px; }
+    \\:has(> :out-of-range) { widows: 3; } :has(> :lang(ar)) + span { margin-left: 1px; } :has(> :dir(rtl)) + span { margin-right: 1px; }
     \\div[xml|lang] { outline-color: rgb(20, 0, 0); } :lang(fr) rect { stroke-width: 3px; } :lang(ar) path { stroke-width: 4px; } [xl|href] > * { outline-color: rgb(20, 1, 0); }
     \\[ad-label-text] span { color: rgb(21, 0, 0); } [tabindex] > b { color: rgb(21, 1, 0); } [lang|=fr] i { color: rgb(21, 2, 0); }
     \\[dir=rtl] b { outline-color: rgb(21, 3, 0); } [type=checkbox] + span { outline-color: rgb(21, 4, 0); } [hidden] + span { outline-color: rgb(21, 5, 0); }
@@ -1312,7 +1314,7 @@ const attribute_oracle_setup =
     \\const props = ['color', 'backgroundColor', 'outlineColor', 'borderTopColor', 'borderBottomColor', 'display', 'opacity', 'visibility', 'paddingTop',
     \\  'borderTopWidth', 'textAlign', 'verticalAlign', 'direction', 'fontFamily', 'fontSize', 'fontWeight', 'whiteSpace', 'width', 'height', 'fill', 'stroke',
     \\  'strokeWidth', 'cursor', 'pointerEvents', 'userSelect', 'marginTop', 'listStyleType', 'textDecorationLine', 'order', 'zIndex', 'orphans', 'widows',
-    \\  'textIndent', 'marginLeft', 'marginRight', 'marginBottom', 'paddingLeft'];
+    \\  'textIndent', 'marginLeft', 'marginRight', 'marginBottom'];
     \\globalThis.oracleSnapshot = () => {
     \\  const out = [];
     \\  let n = 0;
