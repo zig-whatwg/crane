@@ -1138,9 +1138,10 @@ test "changes of an ancestor-position class walk each root's descendants once wh
 /// removals under it reach the anchor (Blink schedules the anchor's :has()
 /// invalidation sets and walks them at the next update). As
 /// css/selectors/invalidation/has-complexity.html: a document declaring no
-/// transition, so no read runs a step-16 update, with a read of the subject
-/// before and between the loops (it resolves the anchor through the
-/// lineage, and records it as the subject's anchor).
+/// transition, so no read runs a step-16 update: every element read once
+/// (as the page's first rendering would resolve them), then a read of the
+/// subject between the loops, which resolves the anchor through the
+/// lineage.
 fn hasAnchorWalksOncePerUpdate() !void {
     const page = try helpers.Page.open();
     defer page.close();
@@ -1148,6 +1149,7 @@ fn hasAnchorWalksOncePerUpdate() !void {
         \\document.head.innerHTML = '<style>main:has(span) .subject { color: rgb(90, 91, 92); } main:has(span) span { color: rgb(93, 94, 95); }</style>';
         \\document.body.innerHTML = '<main id="m"><div id="box"><span></span></div><div id="subj" class="subject"></div></main>';
         \\globalThis.$ = (id) => document.getElementById(id);
+        \\for (const e of document.querySelectorAll('*')) getComputedStyle(e).color;
         \\if (getComputedStyle($('subj')).color !== 'rgb(90, 91, 92)') throw new Error('before: ' + getComputedStyle($('subj')).color);
     );
     try expectWalks(page, "200 spans appended under the anchor", "for (let i = 0; i < 200; i++) $('box').append(document.createElement('span'));", 1);
