@@ -1129,37 +1129,43 @@ fn repeatedChangesWalkOncePerUpdate() !void {
     );
 }
 
-test "changes of an ancestor-position class between updates walk each root's descendants once, and a descendant read, a style update or the removal of a walked root makes the next change walk again" {
+test "changes of an ancestor-position class walk each root's descendants once while no style is resolved, and a descendant read, a style update or the removal of a walked root makes the next change walk again" {
     try helpers.onFreshThread(repeatedChangesWalkOncePerUpdate);
 }
 
 /// A non-subject :has() anchor's descendants, walked for its subjects, are
-/// walked once between style updates however many insertions and removals
-/// under it reach the anchor (Blink schedules the anchor's :has()
-/// invalidation sets and walks them at the next update;
-/// css/selectors/invalidation/has-complexity.html times out otherwise).
+/// walked once while no style is resolved, however many insertions and
+/// removals under it reach the anchor (Blink schedules the anchor's :has()
+/// invalidation sets and walks them at the next update). As
+/// css/selectors/invalidation/has-complexity.html: a document declaring no
+/// transition, so no read runs a step-16 update, with a read of the subject
+/// between the loops (it resolves the anchor through the lineage).
 fn hasAnchorWalksOncePerUpdate() !void {
-    const page = try openHasCards(
-        \\main:has(span) .subject { color: rgb(90, 91, 92); }
-        \\main:has(span) span { color: rgb(93, 94, 95); }
-    , "<main id=\"m\"><div id=\"box\"><span></span></div><div id=\"subj\" class=\"subject\"></div></main>");
+    const page = try helpers.Page.open();
     defer page.close();
-    _ = try resolutionsDuring(page, "$('card3').clientHeight;");
-    try expectWalks(page, "200 spans appended under the anchor", "for (let i = 0; i < 200; i++) $('box').append(document.createElement('span')); getComputedStyle($('card9')).display;", 1);
     try page.run(
-        \\$('card20').clientHeight;
-        \\if (getComputedStyle($('subj')).color !== 'rgb(90, 91, 92)') throw new Error('subject: ' + getComputedStyle($('subj')).color);
-        \\if (getComputedStyle($('box').lastChild).color !== 'rgb(93, 94, 95)') throw new Error('last span: ' + getComputedStyle($('box').lastChild).color);
+        \\document.head.innerHTML = '<style>main:has(span) .subject { color: rgb(90, 91, 92); } main:has(span) span { color: rgb(93, 94, 95); }</style>';
+        \\document.body.innerHTML = '<main id="m"><div id="box"><span></span></div><div id="subj" class="subject"></div></main>';
+        \\globalThis.$ = (id) => document.getElementById(id);
+        \\document.body.clientHeight;
     );
-    try expectWalks(page, "100 spans removed one by one under the anchor", "for (let i = 0; i < 100; i++) $('box').lastChild.remove(); getComputedStyle($('card9')).display;", 1);
+    try expectWalks(page, "200 spans appended under the anchor", "for (let i = 0; i < 200; i++) $('box').append(document.createElement('span'));", 1);
+    try page.run(
+        \\if (getComputedStyle($('subj')).color !== 'rgb(90, 91, 92)') throw new Error('subject: ' + getComputedStyle($('subj')).color);
+    );
+    try expectWalks(page, "200 more after a read of the subject", "for (let i = 0; i < 200; i++) $('box').append(document.createElement('span'));", 1);
+    try page.run(
+        \\if (getComputedStyle($('box').lastChild).color !== 'rgb(93, 94, 95)') throw new Error('last span: ' + getComputedStyle($('box').lastChild).color);
+        \\if (getComputedStyle($('box').firstChild).color !== 'rgb(93, 94, 95)') throw new Error('first span: ' + getComputedStyle($('box').firstChild).color);
+    );
+    try expectWalks(page, "100 spans removed one by one under the anchor", "for (let i = 0; i < 100; i++) $('box').lastChild.remove();", 1);
     try page.run(
         \\$('box').replaceChildren();
-        \\$('card20').clientHeight;
         \\if (getComputedStyle($('subj')).color === 'rgb(90, 91, 92)') throw new Error('subject still matches');
     );
 }
 
-test "a non-subject :has() anchor's descendants are walked once between style updates, however many insertions and removals under it reach it, to exact values" {
+test "a non-subject :has() anchor's descendants are walked once while no style is resolved, however many insertions and removals under it reach it, to exact values" {
     try helpers.onFreshThread(hasAnchorWalksOncePerUpdate);
 }
 
