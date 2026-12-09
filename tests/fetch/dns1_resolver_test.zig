@@ -84,6 +84,21 @@ const Stub = struct {
     cap_ms: std.atomic.Value(u32) = .init(default_cap_ms),
     /// libc's getaddrinfo (dlsym RTLD_NEXT), found on first use.
     next: std.atomic.Value(usize) = .init(0),
+    /// The threads that looked up one of the stub's names or the literal
+    /// 127.0.0.1 - curl's resolver threads, one per lookup - and those of
+    /// them that have ended (`noteLookupThread`). A resolver thread closes
+    /// its lookup's wakeup descriptor itself when it is the last holder of
+    /// the lookup (lib/asyn-thrdd.c addr_ctx_unlink), which with
+    /// CURLOPT_QUICK_EXIT is any lookup whose transfer let go before the
+    /// thread finished (async_thrdd_destroy detaches it): that close lands
+    /// whenever the thread gets there, on its own thread. Its end is the
+    /// recorded moment after it (GH #278).
+    threads_entered: std.atomic.Value(u32) = .init(0),
+    threads_ended: std.atomic.Value(u32) = .init(0),
+    /// The thread-exit key `noteLookupThread` sets (pthread_key_create's
+    /// destructor counts `threads_ended`): 0 none yet, 1 being made, 2 made.
+    key_state: std.atomic.Value(u8) = .init(0),
+    key: std.c.pthread_key_t = undefined,
 
     const default_cap_ms: u32 = 30_000;
 
@@ -102,7 +117,9 @@ const Stub = struct {
         self.open.store(true, .release);
     }
 
-    /// A test's end: every held lookup answers, and has left the stub.
+    /// A test's end: every held lookup answers, and has left the stub - and
+    /// every lookup thread has ended, its descriptors closed, so none of
+    /// them closes one while the next test reads the process's descriptors.
     fn end(self: *Stub) void {
         self.release();
         const deadline = clock.monotonicMillis() + 70_000;
@@ -110,7 +127,35 @@ const Stub = struct {
             if (clock.monotonicMillis() >= deadline) std.debug.panic("a held lookup never left the resolver stub", .{});
             clock.sleep(std.time.ns_per_ms);
         }
+        self.waitForLookupThreads(70_000) catch std.debug.panic("a lookup thread never ended", .{});
         self.cap_ms.store(default_cap_ms, .release);
+    }
+
+    /// The calling thread is a lookup thread: counted once, and its end
+    /// counted by the thread-exit key's destructor (`lookupThreadEnded`),
+    /// which runs after the thread's function has returned.
+    fn noteLookupThread(self: *Stub) void {
+        if (self.key_state.load(.acquire) != 2) {
+            if (self.key_state.cmpxchgStrong(0, 1, .acq_rel, .acquire) == null) {
+                if (std.c.pthread_key_create(&self.key, lookupThreadEnded) != .SUCCESS) std.debug.panic("pthread_key_create failed", .{});
+                self.key_state.store(2, .release);
+            } else while (self.key_state.load(.acquire) != 2) std.atomic.spinLoopHint();
+        }
+        if (std.c.pthread_getspecific(self.key) != null) return;
+        _ = self.threads_entered.fetchAdd(1, .acq_rel);
+        _ = std.c.pthread_setspecific(self.key, @ptrCast(self));
+    }
+
+    /// Until every lookup thread so far has ended, `guard_ms` at most (a
+    /// guard against a thread that never ends, not a bound under test).
+    fn waitForLookupThreads(self: *Stub, guard_ms: i64) !void {
+        const deadline = clock.monotonicMillis() + guard_ms;
+        while (true) {
+            const entered = self.threads_entered.load(.acquire);
+            if (self.threads_ended.load(.acquire) >= entered) return;
+            if (clock.monotonicMillis() >= deadline) return error.LookupThreadNeverEnded;
+            clock.sleep(std.time.ns_per_ms);
+        }
     }
 
     fn hold(self: *Stub) void {
@@ -173,6 +218,11 @@ const Getaddrinfo = fn (
 // Test-only (this file is built into the tests/fetch executable alone).
 var stub: Stub = .{};
 
+/// A lookup thread ended (the destructor of `Stub.key`).
+fn lookupThreadEnded(_: *anyopaque) callconv(.c) void {
+    _ = stub.threads_ended.fetchAdd(1, .acq_rel);
+}
+
 /// The tests/fetch executable's getaddrinfo (see the file's doc comment).
 export fn getaddrinfo(
     noalias node: ?[*:0]const u8,
@@ -184,11 +234,18 @@ export fn getaddrinfo(
     const name = node orelse return next(node, service, hints, res);
     const host = std.mem.span(name);
     if (std.ascii.eqlIgnoreCase(host, held_name)) {
+        stub.noteLookupThread();
         stub.hold();
         return next("127.0.0.1", service, hints, res);
     }
-    if (std.ascii.eqlIgnoreCase(host, quick_name)) return next("127.0.0.1", service, hints, res);
-    if (std.mem.eql(u8, host, "127.0.0.1")) _ = stub.literals.fetchAdd(1, .acq_rel);
+    if (std.ascii.eqlIgnoreCase(host, quick_name)) {
+        stub.noteLookupThread();
+        return next("127.0.0.1", service, hints, res);
+    }
+    if (std.mem.eql(u8, host, "127.0.0.1")) {
+        stub.noteLookupThread();
+        _ = stub.literals.fetchAdd(1, .acq_rel);
+    }
     return next(node, service, hints, res);
 }
 
@@ -480,6 +537,12 @@ test "a Browser's network ends without waiting for a lookup in flight, and the l
     _ = try scheduler.start(testing.allocator, &quick, Outcome.record, &quick_outcome);
     if (!waitForEnd(&scheduler, &quick_outcome, 10_000)) return error.QuickTransferNeverEnded;
     try testing.expect(quick_outcome.body_ok);
+    // The quick lookup's thread - and any of an earlier test - has ended:
+    // its wakeup descriptor is closed now, not between the two reads below,
+    // where the held lookup's new one could take its number and the
+    // difference would count nothing (GH #278: an eventfd, whose link
+    // names no inode of its own).
+    try stub.waitForLookupThreads(10_000);
 
     const before = openDescriptors();
     var held_buf: [96]u8 = undefined;
@@ -505,14 +568,11 @@ test "a Browser's network ends without waiting for a lookup in flight, and the l
     // addr_ctx_unlink: the last reference closes the wakeup pipe and frees).
     try testing.expect(lookup_fds.count() >= 1);
     stub.release();
-    const deadline = clock.monotonicMillis() + 10_000;
-    while (true) {
-        var still_open = openDescriptors();
-        still_open.setIntersection(lookup_fds);
-        if (still_open.count() == 0) break;
-        if (clock.monotonicMillis() >= deadline) return error.AbandonedLookupKeptItsDescriptors;
-        clock.sleep(std.time.ns_per_ms);
-    }
+    // Its thread's end is the moment after its last unlink.
+    stub.waitForLookupThreads(10_000) catch return error.AbandonedLookupNeverEnded;
+    var still_open = openDescriptors();
+    still_open.setIntersection(lookup_fds);
+    if (still_open.count() != 0) return error.AbandonedLookupKeptItsDescriptors;
 }
 
 test "kit/curl's quick-exit option is curl.h's CURLOPT_QUICK_EXIT" {
