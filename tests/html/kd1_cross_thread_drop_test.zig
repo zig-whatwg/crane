@@ -182,6 +182,31 @@ test "kd1 RED: a removed frame's Worker whose start failure was dropped with the
 // GUARDs: what the conversion keeps
 // ============================================================================
 
+/// A task queued behind the SharedWorker constructor's: the drain that runs
+/// the manager's steps (which start the worker's thread) runs this next, and
+/// it holds the turn - the condition, real time only as the guard - until
+/// that thread has posted its start's outcome to the page's loop.
+const HoldUntilReported = struct {
+    browser: *browser_mod.Browser,
+    reported: bool = false,
+
+    fn queue(self: *HoldUntilReported) !void {
+        const loop = self.browser.event_loop orelse return error.NoEventLoop;
+        loop.eventLoop().queueTask(.{ .callback = runHold, .context = self, .source = .internal });
+    }
+
+    fn runHold(context: ?*anyopaque) void {
+        const self: *HoldUntilReported = @ptrCast(@alignCast(context.?));
+        const sink = (self.browser.event_loop orelse return).taskSink();
+        var waited_ms: u64 = 0;
+        while (!sink.hasPosted()) : (waited_ms += 1) {
+            if (waited_ms >= loop_settle.bound_ms) return;
+            std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch {};
+        }
+        self.reported = true;
+    }
+};
+
 fn sharedWorkerOfRemovedFrame(comptime started_in_flight: bool) !void {
     const browser = try openPage();
     defer browser.deinit();
@@ -189,9 +214,15 @@ fn sharedWorkerOfRemovedFrame(comptime started_in_flight: bool) !void {
         "{ const s = new w0.SharedWorker('data:text/javascript,onconnect = () => {};'); s.onerror = () => { heard++; }; }" ++
         "w0 = null;");
     if (started_in_flight) {
+        // RED (GH #232): the interleaving a starved host makes - the turn
+        // that runs the manager's steps is held until the worker's thread
+        // has posted its start, so the turn's step 3b runs that report.
+        var hold: HoldUntilReported = .{ .browser = browser };
+        try hold.queue();
         // The manager's steps run (a task of the frame's Window); the
         // worker's start, or its failure, then comes back from its thread.
         _ = try browser.runEventLoopBlocking(1);
+        if (!hold.reported) return error.StartNeverReported;
         try waitForPost(browser);
     }
     try run(browser, "f.remove(); f = null;");
