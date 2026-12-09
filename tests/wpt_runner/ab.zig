@@ -888,15 +888,39 @@ fn hostName(arena: Allocator, io: Io) ![]const u8 {
     return if (name.len > 0) name else "unknown";
 }
 
-/// The host's font set, as a generation records it (tools/wpt_generation_
-/// hosts.txt `fonts=`): the first 16 hex digits of the sha256 of `fc-list :
-/// family style file`, its lines sorted; "none" where there is no fc-list.
+/// The host's font set, which the production runner takes as a browser does
+/// (.claude/rules/wpt-workflow.md, "The two runs"): `fc:` and the digest of
+/// `fc-list : family style file` (the generation hosts' `fonts=` recipe);
+/// where there is no fc-list (server2 has none), `files:` and the digest of
+/// every file under fontconfig's default font directories by path and size -
+/// the files the runner's fontconfig, when the library is there, would find.
 fn fontsHash(arena: Allocator, io: Io) ![]const u8 {
-    const r = std.process.run(arena, io, .{ .argv = &.{ "fc-list", ":", "family", "style", "file" } }) catch return "none";
     var lines: std.ArrayList([]const u8) = .empty;
-    var it = std.mem.splitScalar(u8, r.stdout, '\n');
-    while (it.next()) |l| if (l.len > 0) try lines.append(arena, l);
-    const sorted = try sortUnique(arena, lines.items);
+    if (std.process.run(arena, io, .{ .argv = &.{ "fc-list", ":", "family", "style", "file" } })) |r| {
+        var it = std.mem.splitScalar(u8, r.stdout, '\n');
+        while (it.next()) |l| if (l.len > 0) try lines.append(arena, l);
+        return std.fmt.allocPrint(arena, "fc:{s}", .{try linesDigest(arena, lines.items)});
+    } else |_| {}
+    const home = std.mem.trimEnd(u8, (std.process.run(arena, io, .{ .argv = &.{ "sh", "-c", "printf %s \"$HOME\"" } }) catch return "files:unknown").stdout, "/");
+    for (font_dirs) |d| {
+        const path = if (std.mem.startsWith(u8, d, "~/")) try std.fs.path.join(arena, &.{ home, d[2..] }) else d;
+        var dir = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch continue;
+        defer dir.close(io);
+        var walker = try dir.walk(arena);
+        defer walker.deinit();
+        while (try walker.next(io)) |e| {
+            if (e.kind != .file) continue;
+            const st = e.dir.statFile(io, e.basename, .{}) catch continue;
+            try lines.append(arena, try std.fmt.allocPrint(arena, "{s}/{s} {d}", .{ path, e.path, st.size }));
+        }
+    }
+    return std.fmt.allocPrint(arena, "files:{s}", .{try linesDigest(arena, lines.items)});
+}
+
+/// The first 16 hex digits of the sha256 of `lines`, sorted and each once,
+/// each followed by a newline: the same set in any order is one digest.
+pub fn linesDigest(arena: Allocator, lines: []const []const u8) ![]const u8 {
+    const sorted = try sortUnique(arena, lines);
     var h = std.crypto.hash.sha2.Sha256.init(.{});
     for (sorted) |l| {
         h.update(l);
@@ -908,12 +932,9 @@ fn fontsHash(arena: Allocator, io: Io) ![]const u8 {
     return arena.dupe(u8, hex[0..16]);
 }
 
-/// The first 16 hex digits of the sha256 of `lines`, sorted and each once,
-/// each followed by a newline: the same set in any order is one digest.
-pub fn linesDigest(arena: Allocator, lines: []const []const u8) ![]const u8 {
-    _ = lines;
-    return arena.dupe(u8, "");
-}
+/// Where fontconfig finds installed fonts when there is no fc-list to ask
+/// (its default configuration's font directories; `~` is $HOME).
+pub const font_dirs = [_][]const u8{ "/usr/share/fonts", "/usr/local/share/fonts", "~/.fonts", "~/.local/share/fonts" };
 
 /// One digest of `files` (paths under `root`), each by its name and bytes; a
 /// missing one by its name.
