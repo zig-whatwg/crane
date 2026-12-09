@@ -230,6 +230,12 @@ pub const ReportingConfig = struct {
 /// reporting caller in ReportingConfig.rate_limiter. A supplement is reached
 /// from several threads - the Browser's workers' - so it locks its own state.
 pub const RateLimiter = struct {
+    /// A Browser's limiter is its Profile's when the Browser shares one
+    /// (runtime.BrowserScope.ScopeOwner; lane conc1 B4): an endpoint's report
+    /// budget is the user agent's, not one renderer's. It holds only its
+    /// own copies (endpoint strings), so nothing of a Browser outlives it.
+    pub const scope_owner = .profile;
+
     /// Maximum reports per endpoint within the window
     max_reports_per_window: u32 = 100,
 
