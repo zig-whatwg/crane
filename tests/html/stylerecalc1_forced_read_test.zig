@@ -1249,7 +1249,13 @@ test "an attribute nothing but selectors reads reaches its element and the selec
 /// has a row for runs every time; of the rest - read only by the selectors
 /// naming them, the table's default - one pair in sixteen, picked by the
 /// launcher's seed (std.testing.random_seed), so a run stays short enough
-/// for verify's repeats and the seeds cover the rest over runs. A mismatch names the
+/// for verify's repeats and the seeds cover the rest over runs. The full set -
+/// every pair, both variants, every element's ::before - runs in the eight
+/// "full set" tests, skipped unless CRANE_ORACLE_FULL=1:
+///   CRANE_ORACLE_FULL=1 zig build test -j2 -Dspec=html -Dlaunch-seed=random \
+///     -Dtest-file=tests/html/stylerecalc1_forced_read_test.zig
+/// (a full run reports them PASS, a routine one SKIP). Run it after any
+/// change to the reader table ([ruling stylerecalc1-13], main 12-09). A mismatch names the
 /// attribute: the table lacks a reader, and gets the row. Each row is
 /// exercised where the element's own style stays as it was (else the
 /// serial chain re-resolves its subtree whatever the row says), and in a
@@ -1355,10 +1361,10 @@ const attribute_oracle_setup =
     \\      if (!t) continue;
     \\      const row = oracleRows.has(oracleCases[c][0]);
     \\      // Variant 1 is for the form rows: their attributes on form controls.
-    \\      if (globalThis.oracleVariant === 1) { if (row && oracleFormTags.has(t.localName)) oraclePairs.push([c, t]); continue; }
+    \\      if (globalThis.oracleVariant === 1) { if (oracleFull || (row && oracleFormTags.has(t.localName))) oraclePairs.push([c, t]); continue; }
     \\      // Every row's attributes, every run; of the rest (read by the selectors naming them
     \\      // alone), one in sixteen, picked by the launcher's seed.
-    \\      if (row || oracleMix((tail++) ^ oracleSeed) % 16 === 0) oraclePairs.push([c, t]);
+    \\      if (row || oracleFull || oracleMix((tail++) ^ oracleSeed) % 16 === 0) oraclePairs.push([c, t]);
     \\    }
     \\  }
     \\}
@@ -1387,7 +1393,7 @@ const attribute_oracle_setup =
     \\  const visit = (scope) => {
     \\    for (const e of scope.querySelectorAll('*')) {
     \\      const s = getComputedStyle(e);
-    \\      out.push((n++) + ' ' + e.localName + ': ' + props.map((p) => s[p]).join('|') + (e.localName === 'q' ? '|' + getComputedStyle(e, '::before').content : ''));
+    \\      out.push((n++) + ' ' + e.localName + ': ' + props.map((p) => s[p]).join('|') + (oracleFull || e.localName === 'q' ? '|' + getComputedStyle(e, '::before').content : ''));
     \\      if (e.shadowRoot) visit(e.shadowRoot);
     \\    }
     \\  };
@@ -1398,11 +1404,11 @@ const attribute_oracle_setup =
 
 const oracle_groups = 8;
 
-fn attributeOracle(group: usize, variant: u8) !void {
+fn attributeOracle(group: usize, variant: u8, full: bool) !void {
     const page = try helpers.Page.open();
     defer page.close();
-    var set_variant: [96]u8 = undefined;
-    try page.run(try std.fmt.bufPrint(&set_variant, "globalThis.oracleVariant = {d}; globalThis.oracleSeed = {d};", .{ variant, @as(u32, @truncate(std.testing.random_seed)) }));
+    var set_variant: [128]u8 = undefined;
+    try page.run(try std.fmt.bufPrint(&set_variant, "globalThis.oracleVariant = {d}; globalThis.oracleSeed = {d}; globalThis.oracleFull = {};", .{ variant, @as(u32, @truncate(std.testing.random_seed)), full }));
     try page.run(attribute_oracle_setup);
     const document = documentOf(page);
     const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
@@ -1445,11 +1451,11 @@ fn attributeOracle(group: usize, variant: u8) !void {
 }
 
 fn attributeOracle1() !void {
-    try attributeOracle(0, 0);
+    try attributeOracle(0, 0, false);
 }
 
 fn attributeOracleNoFormOwner1() !void {
-    try attributeOracle(0, 1);
+    try attributeOracle(0, 1, false);
 }
 
 test "attribute oracle 1 of 8, with no rule reading a form owner's state: the same" {
@@ -1461,11 +1467,11 @@ test "attribute oracle 1 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle2() !void {
-    try attributeOracle(1, 0);
+    try attributeOracle(1, 0, false);
 }
 
 fn attributeOracleNoFormOwner2() !void {
-    try attributeOracle(1, 1);
+    try attributeOracle(1, 1, false);
 }
 
 test "attribute oracle 2 of 8, with no rule reading a form owner's state: the same" {
@@ -1477,11 +1483,11 @@ test "attribute oracle 2 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle3() !void {
-    try attributeOracle(2, 0);
+    try attributeOracle(2, 0, false);
 }
 
 fn attributeOracleNoFormOwner3() !void {
-    try attributeOracle(2, 1);
+    try attributeOracle(2, 1, false);
 }
 
 test "attribute oracle 3 of 8, with no rule reading a form owner's state: the same" {
@@ -1493,11 +1499,11 @@ test "attribute oracle 3 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle4() !void {
-    try attributeOracle(3, 0);
+    try attributeOracle(3, 0, false);
 }
 
 fn attributeOracleNoFormOwner4() !void {
-    try attributeOracle(3, 1);
+    try attributeOracle(3, 1, false);
 }
 
 test "attribute oracle 4 of 8, with no rule reading a form owner's state: the same" {
@@ -1509,11 +1515,11 @@ test "attribute oracle 4 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle5() !void {
-    try attributeOracle(4, 0);
+    try attributeOracle(4, 0, false);
 }
 
 fn attributeOracleNoFormOwner5() !void {
-    try attributeOracle(4, 1);
+    try attributeOracle(4, 1, false);
 }
 
 test "attribute oracle 5 of 8, with no rule reading a form owner's state: the same" {
@@ -1525,11 +1531,11 @@ test "attribute oracle 5 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle6() !void {
-    try attributeOracle(5, 0);
+    try attributeOracle(5, 0, false);
 }
 
 fn attributeOracleNoFormOwner6() !void {
-    try attributeOracle(5, 1);
+    try attributeOracle(5, 1, false);
 }
 
 test "attribute oracle 6 of 8, with no rule reading a form owner's state: the same" {
@@ -1541,11 +1547,11 @@ test "attribute oracle 6 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle7() !void {
-    try attributeOracle(6, 0);
+    try attributeOracle(6, 0, false);
 }
 
 fn attributeOracleNoFormOwner7() !void {
-    try attributeOracle(6, 1);
+    try attributeOracle(6, 1, false);
 }
 
 test "attribute oracle 7 of 8, with no rule reading a form owner's state: the same" {
@@ -1557,11 +1563,11 @@ test "attribute oracle 7 of 8: every attribute set, changed and removed leaves e
 }
 
 fn attributeOracle8() !void {
-    try attributeOracle(7, 0);
+    try attributeOracle(7, 0, false);
 }
 
 fn attributeOracleNoFormOwner8() !void {
-    try attributeOracle(7, 1);
+    try attributeOracle(7, 1, false);
 }
 
 test "attribute oracle 8 of 8, with no rule reading a form owner's state: the same" {
@@ -1570,6 +1576,89 @@ test "attribute oracle 8 of 8, with no rule reading a form owner's state: the sa
 
 test "attribute oracle 8 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
     try helpers.onFreshThread(attributeOracle8);
+}
+
+/// Whether the full oracle set runs (`attribute_oracle_setup`'s doc).
+fn oracleFull() bool {
+    const value = std.testing.environ.getPosix("CRANE_ORACLE_FULL") orelse return false;
+    return std.mem.eql(u8, value, "1");
+}
+
+fn attributeOracleFull(group: usize) !void {
+    try attributeOracle(group, 0, true);
+    try attributeOracle(group, 1, true);
+}
+
+fn attributeOracleFull1() !void {
+    try attributeOracleFull(0);
+}
+
+test "attribute oracle, full set 1 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull1);
+}
+
+fn attributeOracleFull2() !void {
+    try attributeOracleFull(1);
+}
+
+test "attribute oracle, full set 2 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull2);
+}
+
+fn attributeOracleFull3() !void {
+    try attributeOracleFull(2);
+}
+
+test "attribute oracle, full set 3 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull3);
+}
+
+fn attributeOracleFull4() !void {
+    try attributeOracleFull(3);
+}
+
+test "attribute oracle, full set 4 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull4);
+}
+
+fn attributeOracleFull5() !void {
+    try attributeOracleFull(4);
+}
+
+test "attribute oracle, full set 5 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull5);
+}
+
+fn attributeOracleFull6() !void {
+    try attributeOracleFull(5);
+}
+
+test "attribute oracle, full set 6 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull6);
+}
+
+fn attributeOracleFull7() !void {
+    try attributeOracleFull(6);
+}
+
+test "attribute oracle, full set 7 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull7);
+}
+
+fn attributeOracleFull8() !void {
+    try attributeOracleFull(7);
+}
+
+test "attribute oracle, full set 8 of 8 (CRANE_ORACLE_FULL=1): every pair of every attribute, both variants" {
+    if (!oracleFull()) return error.SkipZigTest;
+    try helpers.onFreshThread(attributeOracleFull8);
 }
 
 fn unchangedValuesReachNoStyle() !void {
