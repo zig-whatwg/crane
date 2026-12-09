@@ -40,6 +40,7 @@ import argparse
 import json
 import collections
 import os
+import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1931,6 +1932,62 @@ CRASHTEST_INCLUDE_EXTRA = [
 CRASHTEST_EXCLUDE = []
 
 
+# --- Crane's own tests (GH #240, the integrator's rulings cwl1-1, 2026-12-09). ---
+# tests/wpt/crane/ is Crane's, not upstream WPT, so the scope tables above (INCLUDE,
+# EXCLUDE) do not apply to it, and MANIFEST.json - regenerated only at a WPT update -
+# does not know its newer files. A file under crane/ is in the worklist when WPT's own
+# manifest code makes it a testharness test or a crashtest: tools/manifest/sourcefile.py
+# SourceFile.manifest_items, the step `wpt manifest` runs for every file, run here on
+# each COMMITTED file (the WPT submodule's HEAD, read with git) so that a lane's
+# uncommitted test or probe in the checkout never enters the worklist. So a helper page
+# (a popup or an iframe with no testharness.js, a resources/ or support/ file, a
+# .headers file) stays out by WPT's rule, not by a list; a helper that loads
+# testharness.js belongs in crane/resources/, where WPT puts such pages.
+# tests/wpt_runner/config.zig holds the worklist to the same rule (its Crane worklist
+# tests, through manifest.zig's port of the classification).
+CRANE_DIR = 'crane/'
+# Files WPT's rule makes tests that are not tests of Crane; config.zig
+# crane_test_exclusions says the same.
+CRANE_EXCLUDE = [
+    ('crane/harness-overhead/',
+     '200 copies of an empty test that measure what a runner costs per file, run on their '
+     'own in Crane and a browser by the reference run (its README: never in the worklist)'),
+]
+
+
+def crane_tests(wpt_root):
+    """{path: (manifest item type, test URL count)} for every committed file under crane/
+    that WPT's manifest code makes a testharness test or a crashtest, outside CRANE_EXCLUDE."""
+    tools = os.path.join(wpt_root, 'tools')
+    if not os.path.exists(os.path.join(tools, 'manifest', 'sourcefile.py')):
+        sys.exit(f"WPT's manifest code not found under {tools}: the tests/wpt submodule may not be checked out.")
+    sys.path.insert(0, tools)
+    import localpaths  # noqa: F401 - puts WPT's third_party (html5lib, ...) on sys.path
+    from manifest.sourcefile import SourceFile
+
+    def git(*args, **kw):
+        return subprocess.run(['git', '-C', wpt_root] + list(args), check=True, capture_output=True, **kw).stdout
+
+    head = git('rev-parse', 'HEAD', text=True).strip()
+    paths = [p for p in git('ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', CRANE_DIR).decode().split('\0') if p]
+    # Each file's committed bytes, in one git process.
+    batch = git('cat-file', '--batch', input=''.join(f'HEAD:{p}\n' for p in paths).encode())
+    out = {}
+    at = 0
+    for path in paths:
+        eol = batch.index(b'\n', at)
+        header = batch[at:eol].split()
+        size = int(header[2])
+        contents = batch[eol + 1:eol + 1 + size]
+        at = eol + 1 + size + 1
+        if any(path.startswith(prefix) for prefix, _ in CRANE_EXCLUDE):
+            continue
+        kind, items = SourceFile(wpt_root, path, '/', contents=contents).manifest_items()
+        if kind in ('testharness', 'crashtest'):
+            out[path] = (kind, len(items))
+    return head, len(paths), out
+
+
 def crashtest_excluded(path):
     if excluded(path):
         return True
@@ -1984,6 +2041,8 @@ def main():
                         help='worklist to write (default: tests/wpt_0_1_worklist.txt)')
     parser.add_argument('--crashtest-index', default=CRASHTEST_WORKLIST,
                         help="the worklist's crashtests to write (default: tests/wpt_0_1_crashtests.txt)")
+    parser.add_argument('--wpt-root', default=None,
+                        help="the WPT checkout whose committed crane/ is read (default: the manifest's directory)")
     args = parser.parse_args()
     manifest = args.manifest
 
@@ -1994,6 +2053,16 @@ def main():
     manifest_items = json.load(open(manifest))['items']
     harness, h_sources, h_urls, h_corpus = choose(manifest_items, 'testharness')
     crash, c_sources, c_urls, c_corpus = choose(manifest_items, 'crashtest')
+    # Crane's own tests: from the committed tree, never from the manifest's copy of crane/.
+    for table in (harness, crash):
+        for path in [p for p in table if p.startswith(CRANE_DIR)]:
+            del table[path]
+    wpt_root = args.wpt_root or os.path.dirname(os.path.abspath(manifest))
+    crane_head, crane_files, crane = crane_tests(wpt_root)
+    crane_by_kind = collections.Counter()
+    for path, (kind, n_urls) in crane.items():
+        (harness if kind == 'testharness' else crash)[path] = n_urls
+        crane_by_kind[kind] += 1
     both = set(harness) & set(crash)
     if both:
         sys.exit(f"a path is both a testharness test and a crashtest in the manifest: {sorted(both)[:5]}")
@@ -2007,6 +2076,8 @@ def main():
         f.write("# script, which carry the reason for every decision, and re-run it.\n")
         f.write(f"# {len(chosen)} sources ({len(harness)} testharness, {len(crash)} crashtests: "
                 f"tests/wpt_0_1_crashtests.txt), {n_urls} test URLs\n")
+        f.write(f"# of which {len(crane)} are Crane's own tests (crane/, the WPT fork at {crane_head[:10]}): "
+                f"{sum(n for _, n in crane.values())} test URLs\n")
         for path in sorted(chosen):
             f.write(path + '\n')
 
@@ -2030,6 +2101,9 @@ def main():
             if sources[prefix]:
                 print(f"{sources[prefix]:8d} {urls[prefix]:7d}  {prefix:<50} {why}")
         print()
+    print(f"crane (Crane's own tests, the WPT fork at {crane_head[:10]}): {len(crane)} of {crane_files} "
+          f"committed files under crane/ ({crane_by_kind['testharness']} testharness, "
+          f"{crane_by_kind['crashtest']} crashtests; {sum(n for _, n in crane.values())} test URLs)\n")
     print(f"written: {os.path.relpath(args.worklist, REPO)}, {os.path.relpath(args.crashtest_index, REPO)}")
 
 
