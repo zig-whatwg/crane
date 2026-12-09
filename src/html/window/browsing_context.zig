@@ -594,6 +594,17 @@ pub const BrowsingContext = struct {
     /// Spec: https://html.spec.whatwg.org/multipage/browsers.html#one-permitted-sandboxed-navigator
     one_permitted_sandboxed_navigator: ?*const BrowsingContext = null,
 
+    /// The form submission planned to navigate this navigable whose task
+    /// has not run: its token, or 0 (dom.form_submission). One per
+    /// navigable, whatever form planned it - a later plan aimed here
+    /// replaces it, and a navigation's start here or "stop loading" this
+    /// navigable or an ancestor cancels it. Blink keeps it on the target
+    /// frame (frame.cc Frame::ScheduleFormSubmission's
+    /// form_submit_navigation_task_), Gecko on the target docshell
+    /// (nsDocShell::OnFormSubmit's mPlannedFormNavigation) - not on the
+    /// form, which may be gone before its navigation runs.
+    planned_form_navigation: u64 = 0,
+
     /// The `iframe` element referrer policy its active document was created
     /// with: navigationParams's (navigate step 8's target snapshot params,
     /// taken as the navigation started), or for the initial about:blank

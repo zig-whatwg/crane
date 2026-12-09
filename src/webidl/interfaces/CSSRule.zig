@@ -28,16 +28,18 @@ pub const CSSRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSRule", implemented, .{
             .{ "cssText", "get_cssText", "set_cssText" },
             .{ "parentRule", "get_parentRule", null },
             .{ "parentStyleSheet", "get_parentStyleSheet", null },
             .{ "type", "get_type", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -63,15 +65,15 @@ pub const CSSRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSRule", implemented, .{
             .{ "cssText", "get_cssText", "set_cssText" },
             .{ "parentRule", "get_parentRule", null },
             .{ "parentStyleSheet", "get_parentStyleSheet", null },
             .{ "type", "get_type", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -167,12 +169,12 @@ pub const CSSRule = struct {
         .get_PAGE_RULE = &get_PAGE_RULE,
         .get_STYLE_RULE = &get_STYLE_RULE,
         .get_SUPPORTS_RULE = &get_SUPPORTS_RULE,
-        .get_cssText = &get_cssText,
-        .get_parentRule = &get_parentRule,
-        .get_parentStyleSheet = &get_parentStyleSheet,
-        .get_type = &get_type,
+        .get_cssText = if (implemented.get_cssText) &get_cssText else null,
+        .get_parentRule = if (implemented.get_parentRule) &get_parentRule else null,
+        .get_parentStyleSheet = if (implemented.get_parentStyleSheet) &get_parentStyleSheet else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_cssText = &set_cssText,
+        .set_cssText = if (implemented.set_cssText) &set_cssText else null,
 
         .deinit = &deinit,
     };
@@ -263,22 +265,39 @@ pub const CSSRule = struct {
     }
 
     pub fn get_cssText(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_cssText) @compileError("CSSRuleImpl declares no get_cssText: CSSRule.cssText is not implemented");
         return try CSSRuleImpl.get_cssText(instance);
     }
 
     pub fn set_cssText(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_cssText) @compileError("CSSRuleImpl declares no set_cssText: CSSRule.cssText is not implemented");
         try CSSRuleImpl.set_cssText(instance, value);
     }
 
     pub fn get_parentRule(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_parentRule) @compileError("CSSRuleImpl declares no get_parentRule: CSSRule.parentRule is not implemented");
         return try CSSRuleImpl.get_parentRule(instance);
     }
 
     pub fn get_parentStyleSheet(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_parentStyleSheet) @compileError("CSSRuleImpl declares no get_parentStyleSheet: CSSRule.parentStyleSheet is not implemented");
         return try CSSRuleImpl.get_parentStyleSheet(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_type) @compileError("CSSRuleImpl declares no get_type: CSSRule.type is not implemented");
         return try CSSRuleImpl.get_type(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_cssText = @hasDecl(CSSRuleImpl, "get_cssText"),
+        .set_cssText = @hasDecl(CSSRuleImpl, "set_cssText"),
+        .get_parentRule = @hasDecl(CSSRuleImpl, "get_parentRule"),
+        .get_parentStyleSheet = @hasDecl(CSSRuleImpl, "get_parentStyleSheet"),
+        .get_type = @hasDecl(CSSRuleImpl, "get_type"),
+    };
 };

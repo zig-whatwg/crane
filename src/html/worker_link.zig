@@ -79,6 +79,14 @@ pub const WorkerLink = struct {
     /// tasks and parks while it is set (WorkerEventLoop.parkWhileSuspended);
     /// `resumeFromSuspension` wakes it.
     suspended: std.atomic.Value(bool) = .init(false),
+    /// The worker's start failed ("run a worker" onComplete step 1: its
+    /// script is null or did not run, or its realm could not be made): set
+    /// by the worker's thread before its loop drops its tasks and closes its
+    /// sink, never cleared. A shared worker's queued `connect` that is
+    /// dropped reads it, on whichever thread drops it - the worker's, or a
+    /// poster's whose post the closed sink refused - to tell the
+    /// SharedWorker it joined (html.worker_host Connect).
+    start_failed: std.atomic.Value(bool) = .init(false),
     /// The WorkerRegistry's scratch: the number of its last subtree walk
     /// that reached this link. Read and written only under the registry's
     /// lock.
@@ -251,6 +259,17 @@ pub const WorkerLink = struct {
             }
             current = self.state.cmpxchgWeak(current, .closing, .acq_rel, .acquire) orelse return true;
         }
+    }
+
+    /// The worker thread: its start failed (`start_failed`). Before the
+    /// loop's end, so a task its loop or its closed sink drops reads it.
+    pub fn markStartFailed(self: *WorkerLink) void {
+        self.start_failed.store(true, .release);
+    }
+
+    /// Whether the worker's start failed (`start_failed`). Any thread.
+    pub fn startFailed(self: *const WorkerLink) bool {
+        return self.start_failed.load(.acquire);
     }
 
     /// Whether the worker is suspended (see `suspended`). Any thread.

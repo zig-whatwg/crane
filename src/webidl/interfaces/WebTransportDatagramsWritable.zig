@@ -36,14 +36,16 @@ pub const WebTransportDatagramsWritable = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WebTransportDatagramsWritable", implemented, .{
             .{ "sendGroup", "get_sendGroup", "set_sendGroup" },
             .{ "sendOrder", "get_sendOrder", "set_sendOrder" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -56,13 +58,13 @@ pub const WebTransportDatagramsWritable = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WebTransportDatagramsWritable", implemented, .{
             .{ "sendGroup", "get_sendGroup", "set_sendGroup" },
             .{ "sendOrder", "get_sendOrder", "set_sendOrder" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WebTransportDatagramsWritable", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -76,11 +78,11 @@ pub const WebTransportDatagramsWritable = struct {
     );
 
     const delegates = .{
-        .get_sendGroup = &get_sendGroup,
-        .get_sendOrder = &get_sendOrder,
+        .get_sendGroup = if (implemented.get_sendGroup) &get_sendGroup else null,
+        .get_sendOrder = if (implemented.get_sendOrder) &get_sendOrder else null,
 
-        .set_sendGroup = &set_sendGroup,
-        .set_sendOrder = &set_sendOrder,
+        .set_sendGroup = if (implemented.set_sendGroup) &set_sendGroup else null,
+        .set_sendOrder = if (implemented.set_sendOrder) &set_sendOrder else null,
 
         .deinit = &deinit,
     };
@@ -173,18 +175,22 @@ pub const WebTransportDatagramsWritable = struct {
     }
 
     pub fn get_sendGroup(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_sendGroup) @compileError("WebTransportDatagramsWritableImpl declares no get_sendGroup: WebTransportDatagramsWritable.sendGroup is not implemented");
         return try WebTransportDatagramsWritableImpl.get_sendGroup(instance);
     }
 
     pub fn set_sendGroup(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_sendGroup) @compileError("WebTransportDatagramsWritableImpl declares no set_sendGroup: WebTransportDatagramsWritable.sendGroup is not implemented");
         try WebTransportDatagramsWritableImpl.set_sendGroup(instance, value);
     }
 
     pub fn get_sendOrder(instance: *runtime.Instance) anyerror!i64 {
+        if (comptime !implemented.get_sendOrder) @compileError("WebTransportDatagramsWritableImpl declares no get_sendOrder: WebTransportDatagramsWritable.sendOrder is not implemented");
         return try WebTransportDatagramsWritableImpl.get_sendOrder(instance);
     }
 
     pub fn set_sendOrder(instance: *runtime.Instance, value: i64) anyerror!void {
+        if (comptime !implemented.set_sendOrder) @compileError("WebTransportDatagramsWritableImpl declares no set_sendOrder: WebTransportDatagramsWritable.sendOrder is not implemented");
         try WebTransportDatagramsWritableImpl.set_sendOrder(instance, value);
     }
 
@@ -194,5 +200,16 @@ pub const WebTransportDatagramsWritable = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_sendGroup", 0, "WebTransportSendGroup" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_sendGroup = @hasDecl(WebTransportDatagramsWritableImpl, "get_sendGroup"),
+        .set_sendGroup = @hasDecl(WebTransportDatagramsWritableImpl, "set_sendGroup"),
+        .get_sendOrder = @hasDecl(WebTransportDatagramsWritableImpl, "get_sendOrder"),
+        .set_sendOrder = @hasDecl(WebTransportDatagramsWritableImpl, "set_sendOrder"),
     };
 };

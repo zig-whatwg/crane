@@ -24,16 +24,18 @@ pub const SFrameDecryptorManager = struct {
         pub const MixinTypes = &.{};
         pub const extended_attributes = .{};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SFrameDecryptorManager", implemented, .{
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "addDecryptionKey", "call_addDecryptionKey", 2 },
             .{ "removeDecryptionKey", "call_removeDecryptionKey", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -45,12 +47,12 @@ pub const SFrameDecryptorManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SFrameDecryptorManager", implemented, .{
             .{ "onerror", "get_onerror", "set_onerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SFrameDecryptorManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -85,10 +87,14 @@ pub const SFrameDecryptorManager = struct {
     }
 
     pub fn call_addDecryptionKey(instance: *runtime.Instance, key: *runtime.Instance, keyId: CryptoKeyID) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_addDecryptionKey) @compileError("SFrameDecryptorManagerImpl declares no call_addDecryptionKey: SFrameDecryptorManager.addDecryptionKey is not implemented");
+
         return try SFrameDecryptorManagerImpl.call_addDecryptionKey(instance, key, keyId);
     }
 
     pub fn call_removeDecryptionKey(instance: *runtime.Instance, keyId: CryptoKeyID) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_removeDecryptionKey) @compileError("SFrameDecryptorManagerImpl declares no call_removeDecryptionKey: SFrameDecryptorManager.removeDecryptionKey is not implemented");
+
         return try SFrameDecryptorManagerImpl.call_removeDecryptionKey(instance, keyId);
     }
 
@@ -108,5 +114,16 @@ pub const SFrameDecryptorManager = struct {
     pub const promise_returning = .{
         "call_addDecryptionKey",
         "call_removeDecryptionKey",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onerror = true,
+        .set_onerror = true,
+        .call_addDecryptionKey = @hasDecl(SFrameDecryptorManagerImpl, "call_addDecryptionKey"),
+        .call_removeDecryptionKey = @hasDecl(SFrameDecryptorManagerImpl, "call_removeDecryptionKey"),
     };
 };

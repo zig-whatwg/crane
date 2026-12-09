@@ -99,8 +99,9 @@ pub const SVGFEMorphologyElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFEMorphologyElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "operator", "get_operator", null },
             .{ "radiusX", "get_radiusX", null },
@@ -110,7 +111,7 @@ pub const SVGFEMorphologyElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -126,8 +127,9 @@ pub const SVGFEMorphologyElement = struct {
             "result",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -255,7 +257,7 @@ pub const SVGFEMorphologyElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFEMorphologyElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "operator", "get_operator", null },
             .{ "radiusX", "get_radiusX", null },
@@ -265,10 +267,10 @@ pub const SVGFEMorphologyElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFEMorphologyElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -313,15 +315,15 @@ pub const SVGFEMorphologyElement = struct {
         .get_SVG_MORPHOLOGY_OPERATOR_DILATE = &get_SVG_MORPHOLOGY_OPERATOR_DILATE,
         .get_SVG_MORPHOLOGY_OPERATOR_ERODE = &get_SVG_MORPHOLOGY_OPERATOR_ERODE,
         .get_SVG_MORPHOLOGY_OPERATOR_UNKNOWN = &get_SVG_MORPHOLOGY_OPERATOR_UNKNOWN,
-        .get_height = &get_height,
-        .get_in1 = &get_in1,
-        .get_operator = &get_operator,
-        .get_radiusX = &get_radiusX,
-        .get_radiusY = &get_radiusY,
-        .get_result = &get_result,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_in1 = if (implemented.get_in1) &get_in1 else null,
+        .get_operator = if (implemented.get_operator) &get_operator else null,
+        .get_radiusX = if (implemented.get_radiusX) &get_radiusX else null,
+        .get_radiusY = if (implemented.get_radiusY) &get_radiusY else null,
+        .get_result = if (implemented.get_result) &get_result else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -416,6 +418,7 @@ pub const SVGFEMorphologyElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in1) @compileError("SVGFEMorphologyElementImpl declares no get_in1: SVGFEMorphologyElement.in1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in1) |cached| {
@@ -429,6 +432,7 @@ pub const SVGFEMorphologyElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_operator(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_operator) @compileError("SVGFEMorphologyElementImpl declares no get_operator: SVGFEMorphologyElement.operator is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_operator) |cached| {
@@ -442,6 +446,7 @@ pub const SVGFEMorphologyElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_radiusX(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_radiusX) @compileError("SVGFEMorphologyElementImpl declares no get_radiusX: SVGFEMorphologyElement.radiusX is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_radiusX) |cached| {
@@ -455,6 +460,7 @@ pub const SVGFEMorphologyElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_radiusY(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_radiusY) @compileError("SVGFEMorphologyElementImpl declares no get_radiusY: SVGFEMorphologyElement.radiusY is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_radiusY) |cached| {
@@ -530,4 +536,20 @@ pub const SVGFEMorphologyElement = struct {
         state.own.cached_result = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_in1 = @hasDecl(SVGFEMorphologyElementImpl, "get_in1"),
+        .get_operator = @hasDecl(SVGFEMorphologyElementImpl, "get_operator"),
+        .get_radiusX = @hasDecl(SVGFEMorphologyElementImpl, "get_radiusX"),
+        .get_radiusY = @hasDecl(SVGFEMorphologyElementImpl, "get_radiusY"),
+        .get_x = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_x,
+        .get_y = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_y,
+        .get_width = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_width,
+        .get_height = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_height,
+        .get_result = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_result,
+    };
 };

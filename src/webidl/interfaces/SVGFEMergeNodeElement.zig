@@ -93,10 +93,11 @@ pub const SVGFEMergeNodeElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFEMergeNodeElement", implemented, .{
             .{ "in1", "get_in1", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -104,8 +105,9 @@ pub const SVGFEMergeNodeElement = struct {
             "in1",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -226,12 +228,12 @@ pub const SVGFEMergeNodeElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFEMergeNodeElement", implemented, .{
             .{ "in1", "get_in1", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFEMergeNodeElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -246,7 +248,7 @@ pub const SVGFEMergeNodeElement = struct {
     );
 
     const delegates = .{
-        .get_in1 = &get_in1,
+        .get_in1 = if (implemented.get_in1) &get_in1 else null,
 
         .deinit = &deinit,
     };
@@ -341,6 +343,7 @@ pub const SVGFEMergeNodeElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in1) @compileError("SVGFEMergeNodeElementImpl declares no get_in1: SVGFEMergeNodeElement.in1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in1) |cached| {
@@ -351,4 +354,12 @@ pub const SVGFEMergeNodeElement = struct {
         state.own.cached_in1 = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_in1 = @hasDecl(SVGFEMergeNodeElementImpl, "get_in1"),
+    };
 };

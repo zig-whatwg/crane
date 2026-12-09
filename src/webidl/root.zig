@@ -74,6 +74,9 @@ pub const extended_attrs = @import("extended_attrs.zig");
 pub const helpers = @import("helpers.zig");
 pub const wrappers = @import("wrappers.zig");
 pub const overload_resolution = @import("overload_resolution.zig");
+/// GH #216: a member is exposed if and only if its impl function exists; the
+/// filters every generated Meta table goes through.
+pub const exposure = @import("exposure.zig");
 pub const special_operations = @import("special_operations.zig");
 pub const SpecialOperations = special_operations.SpecialOperations;
 pub const legacy_platform_objects = @import("legacy_platform_objects.zig");

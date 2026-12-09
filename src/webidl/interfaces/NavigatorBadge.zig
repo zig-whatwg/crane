@@ -23,14 +23,16 @@ pub const NavigatorBadge = struct {
             .{ .name = "SecureContext" },
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigatorBadge", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "setAppBadge", "call_setAppBadge", 0 },
             .{ "clearAppBadge", "call_clearAppBadge", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -42,10 +44,10 @@ pub const NavigatorBadge = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("NavigatorBadge", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigatorBadge", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -68,10 +70,13 @@ pub const NavigatorBadge = struct {
     }
 
     pub fn call_clearAppBadge(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_clearAppBadge) @compileError("NavigatorBadgeImpl declares no call_clearAppBadge: NavigatorBadge.clearAppBadge is not implemented");
         return try NavigatorBadgeImpl.call_clearAppBadge(instance);
     }
 
     pub fn call_setAppBadge(instance: *runtime.Instance, contents: webidl.Opt(u64)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_setAppBadge) @compileError("NavigatorBadgeImpl declares no call_setAppBadge: NavigatorBadge.setAppBadge is not implemented");
+
         return try NavigatorBadgeImpl.call_setAppBadge(instance, contents);
     }
 
@@ -87,5 +92,14 @@ pub const NavigatorBadge = struct {
     pub const promise_returning = .{
         "call_clearAppBadge",
         "call_setAppBadge",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_clearAppBadge = @hasDecl(NavigatorBadgeImpl, "call_clearAppBadge"),
+        .call_setAppBadge = @hasDecl(NavigatorBadgeImpl, "call_setAppBadge"),
     };
 };

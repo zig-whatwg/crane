@@ -30,15 +30,17 @@ pub const WebGLShaderPrecisionFormat = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WebGLShaderPrecisionFormat", implemented, .{
             .{ "rangeMin", "get_rangeMin", null },
             .{ "rangeMax", "get_rangeMax", null },
             .{ "precision", "get_precision", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -47,14 +49,14 @@ pub const WebGLShaderPrecisionFormat = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WebGLShaderPrecisionFormat", implemented, .{
             .{ "rangeMin", "get_rangeMin", null },
             .{ "rangeMax", "get_rangeMax", null },
             .{ "precision", "get_precision", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WebGLShaderPrecisionFormat", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -68,9 +70,9 @@ pub const WebGLShaderPrecisionFormat = struct {
     );
 
     const delegates = .{
-        .get_precision = &get_precision,
-        .get_rangeMax = &get_rangeMax,
-        .get_rangeMin = &get_rangeMin,
+        .get_precision = if (implemented.get_precision) &get_precision else null,
+        .get_rangeMax = if (implemented.get_rangeMax) &get_rangeMax else null,
+        .get_rangeMin = if (implemented.get_rangeMin) &get_rangeMin else null,
 
         .deinit = &deinit,
     };
@@ -161,14 +163,27 @@ pub const WebGLShaderPrecisionFormat = struct {
     }
 
     pub fn get_rangeMin(instance: *runtime.Instance) anyerror!GLint {
+        if (comptime !implemented.get_rangeMin) @compileError("WebGLShaderPrecisionFormatImpl declares no get_rangeMin: WebGLShaderPrecisionFormat.rangeMin is not implemented");
         return try WebGLShaderPrecisionFormatImpl.get_rangeMin(instance);
     }
 
     pub fn get_rangeMax(instance: *runtime.Instance) anyerror!GLint {
+        if (comptime !implemented.get_rangeMax) @compileError("WebGLShaderPrecisionFormatImpl declares no get_rangeMax: WebGLShaderPrecisionFormat.rangeMax is not implemented");
         return try WebGLShaderPrecisionFormatImpl.get_rangeMax(instance);
     }
 
     pub fn get_precision(instance: *runtime.Instance) anyerror!GLint {
+        if (comptime !implemented.get_precision) @compileError("WebGLShaderPrecisionFormatImpl declares no get_precision: WebGLShaderPrecisionFormat.precision is not implemented");
         return try WebGLShaderPrecisionFormatImpl.get_precision(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_rangeMin = @hasDecl(WebGLShaderPrecisionFormatImpl, "get_rangeMin"),
+        .get_rangeMax = @hasDecl(WebGLShaderPrecisionFormatImpl, "get_rangeMax"),
+        .get_precision = @hasDecl(WebGLShaderPrecisionFormatImpl, "get_precision"),
+    };
 };

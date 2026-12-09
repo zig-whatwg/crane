@@ -40,17 +40,19 @@ pub const WakeLockSentinel = struct {
             .Window = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("WakeLockSentinel", implemented, .{
             .{ "released", "get_released", null },
             .{ "type", "get_type", null },
             .{ "onrelease", "get_onrelease", "set_onrelease" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "release", "call_release", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -66,14 +68,14 @@ pub const WakeLockSentinel = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("WakeLockSentinel", implemented, .{
             .{ "released", "get_released", null },
             .{ "type", "get_type", null },
             .{ "onrelease", "get_onrelease", "set_onrelease" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("WakeLockSentinel", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -87,13 +89,13 @@ pub const WakeLockSentinel = struct {
     );
 
     const delegates = .{
-        .get_onrelease = &get_onrelease,
-        .get_released = &get_released,
-        .get_type = &get_type,
+        .get_onrelease = if (implemented.get_onrelease) &get_onrelease else null,
+        .get_released = if (implemented.get_released) &get_released else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_onrelease = &set_onrelease,
+        .set_onrelease = if (implemented.set_onrelease) &set_onrelease else null,
 
-        .call_release = &call_release,
+        .call_release = if (implemented.call_release) &call_release else null,
 
         .deinit = &deinit,
     };
@@ -186,10 +188,12 @@ pub const WakeLockSentinel = struct {
     }
 
     pub fn get_released(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_released) @compileError("WakeLockSentinelImpl declares no get_released: WakeLockSentinel.released is not implemented");
         return try WakeLockSentinelImpl.get_released(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!WakeLockType {
+        if (comptime !implemented.get_type) @compileError("WakeLockSentinelImpl declares no get_type: WakeLockSentinel.type is not implemented");
         return try WakeLockSentinelImpl.get_type(instance);
     }
 
@@ -206,6 +210,7 @@ pub const WakeLockSentinel = struct {
     }
 
     pub fn call_release(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_release) @compileError("WakeLockSentinelImpl declares no call_release: WakeLockSentinel.release is not implemented");
         return try WakeLockSentinelImpl.call_release(instance);
     }
 
@@ -216,5 +221,17 @@ pub const WakeLockSentinel = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_release",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_released = @hasDecl(WakeLockSentinelImpl, "get_released"),
+        .get_type = @hasDecl(WakeLockSentinelImpl, "get_type"),
+        .get_onrelease = true,
+        .set_onrelease = true,
+        .call_release = @hasDecl(WakeLockSentinelImpl, "call_release"),
     };
 };

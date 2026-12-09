@@ -40,8 +40,9 @@ pub const MediaRecorder = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MediaRecorder", implemented, .{
             .{ "stream", "get_stream", null },
             .{ "mimeType", "get_mimeType", null },
             .{ "state", "get_state", null },
@@ -54,21 +55,22 @@ pub const MediaRecorder = struct {
             .{ "videoBitsPerSecond", "get_videoBitsPerSecond", null },
             .{ "audioBitsPerSecond", "get_audioBitsPerSecond", null },
             .{ "audioBitrateMode", "get_audioBitrateMode", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "start", "call_start", 0 },
             .{ "stop", "call_stop", 0 },
             .{ "pause", "call_pause", 0 },
             .{ "resume", "call_resume", 0 },
             .{ "requestData", "call_requestData", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "isTypeSupported", "call_static_isTypeSupported", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -89,7 +91,7 @@ pub const MediaRecorder = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MediaRecorder", implemented, .{
             .{ "stream", "get_stream", null },
             .{ "mimeType", "get_mimeType", null },
             .{ "state", "get_state", null },
@@ -102,12 +104,12 @@ pub const MediaRecorder = struct {
             .{ "videoBitsPerSecond", "get_videoBitsPerSecond", null },
             .{ "audioBitsPerSecond", "get_audioBitsPerSecond", null },
             .{ "audioBitrateMode", "get_audioBitrateMode", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MediaRecorder", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -119,31 +121,31 @@ pub const MediaRecorder = struct {
     );
 
     const delegates = .{
-        .get_audioBitrateMode = &get_audioBitrateMode,
-        .get_audioBitsPerSecond = &get_audioBitsPerSecond,
-        .get_mimeType = &get_mimeType,
-        .get_ondataavailable = &get_ondataavailable,
-        .get_onerror = &get_onerror,
-        .get_onpause = &get_onpause,
-        .get_onresume = &get_onresume,
-        .get_onstart = &get_onstart,
-        .get_onstop = &get_onstop,
-        .get_state = &get_state,
-        .get_stream = &get_stream,
-        .get_videoBitsPerSecond = &get_videoBitsPerSecond,
+        .get_audioBitrateMode = if (implemented.get_audioBitrateMode) &get_audioBitrateMode else null,
+        .get_audioBitsPerSecond = if (implemented.get_audioBitsPerSecond) &get_audioBitsPerSecond else null,
+        .get_mimeType = if (implemented.get_mimeType) &get_mimeType else null,
+        .get_ondataavailable = if (implemented.get_ondataavailable) &get_ondataavailable else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onpause = if (implemented.get_onpause) &get_onpause else null,
+        .get_onresume = if (implemented.get_onresume) &get_onresume else null,
+        .get_onstart = if (implemented.get_onstart) &get_onstart else null,
+        .get_onstop = if (implemented.get_onstop) &get_onstop else null,
+        .get_state = if (implemented.get_state) &get_state else null,
+        .get_stream = if (implemented.get_stream) &get_stream else null,
+        .get_videoBitsPerSecond = if (implemented.get_videoBitsPerSecond) &get_videoBitsPerSecond else null,
 
-        .set_ondataavailable = &set_ondataavailable,
-        .set_onerror = &set_onerror,
-        .set_onpause = &set_onpause,
-        .set_onresume = &set_onresume,
-        .set_onstart = &set_onstart,
-        .set_onstop = &set_onstop,
+        .set_ondataavailable = if (implemented.set_ondataavailable) &set_ondataavailable else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onpause = if (implemented.set_onpause) &set_onpause else null,
+        .set_onresume = if (implemented.set_onresume) &set_onresume else null,
+        .set_onstart = if (implemented.set_onstart) &set_onstart else null,
+        .set_onstop = if (implemented.set_onstop) &set_onstop else null,
 
-        .call_pause = &call_pause,
-        .call_requestData = &call_requestData,
-        .call_resume = &call_resume,
-        .call_start = &call_start,
-        .call_stop = &call_stop,
+        .call_pause = if (implemented.call_pause) &call_pause else null,
+        .call_requestData = if (implemented.call_requestData) &call_requestData else null,
+        .call_resume = if (implemented.call_resume) &call_resume else null,
+        .call_start = if (implemented.call_start) &call_start else null,
+        .call_stop = if (implemented.call_stop) &call_stop else null,
 
         .deinit = &deinit,
     };
@@ -241,6 +243,7 @@ pub const MediaRecorder = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, stream: *runtime.Instance, options: webidl.Opt(MediaRecorderOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("MediaRecorderImpl declares no call_constructor: MediaRecorder's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(MediaRecorderImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -265,14 +268,17 @@ pub const MediaRecorder = struct {
     };
 
     pub fn get_stream(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_stream) @compileError("MediaRecorderImpl declares no get_stream: MediaRecorder.stream is not implemented");
         return try MediaRecorderImpl.get_stream(instance);
     }
 
     pub fn get_mimeType(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_mimeType) @compileError("MediaRecorderImpl declares no get_mimeType: MediaRecorder.mimeType is not implemented");
         return try MediaRecorderImpl.get_mimeType(instance);
     }
 
     pub fn get_state(instance: *runtime.Instance) anyerror!RecordingState {
+        if (comptime !implemented.get_state) @compileError("MediaRecorderImpl declares no get_state: MediaRecorder.state is not implemented");
         return try MediaRecorderImpl.get_state(instance);
     }
 
@@ -339,41 +345,84 @@ pub const MediaRecorder = struct {
     }
 
     pub fn get_videoBitsPerSecond(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_videoBitsPerSecond) @compileError("MediaRecorderImpl declares no get_videoBitsPerSecond: MediaRecorder.videoBitsPerSecond is not implemented");
         return try MediaRecorderImpl.get_videoBitsPerSecond(instance);
     }
 
     pub fn get_audioBitsPerSecond(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_audioBitsPerSecond) @compileError("MediaRecorderImpl declares no get_audioBitsPerSecond: MediaRecorder.audioBitsPerSecond is not implemented");
         return try MediaRecorderImpl.get_audioBitsPerSecond(instance);
     }
 
     pub fn get_audioBitrateMode(instance: *runtime.Instance) anyerror!BitrateMode {
+        if (comptime !implemented.get_audioBitrateMode) @compileError("MediaRecorderImpl declares no get_audioBitrateMode: MediaRecorder.audioBitrateMode is not implemented");
         return try MediaRecorderImpl.get_audioBitrateMode(instance);
     }
 
     pub fn call_start(instance: *runtime.Instance, timeslice: webidl.Opt(u32)) anyerror!void {
+        if (comptime !implemented.call_start) @compileError("MediaRecorderImpl declares no call_start: MediaRecorder.start is not implemented");
+
         return try MediaRecorderImpl.call_start(instance, timeslice);
     }
 
     pub fn call_pause(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_pause) @compileError("MediaRecorderImpl declares no call_pause: MediaRecorder.pause is not implemented");
         return try MediaRecorderImpl.call_pause(instance);
     }
 
     pub fn call_resume(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_resume) @compileError("MediaRecorderImpl declares no call_resume: MediaRecorder.resume is not implemented");
         return try MediaRecorderImpl.call_resume(instance);
     }
 
     pub fn call_static_isTypeSupported(instance: *runtime.Instance, @"type": runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_static_isTypeSupported) @compileError("MediaRecorderImpl declares no call_static_isTypeSupported: MediaRecorder.isTypeSupported is not implemented");
+
         return try MediaRecorderImpl.call_static_isTypeSupported(instance, @"type");
     }
 
     pub fn call_stop(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_stop) @compileError("MediaRecorderImpl declares no call_stop: MediaRecorder.stop is not implemented");
         return try MediaRecorderImpl.call_stop(instance);
     }
 
     pub fn call_requestData(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_requestData) @compileError("MediaRecorderImpl declares no call_requestData: MediaRecorder.requestData is not implemented");
         return try MediaRecorderImpl.call_requestData(instance);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onstart", "set_onstop", "set_ondataavailable", "set_onpause", "set_onresume", "set_onerror" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_stream = @hasDecl(MediaRecorderImpl, "get_stream"),
+        .get_mimeType = @hasDecl(MediaRecorderImpl, "get_mimeType"),
+        .get_state = @hasDecl(MediaRecorderImpl, "get_state"),
+        .get_onstart = true,
+        .set_onstart = true,
+        .get_onstop = true,
+        .set_onstop = true,
+        .get_ondataavailable = true,
+        .set_ondataavailable = true,
+        .get_onpause = true,
+        .set_onpause = true,
+        .get_onresume = true,
+        .set_onresume = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_videoBitsPerSecond = @hasDecl(MediaRecorderImpl, "get_videoBitsPerSecond"),
+        .get_audioBitsPerSecond = @hasDecl(MediaRecorderImpl, "get_audioBitsPerSecond"),
+        .get_audioBitrateMode = @hasDecl(MediaRecorderImpl, "get_audioBitrateMode"),
+        .call_start = @hasDecl(MediaRecorderImpl, "call_start"),
+        .call_pause = @hasDecl(MediaRecorderImpl, "call_pause"),
+        .call_resume = @hasDecl(MediaRecorderImpl, "call_resume"),
+        .call_static_isTypeSupported = @hasDecl(MediaRecorderImpl, "call_static_isTypeSupported"),
+        .call_stop = @hasDecl(MediaRecorderImpl, "call_stop"),
+        .call_requestData = @hasDecl(MediaRecorderImpl, "call_requestData"),
+        .call_constructor = @hasDecl(MediaRecorderImpl, "call_constructor"),
+    };
 };

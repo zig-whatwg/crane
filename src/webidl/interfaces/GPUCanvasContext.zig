@@ -33,18 +33,20 @@ pub const GPUCanvasContext = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPUCanvasContext", implemented, .{
             .{ "canvas", "get_canvas", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "configure", "call_configure", 1 },
             .{ "unconfigure", "call_unconfigure", 0 },
             .{ "getConfiguration", "call_getConfiguration", 0 },
             .{ "getCurrentTexture", "call_getCurrentTexture", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,12 +60,12 @@ pub const GPUCanvasContext = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPUCanvasContext", implemented, .{
             .{ "canvas", "get_canvas", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPUCanvasContext", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -77,12 +79,12 @@ pub const GPUCanvasContext = struct {
     );
 
     const delegates = .{
-        .get_canvas = &get_canvas,
+        .get_canvas = if (implemented.get_canvas) &get_canvas else null,
 
-        .call_configure = &call_configure,
-        .call_getConfiguration = &call_getConfiguration,
-        .call_getCurrentTexture = &call_getCurrentTexture,
-        .call_unconfigure = &call_unconfigure,
+        .call_configure = if (implemented.call_configure) &call_configure else null,
+        .call_getConfiguration = if (implemented.call_getConfiguration) &call_getConfiguration else null,
+        .call_getCurrentTexture = if (implemented.call_getCurrentTexture) &call_getCurrentTexture else null,
+        .call_unconfigure = if (implemented.call_unconfigure) &call_unconfigure else null,
 
         .deinit = &deinit,
     };
@@ -173,22 +175,40 @@ pub const GPUCanvasContext = struct {
     }
 
     pub fn get_canvas(instance: *runtime.Instance) anyerror!HTMLCanvasElementOrOffscreenCanvas {
+        if (comptime !implemented.get_canvas) @compileError("GPUCanvasContextImpl declares no get_canvas: GPUCanvasContext.canvas is not implemented");
         return try GPUCanvasContextImpl.get_canvas(instance);
     }
 
     pub fn call_configure(instance: *runtime.Instance, configuration: GPUCanvasConfiguration) anyerror!void {
+        if (comptime !implemented.call_configure) @compileError("GPUCanvasContextImpl declares no call_configure: GPUCanvasContext.configure is not implemented");
+
         return try GPUCanvasContextImpl.call_configure(instance, configuration);
     }
 
     pub fn call_getCurrentTexture(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getCurrentTexture) @compileError("GPUCanvasContextImpl declares no call_getCurrentTexture: GPUCanvasContext.getCurrentTexture is not implemented");
         return try GPUCanvasContextImpl.call_getCurrentTexture(instance);
     }
 
     pub fn call_unconfigure(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_unconfigure) @compileError("GPUCanvasContextImpl declares no call_unconfigure: GPUCanvasContext.unconfigure is not implemented");
         return try GPUCanvasContextImpl.call_unconfigure(instance);
     }
 
     pub fn call_getConfiguration(instance: *runtime.Instance) anyerror!?GPUCanvasConfiguration {
+        if (comptime !implemented.call_getConfiguration) @compileError("GPUCanvasContextImpl declares no call_getConfiguration: GPUCanvasContext.getConfiguration is not implemented");
         return try GPUCanvasContextImpl.call_getConfiguration(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_canvas = @hasDecl(GPUCanvasContextImpl, "get_canvas"),
+        .call_configure = @hasDecl(GPUCanvasContextImpl, "call_configure"),
+        .call_getCurrentTexture = @hasDecl(GPUCanvasContextImpl, "call_getCurrentTexture"),
+        .call_unconfigure = @hasDecl(GPUCanvasContextImpl, "call_unconfigure"),
+        .call_getConfiguration = @hasDecl(GPUCanvasContextImpl, "call_getConfiguration"),
+    };
 };

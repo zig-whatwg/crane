@@ -30,16 +30,18 @@ pub const DOMStringList = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DOMStringList", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "item", "call_item", 1 },
             .{ "contains", "call_contains", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,12 +53,12 @@ pub const DOMStringList = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DOMStringList", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DOMStringList", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -77,10 +79,10 @@ pub const DOMStringList = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
-        .call_contains = &call_contains,
-        .call_item = &call_item,
+        .call_contains = if (implemented.call_contains) &call_contains else null,
+        .call_item = if (implemented.call_item) &call_item else null,
 
         .deinit = &deinit,
     };
@@ -171,14 +173,29 @@ pub const DOMStringList = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("DOMStringListImpl declares no get_length: DOMStringList.length is not implemented");
         return try DOMStringListImpl.get_length(instance);
     }
 
     pub fn call_contains(instance: *runtime.Instance, string: runtime.DOMString) anyerror!bool {
+        if (comptime !implemented.call_contains) @compileError("DOMStringListImpl declares no call_contains: DOMStringList.contains is not implemented");
+
         return try DOMStringListImpl.call_contains(instance, string);
     }
 
     pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_item) @compileError("DOMStringListImpl declares no call_item: DOMStringList.item is not implemented");
+
         return try DOMStringListImpl.call_item(instance, index);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(DOMStringListImpl, "get_length"),
+        .call_contains = @hasDecl(DOMStringListImpl, "call_contains"),
+        .call_item = @hasDecl(DOMStringListImpl, "call_item"),
+    };
 };

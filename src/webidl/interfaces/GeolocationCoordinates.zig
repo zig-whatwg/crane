@@ -27,8 +27,9 @@ pub const GeolocationCoordinates = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GeolocationCoordinates", implemented, .{
             .{ "accuracy", "get_accuracy", null },
             .{ "latitude", "get_latitude", null },
             .{ "longitude", "get_longitude", null },
@@ -36,12 +37,13 @@ pub const GeolocationCoordinates = struct {
             .{ "altitudeAccuracy", "get_altitudeAccuracy", null },
             .{ "heading", "get_heading", null },
             .{ "speed", "get_speed", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toJSON", "call_toJSON", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,7 +54,7 @@ pub const GeolocationCoordinates = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GeolocationCoordinates", implemented, .{
             .{ "accuracy", "get_accuracy", null },
             .{ "latitude", "get_latitude", null },
             .{ "longitude", "get_longitude", null },
@@ -60,10 +62,10 @@ pub const GeolocationCoordinates = struct {
             .{ "altitudeAccuracy", "get_altitudeAccuracy", null },
             .{ "heading", "get_heading", null },
             .{ "speed", "get_speed", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GeolocationCoordinates", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -78,24 +80,24 @@ pub const GeolocationCoordinates = struct {
 
     /// WebIDL 3.7.7.1.1, the default toJSON steps: the attributes they read, in order -
     /// identifier, the interface whose getter runs, its getter. The binding runs them.
-    pub const default_to_json = .{
-        .{ "accuracy", @import("interfaces").GeolocationCoordinates, "get_accuracy" },
-        .{ "latitude", @import("interfaces").GeolocationCoordinates, "get_latitude" },
-        .{ "longitude", @import("interfaces").GeolocationCoordinates, "get_longitude" },
-        .{ "altitude", @import("interfaces").GeolocationCoordinates, "get_altitude" },
-        .{ "altitudeAccuracy", @import("interfaces").GeolocationCoordinates, "get_altitudeAccuracy" },
-        .{ "heading", @import("interfaces").GeolocationCoordinates, "get_heading" },
-        .{ "speed", @import("interfaces").GeolocationCoordinates, "get_speed" },
-    };
+    pub const default_to_json = webidl.exposure.rows(.{
+        .{ @import("interfaces").GeolocationCoordinates.implemented.get_accuracy, .{ "accuracy", @import("interfaces").GeolocationCoordinates, "get_accuracy" } },
+        .{ @import("interfaces").GeolocationCoordinates.implemented.get_latitude, .{ "latitude", @import("interfaces").GeolocationCoordinates, "get_latitude" } },
+        .{ @import("interfaces").GeolocationCoordinates.implemented.get_longitude, .{ "longitude", @import("interfaces").GeolocationCoordinates, "get_longitude" } },
+        .{ @import("interfaces").GeolocationCoordinates.implemented.get_altitude, .{ "altitude", @import("interfaces").GeolocationCoordinates, "get_altitude" } },
+        .{ @import("interfaces").GeolocationCoordinates.implemented.get_altitudeAccuracy, .{ "altitudeAccuracy", @import("interfaces").GeolocationCoordinates, "get_altitudeAccuracy" } },
+        .{ @import("interfaces").GeolocationCoordinates.implemented.get_heading, .{ "heading", @import("interfaces").GeolocationCoordinates, "get_heading" } },
+        .{ @import("interfaces").GeolocationCoordinates.implemented.get_speed, .{ "speed", @import("interfaces").GeolocationCoordinates, "get_speed" } },
+    });
 
     const delegates = .{
-        .get_accuracy = &get_accuracy,
-        .get_altitude = &get_altitude,
-        .get_altitudeAccuracy = &get_altitudeAccuracy,
-        .get_heading = &get_heading,
-        .get_latitude = &get_latitude,
-        .get_longitude = &get_longitude,
-        .get_speed = &get_speed,
+        .get_accuracy = if (implemented.get_accuracy) &get_accuracy else null,
+        .get_altitude = if (implemented.get_altitude) &get_altitude else null,
+        .get_altitudeAccuracy = if (implemented.get_altitudeAccuracy) &get_altitudeAccuracy else null,
+        .get_heading = if (implemented.get_heading) &get_heading else null,
+        .get_latitude = if (implemented.get_latitude) &get_latitude else null,
+        .get_longitude = if (implemented.get_longitude) &get_longitude else null,
+        .get_speed = if (implemented.get_speed) &get_speed else null,
 
         .deinit = &deinit,
     };
@@ -186,30 +188,52 @@ pub const GeolocationCoordinates = struct {
     }
 
     pub fn get_accuracy(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_accuracy) @compileError("GeolocationCoordinatesImpl declares no get_accuracy: GeolocationCoordinates.accuracy is not implemented");
         return try GeolocationCoordinatesImpl.get_accuracy(instance);
     }
 
     pub fn get_latitude(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_latitude) @compileError("GeolocationCoordinatesImpl declares no get_latitude: GeolocationCoordinates.latitude is not implemented");
         return try GeolocationCoordinatesImpl.get_latitude(instance);
     }
 
     pub fn get_longitude(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_longitude) @compileError("GeolocationCoordinatesImpl declares no get_longitude: GeolocationCoordinates.longitude is not implemented");
         return try GeolocationCoordinatesImpl.get_longitude(instance);
     }
 
     pub fn get_altitude(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_altitude) @compileError("GeolocationCoordinatesImpl declares no get_altitude: GeolocationCoordinates.altitude is not implemented");
         return try GeolocationCoordinatesImpl.get_altitude(instance);
     }
 
     pub fn get_altitudeAccuracy(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_altitudeAccuracy) @compileError("GeolocationCoordinatesImpl declares no get_altitudeAccuracy: GeolocationCoordinates.altitudeAccuracy is not implemented");
         return try GeolocationCoordinatesImpl.get_altitudeAccuracy(instance);
     }
 
     pub fn get_heading(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_heading) @compileError("GeolocationCoordinatesImpl declares no get_heading: GeolocationCoordinates.heading is not implemented");
         return try GeolocationCoordinatesImpl.get_heading(instance);
     }
 
     pub fn get_speed(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_speed) @compileError("GeolocationCoordinatesImpl declares no get_speed: GeolocationCoordinates.speed is not implemented");
         return try GeolocationCoordinatesImpl.get_speed(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_accuracy = @hasDecl(GeolocationCoordinatesImpl, "get_accuracy"),
+        .get_latitude = @hasDecl(GeolocationCoordinatesImpl, "get_latitude"),
+        .get_longitude = @hasDecl(GeolocationCoordinatesImpl, "get_longitude"),
+        .get_altitude = @hasDecl(GeolocationCoordinatesImpl, "get_altitude"),
+        .get_altitudeAccuracy = @hasDecl(GeolocationCoordinatesImpl, "get_altitudeAccuracy"),
+        .get_heading = @hasDecl(GeolocationCoordinatesImpl, "get_heading"),
+        .get_speed = @hasDecl(GeolocationCoordinatesImpl, "get_speed"),
+        .call_toJSON = true,
+    };
 };

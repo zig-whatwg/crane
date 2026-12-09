@@ -68,12 +68,6 @@ pub const Request = struct {
     /// A form's noreferrer link type selects the no-referrer policy.
     noreferrer: bool = false,
     history_behavior: HistoryBehavior = .auto,
-    /// Form submission step 22: the form document had not completely loaded
-    /// when the form was submitted - decided then, not when the planned
-    /// navigation runs, by which time an onload handler's submission has
-    /// seen the load finish. The navigation replaces if the form document
-    /// is the chosen navigable's active document.
-    source_not_completely_loaded: bool = false,
     /// The element that navigates: a hyperlink, or a form's submitter.
     source_element: ?*runtime.Instance = null,
     user_involvement: navigation_api.UserInvolvement = .none,
@@ -102,9 +96,43 @@ pub const PostResource = struct {
     lazy: ?*@import("file").BlobData = null,
 };
 
+/// A navigable "the rules for choosing a navigable" chose
+/// (`chooseNavigable`): its html_core BrowsingContext's id, and its active
+/// window when it was chosen.
+pub const Chosen = struct {
+    navigable: u64,
+    window: *runtime.Instance,
+};
+
+/// What HTML "navigate" reads of its sourceDocument - "snapshotting source
+/// snapshot params" (step 2) and the initiator origin and base URL
+/// snapshots (steps 6.2-6.4) - taken from a document at one moment
+/// (`snapshotSource`). Opaque here: the navigable containers' type, freed
+/// with `freeSourceSnapshot`. Native values only - no engine handle, no
+/// pointer into the document - so it outlives the document and its realm.
+pub const SourceSnapshot = opaque {};
+
+/// The sourceDocument `navigateNavigable` navigates with.
+pub const Source = union(enum) {
+    /// A document, fully active now: navigate snapshots it itself.
+    document: *runtime.Instance,
+    /// A document's state as `snapshotSource` took it, for a document that
+    /// is no longer fully active - or no longer there. BORROWED for the call.
+    snapshot: *const SourceSnapshot,
+};
+
 /// What the navigable container supplies.
 pub const Implementation = struct {
     navigate_by_target: *const fn (source_document: *runtime.Instance, request: Request) void,
+    /// HTML "the rules for choosing a navigable" given `target`,
+    /// `current_document`'s node navigable and `noopener` (`chooseNavigable`).
+    choose_navigable: *const fn (current_document: *runtime.Instance, target: []const u8, noopener: bool, url: []const u8) ?Chosen,
+    /// `snapshotSource`.
+    snapshot_source: *const fn (source_document: *runtime.Instance, chosen: Chosen, url: []const u8) ?*SourceSnapshot,
+    /// `freeSourceSnapshot`.
+    free_source_snapshot: *const fn (snapshot: *SourceSnapshot) void,
+    /// `navigateNavigable`.
+    navigate_navigable: *const fn (realm: runtime.Context, navigable: u64, source: Source, request: Request) void,
     follow_hyperlink: *const fn (subject: *runtime.Instance, user_involvement: navigation_api.UserInvolvement) void,
     download_hyperlink: *const fn (subject: *runtime.Instance, user_involvement: navigation_api.UserInvolvement) void,
     traverse_navigable: *const fn (browsing_context: *anyopaque, entry_id: u64, url: []const u8, resource: ?[]const u8, from_entry_id: u64, waiter: ?TraversalWaiter, refresh: bool) bool,
@@ -182,6 +210,47 @@ pub fn resumeHeldNavigations(navigables: *html_core.Navigables, navigable_id: u6
 pub fn navigateByTarget(source_document: *runtime.Instance, request: Request) void {
     const impl = implementation.get() orelse return;
     impl.navigate_by_target(source_document, request);
+}
+
+/// HTML "the rules for choosing a navigable" given `target`,
+/// `current_document`'s node navigable and `noopener` (7.3.1.7): the
+/// navigable chosen, or null - none, or one nothing can navigate. Step 8's
+/// new top-level traversable is made now, as the window open steps make one
+/// (`url` is what a host is told it opens). A form's submission chooses its
+/// target this way at submission (HTML 4.10.22.3 "submit" step 22).
+pub fn chooseNavigable(current_document: *runtime.Instance, target: []const u8, noopener: bool, url: []const u8) ?Chosen {
+    const impl = implementation.get() orelse return null;
+    return impl.choose_navigable(current_document, target, noopener, url);
+}
+
+/// `source_document`'s state as HTML "navigate" would read it to navigate
+/// `chosen` to `url` - kept for a navigation that may run once the document
+/// is no longer fully active (a form's planned navigation: Chromium keeps
+/// the initiator's navigation state alive past its frame, FormSubmission::
+/// Create's IssueKeepAliveHandle, content/browser/renderer_host/
+/// navigation_state_keep_alive.h). OWNED: `freeSourceSnapshot`. Null when it
+/// could not be taken (out of memory, nothing installed).
+pub fn snapshotSource(source_document: *runtime.Instance, chosen: Chosen, url: []const u8) ?*SourceSnapshot {
+    const impl = implementation.get() orelse return null;
+    return impl.snapshot_source(source_document, chosen, url);
+}
+
+/// Free what `snapshotSource` returned. Touches no engine and no document:
+/// safe on any of the Browser's paths that drop a task.
+pub fn freeSourceSnapshot(snapshot: *SourceSnapshot) void {
+    const impl = implementation.get() orelse return;
+    impl.free_source_snapshot(snapshot);
+}
+
+/// HTML "navigate" the navigable whose html_core BrowsingContext id is
+/// `navigable`, on the Browser of `realm`, to `request.url` using `source`.
+/// The navigable was chosen already: `request`'s target, current_document
+/// and noopener are not read, and its history_behavior is the one the
+/// chooser decided. Nothing when that navigable is gone (Blink's
+/// FormSubmission::Navigate returns when its target frame has no page).
+pub fn navigateNavigable(realm: runtime.Context, navigable: u64, source: Source, request: Request) void {
+    const impl = implementation.get() orelse return;
+    impl.navigate_navigable(realm, navigable, source, request);
 }
 
 /// HTML "follow the hyperlink created by" `subject` - an `a` or `area`
@@ -353,19 +422,19 @@ pub fn navigationPlanned(document: *runtime.Instance) bool {
         .id => return true,
         else => {},
     };
-    if (navigablePlanned(document, own)) return true;
+    if (navigablePlanned(own)) return true;
     var descendants = inclusiveDescendantDocuments(document, document.ctx.allocator);
     defer descendants.deinit(document.ctx.allocator);
     for (descendants.items) |entry| {
         const browsing_context = entry.browsing_context orelse continue;
-        if (navigablePlanned(document, browsing_context)) return true;
+        if (navigablePlanned(browsing_context)) return true;
     }
     return false;
 }
 
 /// navigationPlanned's test for any navigable: a queued javascript: URL, or
 /// a planned form navigation aimed at it.
-fn navigablePlanned(scope: *runtime.Instance, browsing_context: *BrowsingContext) bool {
+fn navigablePlanned(browsing_context: *BrowsingContext) bool {
     if (integrationOf(browsing_context)) |integration| switch (integration.ongoing_navigation) {
         .id => |id| if (browsing_context.navigables) |navigables| {
             if (navigables.navigation(id)) |record| {
@@ -376,7 +445,7 @@ fn navigablePlanned(scope: *runtime.Instance, browsing_context: *BrowsingContext
         },
         else => {},
     };
-    return @import("form_submission.zig").hasPlannedNavigationTo(scope, browsing_context.id);
+    return @import("form_submission.zig").hasPlannedNavigationTo(browsing_context);
 }
 
 // ============================================================================

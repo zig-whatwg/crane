@@ -99,8 +99,9 @@ pub const SVGFEColorMatrixElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFEColorMatrixElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "type", "get_type", null },
             .{ "values", "get_values", null },
@@ -109,7 +110,7 @@ pub const SVGFEColorMatrixElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -124,8 +125,9 @@ pub const SVGFEColorMatrixElement = struct {
             "result",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -255,7 +257,7 @@ pub const SVGFEColorMatrixElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFEColorMatrixElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "type", "get_type", null },
             .{ "values", "get_values", null },
@@ -264,10 +266,10 @@ pub const SVGFEColorMatrixElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFEColorMatrixElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -323,14 +325,14 @@ pub const SVGFEColorMatrixElement = struct {
         .get_SVG_FECOLORMATRIX_TYPE_MATRIX = &get_SVG_FECOLORMATRIX_TYPE_MATRIX,
         .get_SVG_FECOLORMATRIX_TYPE_SATURATE = &get_SVG_FECOLORMATRIX_TYPE_SATURATE,
         .get_SVG_FECOLORMATRIX_TYPE_UNKNOWN = &get_SVG_FECOLORMATRIX_TYPE_UNKNOWN,
-        .get_height = &get_height,
-        .get_in1 = &get_in1,
-        .get_result = &get_result,
-        .get_type = &get_type,
-        .get_values = &get_values,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_in1 = if (implemented.get_in1) &get_in1 else null,
+        .get_result = if (implemented.get_result) &get_result else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_values = if (implemented.get_values) &get_values else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -425,6 +427,7 @@ pub const SVGFEColorMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in1) @compileError("SVGFEColorMatrixElementImpl declares no get_in1: SVGFEColorMatrixElement.in1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in1) |cached| {
@@ -438,6 +441,7 @@ pub const SVGFEColorMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_type(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_type) @compileError("SVGFEColorMatrixElementImpl declares no get_type: SVGFEColorMatrixElement.type is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_type) |cached| {
@@ -451,6 +455,7 @@ pub const SVGFEColorMatrixElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_values(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_values) @compileError("SVGFEColorMatrixElementImpl declares no get_values: SVGFEColorMatrixElement.values is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_values) |cached| {
@@ -526,4 +531,19 @@ pub const SVGFEColorMatrixElement = struct {
         state.own.cached_result = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_in1 = @hasDecl(SVGFEColorMatrixElementImpl, "get_in1"),
+        .get_type = @hasDecl(SVGFEColorMatrixElementImpl, "get_type"),
+        .get_values = @hasDecl(SVGFEColorMatrixElementImpl, "get_values"),
+        .get_x = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_x,
+        .get_y = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_y,
+        .get_width = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_width,
+        .get_height = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_height,
+        .get_result = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_result,
+    };
 };

@@ -12,6 +12,7 @@
 //!     crane_release build-target <target> --tag=<tag> --sha=<short> --out=<dir> [--repo=<dir>]
 //!     crane_release prune [--dry-run]
 //!     crane_release symbols-upload <nightly tag>
+//!     crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>
 //!     crane_release install-units [--dry-run]
 //!     crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
 //!     crane_release install-runner [--dry-run]
@@ -117,13 +118,14 @@ const remote_shell = @import("release_remote");
 const retention = @import("release_retention");
 const sentry = @import("release_sentry");
 const scan = @import("release_scan");
+const panic_sites = @import("release_panic_sites");
 const smoke = @import("release_smoke");
 const targets = @import("release_targets");
 const window_common = @import("window_common");
 const nightly_hold = @import("release_nightly_hold");
 const Channel = @import("crane_channel").Channel;
 
-const repo_slug = "zig-whatwg/crane";
+const repo_slug = notes_text.repo_slug;
 const repo_url = "https://github.com/" ++ repo_slug ++ ".git";
 const engine_version = "15.7.112.43";
 
@@ -297,6 +299,7 @@ const usage =
     \\       crane_release build-target <target> --tag=<tag> --sha=<short sha> --out=<dir> [--repo=<dir>]
     \\       crane_release prune [--dry-run]
     \\       crane_release symbols-upload <nightly tag>
+    \\       crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>
     \\       crane_release install-units [--dry-run]
     \\       crane_release package-check --source=<crane source tarball> --engine=<engine archive dir> [--repo=<dir>]
     \\       crane_release install-runner [--dry-run]
@@ -342,6 +345,18 @@ pub fn main(init: std.process.Init) !u8 {
     if (std.mem.eql(u8, command, "slot-exec")) return slotExec(&c, args[2..]);
     if (std.mem.eql(u8, command, "ci-hook")) return ciHook(&c, if (args.len > 2) args[2] else "");
     if (std.mem.eql(u8, command, "scan")) return scanCommand(&c, args[2..]);
+    // Its own arguments: three positional ones, which the shared loop below
+    // refuses ([ruling infra2-9]).
+    if (std.mem.eql(u8, command, "panic-sites")) {
+        const parsed = panic_sites.parseArgs(args[2..]) catch |err| {
+            log.line("crane_release panic-sites: {s}", .{if (err == error.Offset) "the module offset is hex (0x optional)" else "usage: crane_release panic-sites [--dry-run] <nightly tag> <target> <module offset>"});
+            return 2;
+        };
+        return panicSites(&c, parsed.tag, parsed.target, parsed.offset, parsed.dry_run) catch |err| {
+            log.line("panic-sites: FAILED: {t}", .{err});
+            return 1;
+        };
+    }
     if (std.mem.eql(u8, command, "nightly-hold")) return nightlyHold(&c);
     if (std.mem.eql(u8, command, "nightly-end")) return nightlyEnd(&c);
     var target_list: ?[]const u8 = null;
@@ -528,7 +543,7 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
         .short_sha = short_sha,
         .staging = staging,
         .chosen = chosen.items,
-        .done_note = try std.fmt.allocPrint(c.arena, "{s}: done with this host", .{tag}),
+        .done_note = try nightly_hold.doneNote(c.arena, tag, c.dry_run),
     };
     const failed = phases.run(nr.runner(), builders.items);
     if (failed != 0) {
@@ -584,11 +599,17 @@ fn nightly(c: *Context, target_list: ?[]const u8, ref: []const u8) !u8 {
     // The debug information goes to Sentry (a dry run uploads too: debug
     // files are keyed by their IDs) and to server1's 90-day archive before
     // anything is published; a failed upload publishes nothing (queue 268a).
+    // A dry run's assets never replace a nightly's (package.localDirs).
+    const dirs = try package.localDirs(c.arena, c.paths.assets, tag, lib_tag, c.dry_run);
+    for (dirs.replaced) |d| {
+        Io.Dir.cwd().deleteTree(io, d) catch {};
+        try Io.Dir.cwd().createDirPath(io, d);
+    }
     try uploadSymbols(c, staging, tag, chosen.items);
-    try archiveSymbols(c, staging, tag, chosen.items);
+    try archiveSymbols(c, staging, tag, chosen.items, dirs.symbols);
 
-    const final = try std.fs.path.join(c.arena, &.{ c.paths.builds, tag });
-    const lib_final = try std.fs.path.join(c.arena, &.{ c.paths.builds, lib_tag });
+    const final = dirs.cli;
+    const lib_final = dirs.lib;
     for ([_][2][]const u8{ .{ staging, final }, .{ lib_staging, lib_final } }) |pair| {
         Io.Dir.cwd().deleteTree(io, pair[1]) catch {};
         try Io.Dir.cwd().rename(pair[0], Io.Dir.cwd(), pair[1], io);
@@ -694,11 +715,10 @@ fn uploadSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const 
 /// The symbols assets to server1's archive, ~/crane-release-assets/symbols/
 /// <tag>/, kept 90 days (`retention.symbols_keep_days`) - for a crash report
 /// Sentry can no longer symbolize: `crane_release symbols-upload <tag>`.
-fn archiveSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const targets.Target) !void {
+fn archiveSymbols(c: *Context, dir: []const u8, tag: []const u8, chosen: []const targets.Target, into: []const u8) !void {
     const a = c.arena;
     const io = c.io;
     const root = try std.fs.path.join(a, &.{ c.paths.assets, "symbols" });
-    const into = try std.fs.path.join(a, &.{ root, tag });
     try Io.Dir.cwd().createDirPath(io, into);
     for (chosen) |t| {
         const asset = try std.fmt.allocPrint(a, "{s}.tar.gz", .{try package.assetName(a, .symbols, tag, t.name)});
@@ -733,6 +753,85 @@ fn symbolsUpload(c: *Context, tag: []const u8) !u8 {
     }
     try uploadSymbols(c, dir, tag, chosen.items);
     return 0;
+}
+
+/// `panic-sites <tag> <target> <offset>` (queue 270, tools/release/
+/// panic_sites.zig): the checks a crash frame's merged panic call stands
+/// for. The program and its debug file are unpacked from the nightly's
+/// assets kept here (builds/<tag>/ and symbols/<tag>/) into a scratch
+/// directory, deleted after; the frame's module offset becomes an address
+/// at the program's load address; llvm-dwarfdump finds its function,
+/// llvm-objdump its block and every branch into it, llvm-symbolizer each
+/// branch's inline chain. Zig cannot keep such calls apart:
+/// codeberg.org/ziglang/zig/issues/37915.
+fn panicSites(c: *Context, tag: []const u8, target_name: []const u8, offset: u64, dry_run: bool) !u8 {
+    const t = targets.byName(target_name) orelse {
+        c.log.line("panic-sites: no target {s} (linux-x86_64, linux-arm64, macos-arm64, macos-x86_64)", .{target_name});
+        return 2;
+    };
+    const scratch = try std.fmt.allocPrint(c.arena, "{s}/tmp/panic-sites-{s}-{s}", .{ c.paths.assets, tag, t.name });
+    Io.Dir.cwd().deleteTree(c.io, scratch) catch {};
+    try Io.Dir.cwd().createDirPath(c.io, scratch);
+    defer Io.Dir.cwd().deleteTree(c.io, scratch) catch {};
+    // A dry run's assets are apart from the nightly's (package.localDirs).
+    const dirs = try package.localDirs(c.arena, c.paths.assets, tag, tag, dry_run);
+    const cli = try std.fmt.allocPrint(c.arena, "{s}/{s}.tar.gz", .{ dirs.cli, try package.assetName(c.arena, .cli, tag, t.name) });
+    const symbols = try std.fmt.allocPrint(c.arena, "{s}/{s}.tar.gz", .{ dirs.symbols, try package.assetName(c.arena, .symbols, tag, t.name) });
+    _ = try c.capture(null, &.{ "tar", "-xzf", cli, "-C", scratch });
+    _ = try c.capture(null, &.{ "tar", "-xzf", symbols, "-C", scratch });
+    const bin = try std.fmt.allocPrint(c.arena, "{s}/{s}/bin", .{ scratch, try package.topDirectory(c.arena, .cli, tag, t.name) });
+    const program = try std.fmt.allocPrint(c.arena, "{s}/crane-nightly", .{bin});
+    const debug = switch (t.builder) {
+        .macos => try std.fmt.allocPrint(c.arena, "{s}/crane-nightly.dSYM/Contents/Resources/DWARF/crane-nightly", .{bin}),
+        .linux => try std.fmt.allocPrint(c.arena, "{s}/crane-nightly.debug", .{bin}),
+    };
+    const bytes = try Io.Dir.cwd().readFileAlloc(c.io, program, c.arena, .limited(2 << 30));
+    const load = panic_sites.loadAddress(bytes) orelse {
+        c.log.line("panic-sites: {s} has no load address I can read", .{program});
+        return 1;
+    };
+    const address = load + offset;
+    const at_text = try std.fmt.allocPrint(c.arena, "0x{x}", .{address});
+    const lookup = try c.capture(null, &.{ "llvm-dwarfdump", try std.fmt.allocPrint(c.arena, "--lookup={s}", .{at_text}), debug });
+    const function = panic_sites.parseLookup(lookup) orelse {
+        c.log.line("panic-sites: {s} (offset 0x{x}) is in no function of {s}", .{ at_text, offset, debug });
+        return 1;
+    };
+    const disassembly = try c.capture(null, &.{ "llvm-objdump", "-d", "--no-show-raw-insn", try std.fmt.allocPrint(c.arena, "--start-address=0x{x}", .{function.low}), try std.fmt.allocPrint(c.arena, "--stop-address=0x{x}", .{function.high}), program });
+    const insns = try panic_sites.parseDisassembly(c.arena, disassembly);
+    const at = panic_sites.indexAt(insns, address) orelse {
+        c.log.line("panic-sites: no instruction at {s}", .{at_text});
+        return 1;
+    };
+    const block = panic_sites.blockStart(insns, at);
+    const sites = try panic_sites.sitesInto(c.arena, insns, block);
+    var argv: std.ArrayList([]const u8) = .empty;
+    try argv.appendSlice(c.arena, &.{ "llvm-symbolizer", try std.fmt.allocPrint(c.arena, "--obj={s}", .{debug}), "--output-style=JSON", "--inlines", at_text });
+    for (sites) |site| try argv.append(c.arena, try std.fmt.allocPrint(c.arena, "0x{x}", .{site.address}));
+    const chains = try panic_sites.parseSymbolizer(c.arena, try c.capture(null, argv.items));
+
+    var buffer: [4096]u8 = undefined;
+    var out = Io.File.stdout().writerStreaming(c.io, &buffer);
+    const w = &out.interface;
+    try w.print("panic-sites: {s} {s}, module offset 0x{x} = 0x{x} (load address 0x{x}): {s} {s}\n", .{ tag, t.name, offset, address, load, insns[at].mnemonic, chainText(c.arena, if (chains.len > 0) chains[0] else &.{}) });
+    try w.print("  its block starts at 0x{x} (offset 0x{x}) and is entered from {d} place(s):\n", .{ block, block - load, sites.len });
+    for (sites, 0..) |site, i| {
+        const chain = if (i + 1 < chains.len) chains[i + 1] else &.{};
+        try w.print("  0x{x} (offset 0x{x}) {s}{s}: {s}\n", .{ site.address, site.address - load, site.mnemonic, if (site.fallthrough) " (falls through unless it never returns)" else "", chainText(c.arena, chain) });
+    }
+    try w.print("  (Zig merges a function's panic calls: {s})\n", .{panic_sites.zig_issue});
+    try w.flush();
+    return 0;
+}
+
+/// An inline chain as `function (file:line:column) <- caller (...)`.
+fn chainText(a: std.mem.Allocator, chain: []const panic_sites.InlineFrame) []const u8 {
+    if (chain.len == 0) return "?";
+    var text: std.ArrayList(u8) = .empty;
+    for (chain, 0..) |f, i| {
+        text.print(a, "{s}{s} ({s}:{d}:{d})", .{ if (i == 0) "" else " <- ", f.function, f.file, f.line, f.column }) catch return "?";
+    }
+    return text.items;
 }
 
 /// The nightly's builds and holds, as tools/release/phases.zig runs them:
@@ -832,7 +931,7 @@ const Holds = struct { here: bool = false, mac: bool = false };
 /// the nightly: an ALERT says a window may start in front of its builds
 /// there.
 fn holdQueue(c: *Context, tag: []const u8, held: *bool, where: nightly_hold.Where) void {
-    const args = nightly_hold.holdArgs(c.arena, tag) catch return;
+    const args = nightly_hold.holdArgs(c.arena, tag, c.dry_run) catch return;
     if (c.keeper(where, args)) |_| {
         held.* = true;
     } else |err| switch (where) {
@@ -846,7 +945,7 @@ fn holdQueue(c: *Context, tag: []const u8, held: *bool, where: nightly_hold.Wher
 fn releaseQueue(c: *Context, held: *bool, where: nightly_hold.Where, note: []const u8) void {
     if (!held.*) return;
     held.* = false;
-    c.keeper(where, &nightly_hold.unholdArgs(note)) catch {};
+    c.keeper(where, &nightly_hold.unholdArgs(note, c.dry_run)) catch {};
 }
 
 fn releaseQueues(c: *Context, holds: *Holds, note: []const u8) void {
@@ -1024,7 +1123,8 @@ fn slotExec(c: *Context, args: []const []const u8) !u8 {
 /// `ci-hook started|completed`: the GitHub Actions runner's job hooks
 /// (ACTIONS_RUNNER_HOOK_JOB_STARTED / _COMPLETED in ~/actions-runner/.env,
 /// written by install-runner). Every job on the runner holds a pool build
-/// slot for its whole length, whatever its workflow defines: GitHub runs a
+/// slot for its whole length - the reserved CI slot, ~/crane-slots/ci
+/// (pool_slot.zig, queue 282) - whatever its workflow defines: GitHub runs a
 /// workflow as the run's commit defines it, so a re-run of a run queued
 /// before the workflow took a slot would otherwise run unslotted (main's
 /// ruling, 2026-11-28). The holder is the job's Runner.Worker, which lives
@@ -1048,11 +1148,13 @@ fn ciHook(c: *Context, phase: []const u8) !u8 {
         // Run as the job's first step after the hook: the hook's slot is
         // this job's already; a second would nest (main, 12:43 PM ET).
         const slot = if (try pool_slot.liveSlotNamed(c.arena, c.io, host, name)) |n| held: {
-            c.log.line("ci-hook: the runner's job hook holds build slot {d} for {s} already: taking none", .{ n, name });
+            c.log.line("ci-hook: the runner's job hook holds build slot {s} for {s} already: taking none", .{ try pool_slot.slotName(c.arena, n), name });
             break :held n;
         } else (try pool_slot.claimAs(c.arena, c.io, host, c.env, name, worker, c.log)).slot orelse return 0;
+        // The reserved CI slot is `ci` (queue 282): CRANE_POOL_SLOT=ci.
+        const slot_name = try pool_slot.slotName(c.arena, slot);
         for ([_][]const u8{ "GITHUB_ENV", "GITHUB_OUTPUT" }) |file| if (c.env.get(file)) |path| {
-            const line = if (std.mem.eql(u8, file, "GITHUB_ENV")) try std.fmt.allocPrint(c.arena, "{s}={d}\n", .{ pool_slot.env_slot, slot }) else try std.fmt.allocPrint(c.arena, "slot={d}\n", .{slot});
+            const line = if (std.mem.eql(u8, file, "GITHUB_ENV")) try std.fmt.allocPrint(c.arena, "{s}={s}\n", .{ pool_slot.env_slot, slot_name }) else try std.fmt.allocPrint(c.arena, "slot={s}\n", .{slot_name});
             appendFile(c.io, path, line) catch |err| c.log.line("ci-hook: {s}: {t}; the job finds its slot by the holder's name", .{ file, err });
         };
         return 0;
@@ -1330,12 +1432,22 @@ fn libraryConsumerCheck(c: *Context, t: targets.Target, repo: []const u8, out: [
     const link_text = try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ root, "lib", "crane-link.txt" }), a, .limited(64 << 10));
     const exe = try std.fs.path.join(a, &.{ root, "c-consumer" });
     var argv: std.ArrayList([]const u8) = .empty;
+    var linker: []const u8 = "cc";
     switch (t.builder) {
         .macos => {
             const arch = if (std.mem.startsWith(u8, t.zig_target, "aarch64")) "arm64" else "x86_64";
             try argv.appendSlice(a, &.{ "cc", "-arch", arch, try std.fmt.allocPrint(a, "-mmacosx-version-min={s}", .{targets.macos_floor}) });
         },
-        .linux => {
+        // The host's own C compiler, as a user links it (GitHub #225: zig cc
+        // adds libm by itself, so the check passed while gcc/GNU ld failed
+        // the published line). A target this host's cc does not build for
+        // (linux-arm64 here: no aarch64 C toolchain, only the runtime
+        // libraries qemu needs) is linked with zig cc, and the log says so.
+        .linux => if (t.run == .native) {
+            try argv.append(a, "cc");
+        } else {
+            c.log.line("{s}: library consumer linked with zig cc: no {s} C toolchain on this host (the link line is the native target's code)", .{ t.name, t.zig_target });
+            linker = "zig cc";
             try argv.appendSlice(a, try c.paths.root.zigEnv(a));
             try argv.appendSlice(a, &.{ c.zig, "cc", "-target", t.zig_target, try std.fmt.allocPrint(a, "-mcpu={s}", .{t.cpu}) });
         },
@@ -1368,7 +1480,7 @@ fn libraryConsumerCheck(c: *Context, t: targets.Target, repo: []const u8, out: [
         c.log.line("{s}: library consumer printed {s}, not ran 42", .{ t.name, answer });
         return error.LibraryConsumer;
     }
-    c.log.line("{s}: library consumer: linked lib/libcrane.a + crane-link.txt ({s}) alone, ran 42", .{ t.name, std.mem.trim(u8, link_text, " \t\r\n") });
+    c.log.line("{s}: library consumer: linked lib/libcrane.a + crane-link.txt ({s}) alone with {s}, ran 42", .{ t.name, std.mem.trim(u8, link_text, " \t\r\n"), linker });
 }
 
 /// One of the night's pre-releases on GitHub (`series`: the CLI's, with its

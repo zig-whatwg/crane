@@ -34,21 +34,23 @@ pub const DOMPoint = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DOMPoint", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "z", "get_z", "set_z" },
             .{ "w", "get_w", "set_w" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "fromPoint", "call_static_fromPoint", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -62,17 +64,17 @@ pub const DOMPoint = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DOMPoint", implemented, .{
             .{ "x", "get_x", "set_x" },
             .{ "y", "get_y", "set_y" },
             .{ "z", "get_z", "set_z" },
             .{ "w", "get_w", "set_w" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DOMPoint", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -84,15 +86,15 @@ pub const DOMPoint = struct {
     );
 
     const delegates = .{
-        .get_w = &get_w,
-        .get_x = &get_x,
-        .get_y = &get_y,
-        .get_z = &get_z,
+        .get_w = if (implemented.get_w) &get_w else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
+        .get_z = if (implemented.get_z) &get_z else null,
 
-        .set_w = &set_w,
-        .set_x = &set_x,
-        .set_y = &set_y,
-        .set_z = &set_z,
+        .set_w = if (implemented.set_w) &set_w else null,
+        .set_x = if (implemented.set_x) &set_x else null,
+        .set_y = if (implemented.set_y) &set_y else null,
+        .set_z = if (implemented.set_z) &set_z else null,
 
         .deinit = &deinit,
     };
@@ -227,6 +229,7 @@ pub const DOMPoint = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, x: webidl.Opt(f64), y: webidl.Opt(f64), z: webidl.Opt(f64), w: webidl.Opt(f64)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DOMPointImpl declares no call_constructor: DOMPoint's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DOMPointImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -244,39 +247,48 @@ pub const DOMPoint = struct {
     }
 
     pub fn get_x(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_x) @compileError("DOMPointImpl declares no get_x: DOMPoint.x is not implemented");
         return try DOMPointImpl.get_x(instance);
     }
 
     pub fn set_x(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_x) @compileError("DOMPointImpl declares no set_x: DOMPoint.x is not implemented");
         try DOMPointImpl.set_x(instance, value);
     }
 
     pub fn get_y(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_y) @compileError("DOMPointImpl declares no get_y: DOMPoint.y is not implemented");
         return try DOMPointImpl.get_y(instance);
     }
 
     pub fn set_y(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_y) @compileError("DOMPointImpl declares no set_y: DOMPoint.y is not implemented");
         try DOMPointImpl.set_y(instance, value);
     }
 
     pub fn get_z(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_z) @compileError("DOMPointImpl declares no get_z: DOMPoint.z is not implemented");
         return try DOMPointImpl.get_z(instance);
     }
 
     pub fn set_z(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_z) @compileError("DOMPointImpl declares no set_z: DOMPoint.z is not implemented");
         try DOMPointImpl.set_z(instance, value);
     }
 
     pub fn get_w(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_w) @compileError("DOMPointImpl declares no get_w: DOMPoint.w is not implemented");
         return try DOMPointImpl.get_w(instance);
     }
 
     pub fn set_w(instance: *runtime.Instance, value: f64) anyerror!void {
+        if (comptime !implemented.set_w) @compileError("DOMPointImpl declares no set_w: DOMPoint.w is not implemented");
         try DOMPointImpl.set_w(instance, value);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_static_fromPoint(instance: *runtime.Instance, other: webidl.Opt(DOMPointInit)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_fromPoint) @compileError("DOMPointImpl declares no call_static_fromPoint: DOMPoint.fromPoint is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try DOMPointImpl.call_static_fromPoint(instance, other);
@@ -286,5 +298,22 @@ pub const DOMPoint = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_static_fromPoint",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_x = @hasDecl(DOMPointImpl, "get_x"),
+        .set_x = @hasDecl(DOMPointImpl, "set_x"),
+        .get_y = @hasDecl(DOMPointImpl, "get_y"),
+        .set_y = @hasDecl(DOMPointImpl, "set_y"),
+        .get_z = @hasDecl(DOMPointImpl, "get_z"),
+        .set_z = @hasDecl(DOMPointImpl, "set_z"),
+        .get_w = @hasDecl(DOMPointImpl, "get_w"),
+        .set_w = @hasDecl(DOMPointImpl, "set_w"),
+        .call_static_fromPoint = @hasDecl(DOMPointImpl, "call_static_fromPoint"),
+        .call_constructor = @hasDecl(DOMPointImpl, "call_constructor"),
     };
 };

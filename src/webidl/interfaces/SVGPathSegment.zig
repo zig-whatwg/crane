@@ -28,11 +28,12 @@ pub const SVGPathSegment = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGPathSegment", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "values", "get_values", "set_values" },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -40,8 +41,9 @@ pub const SVGPathSegment = struct {
             "values",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -50,13 +52,13 @@ pub const SVGPathSegment = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGPathSegment", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "values", "get_values", "set_values" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGPathSegment", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,11 +72,11 @@ pub const SVGPathSegment = struct {
     );
 
     const delegates = .{
-        .get_type = &get_type,
-        .get_values = &get_values,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_values = if (implemented.get_values) &get_values else null,
 
-        .set_type = &set_type,
-        .set_values = &set_values,
+        .set_type = if (implemented.set_type) &set_type else null,
+        .set_values = if (implemented.set_values) &set_values else null,
 
         .deinit = &deinit,
     };
@@ -165,18 +167,22 @@ pub const SVGPathSegment = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("SVGPathSegmentImpl declares no get_type: SVGPathSegment.type is not implemented");
         return try SVGPathSegmentImpl.get_type(instance);
     }
 
     pub fn set_type(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_type) @compileError("SVGPathSegmentImpl declares no set_type: SVGPathSegment.type is not implemented");
         try SVGPathSegmentImpl.set_type(instance, value);
     }
 
     pub fn get_values(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_values) @compileError("SVGPathSegmentImpl declares no get_values: SVGPathSegment.values is not implemented");
         return try SVGPathSegmentImpl.get_values(instance);
     }
 
     pub fn set_values(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_values) @compileError("SVGPathSegmentImpl declares no set_values: SVGPathSegment.values is not implemented");
         try SVGPathSegmentImpl.set_values(instance, value);
     }
 
@@ -185,5 +191,16 @@ pub const SVGPathSegment = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "set_values", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = @hasDecl(SVGPathSegmentImpl, "get_type"),
+        .set_type = @hasDecl(SVGPathSegmentImpl, "set_type"),
+        .get_values = @hasDecl(SVGPathSegmentImpl, "get_values"),
+        .set_values = @hasDecl(SVGPathSegmentImpl, "set_values"),
     };
 };

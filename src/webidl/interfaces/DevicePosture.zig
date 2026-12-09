@@ -40,14 +40,16 @@ pub const DevicePosture = struct {
             .Window = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DevicePosture", implemented, .{
             .{ "type", "get_type", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -61,13 +63,13 @@ pub const DevicePosture = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DevicePosture", implemented, .{
             .{ "type", "get_type", null },
             .{ "onchange", "get_onchange", "set_onchange" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DevicePosture", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -81,10 +83,10 @@ pub const DevicePosture = struct {
     );
 
     const delegates = .{
-        .get_onchange = &get_onchange,
-        .get_type = &get_type,
+        .get_onchange = if (implemented.get_onchange) &get_onchange else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_onchange = &set_onchange,
+        .set_onchange = if (implemented.set_onchange) &set_onchange else null,
 
         .deinit = &deinit,
     };
@@ -177,6 +179,7 @@ pub const DevicePosture = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!DevicePostureType {
+        if (comptime !implemented.get_type) @compileError("DevicePostureImpl declares no get_type: DevicePosture.type is not implemented");
         return try DevicePostureImpl.get_type(instance);
     }
 
@@ -194,4 +197,14 @@ pub const DevicePosture = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{"set_onchange"};
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = @hasDecl(DevicePostureImpl, "get_type"),
+        .get_onchange = true,
+        .set_onchange = true,
+    };
 };

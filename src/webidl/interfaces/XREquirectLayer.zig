@@ -40,8 +40,9 @@ pub const XREquirectLayer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XREquirectLayer", implemented, .{
             .{ "space", "get_space", "set_space" },
             .{ "transform", "get_transform", "set_transform" },
             .{ "radius", "get_radius", "set_radius" },
@@ -49,10 +50,11 @@ pub const XREquirectLayer = struct {
             .{ "upperVerticalAngle", "get_upperVerticalAngle", "set_upperVerticalAngle" },
             .{ "lowerVerticalAngle", "get_lowerVerticalAngle", "set_lowerVerticalAngle" },
             .{ "onredraw", "get_onredraw", "set_onredraw" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -67,7 +69,7 @@ pub const XREquirectLayer = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XREquirectLayer", implemented, .{
             .{ "space", "get_space", "set_space" },
             .{ "transform", "get_transform", "set_transform" },
             .{ "radius", "get_radius", "set_radius" },
@@ -75,10 +77,10 @@ pub const XREquirectLayer = struct {
             .{ "upperVerticalAngle", "get_upperVerticalAngle", "set_upperVerticalAngle" },
             .{ "lowerVerticalAngle", "get_lowerVerticalAngle", "set_lowerVerticalAngle" },
             .{ "onredraw", "get_onredraw", "set_onredraw" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XREquirectLayer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -92,21 +94,21 @@ pub const XREquirectLayer = struct {
     );
 
     const delegates = .{
-        .get_centralHorizontalAngle = &get_centralHorizontalAngle,
-        .get_lowerVerticalAngle = &get_lowerVerticalAngle,
-        .get_onredraw = &get_onredraw,
-        .get_radius = &get_radius,
-        .get_space = &get_space,
-        .get_transform = &get_transform,
-        .get_upperVerticalAngle = &get_upperVerticalAngle,
+        .get_centralHorizontalAngle = if (implemented.get_centralHorizontalAngle) &get_centralHorizontalAngle else null,
+        .get_lowerVerticalAngle = if (implemented.get_lowerVerticalAngle) &get_lowerVerticalAngle else null,
+        .get_onredraw = if (implemented.get_onredraw) &get_onredraw else null,
+        .get_radius = if (implemented.get_radius) &get_radius else null,
+        .get_space = if (implemented.get_space) &get_space else null,
+        .get_transform = if (implemented.get_transform) &get_transform else null,
+        .get_upperVerticalAngle = if (implemented.get_upperVerticalAngle) &get_upperVerticalAngle else null,
 
-        .set_centralHorizontalAngle = &set_centralHorizontalAngle,
-        .set_lowerVerticalAngle = &set_lowerVerticalAngle,
-        .set_onredraw = &set_onredraw,
-        .set_radius = &set_radius,
-        .set_space = &set_space,
-        .set_transform = &set_transform,
-        .set_upperVerticalAngle = &set_upperVerticalAngle,
+        .set_centralHorizontalAngle = if (implemented.set_centralHorizontalAngle) &set_centralHorizontalAngle else null,
+        .set_lowerVerticalAngle = if (implemented.set_lowerVerticalAngle) &set_lowerVerticalAngle else null,
+        .set_onredraw = if (implemented.set_onredraw) &set_onredraw else null,
+        .set_radius = if (implemented.set_radius) &set_radius else null,
+        .set_space = if (implemented.set_space) &set_space else null,
+        .set_transform = if (implemented.set_transform) &set_transform else null,
+        .set_upperVerticalAngle = if (implemented.set_upperVerticalAngle) &set_upperVerticalAngle else null,
 
         .deinit = &deinit,
     };
@@ -199,50 +201,62 @@ pub const XREquirectLayer = struct {
     }
 
     pub fn get_space(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_space) @compileError("XREquirectLayerImpl declares no get_space: XREquirectLayer.space is not implemented");
         return try XREquirectLayerImpl.get_space(instance);
     }
 
     pub fn set_space(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_space) @compileError("XREquirectLayerImpl declares no set_space: XREquirectLayer.space is not implemented");
         try XREquirectLayerImpl.set_space(instance, value);
     }
 
     pub fn get_transform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_transform) @compileError("XREquirectLayerImpl declares no get_transform: XREquirectLayer.transform is not implemented");
         return try XREquirectLayerImpl.get_transform(instance);
     }
 
     pub fn set_transform(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_transform) @compileError("XREquirectLayerImpl declares no set_transform: XREquirectLayer.transform is not implemented");
         try XREquirectLayerImpl.set_transform(instance, value);
     }
 
     pub fn get_radius(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_radius) @compileError("XREquirectLayerImpl declares no get_radius: XREquirectLayer.radius is not implemented");
         return try XREquirectLayerImpl.get_radius(instance);
     }
 
     pub fn set_radius(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_radius) @compileError("XREquirectLayerImpl declares no set_radius: XREquirectLayer.radius is not implemented");
         try XREquirectLayerImpl.set_radius(instance, value);
     }
 
     pub fn get_centralHorizontalAngle(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_centralHorizontalAngle) @compileError("XREquirectLayerImpl declares no get_centralHorizontalAngle: XREquirectLayer.centralHorizontalAngle is not implemented");
         return try XREquirectLayerImpl.get_centralHorizontalAngle(instance);
     }
 
     pub fn set_centralHorizontalAngle(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_centralHorizontalAngle) @compileError("XREquirectLayerImpl declares no set_centralHorizontalAngle: XREquirectLayer.centralHorizontalAngle is not implemented");
         try XREquirectLayerImpl.set_centralHorizontalAngle(instance, value);
     }
 
     pub fn get_upperVerticalAngle(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_upperVerticalAngle) @compileError("XREquirectLayerImpl declares no get_upperVerticalAngle: XREquirectLayer.upperVerticalAngle is not implemented");
         return try XREquirectLayerImpl.get_upperVerticalAngle(instance);
     }
 
     pub fn set_upperVerticalAngle(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_upperVerticalAngle) @compileError("XREquirectLayerImpl declares no set_upperVerticalAngle: XREquirectLayer.upperVerticalAngle is not implemented");
         try XREquirectLayerImpl.set_upperVerticalAngle(instance, value);
     }
 
     pub fn get_lowerVerticalAngle(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_lowerVerticalAngle) @compileError("XREquirectLayerImpl declares no get_lowerVerticalAngle: XREquirectLayer.lowerVerticalAngle is not implemented");
         return try XREquirectLayerImpl.get_lowerVerticalAngle(instance);
     }
 
     pub fn set_lowerVerticalAngle(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_lowerVerticalAngle) @compileError("XREquirectLayerImpl declares no set_lowerVerticalAngle: XREquirectLayer.lowerVerticalAngle is not implemented");
         try XREquirectLayerImpl.set_lowerVerticalAngle(instance, value);
     }
 
@@ -278,5 +292,26 @@ pub const XREquirectLayer = struct {
     pub const interface_arguments = .{
         .{ "set_space", 0, "XRSpace" },
         .{ "set_transform", 0, "XRRigidTransform" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_space = @hasDecl(XREquirectLayerImpl, "get_space"),
+        .set_space = @hasDecl(XREquirectLayerImpl, "set_space"),
+        .get_transform = @hasDecl(XREquirectLayerImpl, "get_transform"),
+        .set_transform = @hasDecl(XREquirectLayerImpl, "set_transform"),
+        .get_radius = @hasDecl(XREquirectLayerImpl, "get_radius"),
+        .set_radius = @hasDecl(XREquirectLayerImpl, "set_radius"),
+        .get_centralHorizontalAngle = @hasDecl(XREquirectLayerImpl, "get_centralHorizontalAngle"),
+        .set_centralHorizontalAngle = @hasDecl(XREquirectLayerImpl, "set_centralHorizontalAngle"),
+        .get_upperVerticalAngle = @hasDecl(XREquirectLayerImpl, "get_upperVerticalAngle"),
+        .set_upperVerticalAngle = @hasDecl(XREquirectLayerImpl, "set_upperVerticalAngle"),
+        .get_lowerVerticalAngle = @hasDecl(XREquirectLayerImpl, "get_lowerVerticalAngle"),
+        .set_lowerVerticalAngle = @hasDecl(XREquirectLayerImpl, "set_lowerVerticalAngle"),
+        .get_onredraw = true,
+        .set_onredraw = true,
     };
 };

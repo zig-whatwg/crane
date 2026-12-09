@@ -41,16 +41,18 @@ pub const PortalHost = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PortalHost", implemented, .{
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "onmessageerror", "get_onmessageerror", "set_onmessageerror" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "postMessage", "call_postMessage", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -66,13 +68,13 @@ pub const PortalHost = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PortalHost", implemented, .{
             .{ "onmessage", "get_onmessage", "set_onmessage" },
             .{ "onmessageerror", "get_onmessageerror", "set_onmessageerror" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PortalHost", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -86,13 +88,13 @@ pub const PortalHost = struct {
     );
 
     const delegates = .{
-        .get_onmessage = &get_onmessage,
-        .get_onmessageerror = &get_onmessageerror,
+        .get_onmessage = if (implemented.get_onmessage) &get_onmessage else null,
+        .get_onmessageerror = if (implemented.get_onmessageerror) &get_onmessageerror else null,
 
-        .set_onmessage = &set_onmessage,
-        .set_onmessageerror = &set_onmessageerror,
+        .set_onmessage = if (implemented.set_onmessage) &set_onmessage else null,
+        .set_onmessageerror = if (implemented.set_onmessageerror) &set_onmessageerror else null,
 
-        .call_postMessage = &call_postMessage,
+        .call_postMessage = if (implemented.call_postMessage) &call_postMessage else null,
 
         .deinit = &deinit,
     };
@@ -207,9 +209,23 @@ pub const PortalHost = struct {
     }
 
     pub fn call_postMessage(instance: *runtime.Instance, message: runtime.JSValue, options: webidl.Opt(StructuredSerializeOptions)) anyerror!void {
+        if (comptime !implemented.call_postMessage) @compileError("PortalHostImpl declares no call_postMessage: PortalHost.postMessage is not implemented");
+
         return try PortalHostImpl.call_postMessage(instance, message, options);
     }
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onmessage", "set_onmessageerror" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onmessage = true,
+        .set_onmessage = true,
+        .get_onmessageerror = true,
+        .set_onmessageerror = true,
+        .call_postMessage = @hasDecl(PortalHostImpl, "call_postMessage"),
+    };
 };

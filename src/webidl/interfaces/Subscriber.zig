@@ -28,19 +28,21 @@ pub const Subscriber = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Subscriber", implemented, .{
             .{ "active", "get_active", null },
             .{ "signal", "get_signal", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "next", "call_next", 1 },
             .{ "error", "call_error", 1 },
             .{ "complete", "call_complete", 0 },
             .{ "addTeardown", "call_addTeardown", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,13 +56,13 @@ pub const Subscriber = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Subscriber", implemented, .{
             .{ "active", "get_active", null },
             .{ "signal", "get_signal", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Subscriber", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -74,13 +76,13 @@ pub const Subscriber = struct {
     );
 
     const delegates = .{
-        .get_active = &get_active,
-        .get_signal = &get_signal,
+        .get_active = if (implemented.get_active) &get_active else null,
+        .get_signal = if (implemented.get_signal) &get_signal else null,
 
-        .call_addTeardown = &call_addTeardown,
-        .call_complete = &call_complete,
-        .call_error = &call_error,
-        .call_next = &call_next,
+        .call_addTeardown = if (implemented.call_addTeardown) &call_addTeardown else null,
+        .call_complete = if (implemented.call_complete) &call_complete else null,
+        .call_error = if (implemented.call_error) &call_error else null,
+        .call_next = if (implemented.call_next) &call_next else null,
 
         .deinit = &deinit,
     };
@@ -171,26 +173,48 @@ pub const Subscriber = struct {
     }
 
     pub fn get_active(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_active) @compileError("SubscriberImpl declares no get_active: Subscriber.active is not implemented");
         return try SubscriberImpl.get_active(instance);
     }
 
     pub fn get_signal(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_signal) @compileError("SubscriberImpl declares no get_signal: Subscriber.signal is not implemented");
         return try SubscriberImpl.get_signal(instance);
     }
 
     pub fn call_complete(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_complete) @compileError("SubscriberImpl declares no call_complete: Subscriber.complete is not implemented");
         return try SubscriberImpl.call_complete(instance);
     }
 
     pub fn call_next(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_next) @compileError("SubscriberImpl declares no call_next: Subscriber.next is not implemented");
+
         return try SubscriberImpl.call_next(instance, value);
     }
 
     pub fn call_error(instance: *runtime.Instance, @"error": runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_error) @compileError("SubscriberImpl declares no call_error: Subscriber.error is not implemented");
+
         return try SubscriberImpl.call_error(instance, @"error");
     }
 
     pub fn call_addTeardown(instance: *runtime.Instance, teardown: VoidFunction) anyerror!void {
+        if (comptime !implemented.call_addTeardown) @compileError("SubscriberImpl declares no call_addTeardown: Subscriber.addTeardown is not implemented");
+
         return try SubscriberImpl.call_addTeardown(instance, teardown);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_active = @hasDecl(SubscriberImpl, "get_active"),
+        .get_signal = @hasDecl(SubscriberImpl, "get_signal"),
+        .call_complete = @hasDecl(SubscriberImpl, "call_complete"),
+        .call_next = @hasDecl(SubscriberImpl, "call_next"),
+        .call_error = @hasDecl(SubscriberImpl, "call_error"),
+        .call_addTeardown = @hasDecl(SubscriberImpl, "call_addTeardown"),
+    };
 };

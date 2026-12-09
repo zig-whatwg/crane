@@ -26,10 +26,23 @@ pub fn installHooks() void {
 
 /// Extended attributes: [SecureContext]
 pub fn call_registerProtocolHandler(instance: *runtime.Instance, scheme: runtime.DOMString, url: runtime.USVString) anyerror!void {
+    if (comptime !implemented.call_registerProtocolHandler) @compileError("NavigatorContentUtilsImpl declares no call_registerProtocolHandler: NavigatorContentUtils.registerProtocolHandler is not implemented");
+
     return try NavigatorContentUtilsImpl.call_registerProtocolHandler(instance, scheme, url);
 }
 
 /// Extended attributes: [SecureContext]
 pub fn call_unregisterProtocolHandler(instance: *runtime.Instance, scheme: runtime.DOMString, url: runtime.USVString) anyerror!void {
+    if (comptime !implemented.call_unregisterProtocolHandler) @compileError("NavigatorContentUtilsImpl declares no call_unregisterProtocolHandler: NavigatorContentUtils.unregisterProtocolHandler is not implemented");
+
     return try NavigatorContentUtilsImpl.call_unregisterProtocolHandler(instance, scheme, url);
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{
+    .call_registerProtocolHandler = @hasDecl(NavigatorContentUtilsImpl, "call_registerProtocolHandler"),
+    .call_unregisterProtocolHandler = @hasDecl(NavigatorContentUtilsImpl, "call_unregisterProtocolHandler"),
+};

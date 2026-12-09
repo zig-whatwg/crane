@@ -40,8 +40,9 @@ pub const Summarizer = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Summarizer", implemented, .{
             .{ "sharedContext", "get_sharedContext", null },
             .{ "type", "get_type", null },
             .{ "format", "get_format", null },
@@ -51,7 +52,7 @@ pub const Summarizer = struct {
             .{ "expectedContextLanguages", "get_expectedContextLanguages", null },
             .{ "outputLanguage", "get_outputLanguage", null },
             .{ "inputQuota", "get_inputQuota", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -60,19 +61,20 @@ pub const Summarizer = struct {
             "expectedContextLanguages",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "summarize", "call_summarize", 1 },
             .{ "summarizeStreaming", "call_summarizeStreaming", 1 },
             .{ "measureInputUsage", "call_measureInputUsage", 1 },
             .{ "destroy", "call_destroy", 0 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "create", "call_static_create", 0 },
             .{ "availability", "call_static_availability", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -88,7 +90,7 @@ pub const Summarizer = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Summarizer", implemented, .{
             .{ "sharedContext", "get_sharedContext", null },
             .{ "type", "get_type", null },
             .{ "format", "get_format", null },
@@ -98,10 +100,10 @@ pub const Summarizer = struct {
             .{ "expectedContextLanguages", "get_expectedContextLanguages", null },
             .{ "outputLanguage", "get_outputLanguage", null },
             .{ "inputQuota", "get_inputQuota", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Summarizer", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -115,20 +117,20 @@ pub const Summarizer = struct {
     );
 
     const delegates = .{
-        .get_expectedContextLanguages = &get_expectedContextLanguages,
-        .get_expectedInputLanguages = &get_expectedInputLanguages,
-        .get_format = &get_format,
-        .get_inputQuota = &get_inputQuota,
-        .get_length = &get_length,
-        .get_outputLanguage = &get_outputLanguage,
-        .get_preference = &get_preference,
-        .get_sharedContext = &get_sharedContext,
-        .get_type = &get_type,
+        .get_expectedContextLanguages = if (implemented.get_expectedContextLanguages) &get_expectedContextLanguages else null,
+        .get_expectedInputLanguages = if (implemented.get_expectedInputLanguages) &get_expectedInputLanguages else null,
+        .get_format = if (implemented.get_format) &get_format else null,
+        .get_inputQuota = if (implemented.get_inputQuota) &get_inputQuota else null,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_outputLanguage = if (implemented.get_outputLanguage) &get_outputLanguage else null,
+        .get_preference = if (implemented.get_preference) &get_preference else null,
+        .get_sharedContext = if (implemented.get_sharedContext) &get_sharedContext else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .call_destroy = &call_destroy,
-        .call_measureInputUsage = &call_measureInputUsage,
-        .call_summarize = &call_summarize,
-        .call_summarizeStreaming = &call_summarizeStreaming,
+        .call_destroy = if (implemented.call_destroy) &call_destroy else null,
+        .call_measureInputUsage = if (implemented.call_measureInputUsage) &call_measureInputUsage else null,
+        .call_summarize = if (implemented.call_summarize) &call_summarize else null,
+        .call_summarizeStreaming = if (implemented.call_summarizeStreaming) &call_summarizeStreaming else null,
 
         .deinit = &deinit,
     };
@@ -219,60 +221,79 @@ pub const Summarizer = struct {
     }
 
     pub fn get_sharedContext(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_sharedContext) @compileError("SummarizerImpl declares no get_sharedContext: Summarizer.sharedContext is not implemented");
         return try SummarizerImpl.get_sharedContext(instance);
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!SummarizerType {
+        if (comptime !implemented.get_type) @compileError("SummarizerImpl declares no get_type: Summarizer.type is not implemented");
         return try SummarizerImpl.get_type(instance);
     }
 
     pub fn get_format(instance: *runtime.Instance) anyerror!SummarizerFormat {
+        if (comptime !implemented.get_format) @compileError("SummarizerImpl declares no get_format: Summarizer.format is not implemented");
         return try SummarizerImpl.get_format(instance);
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!SummarizerLength {
+        if (comptime !implemented.get_length) @compileError("SummarizerImpl declares no get_length: Summarizer.length is not implemented");
         return try SummarizerImpl.get_length(instance);
     }
 
     pub fn get_preference(instance: *runtime.Instance) anyerror!PerformancePreference {
+        if (comptime !implemented.get_preference) @compileError("SummarizerImpl declares no get_preference: Summarizer.preference is not implemented");
         return try SummarizerImpl.get_preference(instance);
     }
 
     pub fn get_expectedInputLanguages(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_expectedInputLanguages) @compileError("SummarizerImpl declares no get_expectedInputLanguages: Summarizer.expectedInputLanguages is not implemented");
         return try SummarizerImpl.get_expectedInputLanguages(instance);
     }
 
     pub fn get_expectedContextLanguages(instance: *runtime.Instance) anyerror!?runtime.JSValue {
+        if (comptime !implemented.get_expectedContextLanguages) @compileError("SummarizerImpl declares no get_expectedContextLanguages: Summarizer.expectedContextLanguages is not implemented");
         return try SummarizerImpl.get_expectedContextLanguages(instance);
     }
 
     pub fn get_outputLanguage(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_outputLanguage) @compileError("SummarizerImpl declares no get_outputLanguage: Summarizer.outputLanguage is not implemented");
         return try SummarizerImpl.get_outputLanguage(instance);
     }
 
     pub fn get_inputQuota(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_inputQuota) @compileError("SummarizerImpl declares no get_inputQuota: Summarizer.inputQuota is not implemented");
         return try SummarizerImpl.get_inputQuota(instance);
     }
 
     pub fn call_measureInputUsage(instance: *runtime.Instance, input: runtime.DOMString, options: webidl.Opt(SummarizerSummarizeOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_measureInputUsage) @compileError("SummarizerImpl declares no call_measureInputUsage: Summarizer.measureInputUsage is not implemented");
+
         return try SummarizerImpl.call_measureInputUsage(instance, input, options);
     }
 
     pub const call_destroy = mixins.DestroyableModel.call_destroy;
 
     pub fn call_summarizeStreaming(instance: *runtime.Instance, input: runtime.DOMString, options: webidl.Opt(SummarizerSummarizeOptions)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_summarizeStreaming) @compileError("SummarizerImpl declares no call_summarizeStreaming: Summarizer.summarizeStreaming is not implemented");
+
         return try SummarizerImpl.call_summarizeStreaming(instance, input, options);
     }
 
     pub fn call_static_create(instance: *runtime.Instance, options: webidl.Opt(SummarizerCreateOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_create) @compileError("SummarizerImpl declares no call_static_create: Summarizer.create is not implemented");
+
         return try SummarizerImpl.call_static_create(instance, options);
     }
 
     pub fn call_static_availability(instance: *runtime.Instance, options: webidl.Opt(SummarizerCreateCoreOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_availability) @compileError("SummarizerImpl declares no call_static_availability: Summarizer.availability is not implemented");
+
         return try SummarizerImpl.call_static_availability(instance, options);
     }
 
     pub fn call_summarize(instance: *runtime.Instance, input: runtime.DOMString, options: webidl.Opt(SummarizerSummarizeOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_summarize) @compileError("SummarizerImpl declares no call_summarize: Summarizer.summarize is not implemented");
+
         return try SummarizerImpl.call_summarize(instance, input, options);
     }
 
@@ -283,5 +304,27 @@ pub const Summarizer = struct {
         "call_static_create",
         "call_static_availability",
         "call_summarize",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_sharedContext = @hasDecl(SummarizerImpl, "get_sharedContext"),
+        .get_type = @hasDecl(SummarizerImpl, "get_type"),
+        .get_format = @hasDecl(SummarizerImpl, "get_format"),
+        .get_length = @hasDecl(SummarizerImpl, "get_length"),
+        .get_preference = @hasDecl(SummarizerImpl, "get_preference"),
+        .get_expectedInputLanguages = @hasDecl(SummarizerImpl, "get_expectedInputLanguages"),
+        .get_expectedContextLanguages = @hasDecl(SummarizerImpl, "get_expectedContextLanguages"),
+        .get_outputLanguage = @hasDecl(SummarizerImpl, "get_outputLanguage"),
+        .get_inputQuota = @hasDecl(SummarizerImpl, "get_inputQuota"),
+        .call_measureInputUsage = @hasDecl(SummarizerImpl, "call_measureInputUsage"),
+        .call_destroy = mixins.DestroyableModel.implemented.call_destroy,
+        .call_summarizeStreaming = @hasDecl(SummarizerImpl, "call_summarizeStreaming"),
+        .call_static_create = @hasDecl(SummarizerImpl, "call_static_create"),
+        .call_static_availability = @hasDecl(SummarizerImpl, "call_static_availability"),
+        .call_summarize = @hasDecl(SummarizerImpl, "call_summarize"),
     };
 };

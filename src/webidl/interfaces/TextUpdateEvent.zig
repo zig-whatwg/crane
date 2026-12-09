@@ -33,17 +33,19 @@ pub const TextUpdateEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TextUpdateEvent", implemented, .{
             .{ "updateRangeStart", "get_updateRangeStart", null },
             .{ "updateRangeEnd", "get_updateRangeEnd", null },
             .{ "text", "get_text", null },
             .{ "selectionStart", "get_selectionStart", null },
             .{ "selectionEnd", "get_selectionEnd", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -58,18 +60,18 @@ pub const TextUpdateEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TextUpdateEvent", implemented, .{
             .{ "updateRangeStart", "get_updateRangeStart", null },
             .{ "updateRangeEnd", "get_updateRangeEnd", null },
             .{ "text", "get_text", null },
             .{ "selectionStart", "get_selectionStart", null },
             .{ "selectionEnd", "get_selectionEnd", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TextUpdateEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -81,11 +83,11 @@ pub const TextUpdateEvent = struct {
     );
 
     const delegates = .{
-        .get_selectionEnd = &get_selectionEnd,
-        .get_selectionStart = &get_selectionStart,
-        .get_text = &get_text,
-        .get_updateRangeEnd = &get_updateRangeEnd,
-        .get_updateRangeStart = &get_updateRangeStart,
+        .get_selectionEnd = if (implemented.get_selectionEnd) &get_selectionEnd else null,
+        .get_selectionStart = if (implemented.get_selectionStart) &get_selectionStart else null,
+        .get_text = if (implemented.get_text) &get_text else null,
+        .get_updateRangeEnd = if (implemented.get_updateRangeEnd) &get_updateRangeEnd else null,
+        .get_updateRangeStart = if (implemented.get_updateRangeStart) &get_updateRangeStart else null,
 
         .deinit = &deinit,
     };
@@ -183,6 +185,7 @@ pub const TextUpdateEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, options: webidl.Opt(TextUpdateEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TextUpdateEventImpl declares no call_constructor: TextUpdateEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TextUpdateEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -200,22 +203,40 @@ pub const TextUpdateEvent = struct {
     }
 
     pub fn get_updateRangeStart(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_updateRangeStart) @compileError("TextUpdateEventImpl declares no get_updateRangeStart: TextUpdateEvent.updateRangeStart is not implemented");
         return try TextUpdateEventImpl.get_updateRangeStart(instance);
     }
 
     pub fn get_updateRangeEnd(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_updateRangeEnd) @compileError("TextUpdateEventImpl declares no get_updateRangeEnd: TextUpdateEvent.updateRangeEnd is not implemented");
         return try TextUpdateEventImpl.get_updateRangeEnd(instance);
     }
 
     pub fn get_text(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_text) @compileError("TextUpdateEventImpl declares no get_text: TextUpdateEvent.text is not implemented");
         return try TextUpdateEventImpl.get_text(instance);
     }
 
     pub fn get_selectionStart(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_selectionStart) @compileError("TextUpdateEventImpl declares no get_selectionStart: TextUpdateEvent.selectionStart is not implemented");
         return try TextUpdateEventImpl.get_selectionStart(instance);
     }
 
     pub fn get_selectionEnd(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_selectionEnd) @compileError("TextUpdateEventImpl declares no get_selectionEnd: TextUpdateEvent.selectionEnd is not implemented");
         return try TextUpdateEventImpl.get_selectionEnd(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_updateRangeStart = @hasDecl(TextUpdateEventImpl, "get_updateRangeStart"),
+        .get_updateRangeEnd = @hasDecl(TextUpdateEventImpl, "get_updateRangeEnd"),
+        .get_text = @hasDecl(TextUpdateEventImpl, "get_text"),
+        .get_selectionStart = @hasDecl(TextUpdateEventImpl, "get_selectionStart"),
+        .get_selectionEnd = @hasDecl(TextUpdateEventImpl, "get_selectionEnd"),
+        .call_constructor = @hasDecl(TextUpdateEventImpl, "call_constructor"),
+    };
 };

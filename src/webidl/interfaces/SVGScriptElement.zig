@@ -96,13 +96,14 @@ pub const SVGScriptElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGScriptElement", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "crossOrigin", "get_crossOrigin", "set_crossOrigin" },
             .{ "referrerPolicy", "get_referrerPolicy", "set_referrerPolicy" },
             .{ "href", "get_href", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -110,8 +111,9 @@ pub const SVGScriptElement = struct {
             "href",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -232,15 +234,15 @@ pub const SVGScriptElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGScriptElement", implemented, .{
             .{ "type", "get_type", "set_type" },
             .{ "crossOrigin", "get_crossOrigin", "set_crossOrigin" },
             .{ "referrerPolicy", "get_referrerPolicy", "set_referrerPolicy" },
             .{ "href", "get_href", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGScriptElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -255,14 +257,14 @@ pub const SVGScriptElement = struct {
     );
 
     const delegates = .{
-        .get_crossOrigin = &get_crossOrigin,
-        .get_href = &get_href,
-        .get_referrerPolicy = &get_referrerPolicy,
-        .get_type = &get_type,
+        .get_crossOrigin = if (implemented.get_crossOrigin) &get_crossOrigin else null,
+        .get_href = if (implemented.get_href) &get_href else null,
+        .get_referrerPolicy = if (implemented.get_referrerPolicy) &get_referrerPolicy else null,
+        .get_type = if (implemented.get_type) &get_type else null,
 
-        .set_crossOrigin = &set_crossOrigin,
-        .set_referrerPolicy = &set_referrerPolicy,
-        .set_type = &set_type,
+        .set_crossOrigin = if (implemented.set_crossOrigin) &set_crossOrigin else null,
+        .set_referrerPolicy = if (implemented.set_referrerPolicy) &set_referrerPolicy else null,
+        .set_type = if (implemented.set_type) &set_type else null,
 
         .deinit = &deinit,
     };
@@ -370,18 +372,22 @@ pub const SVGScriptElement = struct {
     }
 
     pub fn get_crossOrigin(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_crossOrigin) @compileError("SVGScriptElementImpl declares no get_crossOrigin: SVGScriptElement.crossOrigin is not implemented");
         return try SVGScriptElementImpl.get_crossOrigin(instance);
     }
 
     pub fn set_crossOrigin(instance: *runtime.Instance, value: ?runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_crossOrigin) @compileError("SVGScriptElementImpl declares no set_crossOrigin: SVGScriptElement.crossOrigin is not implemented");
         try SVGScriptElementImpl.set_crossOrigin(instance, value);
     }
 
     pub fn get_referrerPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_referrerPolicy) @compileError("SVGScriptElementImpl declares no get_referrerPolicy: SVGScriptElement.referrerPolicy is not implemented");
         return try SVGScriptElementImpl.get_referrerPolicy(instance);
     }
 
     pub fn set_referrerPolicy(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_referrerPolicy) @compileError("SVGScriptElementImpl declares no set_referrerPolicy: SVGScriptElement.referrerPolicy is not implemented");
         try SVGScriptElementImpl.set_referrerPolicy(instance, value);
     }
 
@@ -397,4 +403,18 @@ pub const SVGScriptElement = struct {
         state.own.cached_href = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_type = true,
+        .set_type = true,
+        .get_crossOrigin = @hasDecl(SVGScriptElementImpl, "get_crossOrigin"),
+        .set_crossOrigin = @hasDecl(SVGScriptElementImpl, "set_crossOrigin"),
+        .get_referrerPolicy = @hasDecl(SVGScriptElementImpl, "get_referrerPolicy"),
+        .set_referrerPolicy = @hasDecl(SVGScriptElementImpl, "set_referrerPolicy"),
+        .get_href = mixins.SVGURIReference.implemented.get_href,
+    };
 };

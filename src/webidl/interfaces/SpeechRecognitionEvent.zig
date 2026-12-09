@@ -35,14 +35,16 @@ pub const SpeechRecognitionEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SpeechRecognitionEvent", implemented, .{
             .{ "resultIndex", "get_resultIndex", null },
             .{ "results", "get_results", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -57,15 +59,15 @@ pub const SpeechRecognitionEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SpeechRecognitionEvent", implemented, .{
             .{ "resultIndex", "get_resultIndex", null },
             .{ "results", "get_results", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SpeechRecognitionEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -77,8 +79,8 @@ pub const SpeechRecognitionEvent = struct {
     );
 
     const delegates = .{
-        .get_resultIndex = &get_resultIndex,
-        .get_results = &get_results,
+        .get_resultIndex = if (implemented.get_resultIndex) &get_resultIndex else null,
+        .get_results = if (implemented.get_results) &get_results else null,
 
         .deinit = &deinit,
     };
@@ -176,6 +178,7 @@ pub const SpeechRecognitionEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: SpeechRecognitionEventInit) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("SpeechRecognitionEventImpl declares no call_constructor: SpeechRecognitionEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(SpeechRecognitionEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -193,10 +196,22 @@ pub const SpeechRecognitionEvent = struct {
     }
 
     pub fn get_resultIndex(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_resultIndex) @compileError("SpeechRecognitionEventImpl declares no get_resultIndex: SpeechRecognitionEvent.resultIndex is not implemented");
         return try SpeechRecognitionEventImpl.get_resultIndex(instance);
     }
 
     pub fn get_results(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_results) @compileError("SpeechRecognitionEventImpl declares no get_results: SpeechRecognitionEvent.results is not implemented");
         return try SpeechRecognitionEventImpl.get_results(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_resultIndex = @hasDecl(SpeechRecognitionEventImpl, "get_resultIndex"),
+        .get_results = @hasDecl(SpeechRecognitionEventImpl, "get_results"),
+        .call_constructor = @hasDecl(SpeechRecognitionEventImpl, "call_constructor"),
+    };
 };

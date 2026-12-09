@@ -47,8 +47,9 @@ pub const BluetoothRemoteGATTService = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BluetoothRemoteGATTService", implemented, .{
             .{ "device", "get_device", null },
             .{ "uuid", "get_uuid", null },
             .{ "isPrimary", "get_isPrimary", null },
@@ -56,7 +57,7 @@ pub const BluetoothRemoteGATTService = struct {
             .{ "onserviceadded", "get_onserviceadded", "set_onserviceadded" },
             .{ "onservicechanged", "get_onservicechanged", "set_onservicechanged" },
             .{ "onserviceremoved", "get_onserviceremoved", "set_onserviceremoved" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -64,13 +65,14 @@ pub const BluetoothRemoteGATTService = struct {
             "device",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getCharacteristic", "call_getCharacteristic", 1 },
             .{ "getCharacteristics", "call_getCharacteristics", 0 },
             .{ "getIncludedService", "call_getIncludedService", 1 },
             .{ "getIncludedServices", "call_getIncludedServices", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -89,7 +91,7 @@ pub const BluetoothRemoteGATTService = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BluetoothRemoteGATTService", implemented, .{
             .{ "device", "get_device", null },
             .{ "uuid", "get_uuid", null },
             .{ "isPrimary", "get_isPrimary", null },
@@ -97,10 +99,10 @@ pub const BluetoothRemoteGATTService = struct {
             .{ "onserviceadded", "get_onserviceadded", "set_onserviceadded" },
             .{ "onservicechanged", "get_onservicechanged", "set_onservicechanged" },
             .{ "onserviceremoved", "get_onserviceremoved", "set_onserviceremoved" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BluetoothRemoteGATTService", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -125,23 +127,23 @@ pub const BluetoothRemoteGATTService = struct {
     );
 
     const delegates = .{
-        .get_device = &get_device,
-        .get_isPrimary = &get_isPrimary,
-        .get_oncharacteristicvaluechanged = &get_oncharacteristicvaluechanged,
-        .get_onserviceadded = &get_onserviceadded,
-        .get_onservicechanged = &get_onservicechanged,
-        .get_onserviceremoved = &get_onserviceremoved,
-        .get_uuid = &get_uuid,
+        .get_device = if (implemented.get_device) &get_device else null,
+        .get_isPrimary = if (implemented.get_isPrimary) &get_isPrimary else null,
+        .get_oncharacteristicvaluechanged = if (implemented.get_oncharacteristicvaluechanged) &get_oncharacteristicvaluechanged else null,
+        .get_onserviceadded = if (implemented.get_onserviceadded) &get_onserviceadded else null,
+        .get_onservicechanged = if (implemented.get_onservicechanged) &get_onservicechanged else null,
+        .get_onserviceremoved = if (implemented.get_onserviceremoved) &get_onserviceremoved else null,
+        .get_uuid = if (implemented.get_uuid) &get_uuid else null,
 
-        .set_oncharacteristicvaluechanged = &set_oncharacteristicvaluechanged,
-        .set_onserviceadded = &set_onserviceadded,
-        .set_onservicechanged = &set_onservicechanged,
-        .set_onserviceremoved = &set_onserviceremoved,
+        .set_oncharacteristicvaluechanged = if (implemented.set_oncharacteristicvaluechanged) &set_oncharacteristicvaluechanged else null,
+        .set_onserviceadded = if (implemented.set_onserviceadded) &set_onserviceadded else null,
+        .set_onservicechanged = if (implemented.set_onservicechanged) &set_onservicechanged else null,
+        .set_onserviceremoved = if (implemented.set_onserviceremoved) &set_onserviceremoved else null,
 
-        .call_getCharacteristic = &call_getCharacteristic,
-        .call_getCharacteristics = &call_getCharacteristics,
-        .call_getIncludedService = &call_getIncludedService,
-        .call_getIncludedServices = &call_getIncludedServices,
+        .call_getCharacteristic = if (implemented.call_getCharacteristic) &call_getCharacteristic else null,
+        .call_getCharacteristics = if (implemented.call_getCharacteristics) &call_getCharacteristics else null,
+        .call_getIncludedService = if (implemented.call_getIncludedService) &call_getIncludedService else null,
+        .call_getIncludedServices = if (implemented.call_getIncludedServices) &call_getIncludedServices else null,
 
         .deinit = &deinit,
     };
@@ -236,6 +238,7 @@ pub const BluetoothRemoteGATTService = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_device(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_device) @compileError("BluetoothRemoteGATTServiceImpl declares no get_device: BluetoothRemoteGATTService.device is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_device) |cached| {
@@ -248,10 +251,12 @@ pub const BluetoothRemoteGATTService = struct {
     }
 
     pub fn get_uuid(instance: *runtime.Instance) anyerror!UUID {
+        if (comptime !implemented.get_uuid) @compileError("BluetoothRemoteGATTServiceImpl declares no get_uuid: BluetoothRemoteGATTService.uuid is not implemented");
         return try BluetoothRemoteGATTServiceImpl.get_uuid(instance);
     }
 
     pub fn get_isPrimary(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_isPrimary) @compileError("BluetoothRemoteGATTServiceImpl declares no get_isPrimary: BluetoothRemoteGATTService.isPrimary is not implemented");
         return try BluetoothRemoteGATTServiceImpl.get_isPrimary(instance);
     }
 
@@ -272,18 +277,26 @@ pub const BluetoothRemoteGATTService = struct {
     pub const set_onserviceremoved = mixins.ServiceEventHandlers.set_onserviceremoved;
 
     pub fn call_getCharacteristics(instance: *runtime.Instance, characteristic: webidl.Opt(BluetoothCharacteristicUUID)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getCharacteristics) @compileError("BluetoothRemoteGATTServiceImpl declares no call_getCharacteristics: BluetoothRemoteGATTService.getCharacteristics is not implemented");
+
         return try BluetoothRemoteGATTServiceImpl.call_getCharacteristics(instance, characteristic);
     }
 
     pub fn call_getIncludedServices(instance: *runtime.Instance, service: webidl.Opt(BluetoothServiceUUID)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getIncludedServices) @compileError("BluetoothRemoteGATTServiceImpl declares no call_getIncludedServices: BluetoothRemoteGATTService.getIncludedServices is not implemented");
+
         return try BluetoothRemoteGATTServiceImpl.call_getIncludedServices(instance, service);
     }
 
     pub fn call_getCharacteristic(instance: *runtime.Instance, characteristic: BluetoothCharacteristicUUID) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getCharacteristic) @compileError("BluetoothRemoteGATTServiceImpl declares no call_getCharacteristic: BluetoothRemoteGATTService.getCharacteristic is not implemented");
+
         return try BluetoothRemoteGATTServiceImpl.call_getCharacteristic(instance, characteristic);
     }
 
     pub fn call_getIncludedService(instance: *runtime.Instance, service: BluetoothServiceUUID) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getIncludedService) @compileError("BluetoothRemoteGATTServiceImpl declares no call_getIncludedService: BluetoothRemoteGATTService.getIncludedService is not implemented");
+
         return try BluetoothRemoteGATTServiceImpl.call_getIncludedService(instance, service);
     }
 
@@ -297,5 +310,27 @@ pub const BluetoothRemoteGATTService = struct {
         "call_getIncludedServices",
         "call_getCharacteristic",
         "call_getIncludedService",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_device = @hasDecl(BluetoothRemoteGATTServiceImpl, "get_device"),
+        .get_uuid = @hasDecl(BluetoothRemoteGATTServiceImpl, "get_uuid"),
+        .get_isPrimary = @hasDecl(BluetoothRemoteGATTServiceImpl, "get_isPrimary"),
+        .get_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.get_oncharacteristicvaluechanged,
+        .set_oncharacteristicvaluechanged = mixins.CharacteristicEventHandlers.implemented.set_oncharacteristicvaluechanged,
+        .get_onserviceadded = mixins.ServiceEventHandlers.implemented.get_onserviceadded,
+        .set_onserviceadded = mixins.ServiceEventHandlers.implemented.set_onserviceadded,
+        .get_onservicechanged = mixins.ServiceEventHandlers.implemented.get_onservicechanged,
+        .set_onservicechanged = mixins.ServiceEventHandlers.implemented.set_onservicechanged,
+        .get_onserviceremoved = mixins.ServiceEventHandlers.implemented.get_onserviceremoved,
+        .set_onserviceremoved = mixins.ServiceEventHandlers.implemented.set_onserviceremoved,
+        .call_getCharacteristics = @hasDecl(BluetoothRemoteGATTServiceImpl, "call_getCharacteristics"),
+        .call_getIncludedServices = @hasDecl(BluetoothRemoteGATTServiceImpl, "call_getIncludedServices"),
+        .call_getCharacteristic = @hasDecl(BluetoothRemoteGATTServiceImpl, "call_getCharacteristic"),
+        .call_getIncludedService = @hasDecl(BluetoothRemoteGATTServiceImpl, "call_getIncludedService"),
     };
 };

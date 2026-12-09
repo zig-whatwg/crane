@@ -32,16 +32,18 @@ pub const NavigationPreloadManager = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigationPreloadManager", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "enable", "call_enable", 0 },
             .{ "disable", "call_disable", 0 },
             .{ "setHeaderValue", "call_setHeaderValue", 1 },
             .{ "getState", "call_getState", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,10 +57,10 @@ pub const NavigationPreloadManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("NavigationPreloadManager", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigationPreloadManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -72,10 +74,10 @@ pub const NavigationPreloadManager = struct {
     );
 
     const delegates = .{
-        .call_disable = &call_disable,
-        .call_enable = &call_enable,
-        .call_getState = &call_getState,
-        .call_setHeaderValue = &call_setHeaderValue,
+        .call_disable = if (implemented.call_disable) &call_disable else null,
+        .call_enable = if (implemented.call_enable) &call_enable else null,
+        .call_getState = if (implemented.call_getState) &call_getState else null,
+        .call_setHeaderValue = if (implemented.call_setHeaderValue) &call_setHeaderValue else null,
 
         .deinit = &deinit,
     };
@@ -166,18 +168,23 @@ pub const NavigationPreloadManager = struct {
     }
 
     pub fn call_getState(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getState) @compileError("NavigationPreloadManagerImpl declares no call_getState: NavigationPreloadManager.getState is not implemented");
         return try NavigationPreloadManagerImpl.call_getState(instance);
     }
 
     pub fn call_setHeaderValue(instance: *runtime.Instance, value: runtime.ByteString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_setHeaderValue) @compileError("NavigationPreloadManagerImpl declares no call_setHeaderValue: NavigationPreloadManager.setHeaderValue is not implemented");
+
         return try NavigationPreloadManagerImpl.call_setHeaderValue(instance, value);
     }
 
     pub fn call_enable(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_enable) @compileError("NavigationPreloadManagerImpl declares no call_enable: NavigationPreloadManager.enable is not implemented");
         return try NavigationPreloadManagerImpl.call_enable(instance);
     }
 
     pub fn call_disable(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_disable) @compileError("NavigationPreloadManagerImpl declares no call_disable: NavigationPreloadManager.disable is not implemented");
         return try NavigationPreloadManagerImpl.call_disable(instance);
     }
 
@@ -194,5 +201,16 @@ pub const NavigationPreloadManager = struct {
         "call_setHeaderValue",
         "call_enable",
         "call_disable",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_getState = @hasDecl(NavigationPreloadManagerImpl, "call_getState"),
+        .call_setHeaderValue = @hasDecl(NavigationPreloadManagerImpl, "call_setHeaderValue"),
+        .call_enable = @hasDecl(NavigationPreloadManagerImpl, "call_enable"),
+        .call_disable = @hasDecl(NavigationPreloadManagerImpl, "call_disable"),
     };
 };

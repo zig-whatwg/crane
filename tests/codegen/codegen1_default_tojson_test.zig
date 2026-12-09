@@ -59,9 +59,9 @@ const Generated = struct {
 /// The `default_to_json` list of a generated interface, from its opening
 /// line to its closing one.
 fn defaultToJsonList(source: []const u8) ?[]const u8 {
-    const open = "    pub const default_to_json = .{\n";
+    const open = "    pub const default_to_json = webidl.exposure.rows(.{\n";
     const start = std.mem.indexOf(u8, source, open) orelse return null;
-    const end = std.mem.indexOfPos(u8, source, start, "\n    };\n") orelse return null;
+    const end = std.mem.indexOfPos(u8, source, start, "\n    });\n") orelse return null;
     return source[start + open.len .. end + 1];
 }
 
@@ -79,8 +79,8 @@ test "an interface whose parent declares no [Default] toJSON collects only its o
     const source = try out.fileIn("interfaces", "DigitalCredential");
     defer testing.allocator.free(source);
     try expectList(source,
-        \\        .{ "protocol", @import("interfaces").DigitalCredential, "get_protocol" },
-        \\        .{ "data", @import("interfaces").DigitalCredential, "get_data" },
+        \\        .{ @import("interfaces").DigitalCredential.implemented.get_protocol, .{ "protocol", @import("interfaces").DigitalCredential, "get_protocol" } },
+        \\        .{ @import("interfaces").DigitalCredential.implemented.get_data, .{ "data", @import("interfaces").DigitalCredential, "get_data" } },
         \\
     );
 }
@@ -91,13 +91,13 @@ test "the inheritance stack is popped oldest first, a mixin's members after the 
     const source = try out.fileIn("interfaces", "LargestContentfulPaint");
     defer testing.allocator.free(source);
     try expectList(source,
-        \\        .{ "id", @import("interfaces").PerformanceEntry, "get_id" },
-        \\        .{ "name", @import("interfaces").PerformanceEntry, "get_name" },
-        \\        .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" },
-        \\        .{ "id", @import("interfaces").LargestContentfulPaint, "get_id" },
-        \\        .{ "renderTime", @import("interfaces").LargestContentfulPaint, "get_renderTime" },
-        \\        .{ "paintTime", @import("interfaces").LargestContentfulPaint, "get_paintTime" },
-        \\        .{ "presentationTime", @import("interfaces").LargestContentfulPaint, "get_presentationTime" },
+        \\        .{ @import("interfaces").PerformanceEntry.implemented.get_id, .{ "id", @import("interfaces").PerformanceEntry, "get_id" } },
+        \\        .{ @import("interfaces").PerformanceEntry.implemented.get_name, .{ "name", @import("interfaces").PerformanceEntry, "get_name" } },
+        \\        .{ @import("interfaces").PerformanceEntry.implemented.get_startTime, .{ "startTime", @import("interfaces").PerformanceEntry, "get_startTime" } },
+        \\        .{ @import("interfaces").LargestContentfulPaint.implemented.get_id, .{ "id", @import("interfaces").LargestContentfulPaint, "get_id" } },
+        \\        .{ @import("interfaces").LargestContentfulPaint.implemented.get_renderTime, .{ "renderTime", @import("interfaces").LargestContentfulPaint, "get_renderTime" } },
+        \\        .{ @import("interfaces").LargestContentfulPaint.implemented.get_paintTime, .{ "paintTime", @import("interfaces").LargestContentfulPaint, "get_paintTime" } },
+        \\        .{ @import("interfaces").LargestContentfulPaint.implemented.get_presentationTime, .{ "presentationTime", @import("interfaces").LargestContentfulPaint, "get_presentationTime" } },
         \\
     );
 }
@@ -108,8 +108,8 @@ test "an attribute exposed in fewer globals is listed; the binding checks Meta.e
     const source = try out.fileIn("interfaces", "Performance");
     defer testing.allocator.free(source);
     try expectList(source,
-        \\        .{ "timeOrigin", @import("interfaces").Performance, "get_timeOrigin" },
-        \\        .{ "timing", @import("interfaces").Performance, "get_timing" },
+        \\        .{ @import("interfaces").Performance.implemented.get_timeOrigin, .{ "timeOrigin", @import("interfaces").Performance, "get_timeOrigin" } },
+        \\        .{ @import("interfaces").Performance.implemented.get_timing, .{ "timing", @import("interfaces").Performance, "get_timing" } },
         \\
     );
     try testing.expect(contains(source, ".{ \"timing\", .{\"Window\"} },"));

@@ -28,19 +28,21 @@ pub const NavigationDestination = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigationDestination", implemented, .{
             .{ "url", "get_url", null },
             .{ "key", "get_key", null },
             .{ "id", "get_id", null },
             .{ "index", "get_index", null },
             .{ "sameDocument", "get_sameDocument", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getState", "call_getState", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,16 +53,16 @@ pub const NavigationDestination = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NavigationDestination", implemented, .{
             .{ "url", "get_url", null },
             .{ "key", "get_key", null },
             .{ "id", "get_id", null },
             .{ "index", "get_index", null },
             .{ "sameDocument", "get_sameDocument", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigationDestination", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -74,13 +76,13 @@ pub const NavigationDestination = struct {
     );
 
     const delegates = .{
-        .get_id = &get_id,
-        .get_index = &get_index,
-        .get_key = &get_key,
-        .get_sameDocument = &get_sameDocument,
-        .get_url = &get_url,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_index = if (implemented.get_index) &get_index else null,
+        .get_key = if (implemented.get_key) &get_key else null,
+        .get_sameDocument = if (implemented.get_sameDocument) &get_sameDocument else null,
+        .get_url = if (implemented.get_url) &get_url else null,
 
-        .call_getState = &call_getState,
+        .call_getState = if (implemented.call_getState) &call_getState else null,
 
         .deinit = &deinit,
     };
@@ -171,26 +173,45 @@ pub const NavigationDestination = struct {
     }
 
     pub fn get_url(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_url) @compileError("NavigationDestinationImpl declares no get_url: NavigationDestination.url is not implemented");
         return try NavigationDestinationImpl.get_url(instance);
     }
 
     pub fn get_key(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_key) @compileError("NavigationDestinationImpl declares no get_key: NavigationDestination.key is not implemented");
         return try NavigationDestinationImpl.get_key(instance);
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("NavigationDestinationImpl declares no get_id: NavigationDestination.id is not implemented");
         return try NavigationDestinationImpl.get_id(instance);
     }
 
     pub fn get_index(instance: *runtime.Instance) anyerror!i64 {
+        if (comptime !implemented.get_index) @compileError("NavigationDestinationImpl declares no get_index: NavigationDestination.index is not implemented");
         return try NavigationDestinationImpl.get_index(instance);
     }
 
     pub fn get_sameDocument(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_sameDocument) @compileError("NavigationDestinationImpl declares no get_sameDocument: NavigationDestination.sameDocument is not implemented");
         return try NavigationDestinationImpl.get_sameDocument(instance);
     }
 
     pub fn call_getState(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getState) @compileError("NavigationDestinationImpl declares no call_getState: NavigationDestination.getState is not implemented");
         return try NavigationDestinationImpl.call_getState(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_url = @hasDecl(NavigationDestinationImpl, "get_url"),
+        .get_key = @hasDecl(NavigationDestinationImpl, "get_key"),
+        .get_id = @hasDecl(NavigationDestinationImpl, "get_id"),
+        .get_index = @hasDecl(NavigationDestinationImpl, "get_index"),
+        .get_sameDocument = @hasDecl(NavigationDestinationImpl, "get_sameDocument"),
+        .call_getState = @hasDecl(NavigationDestinationImpl, "call_getState"),
+    };
 };

@@ -37,21 +37,23 @@ pub const DeviceMotionEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DeviceMotionEvent", implemented, .{
             .{ "acceleration", "get_acceleration", null },
             .{ "accelerationIncludingGravity", "get_accelerationIncludingGravity", null },
             .{ "rotationRate", "get_rotationRate", null },
             .{ "interval", "get_interval", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "requestPermission", "call_static_requestPermission", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -68,17 +70,17 @@ pub const DeviceMotionEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("DeviceMotionEvent", implemented, .{
             .{ "acceleration", "get_acceleration", null },
             .{ "accelerationIncludingGravity", "get_accelerationIncludingGravity", null },
             .{ "rotationRate", "get_rotationRate", null },
             .{ "interval", "get_interval", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DeviceMotionEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -90,10 +92,10 @@ pub const DeviceMotionEvent = struct {
     );
 
     const delegates = .{
-        .get_acceleration = &get_acceleration,
-        .get_accelerationIncludingGravity = &get_accelerationIncludingGravity,
-        .get_interval = &get_interval,
-        .get_rotationRate = &get_rotationRate,
+        .get_acceleration = if (implemented.get_acceleration) &get_acceleration else null,
+        .get_accelerationIncludingGravity = if (implemented.get_accelerationIncludingGravity) &get_accelerationIncludingGravity else null,
+        .get_interval = if (implemented.get_interval) &get_interval else null,
+        .get_rotationRate = if (implemented.get_rotationRate) &get_rotationRate else null,
 
         .deinit = &deinit,
     };
@@ -191,6 +193,7 @@ pub const DeviceMotionEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(DeviceMotionEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("DeviceMotionEventImpl declares no call_constructor: DeviceMotionEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(DeviceMotionEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -208,22 +211,27 @@ pub const DeviceMotionEvent = struct {
     }
 
     pub fn get_acceleration(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_acceleration) @compileError("DeviceMotionEventImpl declares no get_acceleration: DeviceMotionEvent.acceleration is not implemented");
         return try DeviceMotionEventImpl.get_acceleration(instance);
     }
 
     pub fn get_accelerationIncludingGravity(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_accelerationIncludingGravity) @compileError("DeviceMotionEventImpl declares no get_accelerationIncludingGravity: DeviceMotionEvent.accelerationIncludingGravity is not implemented");
         return try DeviceMotionEventImpl.get_accelerationIncludingGravity(instance);
     }
 
     pub fn get_rotationRate(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_rotationRate) @compileError("DeviceMotionEventImpl declares no get_rotationRate: DeviceMotionEvent.rotationRate is not implemented");
         return try DeviceMotionEventImpl.get_rotationRate(instance);
     }
 
     pub fn get_interval(instance: *runtime.Instance) anyerror!f64 {
+        if (comptime !implemented.get_interval) @compileError("DeviceMotionEventImpl declares no get_interval: DeviceMotionEvent.interval is not implemented");
         return try DeviceMotionEventImpl.get_interval(instance);
     }
 
     pub fn call_static_requestPermission(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_static_requestPermission) @compileError("DeviceMotionEventImpl declares no call_static_requestPermission: DeviceMotionEvent.requestPermission is not implemented");
         return try DeviceMotionEventImpl.call_static_requestPermission(instance);
     }
 
@@ -231,5 +239,18 @@ pub const DeviceMotionEvent = struct {
     /// their steps becomes a rejected promise.
     pub const promise_returning = .{
         "call_static_requestPermission",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_acceleration = @hasDecl(DeviceMotionEventImpl, "get_acceleration"),
+        .get_accelerationIncludingGravity = @hasDecl(DeviceMotionEventImpl, "get_accelerationIncludingGravity"),
+        .get_rotationRate = @hasDecl(DeviceMotionEventImpl, "get_rotationRate"),
+        .get_interval = @hasDecl(DeviceMotionEventImpl, "get_interval"),
+        .call_static_requestPermission = @hasDecl(DeviceMotionEventImpl, "call_static_requestPermission"),
+        .call_constructor = @hasDecl(DeviceMotionEventImpl, "call_constructor"),
     };
 };

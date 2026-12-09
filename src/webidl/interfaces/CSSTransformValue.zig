@@ -37,16 +37,18 @@ pub const CSSTransformValue = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSTransformValue", implemented, .{
             .{ "length", "get_length", null },
             .{ "is2D", "get_is2D", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "toMatrix", "call_toMatrix", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,15 +62,15 @@ pub const CSSTransformValue = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSTransformValue", implemented, .{
             .{ "length", "get_length", null },
             .{ "is2D", "get_is2D", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSTransformValue", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// WebIDL 2.5.6 special operations, own or inherited (the derived-most):
         /// the function that runs each. The binding installs indexed and named
@@ -94,10 +96,10 @@ pub const CSSTransformValue = struct {
     );
 
     const delegates = .{
-        .get_is2D = &get_is2D,
-        .get_length = &get_length,
+        .get_is2D = if (implemented.get_is2D) &get_is2D else null,
+        .get_length = if (implemented.get_length) &get_length else null,
 
-        .call_toMatrix = &call_toMatrix,
+        .call_toMatrix = if (implemented.call_toMatrix) &call_toMatrix else null,
 
         .deinit = &deinit,
     };
@@ -195,6 +197,7 @@ pub const CSSTransformValue = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, transforms: runtime.JSValue) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSTransformValueImpl declares no call_constructor: CSSTransformValue's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSTransformValueImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -219,10 +222,12 @@ pub const CSSTransformValue = struct {
     };
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("CSSTransformValueImpl declares no get_length: CSSTransformValue.length is not implemented");
         return try CSSTransformValueImpl.get_length(instance);
     }
 
     pub fn get_is2D(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_is2D) @compileError("CSSTransformValueImpl declares no get_is2D: CSSTransformValue.is2D is not implemented");
         return try CSSTransformValueImpl.get_is2D(instance);
     }
 
@@ -243,6 +248,7 @@ pub const CSSTransformValue = struct {
     }
 
     pub fn call_toMatrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_toMatrix) @compileError("CSSTransformValueImpl declares no call_toMatrix: CSSTransformValue.toMatrix is not implemented");
         return try CSSTransformValueImpl.call_toMatrix(instance);
     }
 
@@ -252,5 +258,16 @@ pub const CSSTransformValue = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_setter", 1, "CSSTransformComponent" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(CSSTransformValueImpl, "get_length"),
+        .get_is2D = @hasDecl(CSSTransformValueImpl, "get_is2D"),
+        .call_toMatrix = @hasDecl(CSSTransformValueImpl, "call_toMatrix"),
+        .call_constructor = @hasDecl(CSSTransformValueImpl, "call_constructor"),
     };
 };

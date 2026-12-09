@@ -32,16 +32,18 @@ pub const StorageManager = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("StorageManager", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "persisted", "call_persisted", 0 },
             .{ "persist", "call_persist", 0 },
             .{ "estimate", "call_estimate", 0 },
             .{ "getDirectory", "call_getDirectory", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,10 +57,10 @@ pub const StorageManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("StorageManager", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("StorageManager", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -83,10 +85,10 @@ pub const StorageManager = struct {
     );
 
     const delegates = .{
-        .call_estimate = &call_estimate,
-        .call_getDirectory = &call_getDirectory,
-        .call_persist = &call_persist,
-        .call_persisted = &call_persisted,
+        .call_estimate = if (implemented.call_estimate) &call_estimate else null,
+        .call_getDirectory = if (implemented.call_getDirectory) &call_getDirectory else null,
+        .call_persist = if (implemented.call_persist) &call_persist else null,
+        .call_persisted = if (implemented.call_persisted) &call_persisted else null,
 
         .deinit = &deinit,
     };
@@ -178,19 +180,23 @@ pub const StorageManager = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn call_getDirectory(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getDirectory) @compileError("StorageManagerImpl declares no call_getDirectory: StorageManager.getDirectory is not implemented");
         return try StorageManagerImpl.call_getDirectory(instance);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_persist(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_persist) @compileError("StorageManagerImpl declares no call_persist: StorageManager.persist is not implemented");
         return try StorageManagerImpl.call_persist(instance);
     }
 
     pub fn call_persisted(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_persisted) @compileError("StorageManagerImpl declares no call_persisted: StorageManager.persisted is not implemented");
         return try StorageManagerImpl.call_persisted(instance);
     }
 
     pub fn call_estimate(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_estimate) @compileError("StorageManagerImpl declares no call_estimate: StorageManager.estimate is not implemented");
         return try StorageManagerImpl.call_estimate(instance);
     }
 
@@ -201,5 +207,16 @@ pub const StorageManager = struct {
         "call_persist",
         "call_persisted",
         "call_estimate",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_getDirectory = @hasDecl(StorageManagerImpl, "call_getDirectory"),
+        .call_persist = @hasDecl(StorageManagerImpl, "call_persist"),
+        .call_persisted = @hasDecl(StorageManagerImpl, "call_persisted"),
+        .call_estimate = @hasDecl(StorageManagerImpl, "call_estimate"),
     };
 };

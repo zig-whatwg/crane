@@ -124,8 +124,9 @@ pub const Navigator = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Navigator", implemented, .{
             .{ "attribution", "get_attribution", null },
             .{ "audioSession", "get_audioSession", null },
             .{ "bluetooth", "get_bluetooth", null },
@@ -186,7 +187,7 @@ pub const Navigator = struct {
             .{ "webdriver", "get_webdriver", null },
             .{ "gpu", "get_gpu", null },
             .{ "ml", "get_ml", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -233,8 +234,9 @@ pub const Navigator = struct {
             "languages",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getAutoplayPolicy", "call_getAutoplayPolicy", 1 },
             .{ "getBattery", "call_getBattery", 0 },
             .{ "sendBeacon", "call_sendBeacon", 1 },
@@ -257,7 +259,7 @@ pub const Navigator = struct {
             .{ "registerProtocolHandler", "call_registerProtocolHandler", 2 },
             .{ "unregisterProtocolHandler", "call_unregisterProtocolHandler", 2 },
             .{ "javaEnabled", "call_javaEnabled", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -289,7 +291,7 @@ pub const Navigator = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Navigator", implemented, .{
             .{ "attribution", "get_attribution", null },
             .{ "audioSession", "get_audioSession", null },
             .{ "bluetooth", "get_bluetooth", null },
@@ -350,10 +352,10 @@ pub const Navigator = struct {
             .{ "webdriver", "get_webdriver", null },
             .{ "gpu", "get_gpu", null },
             .{ "ml", "get_ml", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Navigator", implemented, .{});
 
         pub const has_constructor = false;
         pub const unforgeable_members = .{"epubReadingSystem"};
@@ -475,89 +477,89 @@ pub const Navigator = struct {
     );
 
     const delegates = .{
-        .get_appCodeName = &get_appCodeName,
-        .get_appName = &get_appName,
-        .get_appVersion = &get_appVersion,
-        .get_attribution = &get_attribution,
-        .get_audioSession = &get_audioSession,
-        .get_bluetooth = &get_bluetooth,
-        .get_clipboard = &get_clipboard,
-        .get_connection = &get_connection,
-        .get_contacts = &get_contacts,
-        .get_cookieEnabled = &get_cookieEnabled,
-        .get_cpuPerformance = &get_cpuPerformance,
-        .get_credentials = &get_credentials,
-        .get_crossOriginStorage = &get_crossOriginStorage,
-        .get_deviceMemory = &get_deviceMemory,
-        .get_devicePosture = &get_devicePosture,
-        .get_epubReadingSystem = &get_epubReadingSystem,
-        .get_geolocation = &get_geolocation,
-        .get_globalPrivacyControl = &get_globalPrivacyControl,
-        .get_gpu = &get_gpu,
-        .get_hardwareConcurrency = &get_hardwareConcurrency,
-        .get_hid = &get_hid,
-        .get_ink = &get_ink,
-        .get_keyboard = &get_keyboard,
-        .get_language = &get_language,
-        .get_languages = &get_languages,
-        .get_locks = &get_locks,
-        .get_login = &get_login,
-        .get_managed = &get_managed,
-        .get_maxTouchPoints = &get_maxTouchPoints,
-        .get_mediaCapabilities = &get_mediaCapabilities,
-        .get_mediaDevices = &get_mediaDevices,
-        .get_mediaSession = &get_mediaSession,
-        .get_mimeTypes = &get_mimeTypes,
-        .get_ml = &get_ml,
-        .get_onLine = &get_onLine,
-        .get_oscpu = &get_oscpu,
-        .get_pdfViewerEnabled = &get_pdfViewerEnabled,
-        .get_permissions = &get_permissions,
-        .get_platform = &get_platform,
-        .get_plugins = &get_plugins,
-        .get_preferences = &get_preferences,
-        .get_presentation = &get_presentation,
-        .get_product = &get_product,
-        .get_productSub = &get_productSub,
-        .get_scheduling = &get_scheduling,
-        .get_serial = &get_serial,
-        .get_serviceWorker = &get_serviceWorker,
-        .get_storage = &get_storage,
-        .get_storageBuckets = &get_storageBuckets,
-        .get_usb = &get_usb,
-        .get_userActivation = &get_userActivation,
-        .get_userAgent = &get_userAgent,
-        .get_userAgentData = &get_userAgentData,
-        .get_vendor = &get_vendor,
-        .get_vendorSub = &get_vendorSub,
-        .get_virtualKeyboard = &get_virtualKeyboard,
-        .get_wakeLock = &get_wakeLock,
-        .get_webdriver = &get_webdriver,
-        .get_windowControlsOverlay = &get_windowControlsOverlay,
-        .get_xr = &get_xr,
+        .get_appCodeName = if (implemented.get_appCodeName) &get_appCodeName else null,
+        .get_appName = if (implemented.get_appName) &get_appName else null,
+        .get_appVersion = if (implemented.get_appVersion) &get_appVersion else null,
+        .get_attribution = if (implemented.get_attribution) &get_attribution else null,
+        .get_audioSession = if (implemented.get_audioSession) &get_audioSession else null,
+        .get_bluetooth = if (implemented.get_bluetooth) &get_bluetooth else null,
+        .get_clipboard = if (implemented.get_clipboard) &get_clipboard else null,
+        .get_connection = if (implemented.get_connection) &get_connection else null,
+        .get_contacts = if (implemented.get_contacts) &get_contacts else null,
+        .get_cookieEnabled = if (implemented.get_cookieEnabled) &get_cookieEnabled else null,
+        .get_cpuPerformance = if (implemented.get_cpuPerformance) &get_cpuPerformance else null,
+        .get_credentials = if (implemented.get_credentials) &get_credentials else null,
+        .get_crossOriginStorage = if (implemented.get_crossOriginStorage) &get_crossOriginStorage else null,
+        .get_deviceMemory = if (implemented.get_deviceMemory) &get_deviceMemory else null,
+        .get_devicePosture = if (implemented.get_devicePosture) &get_devicePosture else null,
+        .get_epubReadingSystem = if (implemented.get_epubReadingSystem) &get_epubReadingSystem else null,
+        .get_geolocation = if (implemented.get_geolocation) &get_geolocation else null,
+        .get_globalPrivacyControl = if (implemented.get_globalPrivacyControl) &get_globalPrivacyControl else null,
+        .get_gpu = if (implemented.get_gpu) &get_gpu else null,
+        .get_hardwareConcurrency = if (implemented.get_hardwareConcurrency) &get_hardwareConcurrency else null,
+        .get_hid = if (implemented.get_hid) &get_hid else null,
+        .get_ink = if (implemented.get_ink) &get_ink else null,
+        .get_keyboard = if (implemented.get_keyboard) &get_keyboard else null,
+        .get_language = if (implemented.get_language) &get_language else null,
+        .get_languages = if (implemented.get_languages) &get_languages else null,
+        .get_locks = if (implemented.get_locks) &get_locks else null,
+        .get_login = if (implemented.get_login) &get_login else null,
+        .get_managed = if (implemented.get_managed) &get_managed else null,
+        .get_maxTouchPoints = if (implemented.get_maxTouchPoints) &get_maxTouchPoints else null,
+        .get_mediaCapabilities = if (implemented.get_mediaCapabilities) &get_mediaCapabilities else null,
+        .get_mediaDevices = if (implemented.get_mediaDevices) &get_mediaDevices else null,
+        .get_mediaSession = if (implemented.get_mediaSession) &get_mediaSession else null,
+        .get_mimeTypes = if (implemented.get_mimeTypes) &get_mimeTypes else null,
+        .get_ml = if (implemented.get_ml) &get_ml else null,
+        .get_onLine = if (implemented.get_onLine) &get_onLine else null,
+        .get_oscpu = if (implemented.get_oscpu) &get_oscpu else null,
+        .get_pdfViewerEnabled = if (implemented.get_pdfViewerEnabled) &get_pdfViewerEnabled else null,
+        .get_permissions = if (implemented.get_permissions) &get_permissions else null,
+        .get_platform = if (implemented.get_platform) &get_platform else null,
+        .get_plugins = if (implemented.get_plugins) &get_plugins else null,
+        .get_preferences = if (implemented.get_preferences) &get_preferences else null,
+        .get_presentation = if (implemented.get_presentation) &get_presentation else null,
+        .get_product = if (implemented.get_product) &get_product else null,
+        .get_productSub = if (implemented.get_productSub) &get_productSub else null,
+        .get_scheduling = if (implemented.get_scheduling) &get_scheduling else null,
+        .get_serial = if (implemented.get_serial) &get_serial else null,
+        .get_serviceWorker = if (implemented.get_serviceWorker) &get_serviceWorker else null,
+        .get_storage = if (implemented.get_storage) &get_storage else null,
+        .get_storageBuckets = if (implemented.get_storageBuckets) &get_storageBuckets else null,
+        .get_usb = if (implemented.get_usb) &get_usb else null,
+        .get_userActivation = if (implemented.get_userActivation) &get_userActivation else null,
+        .get_userAgent = if (implemented.get_userAgent) &get_userAgent else null,
+        .get_userAgentData = if (implemented.get_userAgentData) &get_userAgentData else null,
+        .get_vendor = if (implemented.get_vendor) &get_vendor else null,
+        .get_vendorSub = if (implemented.get_vendorSub) &get_vendorSub else null,
+        .get_virtualKeyboard = if (implemented.get_virtualKeyboard) &get_virtualKeyboard else null,
+        .get_wakeLock = if (implemented.get_wakeLock) &get_wakeLock else null,
+        .get_webdriver = if (implemented.get_webdriver) &get_webdriver else null,
+        .get_windowControlsOverlay = if (implemented.get_windowControlsOverlay) &get_windowControlsOverlay else null,
+        .get_xr = if (implemented.get_xr) &get_xr else null,
 
-        .call_adAuctionComponents = &call_adAuctionComponents,
-        .call_canShare = &call_canShare,
-        .call_clearAppBadge = &call_clearAppBadge,
-        .call_createHandwritingRecognizer = &call_createHandwritingRecognizer,
-        .call_deprecatedReplaceInURN = &call_deprecatedReplaceInURN,
-        .call_deprecatedURNtoURL = &call_deprecatedURNtoURL,
-        .call_getAutoplayPolicy = &call_getAutoplayPolicy,
-        .call_getBattery = &call_getBattery,
-        .call_getGamepads = &call_getGamepads,
-        .call_getInstalledRelatedApps = &call_getInstalledRelatedApps,
-        .call_install = &call_install,
-        .call_javaEnabled = &call_javaEnabled,
-        .call_queryHandwritingRecognizer = &call_queryHandwritingRecognizer,
-        .call_registerProtocolHandler = &call_registerProtocolHandler,
-        .call_requestMIDIAccess = &call_requestMIDIAccess,
-        .call_requestMediaKeySystemAccess = &call_requestMediaKeySystemAccess,
-        .call_sendBeacon = &call_sendBeacon,
-        .call_setAppBadge = &call_setAppBadge,
-        .call_share = &call_share,
-        .call_taintEnabled = &call_taintEnabled,
-        .call_unregisterProtocolHandler = &call_unregisterProtocolHandler,
-        .call_vibrate = &call_vibrate,
+        .call_adAuctionComponents = if (implemented.call_adAuctionComponents) &call_adAuctionComponents else null,
+        .call_canShare = if (implemented.call_canShare) &call_canShare else null,
+        .call_clearAppBadge = if (implemented.call_clearAppBadge) &call_clearAppBadge else null,
+        .call_createHandwritingRecognizer = if (implemented.call_createHandwritingRecognizer) &call_createHandwritingRecognizer else null,
+        .call_deprecatedReplaceInURN = if (implemented.call_deprecatedReplaceInURN) &call_deprecatedReplaceInURN else null,
+        .call_deprecatedURNtoURL = if (implemented.call_deprecatedURNtoURL) &call_deprecatedURNtoURL else null,
+        .call_getAutoplayPolicy = if (implemented.call_getAutoplayPolicy) &call_getAutoplayPolicy else null,
+        .call_getBattery = if (implemented.call_getBattery) &call_getBattery else null,
+        .call_getGamepads = if (implemented.call_getGamepads) &call_getGamepads else null,
+        .call_getInstalledRelatedApps = if (implemented.call_getInstalledRelatedApps) &call_getInstalledRelatedApps else null,
+        .call_install = if (implemented.call_install) &call_install else null,
+        .call_javaEnabled = if (implemented.call_javaEnabled) &call_javaEnabled else null,
+        .call_queryHandwritingRecognizer = if (implemented.call_queryHandwritingRecognizer) &call_queryHandwritingRecognizer else null,
+        .call_registerProtocolHandler = if (implemented.call_registerProtocolHandler) &call_registerProtocolHandler else null,
+        .call_requestMIDIAccess = if (implemented.call_requestMIDIAccess) &call_requestMIDIAccess else null,
+        .call_requestMediaKeySystemAccess = if (implemented.call_requestMediaKeySystemAccess) &call_requestMediaKeySystemAccess else null,
+        .call_sendBeacon = if (implemented.call_sendBeacon) &call_sendBeacon else null,
+        .call_setAppBadge = if (implemented.call_setAppBadge) &call_setAppBadge else null,
+        .call_share = if (implemented.call_share) &call_share else null,
+        .call_taintEnabled = if (implemented.call_taintEnabled) &call_taintEnabled else null,
+        .call_unregisterProtocolHandler = if (implemented.call_unregisterProtocolHandler) &call_unregisterProtocolHandler else null,
+        .call_vibrate = if (implemented.call_vibrate) &call_vibrate else null,
 
         .deinit = &deinit,
     };
@@ -650,6 +652,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_attribution(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_attribution) @compileError("NavigatorImpl declares no get_attribution: Navigator.attribution is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_attribution) |cached| {
@@ -663,11 +666,13 @@ pub const Navigator = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub fn get_audioSession(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_audioSession) @compileError("NavigatorImpl declares no get_audioSession: Navigator.audioSession is not implemented");
         return try NavigatorImpl.get_audioSession(instance);
     }
 
     /// Extended attributes: [SameObject], [SecureContext]
     pub fn get_bluetooth(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_bluetooth) @compileError("NavigatorImpl declares no get_bluetooth: Navigator.bluetooth is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_bluetooth) |cached| {
@@ -681,6 +686,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_clipboard(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_clipboard) @compileError("NavigatorImpl declares no get_clipboard: Navigator.clipboard is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_clipboard) |cached| {
@@ -694,6 +700,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SecureContext], [SameObject], [Exposed=Window]
     pub fn get_contacts(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_contacts) @compileError("NavigatorImpl declares no get_contacts: Navigator.contacts is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_contacts) |cached| {
@@ -707,11 +714,13 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SecureContext], [Exposed=Window]
     pub fn get_cpuPerformance(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_cpuPerformance) @compileError("NavigatorImpl declares no get_cpuPerformance: Navigator.cpuPerformance is not implemented");
         return try NavigatorImpl.get_cpuPerformance(instance);
     }
 
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_credentials(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_credentials) @compileError("NavigatorImpl declares no get_credentials: Navigator.credentials is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_credentials) |cached| {
@@ -725,6 +734,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [SecureContext], [Exposed=(Window)]
     pub fn get_devicePosture(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_devicePosture) @compileError("NavigatorImpl declares no get_devicePosture: Navigator.devicePosture is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_devicePosture) |cached| {
@@ -738,6 +748,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [LegacyUnforgeable], [SameObject]
     pub fn get_epubReadingSystem(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_epubReadingSystem) @compileError("NavigatorImpl declares no get_epubReadingSystem: Navigator.epubReadingSystem is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_epubReadingSystem) |cached| {
@@ -751,6 +762,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_geolocation(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_geolocation) @compileError("NavigatorImpl declares no get_geolocation: Navigator.geolocation is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_geolocation) |cached| {
@@ -764,6 +776,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [SecureContext]
     pub fn get_hid(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_hid) @compileError("NavigatorImpl declares no get_hid: Navigator.hid is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_hid) |cached| {
@@ -777,6 +790,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_userActivation(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_userActivation) @compileError("NavigatorImpl declares no get_userActivation: Navigator.userActivation is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_userActivation) |cached| {
@@ -790,6 +804,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=Window]
     pub fn get_ink(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_ink) @compileError("NavigatorImpl declares no get_ink: Navigator.ink is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_ink) |cached| {
@@ -802,11 +817,13 @@ pub const Navigator = struct {
     }
 
     pub fn get_scheduling(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_scheduling) @compileError("NavigatorImpl declares no get_scheduling: Navigator.scheduling is not implemented");
         return try NavigatorImpl.get_scheduling(instance);
     }
 
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_keyboard(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_keyboard) @compileError("NavigatorImpl declares no get_keyboard: Navigator.keyboard is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_keyboard) |cached| {
@@ -820,11 +837,13 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn get_login(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_login) @compileError("NavigatorImpl declares no get_login: Navigator.login is not implemented");
         return try NavigatorImpl.get_login(instance);
     }
 
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_managed(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_managed) @compileError("NavigatorImpl declares no get_managed: Navigator.managed is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_managed) |cached| {
@@ -838,6 +857,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=Window]
     pub fn get_mediaCapabilities(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_mediaCapabilities) @compileError("NavigatorImpl declares no get_mediaCapabilities: Navigator.mediaCapabilities is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_mediaCapabilities) |cached| {
@@ -851,6 +871,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [SecureContext]
     pub fn get_mediaDevices(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_mediaDevices) @compileError("NavigatorImpl declares no get_mediaDevices: Navigator.mediaDevices is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_mediaDevices) |cached| {
@@ -864,6 +885,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=Window], [SecureContext]
     pub fn get_preferences(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_preferences) @compileError("NavigatorImpl declares no get_preferences: Navigator.preferences is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_preferences) |cached| {
@@ -877,6 +899,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=Window]
     pub fn get_mediaSession(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_mediaSession) @compileError("NavigatorImpl declares no get_mediaSession: Navigator.mediaSession is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_mediaSession) |cached| {
@@ -890,6 +913,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=(Window)]
     pub fn get_permissions(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_permissions) @compileError("NavigatorImpl declares no get_permissions: Navigator.permissions is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_permissions) |cached| {
@@ -902,11 +926,13 @@ pub const Navigator = struct {
     }
 
     pub fn get_maxTouchPoints(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_maxTouchPoints) @compileError("NavigatorImpl declares no get_maxTouchPoints: Navigator.maxTouchPoints is not implemented");
         return try NavigatorImpl.get_maxTouchPoints(instance);
     }
 
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_presentation(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_presentation) @compileError("NavigatorImpl declares no get_presentation: Navigator.presentation is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_presentation) |cached| {
@@ -920,6 +946,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [SecureContext]
     pub fn get_wakeLock(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_wakeLock) @compileError("NavigatorImpl declares no get_wakeLock: Navigator.wakeLock is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_wakeLock) |cached| {
@@ -933,6 +960,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=Window], [SecureContext]
     pub fn get_serial(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_serial) @compileError("NavigatorImpl declares no get_serial: Navigator.serial is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_serial) |cached| {
@@ -946,6 +974,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_serviceWorker(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_serviceWorker) @compileError("NavigatorImpl declares no get_serviceWorker: Navigator.serviceWorker is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_serviceWorker) |cached| {
@@ -959,6 +988,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [Exposed=Window], [SecureContext]
     pub fn get_usb(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_usb) @compileError("NavigatorImpl declares no get_usb: Navigator.usb is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_usb) |cached| {
@@ -972,6 +1002,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_virtualKeyboard(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_virtualKeyboard) @compileError("NavigatorImpl declares no get_virtualKeyboard: Navigator.virtualKeyboard is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_virtualKeyboard) |cached| {
@@ -985,6 +1016,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SecureContext], [SameObject]
     pub fn get_xr(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_xr) @compileError("NavigatorImpl declares no get_xr: Navigator.xr is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_xr) |cached| {
@@ -998,6 +1030,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SameObject], [SecureContext], [Exposed=(Window)]
     pub fn get_windowControlsOverlay(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_windowControlsOverlay) @compileError("NavigatorImpl declares no get_windowControlsOverlay: Navigator.windowControlsOverlay is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_windowControlsOverlay) |cached| {
@@ -1163,15 +1196,21 @@ pub const Navigator = struct {
     }
 
     pub fn call_deprecatedReplaceInURN(instance: *runtime.Instance, urnOrConfig: UrnOrConfig, replacements: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_deprecatedReplaceInURN) @compileError("NavigatorImpl declares no call_deprecatedReplaceInURN: Navigator.deprecatedReplaceInURN is not implemented");
+
         return try NavigatorImpl.call_deprecatedReplaceInURN(instance, urnOrConfig, replacements);
     }
 
     pub fn call_deprecatedURNtoURL(instance: *runtime.Instance, urnOrConfig: UrnOrConfig, send_reports: webidl.Opt(bool)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_deprecatedURNtoURL) @compileError("NavigatorImpl declares no call_deprecatedURNtoURL: Navigator.deprecatedURNtoURL is not implemented");
+
         return try NavigatorImpl.call_deprecatedURNtoURL(instance, urnOrConfig, send_reports);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=Window]
     pub fn call_requestMediaKeySystemAccess(instance: *runtime.Instance, keySystem: runtime.DOMString, supportedConfigurations: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestMediaKeySystemAccess) @compileError("NavigatorImpl declares no call_requestMediaKeySystemAccess: Navigator.requestMediaKeySystemAccess is not implemented");
+
         return try NavigatorImpl.call_requestMediaKeySystemAccess(instance, keySystem, supportedConfigurations);
     }
 
@@ -1179,6 +1218,8 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn call_canShare(instance: *runtime.Instance, data: webidl.Opt(ShareData)) anyerror!bool {
+        if (comptime !implemented.call_canShare) @compileError("NavigatorImpl declares no call_canShare: Navigator.canShare is not implemented");
+
         return try NavigatorImpl.call_canShare(instance, data);
     }
 
@@ -1186,20 +1227,27 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn call_queryHandwritingRecognizer(instance: *runtime.Instance, constraint: HandwritingModelConstraint) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_queryHandwritingRecognizer) @compileError("NavigatorImpl declares no call_queryHandwritingRecognizer: Navigator.queryHandwritingRecognizer is not implemented");
+
         return try NavigatorImpl.call_queryHandwritingRecognizer(instance, constraint);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_requestMIDIAccess(instance: *runtime.Instance, options: webidl.Opt(MIDIOptions)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestMIDIAccess) @compileError("NavigatorImpl declares no call_requestMIDIAccess: Navigator.requestMIDIAccess is not implemented");
+
         return try NavigatorImpl.call_requestMIDIAccess(instance, options);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_install(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_install) @compileError("NavigatorImpl declares no call_install: Navigator.install is not implemented");
         return try NavigatorImpl.call_install(instance);
     }
 
     pub fn call_adAuctionComponents(instance: *runtime.Instance, numAdComponents: u16) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_adAuctionComponents) @compileError("NavigatorImpl declares no call_adAuctionComponents: Navigator.adAuctionComponents is not implemented");
+
         return try NavigatorImpl.call_adAuctionComponents(instance, numAdComponents);
     }
 
@@ -1208,30 +1256,40 @@ pub const Navigator = struct {
     pub const call_setAppBadge = mixins.NavigatorBadge.call_setAppBadge;
 
     pub fn call_vibrate(instance: *runtime.Instance, pattern: VibratePattern) anyerror!bool {
+        if (comptime !implemented.call_vibrate) @compileError("NavigatorImpl declares no call_vibrate: Navigator.vibrate is not implemented");
+
         return try NavigatorImpl.call_vibrate(instance, pattern);
     }
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_getAutoplayPolicy(instance: *runtime.Instance, @"type": AutoplayPolicyMediaType) anyerror!AutoplayPolicy {
+        if (comptime !implemented.call_getAutoplayPolicy) @compileError("NavigatorImpl declares no call_getAutoplayPolicy: Navigator.getAutoplayPolicy is not implemented");
+
         return try NavigatorImpl.call_getAutoplayPolicy(instance, @"type");
     }
 
     pub fn call_sendBeacon(instance: *runtime.Instance, url: runtime.USVString, data: webidl.Opt(?BodyInit)) anyerror!bool {
+        if (comptime !implemented.call_sendBeacon) @compileError("NavigatorImpl declares no call_sendBeacon: Navigator.sendBeacon is not implemented");
+
         return try NavigatorImpl.call_sendBeacon(instance, url, data);
     }
 
     /// Extended attributes: [SecureContext], [Exposed=Window]
     pub fn call_getInstalledRelatedApps(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getInstalledRelatedApps) @compileError("NavigatorImpl declares no call_getInstalledRelatedApps: Navigator.getInstalledRelatedApps is not implemented");
         return try NavigatorImpl.call_getInstalledRelatedApps(instance);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_getBattery(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getBattery) @compileError("NavigatorImpl declares no call_getBattery: Navigator.getBattery is not implemented");
         return try NavigatorImpl.call_getBattery(instance);
     }
 
     /// Extended attributes: [SecureContext]
     pub fn call_share(instance: *runtime.Instance, data: webidl.Opt(ShareData)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_share) @compileError("NavigatorImpl declares no call_share: Navigator.share is not implemented");
+
         return try NavigatorImpl.call_share(instance, data);
     }
 
@@ -1239,6 +1297,7 @@ pub const Navigator = struct {
 
     /// Extended attributes: [Exposed=Window]
     pub fn call_getGamepads(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getGamepads) @compileError("NavigatorImpl declares no call_getGamepads: Navigator.getGamepads is not implemented");
         return try NavigatorImpl.call_getGamepads(instance);
     }
 
@@ -1246,6 +1305,8 @@ pub const Navigator = struct {
 
     /// Extended attributes: [SecureContext]
     pub fn call_createHandwritingRecognizer(instance: *runtime.Instance, constraint: HandwritingModelConstraint) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_createHandwritingRecognizer) @compileError("NavigatorImpl declares no call_createHandwritingRecognizer: Navigator.createHandwritingRecognizer is not implemented");
+
         return try NavigatorImpl.call_createHandwritingRecognizer(instance, constraint);
     }
 
@@ -1324,5 +1385,94 @@ pub const Navigator = struct {
         "call_getBattery",
         "call_share",
         "call_createHandwritingRecognizer",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_attribution = @hasDecl(NavigatorImpl, "get_attribution"),
+        .get_audioSession = @hasDecl(NavigatorImpl, "get_audioSession"),
+        .get_bluetooth = @hasDecl(NavigatorImpl, "get_bluetooth"),
+        .get_clipboard = @hasDecl(NavigatorImpl, "get_clipboard"),
+        .get_contacts = @hasDecl(NavigatorImpl, "get_contacts"),
+        .get_cpuPerformance = @hasDecl(NavigatorImpl, "get_cpuPerformance"),
+        .get_credentials = @hasDecl(NavigatorImpl, "get_credentials"),
+        .get_devicePosture = @hasDecl(NavigatorImpl, "get_devicePosture"),
+        .get_epubReadingSystem = @hasDecl(NavigatorImpl, "get_epubReadingSystem"),
+        .get_geolocation = @hasDecl(NavigatorImpl, "get_geolocation"),
+        .get_hid = @hasDecl(NavigatorImpl, "get_hid"),
+        .get_userActivation = @hasDecl(NavigatorImpl, "get_userActivation"),
+        .get_ink = @hasDecl(NavigatorImpl, "get_ink"),
+        .get_scheduling = @hasDecl(NavigatorImpl, "get_scheduling"),
+        .get_keyboard = @hasDecl(NavigatorImpl, "get_keyboard"),
+        .get_login = @hasDecl(NavigatorImpl, "get_login"),
+        .get_managed = @hasDecl(NavigatorImpl, "get_managed"),
+        .get_mediaCapabilities = @hasDecl(NavigatorImpl, "get_mediaCapabilities"),
+        .get_mediaDevices = @hasDecl(NavigatorImpl, "get_mediaDevices"),
+        .get_preferences = @hasDecl(NavigatorImpl, "get_preferences"),
+        .get_mediaSession = @hasDecl(NavigatorImpl, "get_mediaSession"),
+        .get_permissions = @hasDecl(NavigatorImpl, "get_permissions"),
+        .get_maxTouchPoints = @hasDecl(NavigatorImpl, "get_maxTouchPoints"),
+        .get_presentation = @hasDecl(NavigatorImpl, "get_presentation"),
+        .get_wakeLock = @hasDecl(NavigatorImpl, "get_wakeLock"),
+        .get_serial = @hasDecl(NavigatorImpl, "get_serial"),
+        .get_serviceWorker = @hasDecl(NavigatorImpl, "get_serviceWorker"),
+        .get_usb = @hasDecl(NavigatorImpl, "get_usb"),
+        .get_virtualKeyboard = @hasDecl(NavigatorImpl, "get_virtualKeyboard"),
+        .get_xr = @hasDecl(NavigatorImpl, "get_xr"),
+        .get_windowControlsOverlay = @hasDecl(NavigatorImpl, "get_windowControlsOverlay"),
+        .get_crossOriginStorage = mixins.NavigatorCrossOriginStorage.implemented.get_crossOriginStorage,
+        .get_deviceMemory = mixins.NavigatorDeviceMemory.implemented.get_deviceMemory,
+        .get_globalPrivacyControl = mixins.GlobalPrivacyControl.implemented.get_globalPrivacyControl,
+        .get_appCodeName = mixins.NavigatorID.implemented.get_appCodeName,
+        .get_appName = mixins.NavigatorID.implemented.get_appName,
+        .get_appVersion = mixins.NavigatorID.implemented.get_appVersion,
+        .get_platform = mixins.NavigatorID.implemented.get_platform,
+        .get_product = mixins.NavigatorID.implemented.get_product,
+        .get_productSub = mixins.NavigatorID.implemented.get_productSub,
+        .get_userAgent = mixins.NavigatorID.implemented.get_userAgent,
+        .get_vendor = mixins.NavigatorID.implemented.get_vendor,
+        .get_vendorSub = mixins.NavigatorID.implemented.get_vendorSub,
+        .get_oscpu = mixins.NavigatorID.implemented.get_oscpu,
+        .get_language = mixins.NavigatorLanguage.implemented.get_language,
+        .get_languages = mixins.NavigatorLanguage.implemented.get_languages,
+        .get_onLine = mixins.NavigatorOnLine.implemented.get_onLine,
+        .get_cookieEnabled = mixins.NavigatorCookies.implemented.get_cookieEnabled,
+        .get_plugins = mixins.NavigatorPlugins.implemented.get_plugins,
+        .get_mimeTypes = mixins.NavigatorPlugins.implemented.get_mimeTypes,
+        .get_pdfViewerEnabled = mixins.NavigatorPlugins.implemented.get_pdfViewerEnabled,
+        .get_hardwareConcurrency = mixins.NavigatorConcurrentHardware.implemented.get_hardwareConcurrency,
+        .get_connection = mixins.NavigatorNetworkInformation.implemented.get_connection,
+        .get_storageBuckets = mixins.NavigatorStorageBuckets.implemented.get_storageBuckets,
+        .get_storage = mixins.NavigatorStorage.implemented.get_storage,
+        .get_userAgentData = mixins.NavigatorUA.implemented.get_userAgentData,
+        .get_locks = mixins.NavigatorLocks.implemented.get_locks,
+        .get_webdriver = mixins.NavigatorAutomationInformation.implemented.get_webdriver,
+        .get_gpu = mixins.NavigatorGPU.implemented.get_gpu,
+        .get_ml = mixins.NavigatorML.implemented.get_ml,
+        .call_deprecatedReplaceInURN = @hasDecl(NavigatorImpl, "call_deprecatedReplaceInURN"),
+        .call_deprecatedURNtoURL = @hasDecl(NavigatorImpl, "call_deprecatedURNtoURL"),
+        .call_requestMediaKeySystemAccess = @hasDecl(NavigatorImpl, "call_requestMediaKeySystemAccess"),
+        .call_clearAppBadge = mixins.NavigatorBadge.implemented.call_clearAppBadge,
+        .call_canShare = @hasDecl(NavigatorImpl, "call_canShare"),
+        .call_taintEnabled = mixins.NavigatorID.implemented.call_taintEnabled,
+        .call_queryHandwritingRecognizer = @hasDecl(NavigatorImpl, "call_queryHandwritingRecognizer"),
+        .call_requestMIDIAccess = @hasDecl(NavigatorImpl, "call_requestMIDIAccess"),
+        .call_install = webidl.exposure.overloadSet("Navigator", "install", .{ @hasDecl(NavigatorImpl, "call_install"), @hasDecl(NavigatorImpl, "call_install__1") }),
+        .call_adAuctionComponents = @hasDecl(NavigatorImpl, "call_adAuctionComponents"),
+        .call_registerProtocolHandler = mixins.NavigatorContentUtils.implemented.call_registerProtocolHandler,
+        .call_setAppBadge = mixins.NavigatorBadge.implemented.call_setAppBadge,
+        .call_vibrate = @hasDecl(NavigatorImpl, "call_vibrate"),
+        .call_getAutoplayPolicy = webidl.exposure.overloadSet("Navigator", "getAutoplayPolicy", .{ @hasDecl(NavigatorImpl, "call_getAutoplayPolicy"), @hasDecl(NavigatorImpl, "call_getAutoplayPolicy__1"), @hasDecl(NavigatorImpl, "call_getAutoplayPolicy__2") }),
+        .call_sendBeacon = @hasDecl(NavigatorImpl, "call_sendBeacon"),
+        .call_getInstalledRelatedApps = @hasDecl(NavigatorImpl, "call_getInstalledRelatedApps"),
+        .call_getBattery = @hasDecl(NavigatorImpl, "call_getBattery"),
+        .call_share = @hasDecl(NavigatorImpl, "call_share"),
+        .call_unregisterProtocolHandler = mixins.NavigatorContentUtils.implemented.call_unregisterProtocolHandler,
+        .call_getGamepads = @hasDecl(NavigatorImpl, "call_getGamepads"),
+        .call_javaEnabled = mixins.NavigatorPlugins.implemented.call_javaEnabled,
+        .call_createHandwritingRecognizer = @hasDecl(NavigatorImpl, "call_createHandwritingRecognizer"),
     };
 };

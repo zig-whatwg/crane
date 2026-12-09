@@ -31,16 +31,18 @@ pub const IDBFactory = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("IDBFactory", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "open", "call_open", 1 },
             .{ "deleteDatabase", "call_deleteDatabase", 1 },
             .{ "databases", "call_databases", 0 },
             .{ "cmp", "call_cmp", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,10 +56,10 @@ pub const IDBFactory = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("IDBFactory", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("IDBFactory", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -71,10 +73,10 @@ pub const IDBFactory = struct {
     );
 
     const delegates = .{
-        .call_cmp = &call_cmp,
-        .call_databases = &call_databases,
-        .call_deleteDatabase = &call_deleteDatabase,
-        .call_open = &call_open,
+        .call_cmp = if (implemented.call_cmp) &call_cmp else null,
+        .call_databases = if (implemented.call_databases) &call_databases else null,
+        .call_deleteDatabase = if (implemented.call_deleteDatabase) &call_deleteDatabase else null,
+        .call_open = if (implemented.call_open) &call_open else null,
 
         .deinit = &deinit,
     };
@@ -166,21 +168,26 @@ pub const IDBFactory = struct {
 
     /// Extended attributes: [NewObject]
     pub fn call_deleteDatabase(instance: *runtime.Instance, name: runtime.DOMString) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_deleteDatabase) @compileError("IDBFactoryImpl declares no call_deleteDatabase: IDBFactory.deleteDatabase is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try IDBFactoryImpl.call_deleteDatabase(instance, name);
     }
 
     pub fn call_databases(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_databases) @compileError("IDBFactoryImpl declares no call_databases: IDBFactory.databases is not implemented");
         return try IDBFactoryImpl.call_databases(instance);
     }
 
     pub fn call_cmp(instance: *runtime.Instance, first: runtime.JSValue, second: runtime.JSValue) anyerror!i16 {
+        if (comptime !implemented.call_cmp) @compileError("IDBFactoryImpl declares no call_cmp: IDBFactory.cmp is not implemented");
+
         return try IDBFactoryImpl.call_cmp(instance, first, second);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_open(instance: *runtime.Instance, name: runtime.DOMString, version: webidl.Opt(u64)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_open) @compileError("IDBFactoryImpl declares no call_open: IDBFactory.open is not implemented");
         // [NewObject] - Caller owns the returned object
 
         return try IDBFactoryImpl.call_open(instance, name, version);
@@ -204,5 +211,16 @@ pub const IDBFactory = struct {
     pub const new_object_operations = .{
         "call_deleteDatabase",
         "call_open",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_deleteDatabase = @hasDecl(IDBFactoryImpl, "call_deleteDatabase"),
+        .call_databases = @hasDecl(IDBFactoryImpl, "call_databases"),
+        .call_cmp = @hasDecl(IDBFactoryImpl, "call_cmp"),
+        .call_open = @hasDecl(IDBFactoryImpl, "call_open"),
     };
 };

@@ -42,13 +42,15 @@ pub const CSSMathSum = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSMathSum", implemented, .{
             .{ "values", "get_values", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -71,14 +73,14 @@ pub const CSSMathSum = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSMathSum", implemented, .{
             .{ "values", "get_values", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSMathSum", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -90,7 +92,7 @@ pub const CSSMathSum = struct {
     );
 
     const delegates = .{
-        .get_values = &get_values,
+        .get_values = if (implemented.get_values) &get_values else null,
 
         .deinit = &deinit,
     };
@@ -188,6 +190,7 @@ pub const CSSMathSum = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, args: []const CSSNumberish) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSMathSumImpl declares no call_constructor: CSSMathSum's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSMathSumImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -205,6 +208,16 @@ pub const CSSMathSum = struct {
     }
 
     pub fn get_values(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_values) @compileError("CSSMathSumImpl declares no get_values: CSSMathSum.values is not implemented");
         return try CSSMathSumImpl.get_values(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_values = @hasDecl(CSSMathSumImpl, "get_values"),
+        .call_constructor = @hasDecl(CSSMathSumImpl, "call_constructor"),
+    };
 };

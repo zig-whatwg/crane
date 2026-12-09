@@ -40,8 +40,9 @@ pub const XMLHttpRequestEventTarget = struct {
             .SharedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XMLHttpRequestEventTarget", implemented, .{
             .{ "onloadstart", "get_onloadstart", "set_onloadstart" },
             .{ "onprogress", "get_onprogress", "set_onprogress" },
             .{ "onabort", "get_onabort", "set_onabort" },
@@ -49,10 +50,11 @@ pub const XMLHttpRequestEventTarget = struct {
             .{ "onload", "get_onload", "set_onload" },
             .{ "ontimeout", "get_ontimeout", "set_ontimeout" },
             .{ "onloadend", "get_onloadend", "set_onloadend" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -66,7 +68,7 @@ pub const XMLHttpRequestEventTarget = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XMLHttpRequestEventTarget", implemented, .{
             .{ "onloadstart", "get_onloadstart", "set_onloadstart" },
             .{ "onprogress", "get_onprogress", "set_onprogress" },
             .{ "onabort", "get_onabort", "set_onabort" },
@@ -74,10 +76,10 @@ pub const XMLHttpRequestEventTarget = struct {
             .{ "onload", "get_onload", "set_onload" },
             .{ "ontimeout", "get_ontimeout", "set_ontimeout" },
             .{ "onloadend", "get_onloadend", "set_onloadend" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XMLHttpRequestEventTarget", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -91,21 +93,21 @@ pub const XMLHttpRequestEventTarget = struct {
     );
 
     const delegates = .{
-        .get_onabort = &get_onabort,
-        .get_onerror = &get_onerror,
-        .get_onload = &get_onload,
-        .get_onloadend = &get_onloadend,
-        .get_onloadstart = &get_onloadstart,
-        .get_onprogress = &get_onprogress,
-        .get_ontimeout = &get_ontimeout,
+        .get_onabort = if (implemented.get_onabort) &get_onabort else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onload = if (implemented.get_onload) &get_onload else null,
+        .get_onloadend = if (implemented.get_onloadend) &get_onloadend else null,
+        .get_onloadstart = if (implemented.get_onloadstart) &get_onloadstart else null,
+        .get_onprogress = if (implemented.get_onprogress) &get_onprogress else null,
+        .get_ontimeout = if (implemented.get_ontimeout) &get_ontimeout else null,
 
-        .set_onabort = &set_onabort,
-        .set_onerror = &set_onerror,
-        .set_onload = &set_onload,
-        .set_onloadend = &set_onloadend,
-        .set_onloadstart = &set_onloadstart,
-        .set_onprogress = &set_onprogress,
-        .set_ontimeout = &set_ontimeout,
+        .set_onabort = if (implemented.set_onabort) &set_onabort else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onload = if (implemented.set_onload) &set_onload else null,
+        .set_onloadend = if (implemented.set_onloadend) &set_onloadend else null,
+        .set_onloadstart = if (implemented.set_onloadstart) &set_onloadstart else null,
+        .set_onprogress = if (implemented.set_onprogress) &set_onprogress else null,
+        .set_ontimeout = if (implemented.set_ontimeout) &set_ontimeout else null,
 
         .deinit = &deinit,
     };
@@ -271,4 +273,25 @@ pub const XMLHttpRequestEventTarget = struct {
 
     /// Nullable callback attributes with [LegacyTreatNonObjectAsNull].
     pub const legacy_treat_non_object_as_null = .{ "set_onloadstart", "set_onprogress", "set_onabort", "set_onerror", "set_onload", "set_ontimeout", "set_onloadend" };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onloadstart = true,
+        .set_onloadstart = true,
+        .get_onprogress = true,
+        .set_onprogress = true,
+        .get_onabort = true,
+        .set_onabort = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_onload = true,
+        .set_onload = true,
+        .get_ontimeout = true,
+        .set_ontimeout = true,
+        .get_onloadend = true,
+        .set_onloadend = true,
+    };
 };

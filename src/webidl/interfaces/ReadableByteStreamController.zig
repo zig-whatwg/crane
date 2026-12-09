@@ -28,18 +28,20 @@ pub const ReadableByteStreamController = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ReadableByteStreamController", implemented, .{
             .{ "byobRequest", "get_byobRequest", null },
             .{ "desiredSize", "get_desiredSize", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "close", "call_close", 0 },
             .{ "enqueue", "call_enqueue", 1 },
             .{ "error", "call_error", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,13 +54,13 @@ pub const ReadableByteStreamController = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ReadableByteStreamController", implemented, .{
             .{ "byobRequest", "get_byobRequest", null },
             .{ "desiredSize", "get_desiredSize", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ReadableByteStreamController", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -72,12 +74,12 @@ pub const ReadableByteStreamController = struct {
     );
 
     const delegates = .{
-        .get_byobRequest = &get_byobRequest,
-        .get_desiredSize = &get_desiredSize,
+        .get_byobRequest = if (implemented.get_byobRequest) &get_byobRequest else null,
+        .get_desiredSize = if (implemented.get_desiredSize) &get_desiredSize else null,
 
-        .call_close = &call_close,
-        .call_enqueue = &call_enqueue,
-        .call_error = &call_error,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_enqueue = if (implemented.call_enqueue) &call_enqueue else null,
+        .call_error = if (implemented.call_error) &call_error else null,
 
         .deinit = &deinit,
     };
@@ -168,22 +170,41 @@ pub const ReadableByteStreamController = struct {
     }
 
     pub fn get_byobRequest(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_byobRequest) @compileError("ReadableByteStreamControllerImpl declares no get_byobRequest: ReadableByteStreamController.byobRequest is not implemented");
         return try ReadableByteStreamControllerImpl.get_byobRequest(instance);
     }
 
     pub fn get_desiredSize(instance: *runtime.Instance) anyerror!?f64 {
+        if (comptime !implemented.get_desiredSize) @compileError("ReadableByteStreamControllerImpl declares no get_desiredSize: ReadableByteStreamController.desiredSize is not implemented");
         return try ReadableByteStreamControllerImpl.get_desiredSize(instance);
     }
 
     pub fn call_enqueue(instance: *runtime.Instance, chunk: ArrayBufferView) anyerror!void {
+        if (comptime !implemented.call_enqueue) @compileError("ReadableByteStreamControllerImpl declares no call_enqueue: ReadableByteStreamController.enqueue is not implemented");
+
         return try ReadableByteStreamControllerImpl.call_enqueue(instance, chunk);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("ReadableByteStreamControllerImpl declares no call_close: ReadableByteStreamController.close is not implemented");
         return try ReadableByteStreamControllerImpl.call_close(instance);
     }
 
     pub fn call_error(instance: *runtime.Instance, e: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_error) @compileError("ReadableByteStreamControllerImpl declares no call_error: ReadableByteStreamController.error is not implemented");
+
         return try ReadableByteStreamControllerImpl.call_error(instance, e);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_byobRequest = @hasDecl(ReadableByteStreamControllerImpl, "get_byobRequest"),
+        .get_desiredSize = @hasDecl(ReadableByteStreamControllerImpl, "get_desiredSize"),
+        .call_enqueue = @hasDecl(ReadableByteStreamControllerImpl, "call_enqueue"),
+        .call_close = @hasDecl(ReadableByteStreamControllerImpl, "call_close"),
+        .call_error = @hasDecl(ReadableByteStreamControllerImpl, "call_error"),
+    };
 };

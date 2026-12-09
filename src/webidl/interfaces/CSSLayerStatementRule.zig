@@ -30,10 +30,11 @@ pub const CSSLayerStatementRule = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSLayerStatementRule", implemented, .{
             .{ "nameList", "get_nameList", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -41,8 +42,9 @@ pub const CSSLayerStatementRule = struct {
             "nameList",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -51,12 +53,12 @@ pub const CSSLayerStatementRule = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSLayerStatementRule", implemented, .{
             .{ "nameList", "get_nameList", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSLayerStatementRule", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,7 +72,7 @@ pub const CSSLayerStatementRule = struct {
     );
 
     const delegates = .{
-        .get_nameList = &get_nameList,
+        .get_nameList = if (implemented.get_nameList) &get_nameList else null,
 
         .deinit = &deinit,
     };
@@ -163,6 +165,15 @@ pub const CSSLayerStatementRule = struct {
     }
 
     pub fn get_nameList(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_nameList) @compileError("CSSLayerStatementRuleImpl declares no get_nameList: CSSLayerStatementRule.nameList is not implemented");
         return try CSSLayerStatementRuleImpl.get_nameList(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_nameList = @hasDecl(CSSLayerStatementRuleImpl, "get_nameList"),
+    };
 };

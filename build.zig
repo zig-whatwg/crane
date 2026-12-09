@@ -1034,6 +1034,10 @@ fn libraryBundle(b: *std.Build, lib: *std.Build.Step.Compile) struct { archive: 
     run.addArg(b.fmt("--zig={s}", .{b.graph.zig_exe}));
     const archive = run.addPrefixedOutputFileArg("--out=", "libcrane.a");
     const link_line = run.addPrefixedOutputFileArg("--link-line=", "crane-link.txt");
+    // The library's own target, as Zig's triple: the tool decides what its C
+    // library needs on the link line (GitHub #225); this file decides nothing.
+    const lib_target = lib.rootModuleTarget();
+    run.addArg(b.fmt("--target={s}", .{lib_target.zigTriple(b.allocator) catch @panic("OOM")}));
     run.addArtifactArg(lib);
 
     var compiles: std.ArrayList(*std.Build.Step.Compile) = .empty;
@@ -3388,6 +3392,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "release_sentry", .module = b.createModule(.{ .root_source_file = b.path("tools/release/sentry.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_notes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/notes.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = target, .optimize = optimize }) },
+            .{ .name = "release_panic_sites", .module = b.createModule(.{ .root_source_file = b.path("tools/release/panic_sites.zig"), .target = target, .optimize = optimize }) },
             .{ .name = "crane_channel", .module = release_channel },
             // The one-line installer at the repository's root (`install`),
             // which tests/release/install_test.zig runs: a path option, so
@@ -5275,6 +5280,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "release_sentry", .module = b.createModule(.{ .root_source_file = b.path("tools/release/sentry.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_notes", .module = b.createModule(.{ .root_source_file = b.path("tools/release/notes.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_scan", .module = b.createModule(.{ .root_source_file = b.path("tools/release/scan.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+                .{ .name = "release_panic_sites", .module = b.createModule(.{ .root_source_file = b.path("tools/release/panic_sites.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_retention", .module = b.createModule(.{ .root_source_file = b.path("tools/release/retention.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
                 .{ .name = "release_smoke", .module = b.createModule(.{ .root_source_file = b.path("tools/release/smoke.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .link_libc = true }) },
                 .{ .name = "release_targets", .module = b.createModule(.{ .root_source_file = b.path("tools/release/targets.zig"), .target = b.graph.host, .optimize = .ReleaseSafe, .imports = &.{.{ .name = "crane_channel", .module = release_tool_channel }} }) },
@@ -5545,6 +5551,11 @@ pub fn build(b: *std.Build) void {
                 },
             }),
         });
+        // Its debug information as a shipped program's (queue 268a): a build
+        // ID where the platform gives one, which a crash log entry's
+        // `Images:` line names and crash_handler_test.zig reads back from the
+        // file. The install step is never run: nothing installs a fixture.
+        platform_build.installDebugInfo(b, crash_fixture_exe, b.addInstallArtifact(crash_fixture_exe, .{}));
         // The channel fixture: crane_channel's snapshot lookup in a binary of
         // its own, which crane_cli_test.zig runs through a symlink.
         const channel_fixture_exe = b.addExecutable(.{
@@ -5561,26 +5572,35 @@ pub fn build(b: *std.Build) void {
         // The report fixture (lane cli3): the crash handler, the crash log
         // and the opt-in reporter wired as the front ends wire them, on the
         // testing platform, whose host requests reach loopback servers only.
+        // ReleaseSafe, as the crash fixture and the shipped programs are:
+        // the build ID a report's debug_meta names is written by the linker
+        // an optimized build uses (the linker a Debug build uses on some
+        // platforms writes none: tools/crash_report.zig parseSections).
         const report_fixture_handler_mod = b.createModule(.{
             .root_source_file = b.path("tools/crash_handler.zig"),
             .target = target,
-            .optimize = optimize,
+            .optimize = .ReleaseSafe,
         });
         const report_fixture_exe = b.addExecutable(.{
             .name = "cli_report_fixture",
             .root_module = b.createModule(.{
                 .root_source_file = b.path("tests/cli/report_fixture.zig"),
                 .target = target,
-                .optimize = optimize,
+                .optimize = .ReleaseSafe,
                 .strip = false,
                 .link_libc = true,
                 .imports = &.{
                     .{ .name = "crash_handler", .module = report_fixture_handler_mod },
-                    .{ .name = "crash_report", .module = crashReportModule(b, target, optimize, testing_graph.platform, report_fixture_handler_mod) },
+                    .{ .name = "crash_report", .module = crashReportModule(b, target, .ReleaseSafe, testing_graph.platform, report_fixture_handler_mod) },
                     .{ .name = "platform", .module = testing_graph.platform },
                 },
             }),
         });
+        // Its platform's C is the test graph's (Debug: full UBSan, whose
+        // failed checks call the runtime); an optimized root links no UBSan
+        // runtime by itself, so it bundles one, as crane does.
+        if (shared_c.compilesFull()) report_fixture_exe.bundle_ubsan_rt = true;
+        platform_build.installDebugInfo(b, report_fixture_exe, b.addInstallArtifact(report_fixture_exe, .{}));
         const cli_fixtures_options = b.addOptions();
         cli_fixtures_options.addOptionPath("crash_fixture", crash_fixture_exe.getEmittedBin());
         cli_fixtures_options.addOptionPath("report_fixture", report_fixture_exe.getEmittedBin());
@@ -5594,6 +5614,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "cli_fixtures", .module = cli_fixtures_options.createModule() },
             .{ .name = "crane_options", .module = crane_cli_options_mod },
             .{ .name = "crane_channel", .module = cli_channel },
+            // The crash reporter's copy of the checks' panic grammar is held
+            // equal to invariant.zig's own (queue 270).
+            .{ .name = "invariant", .module = testing_graph.invariant },
         };
         addTestFilesFromDir(b, test_step, "tests/cli", target, &cli_test_imports, true, test_selection) catch |err| {
             std.debug.print("Warning: Failed to add cli test files: {}\n", .{err});

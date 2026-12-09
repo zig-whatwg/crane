@@ -34,16 +34,18 @@ pub const TimeEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TimeEvent", implemented, .{
             .{ "view", "get_view", null },
             .{ "detail", "get_detail", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "initTimeEvent", "call_initTimeEvent", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -60,13 +62,13 @@ pub const TimeEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TimeEvent", implemented, .{
             .{ "view", "get_view", null },
             .{ "detail", "get_detail", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TimeEvent", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -80,10 +82,10 @@ pub const TimeEvent = struct {
     );
 
     const delegates = .{
-        .get_detail = &get_detail,
-        .get_view = &get_view,
+        .get_detail = if (implemented.get_detail) &get_detail else null,
+        .get_view = if (implemented.get_view) &get_view else null,
 
-        .call_initTimeEvent = &call_initTimeEvent,
+        .call_initTimeEvent = if (implemented.call_initTimeEvent) &call_initTimeEvent else null,
 
         .deinit = &deinit,
     };
@@ -176,14 +178,18 @@ pub const TimeEvent = struct {
     }
 
     pub fn get_view(instance: *runtime.Instance) anyerror!?WindowProxy {
+        if (comptime !implemented.get_view) @compileError("TimeEventImpl declares no get_view: TimeEvent.view is not implemented");
         return try TimeEventImpl.get_view(instance);
     }
 
     pub fn get_detail(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_detail) @compileError("TimeEventImpl declares no get_detail: TimeEvent.detail is not implemented");
         return try TimeEventImpl.get_detail(instance);
     }
 
     pub fn call_initTimeEvent(instance: *runtime.Instance, typeArg: runtime.DOMString, viewArg: webidl.Opt(?*runtime.Instance), detailArg: webidl.Opt(i32)) anyerror!void {
+        if (comptime !implemented.call_initTimeEvent) @compileError("TimeEventImpl declares no call_initTimeEvent: TimeEvent.initTimeEvent is not implemented");
+
         return try TimeEventImpl.call_initTimeEvent(instance, typeArg, viewArg, detailArg);
     }
 
@@ -193,5 +199,15 @@ pub const TimeEvent = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_initTimeEvent", 1, "Window" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_view = @hasDecl(TimeEventImpl, "get_view"),
+        .get_detail = @hasDecl(TimeEventImpl, "get_detail"),
+        .call_initTimeEvent = @hasDecl(TimeEventImpl, "call_initTimeEvent"),
     };
 };

@@ -37,8 +37,9 @@ pub const SpeechSynthesisUtterance = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SpeechSynthesisUtterance", implemented, .{
             .{ "text", "get_text", "set_text" },
             .{ "lang", "get_lang", "set_lang" },
             .{ "voice", "get_voice", "set_voice" },
@@ -52,10 +53,11 @@ pub const SpeechSynthesisUtterance = struct {
             .{ "onresume", "get_onresume", "set_onresume" },
             .{ "onmark", "get_onmark", "set_onmark" },
             .{ "onboundary", "get_onboundary", "set_onboundary" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -69,7 +71,7 @@ pub const SpeechSynthesisUtterance = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SpeechSynthesisUtterance", implemented, .{
             .{ "text", "get_text", "set_text" },
             .{ "lang", "get_lang", "set_lang" },
             .{ "voice", "get_voice", "set_voice" },
@@ -83,12 +85,12 @@ pub const SpeechSynthesisUtterance = struct {
             .{ "onresume", "get_onresume", "set_onresume" },
             .{ "onmark", "get_onmark", "set_onmark" },
             .{ "onboundary", "get_onboundary", "set_onboundary" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SpeechSynthesisUtterance", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -100,33 +102,33 @@ pub const SpeechSynthesisUtterance = struct {
     );
 
     const delegates = .{
-        .get_lang = &get_lang,
-        .get_onboundary = &get_onboundary,
-        .get_onend = &get_onend,
-        .get_onerror = &get_onerror,
-        .get_onmark = &get_onmark,
-        .get_onpause = &get_onpause,
-        .get_onresume = &get_onresume,
-        .get_onstart = &get_onstart,
-        .get_pitch = &get_pitch,
-        .get_rate = &get_rate,
-        .get_text = &get_text,
-        .get_voice = &get_voice,
-        .get_volume = &get_volume,
+        .get_lang = if (implemented.get_lang) &get_lang else null,
+        .get_onboundary = if (implemented.get_onboundary) &get_onboundary else null,
+        .get_onend = if (implemented.get_onend) &get_onend else null,
+        .get_onerror = if (implemented.get_onerror) &get_onerror else null,
+        .get_onmark = if (implemented.get_onmark) &get_onmark else null,
+        .get_onpause = if (implemented.get_onpause) &get_onpause else null,
+        .get_onresume = if (implemented.get_onresume) &get_onresume else null,
+        .get_onstart = if (implemented.get_onstart) &get_onstart else null,
+        .get_pitch = if (implemented.get_pitch) &get_pitch else null,
+        .get_rate = if (implemented.get_rate) &get_rate else null,
+        .get_text = if (implemented.get_text) &get_text else null,
+        .get_voice = if (implemented.get_voice) &get_voice else null,
+        .get_volume = if (implemented.get_volume) &get_volume else null,
 
-        .set_lang = &set_lang,
-        .set_onboundary = &set_onboundary,
-        .set_onend = &set_onend,
-        .set_onerror = &set_onerror,
-        .set_onmark = &set_onmark,
-        .set_onpause = &set_onpause,
-        .set_onresume = &set_onresume,
-        .set_onstart = &set_onstart,
-        .set_pitch = &set_pitch,
-        .set_rate = &set_rate,
-        .set_text = &set_text,
-        .set_voice = &set_voice,
-        .set_volume = &set_volume,
+        .set_lang = if (implemented.set_lang) &set_lang else null,
+        .set_onboundary = if (implemented.set_onboundary) &set_onboundary else null,
+        .set_onend = if (implemented.set_onend) &set_onend else null,
+        .set_onerror = if (implemented.set_onerror) &set_onerror else null,
+        .set_onmark = if (implemented.set_onmark) &set_onmark else null,
+        .set_onpause = if (implemented.set_onpause) &set_onpause else null,
+        .set_onresume = if (implemented.set_onresume) &set_onresume else null,
+        .set_onstart = if (implemented.set_onstart) &set_onstart else null,
+        .set_pitch = if (implemented.set_pitch) &set_pitch else null,
+        .set_rate = if (implemented.set_rate) &set_rate else null,
+        .set_text = if (implemented.set_text) &set_text else null,
+        .set_voice = if (implemented.set_voice) &set_voice else null,
+        .set_volume = if (implemented.set_volume) &set_volume else null,
 
         .deinit = &deinit,
     };
@@ -224,6 +226,7 @@ pub const SpeechSynthesisUtterance = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, text: webidl.Opt(runtime.DOMString)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("SpeechSynthesisUtteranceImpl declares no call_constructor: SpeechSynthesisUtterance's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(SpeechSynthesisUtteranceImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -241,50 +244,62 @@ pub const SpeechSynthesisUtterance = struct {
     }
 
     pub fn get_text(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_text) @compileError("SpeechSynthesisUtteranceImpl declares no get_text: SpeechSynthesisUtterance.text is not implemented");
         return try SpeechSynthesisUtteranceImpl.get_text(instance);
     }
 
     pub fn set_text(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_text) @compileError("SpeechSynthesisUtteranceImpl declares no set_text: SpeechSynthesisUtterance.text is not implemented");
         try SpeechSynthesisUtteranceImpl.set_text(instance, value);
     }
 
     pub fn get_lang(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_lang) @compileError("SpeechSynthesisUtteranceImpl declares no get_lang: SpeechSynthesisUtterance.lang is not implemented");
         return try SpeechSynthesisUtteranceImpl.get_lang(instance);
     }
 
     pub fn set_lang(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_lang) @compileError("SpeechSynthesisUtteranceImpl declares no set_lang: SpeechSynthesisUtterance.lang is not implemented");
         try SpeechSynthesisUtteranceImpl.set_lang(instance, value);
     }
 
     pub fn get_voice(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_voice) @compileError("SpeechSynthesisUtteranceImpl declares no get_voice: SpeechSynthesisUtterance.voice is not implemented");
         return try SpeechSynthesisUtteranceImpl.get_voice(instance);
     }
 
     pub fn set_voice(instance: *runtime.Instance, value: ?*runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_voice) @compileError("SpeechSynthesisUtteranceImpl declares no set_voice: SpeechSynthesisUtterance.voice is not implemented");
         try SpeechSynthesisUtteranceImpl.set_voice(instance, value);
     }
 
     pub fn get_volume(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_volume) @compileError("SpeechSynthesisUtteranceImpl declares no get_volume: SpeechSynthesisUtterance.volume is not implemented");
         return try SpeechSynthesisUtteranceImpl.get_volume(instance);
     }
 
     pub fn set_volume(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_volume) @compileError("SpeechSynthesisUtteranceImpl declares no set_volume: SpeechSynthesisUtterance.volume is not implemented");
         try SpeechSynthesisUtteranceImpl.set_volume(instance, value);
     }
 
     pub fn get_rate(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_rate) @compileError("SpeechSynthesisUtteranceImpl declares no get_rate: SpeechSynthesisUtterance.rate is not implemented");
         return try SpeechSynthesisUtteranceImpl.get_rate(instance);
     }
 
     pub fn set_rate(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_rate) @compileError("SpeechSynthesisUtteranceImpl declares no set_rate: SpeechSynthesisUtterance.rate is not implemented");
         try SpeechSynthesisUtteranceImpl.set_rate(instance, value);
     }
 
     pub fn get_pitch(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.get_pitch) @compileError("SpeechSynthesisUtteranceImpl declares no get_pitch: SpeechSynthesisUtterance.pitch is not implemented");
         return try SpeechSynthesisUtteranceImpl.get_pitch(instance);
     }
 
     pub fn set_pitch(instance: *runtime.Instance, value: f32) anyerror!void {
+        if (comptime !implemented.set_pitch) @compileError("SpeechSynthesisUtteranceImpl declares no set_pitch: SpeechSynthesisUtterance.pitch is not implemented");
         try SpeechSynthesisUtteranceImpl.set_pitch(instance, value);
     }
 
@@ -378,5 +393,39 @@ pub const SpeechSynthesisUtterance = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_voice", 0, "SpeechSynthesisVoice" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_text = @hasDecl(SpeechSynthesisUtteranceImpl, "get_text"),
+        .set_text = @hasDecl(SpeechSynthesisUtteranceImpl, "set_text"),
+        .get_lang = @hasDecl(SpeechSynthesisUtteranceImpl, "get_lang"),
+        .set_lang = @hasDecl(SpeechSynthesisUtteranceImpl, "set_lang"),
+        .get_voice = @hasDecl(SpeechSynthesisUtteranceImpl, "get_voice"),
+        .set_voice = @hasDecl(SpeechSynthesisUtteranceImpl, "set_voice"),
+        .get_volume = @hasDecl(SpeechSynthesisUtteranceImpl, "get_volume"),
+        .set_volume = @hasDecl(SpeechSynthesisUtteranceImpl, "set_volume"),
+        .get_rate = @hasDecl(SpeechSynthesisUtteranceImpl, "get_rate"),
+        .set_rate = @hasDecl(SpeechSynthesisUtteranceImpl, "set_rate"),
+        .get_pitch = @hasDecl(SpeechSynthesisUtteranceImpl, "get_pitch"),
+        .set_pitch = @hasDecl(SpeechSynthesisUtteranceImpl, "set_pitch"),
+        .get_onstart = true,
+        .set_onstart = true,
+        .get_onend = true,
+        .set_onend = true,
+        .get_onerror = true,
+        .set_onerror = true,
+        .get_onpause = true,
+        .set_onpause = true,
+        .get_onresume = true,
+        .set_onresume = true,
+        .get_onmark = true,
+        .set_onmark = true,
+        .get_onboundary = true,
+        .set_onboundary = true,
+        .call_constructor = @hasDecl(SpeechSynthesisUtteranceImpl, "call_constructor"),
     };
 };

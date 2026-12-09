@@ -28,13 +28,15 @@ pub const Instance = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Instance", implemented, .{
             .{ "exports", "get_exports", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -43,14 +45,14 @@ pub const Instance = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Instance", implemented, .{
             .{ "exports", "get_exports", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Instance", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -62,7 +64,7 @@ pub const Instance = struct {
     );
 
     const delegates = .{
-        .get_exports = &get_exports,
+        .get_exports = if (implemented.get_exports) &get_exports else null,
 
         .deinit = &deinit,
     };
@@ -158,6 +160,7 @@ pub const Instance = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, module: *runtime.Instance, importObject: webidl.Opt(runtime.JSValue)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("InstanceImpl declares no call_constructor: Instance's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(InstanceImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -182,6 +185,16 @@ pub const Instance = struct {
     };
 
     pub fn get_exports(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_exports) @compileError("InstanceImpl declares no get_exports: Instance.exports is not implemented");
         return try InstanceImpl.get_exports(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_exports = @hasDecl(InstanceImpl, "get_exports"),
+        .call_constructor = @hasDecl(InstanceImpl, "call_constructor"),
+    };
 };

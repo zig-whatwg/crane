@@ -31,18 +31,20 @@ pub const Headers = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Headers", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "append", "call_append", 2 },
             .{ "delete", "call_delete", 1 },
             .{ "get", "call_get", 1 },
             .{ "getSetCookie", "call_getSetCookie", 0 },
             .{ "has", "call_has", 1 },
             .{ "set", "call_set", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,12 +60,12 @@ pub const Headers = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Headers", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Headers", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// Iterable declaration (for Symbol.iterator support)
         pub const iterable = .{
@@ -81,12 +83,12 @@ pub const Headers = struct {
     );
 
     const delegates = .{
-        .call_append = &call_append,
-        .call_delete = &call_delete,
-        .call_get = &call_get,
-        .call_getSetCookie = &call_getSetCookie,
-        .call_has = &call_has,
-        .call_set = &call_set,
+        .call_append = if (implemented.call_append) &call_append else null,
+        .call_delete = if (implemented.call_delete) &call_delete else null,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_getSetCookie = if (implemented.call_getSetCookie) &call_getSetCookie else null,
+        .call_has = if (implemented.call_has) &call_has else null,
+        .call_set = if (implemented.call_set) &call_set else null,
 
         .deinit = &deinit,
     };
@@ -182,6 +184,7 @@ pub const Headers = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: webidl.Opt(HeadersInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HeadersImpl declares no call_constructor: Headers's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HeadersImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -199,26 +202,37 @@ pub const Headers = struct {
     }
 
     pub fn call_delete(instance: *runtime.Instance, name: runtime.ByteString) anyerror!void {
+        if (comptime !implemented.call_delete) @compileError("HeadersImpl declares no call_delete: Headers.delete is not implemented");
+
         return try HeadersImpl.call_delete(instance, name);
     }
 
     pub fn call_get(instance: *runtime.Instance, name: runtime.ByteString) anyerror!?runtime.ByteString {
+        if (comptime !implemented.call_get) @compileError("HeadersImpl declares no call_get: Headers.get is not implemented");
+
         return try HeadersImpl.call_get(instance, name);
     }
 
     pub fn call_getSetCookie(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getSetCookie) @compileError("HeadersImpl declares no call_getSetCookie: Headers.getSetCookie is not implemented");
         return try HeadersImpl.call_getSetCookie(instance);
     }
 
     pub fn call_has(instance: *runtime.Instance, name: runtime.ByteString) anyerror!bool {
+        if (comptime !implemented.call_has) @compileError("HeadersImpl declares no call_has: Headers.has is not implemented");
+
         return try HeadersImpl.call_has(instance, name);
     }
 
     pub fn call_set(instance: *runtime.Instance, name: runtime.ByteString, value: runtime.ByteString) anyerror!void {
+        if (comptime !implemented.call_set) @compileError("HeadersImpl declares no call_set: Headers.set is not implemented");
+
         return try HeadersImpl.call_set(instance, name, value);
     }
 
     pub fn call_append(instance: *runtime.Instance, name: runtime.ByteString, value: runtime.ByteString) anyerror!void {
+        if (comptime !implemented.call_append) @compileError("HeadersImpl declares no call_append: Headers.append is not implemented");
+
         return try HeadersImpl.call_append(instance, name, value);
     }
 
@@ -235,6 +249,20 @@ pub const Headers = struct {
     /// WebIDL ByteString results: each byte becomes the code unit of its value.
     pub const byte_string_returns = .{
         "call_get",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_delete = @hasDecl(HeadersImpl, "call_delete"),
+        .call_get = @hasDecl(HeadersImpl, "call_get"),
+        .call_getSetCookie = @hasDecl(HeadersImpl, "call_getSetCookie"),
+        .call_has = @hasDecl(HeadersImpl, "call_has"),
+        .call_set = @hasDecl(HeadersImpl, "call_set"),
+        .call_append = @hasDecl(HeadersImpl, "call_append"),
+        .call_constructor = @hasDecl(HeadersImpl, "call_constructor"),
     };
 
     /// Get entries for pair iterable support (used by V8 for iteration)

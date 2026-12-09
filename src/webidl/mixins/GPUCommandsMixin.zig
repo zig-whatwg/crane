@@ -21,3 +21,9 @@ pub fn installHooks() void {
         if (comptime @hasDecl(impls.GPUCommandsMixin, "installHooks")) impls.GPUCommandsMixin.installHooks();
     }
 }
+
+/// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+/// each member function has steps - the impl's function, or steps this file
+/// writes itself. A member is exposed if and only if it does: the Meta
+/// tables keep only these rows (webidl.exposure).
+pub const implemented = .{};

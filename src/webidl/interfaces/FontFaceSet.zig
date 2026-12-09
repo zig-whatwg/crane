@@ -42,23 +42,25 @@ pub const FontFaceSet = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FontFaceSet", implemented, .{
             .{ "onloading", "get_onloading", "set_onloading" },
             .{ "onloadingdone", "get_onloadingdone", "set_onloadingdone" },
             .{ "onloadingerror", "get_onloadingerror", "set_onloadingerror" },
             .{ "ready", "get_ready", null },
             .{ "status", "get_status", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "add", "call_add", 1 },
             .{ "delete", "call_delete", 1 },
             .{ "clear", "call_clear", 0 },
             .{ "load", "call_load", 1 },
             .{ "check", "call_check", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -78,16 +80,16 @@ pub const FontFaceSet = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("FontFaceSet", implemented, .{
             .{ "onloading", "get_onloading", "set_onloading" },
             .{ "onloadingdone", "get_onloadingdone", "set_onloadingdone" },
             .{ "onloadingerror", "get_onloadingerror", "set_onloadingerror" },
             .{ "ready", "get_ready", null },
             .{ "status", "get_status", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FontFaceSet", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -105,21 +107,21 @@ pub const FontFaceSet = struct {
     );
 
     const delegates = .{
-        .get_onloading = &get_onloading,
-        .get_onloadingdone = &get_onloadingdone,
-        .get_onloadingerror = &get_onloadingerror,
-        .get_ready = &get_ready,
-        .get_status = &get_status,
+        .get_onloading = if (implemented.get_onloading) &get_onloading else null,
+        .get_onloadingdone = if (implemented.get_onloadingdone) &get_onloadingdone else null,
+        .get_onloadingerror = if (implemented.get_onloadingerror) &get_onloadingerror else null,
+        .get_ready = if (implemented.get_ready) &get_ready else null,
+        .get_status = if (implemented.get_status) &get_status else null,
 
-        .set_onloading = &set_onloading,
-        .set_onloadingdone = &set_onloadingdone,
-        .set_onloadingerror = &set_onloadingerror,
+        .set_onloading = if (implemented.set_onloading) &set_onloading else null,
+        .set_onloadingdone = if (implemented.set_onloadingdone) &set_onloadingdone else null,
+        .set_onloadingerror = if (implemented.set_onloadingerror) &set_onloadingerror else null,
 
-        .call_add = &call_add,
-        .call_check = &call_check,
-        .call_clear = &call_clear,
-        .call_delete = &call_delete,
-        .call_load = &call_load,
+        .call_add = if (implemented.call_add) &call_add else null,
+        .call_check = if (implemented.call_check) &call_check else null,
+        .call_clear = if (implemented.call_clear) &call_clear else null,
+        .call_delete = if (implemented.call_delete) &call_delete else null,
+        .call_load = if (implemented.call_load) &call_load else null,
 
         .deinit = &deinit,
     };
@@ -244,30 +246,41 @@ pub const FontFaceSet = struct {
     }
 
     pub fn get_ready(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_ready) @compileError("FontFaceSetImpl declares no get_ready: FontFaceSet.ready is not implemented");
         return try FontFaceSetImpl.get_ready(instance);
     }
 
     pub fn get_status(instance: *runtime.Instance) anyerror!FontFaceSetLoadStatus {
+        if (comptime !implemented.get_status) @compileError("FontFaceSetImpl declares no get_status: FontFaceSet.status is not implemented");
         return try FontFaceSetImpl.get_status(instance);
     }
 
     pub fn call_delete(instance: *runtime.Instance, font: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_delete) @compileError("FontFaceSetImpl declares no call_delete: FontFaceSet.delete is not implemented");
+
         return try FontFaceSetImpl.call_delete(instance, font);
     }
 
     pub fn call_clear(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clear) @compileError("FontFaceSetImpl declares no call_clear: FontFaceSet.clear is not implemented");
         return try FontFaceSetImpl.call_clear(instance);
     }
 
     pub fn call_check(instance: *runtime.Instance, font: CSSOMString, text: webidl.Opt(CSSOMString)) anyerror!bool {
+        if (comptime !implemented.call_check) @compileError("FontFaceSetImpl declares no call_check: FontFaceSet.check is not implemented");
+
         return try FontFaceSetImpl.call_check(instance, font, text);
     }
 
     pub fn call_load(instance: *runtime.Instance, font: CSSOMString, text: webidl.Opt(CSSOMString)) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_load) @compileError("FontFaceSetImpl declares no call_load: FontFaceSet.load is not implemented");
+
         return try FontFaceSetImpl.call_load(instance, font, text);
     }
 
     pub fn call_add(instance: *runtime.Instance, font: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_add) @compileError("FontFaceSetImpl declares no call_add: FontFaceSet.add is not implemented");
+
         return try FontFaceSetImpl.call_add(instance, font);
     }
 
@@ -289,6 +302,26 @@ pub const FontFaceSet = struct {
     pub const promise_returning = .{
         "get_ready",
         "call_load",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_onloading = true,
+        .set_onloading = true,
+        .get_onloadingdone = true,
+        .set_onloadingdone = true,
+        .get_onloadingerror = true,
+        .set_onloadingerror = true,
+        .get_ready = @hasDecl(FontFaceSetImpl, "get_ready"),
+        .get_status = @hasDecl(FontFaceSetImpl, "get_status"),
+        .call_delete = @hasDecl(FontFaceSetImpl, "call_delete"),
+        .call_clear = @hasDecl(FontFaceSetImpl, "call_clear"),
+        .call_check = @hasDecl(FontFaceSetImpl, "call_check"),
+        .call_load = @hasDecl(FontFaceSetImpl, "call_load"),
+        .call_add = @hasDecl(FontFaceSetImpl, "call_add"),
     };
 
     /// The set entries of this setlike object (WebIDL 2.5.12), for the

@@ -37,13 +37,15 @@ pub const CSSMatrixComponent = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSMatrixComponent", implemented, .{
             .{ "matrix", "get_matrix", "set_matrix" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -54,14 +56,14 @@ pub const CSSMatrixComponent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSMatrixComponent", implemented, .{
             .{ "matrix", "get_matrix", "set_matrix" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSMatrixComponent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -73,9 +75,9 @@ pub const CSSMatrixComponent = struct {
     );
 
     const delegates = .{
-        .get_matrix = &get_matrix,
+        .get_matrix = if (implemented.get_matrix) &get_matrix else null,
 
-        .set_matrix = &set_matrix,
+        .set_matrix = if (implemented.set_matrix) &set_matrix else null,
 
         .deinit = &deinit,
     };
@@ -173,6 +175,7 @@ pub const CSSMatrixComponent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, matrix: *runtime.Instance, options: webidl.Opt(CSSMatrixComponentOptions)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSMatrixComponentImpl declares no call_constructor: CSSMatrixComponent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSMatrixComponentImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -197,10 +200,12 @@ pub const CSSMatrixComponent = struct {
     };
 
     pub fn get_matrix(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_matrix) @compileError("CSSMatrixComponentImpl declares no get_matrix: CSSMatrixComponent.matrix is not implemented");
         return try CSSMatrixComponentImpl.get_matrix(instance);
     }
 
     pub fn set_matrix(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_matrix) @compileError("CSSMatrixComponentImpl declares no set_matrix: CSSMatrixComponent.matrix is not implemented");
         try CSSMatrixComponentImpl.set_matrix(instance, value);
     }
 
@@ -210,5 +215,15 @@ pub const CSSMatrixComponent = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_matrix", 0, "DOMMatrix" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_matrix = @hasDecl(CSSMatrixComponentImpl, "get_matrix"),
+        .set_matrix = @hasDecl(CSSMatrixComponentImpl, "set_matrix"),
+        .call_constructor = @hasDecl(CSSMatrixComponentImpl, "call_constructor"),
     };
 };

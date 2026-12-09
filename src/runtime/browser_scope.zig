@@ -54,6 +54,21 @@ pub const BrowserScope = struct {
     /// `heapOf` (src/runtime/browser_heap.zig).
     pub const Heap = browser_heap;
 
+    /// Whose a supplement type is: its Browser's (the default), or its
+    /// Profile's - the web state several Browsers share (browser.Profile,
+    /// lane conc1 B1b; tmp/plans/conc1-design.md 4.2). A type says
+    /// `pub const scope_owner = .profile;` to be its Profile's.
+    pub const ScopeOwner = enum { browser, profile };
+
+    /// Whether `T` declares itself its Profile's.
+    fn ownedByProfile(comptime T: type) bool {
+        // hasdecl: every supplement type of `of`/`existing`; the profile's
+        // ones declare `scope_owner` pub (cookiestore.CookieJar).
+        if (!@hasDecl(T, "scope_owner")) return false;
+        const owner: ScopeOwner = T.scope_owner;
+        return owner == .profile;
+    }
+
     /// The Browser's allocator: what its realms, agents, tables, supplements
     /// and states allocate their memory from (`allocatorOf`). The host's
     /// until Browser.init gives it the heap's general allocator
@@ -127,6 +142,12 @@ pub const BrowserScope = struct {
     /// cleared on the window thread; read by any thread of the Browser (a
     /// worker's dispatch tests it too), hence atomic.
     performance_monitor: std.atomic.Value(?*anyopaque) = .init(null),
+    /// The scope of the Profile this Browser shares with others, or null:
+    /// its profile-owned supplements (`ScopeOwner.profile`) are then its
+    /// own, as every supplement was before lane conc1. Set once, by
+    /// Browser.init, before the scope's first supplement; the Profile
+    /// outlives this scope.
+    profile: ?*BrowserScope = null,
     /// Protects `supplements` and the making of tables. Never held across a
     /// supplement's own steps beyond its `init`.
     mutex: std.Io.Mutex = .init,
@@ -613,8 +634,10 @@ pub const BrowserScope = struct {
         return allocator.ptr == self.allocator.ptr and allocator.vtable == self.allocator.vtable;
     }
 
-    /// This scope's `T`, made on first use.
+    /// This scope's `T`, made on first use - its Profile's, for a type its
+    /// Profile owns when the Browser shares one.
     pub fn of(self: *BrowserScope, comptime T: type) Allocator.Error!*T {
+        if (comptime ownedByProfile(T)) if (self.profile) |profile| return profile.of(T);
         const key = @typeName(T);
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
@@ -627,8 +650,10 @@ pub const BrowserScope = struct {
         return made;
     }
 
-    /// This scope's `T` if one was made; never makes one.
+    /// This scope's `T` if one was made; never makes one. Its Profile's,
+    /// as `of`.
     pub fn existing(self: *BrowserScope, comptime T: type) ?*T {
+        if (comptime ownedByProfile(T)) if (self.profile) |profile| return profile.existing(T);
         std.Io.Threaded.mutexLockUncancelable(&self.mutex);
         defer std.Io.Threaded.mutexUnlock(&self.mutex);
         const ptr = find(self, @typeName(T)) orelse return null;

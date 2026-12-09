@@ -26,21 +26,23 @@ pub const Origin = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Origin", implemented, .{
             .{ "opaque", "get_opaque", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "isSameOrigin", "call_isSameOrigin", 1 },
             .{ "isSameSite", "call_isSameSite", 1 },
-        };
+        });
 
         /// Static method binding hints for V8Interface (JS name, Zig function name, arity)
-        pub const static_methods = .{
+        pub const static_methods = webidl.exposure.operations(implemented, .{
             .{ "from", "call_static_from", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,14 +55,14 @@ pub const Origin = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Origin", implemented, .{
             .{ "opaque", "get_opaque", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Origin", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -72,10 +74,10 @@ pub const Origin = struct {
     );
 
     const delegates = .{
-        .get_opaque = &get_opaque,
+        .get_opaque = if (implemented.get_opaque) &get_opaque else null,
 
-        .call_isSameOrigin = &call_isSameOrigin,
-        .call_isSameSite = &call_isSameSite,
+        .call_isSameOrigin = if (implemented.call_isSameOrigin) &call_isSameOrigin else null,
+        .call_isSameSite = if (implemented.call_isSameSite) &call_isSameSite else null,
 
         .deinit = &deinit,
     };
@@ -171,6 +173,7 @@ pub const Origin = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("OriginImpl declares no call_constructor: Origin's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(OriginImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -188,18 +191,25 @@ pub const Origin = struct {
     }
 
     pub fn get_opaque(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_opaque) @compileError("OriginImpl declares no get_opaque: Origin.opaque is not implemented");
         return try OriginImpl.get_opaque(instance);
     }
 
     pub fn call_isSameOrigin(instance: *runtime.Instance, other: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_isSameOrigin) @compileError("OriginImpl declares no call_isSameOrigin: Origin.isSameOrigin is not implemented");
+
         return try OriginImpl.call_isSameOrigin(instance, other);
     }
 
     pub fn call_static_from(instance: *runtime.Instance, value: runtime.JSValue) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_static_from) @compileError("OriginImpl declares no call_static_from: Origin.from is not implemented");
+
         return try OriginImpl.call_static_from(instance, value);
     }
 
     pub fn call_isSameSite(instance: *runtime.Instance, other: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_isSameSite) @compileError("OriginImpl declares no call_isSameSite: Origin.isSameSite is not implemented");
+
         return try OriginImpl.call_isSameSite(instance, other);
     }
 
@@ -210,5 +220,17 @@ pub const Origin = struct {
     pub const interface_arguments = .{
         .{ "call_isSameOrigin", 0, "Origin" },
         .{ "call_isSameSite", 0, "Origin" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_opaque = @hasDecl(OriginImpl, "get_opaque"),
+        .call_isSameOrigin = @hasDecl(OriginImpl, "call_isSameOrigin"),
+        .call_static_from = @hasDecl(OriginImpl, "call_static_from"),
+        .call_isSameSite = @hasDecl(OriginImpl, "call_isSameSite"),
+        .call_constructor = @hasDecl(OriginImpl, "call_constructor"),
     };
 };

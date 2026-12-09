@@ -29,13 +29,15 @@ pub const URLSearchParams = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("URLSearchParams", implemented, .{
             .{ "size", "get_size", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "append", "call_append", 2 },
             .{ "delete", "call_delete", 1 },
             .{ "get", "call_get", 1 },
@@ -44,7 +46,7 @@ pub const URLSearchParams = struct {
             .{ "set", "call_set", 2 },
             .{ "sort", "call_sort", 0 },
             .{ "toString", "serialize", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -62,14 +64,14 @@ pub const URLSearchParams = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("URLSearchParams", implemented, .{
             .{ "size", "get_size", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("URLSearchParams", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// Iterable declaration (for Symbol.iterator support)
         pub const iterable = .{
@@ -87,15 +89,15 @@ pub const URLSearchParams = struct {
     );
 
     const delegates = .{
-        .get_size = &get_size,
+        .get_size = if (implemented.get_size) &get_size else null,
 
-        .call_append = &call_append,
-        .call_delete = &call_delete,
-        .call_get = &call_get,
-        .call_getAll = &call_getAll,
-        .call_has = &call_has,
-        .call_set = &call_set,
-        .call_sort = &call_sort,
+        .call_append = if (implemented.call_append) &call_append else null,
+        .call_delete = if (implemented.call_delete) &call_delete else null,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_getAll = if (implemented.call_getAll) &call_getAll else null,
+        .call_has = if (implemented.call_has) &call_has else null,
+        .call_set = if (implemented.call_set) &call_set else null,
+        .call_sort = if (implemented.call_sort) &call_sort else null,
 
         .deinit = &deinit,
     };
@@ -191,6 +193,7 @@ pub const URLSearchParams = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: webidl.Opt(SequenceOfSequenceUSVStringOrRecordOfUSVStringToUSVStringOrUSVString)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("URLSearchParamsImpl declares no call_constructor: URLSearchParams's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(URLSearchParamsImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -208,46 +211,79 @@ pub const URLSearchParams = struct {
     }
 
     pub fn get_size(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_size) @compileError("URLSearchParamsImpl declares no get_size: URLSearchParams.size is not implemented");
         return try URLSearchParamsImpl.get_size(instance);
     }
 
     pub fn call_delete(instance: *runtime.Instance, name: runtime.USVString, value: webidl.Opt(runtime.USVString)) anyerror!void {
+        if (comptime !implemented.call_delete) @compileError("URLSearchParamsImpl declares no call_delete: URLSearchParams.delete is not implemented");
+
         return try URLSearchParamsImpl.call_delete(instance, name, value);
     }
 
     pub fn call_get(instance: *runtime.Instance, name: runtime.USVString) anyerror!?runtime.USVString {
+        if (comptime !implemented.call_get) @compileError("URLSearchParamsImpl declares no call_get: URLSearchParams.get is not implemented");
+
         return try URLSearchParamsImpl.call_get(instance, name);
     }
 
     pub fn call_stringifier(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_stringifier) @compileError("URLSearchParamsImpl declares no call_stringifier: URLSearchParams.stringifier is not implemented");
         return try URLSearchParamsImpl.call_stringifier(instance);
     }
 
     pub fn call_has(instance: *runtime.Instance, name: runtime.USVString, value: webidl.Opt(runtime.USVString)) anyerror!bool {
+        if (comptime !implemented.call_has) @compileError("URLSearchParamsImpl declares no call_has: URLSearchParams.has is not implemented");
+
         return try URLSearchParamsImpl.call_has(instance, name, value);
     }
 
     pub fn call_getAll(instance: *runtime.Instance, name: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAll) @compileError("URLSearchParamsImpl declares no call_getAll: URLSearchParams.getAll is not implemented");
+
         return try URLSearchParamsImpl.call_getAll(instance, name);
     }
 
     pub fn call_set(instance: *runtime.Instance, name: runtime.USVString, value: runtime.USVString) anyerror!void {
+        if (comptime !implemented.call_set) @compileError("URLSearchParamsImpl declares no call_set: URLSearchParams.set is not implemented");
+
         return try URLSearchParamsImpl.call_set(instance, name, value);
     }
 
     pub fn call_sort(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_sort) @compileError("URLSearchParamsImpl declares no call_sort: URLSearchParams.sort is not implemented");
         return try URLSearchParamsImpl.call_sort(instance);
     }
 
     pub fn call_append(instance: *runtime.Instance, name: runtime.USVString, value: runtime.USVString) anyerror!void {
+        if (comptime !implemented.call_append) @compileError("URLSearchParamsImpl declares no call_append: URLSearchParams.append is not implemented");
+
         return try URLSearchParamsImpl.call_append(instance, name, value);
     }
 
     /// Stringifier delegate - toString() implementation
     /// Per WebIDL spec: https://webidl.spec.whatwg.org/#es-stringifier
     pub fn serialize(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.serialize) @compileError("URLSearchParamsImpl declares no serialize: URLSearchParams.toString is not implemented");
         return try URLSearchParamsImpl.serialize(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_size = @hasDecl(URLSearchParamsImpl, "get_size"),
+        .call_delete = @hasDecl(URLSearchParamsImpl, "call_delete"),
+        .call_get = @hasDecl(URLSearchParamsImpl, "call_get"),
+        .call_has = @hasDecl(URLSearchParamsImpl, "call_has"),
+        .call_getAll = @hasDecl(URLSearchParamsImpl, "call_getAll"),
+        .call_set = @hasDecl(URLSearchParamsImpl, "call_set"),
+        .call_sort = @hasDecl(URLSearchParamsImpl, "call_sort"),
+        .call_append = @hasDecl(URLSearchParamsImpl, "call_append"),
+        .serialize = @hasDecl(URLSearchParamsImpl, "serialize"),
+        .call_constructor = @hasDecl(URLSearchParamsImpl, "call_constructor"),
+    };
 
     /// Get entries for pair iterable support (used by V8 for iteration)
     /// Returns slice of entries with .name and .value fields

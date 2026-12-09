@@ -42,8 +42,9 @@ pub const PresentationConnection = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PresentationConnection", implemented, .{
             .{ "id", "get_id", null },
             .{ "url", "get_url", null },
             .{ "state", "get_state", null },
@@ -52,14 +53,15 @@ pub const PresentationConnection = struct {
             .{ "onterminate", "get_onterminate", "set_onterminate" },
             .{ "binaryType", "get_binaryType", "set_binaryType" },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "close", "call_close", 0 },
             .{ "terminate", "call_terminate", 0 },
             .{ "send", "call_send", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -77,7 +79,7 @@ pub const PresentationConnection = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PresentationConnection", implemented, .{
             .{ "id", "get_id", null },
             .{ "url", "get_url", null },
             .{ "state", "get_state", null },
@@ -86,10 +88,10 @@ pub const PresentationConnection = struct {
             .{ "onterminate", "get_onterminate", "set_onterminate" },
             .{ "binaryType", "get_binaryType", "set_binaryType" },
             .{ "onmessage", "get_onmessage", "set_onmessage" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PresentationConnection", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -103,24 +105,24 @@ pub const PresentationConnection = struct {
     );
 
     const delegates = .{
-        .get_binaryType = &get_binaryType,
-        .get_id = &get_id,
-        .get_onclose = &get_onclose,
-        .get_onconnect = &get_onconnect,
-        .get_onmessage = &get_onmessage,
-        .get_onterminate = &get_onterminate,
-        .get_state = &get_state,
-        .get_url = &get_url,
+        .get_binaryType = if (implemented.get_binaryType) &get_binaryType else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_onclose = if (implemented.get_onclose) &get_onclose else null,
+        .get_onconnect = if (implemented.get_onconnect) &get_onconnect else null,
+        .get_onmessage = if (implemented.get_onmessage) &get_onmessage else null,
+        .get_onterminate = if (implemented.get_onterminate) &get_onterminate else null,
+        .get_state = if (implemented.get_state) &get_state else null,
+        .get_url = if (implemented.get_url) &get_url else null,
 
-        .set_binaryType = &set_binaryType,
-        .set_onclose = &set_onclose,
-        .set_onconnect = &set_onconnect,
-        .set_onmessage = &set_onmessage,
-        .set_onterminate = &set_onterminate,
+        .set_binaryType = if (implemented.set_binaryType) &set_binaryType else null,
+        .set_onclose = if (implemented.set_onclose) &set_onclose else null,
+        .set_onconnect = if (implemented.set_onconnect) &set_onconnect else null,
+        .set_onmessage = if (implemented.set_onmessage) &set_onmessage else null,
+        .set_onterminate = if (implemented.set_onterminate) &set_onterminate else null,
 
-        .call_close = &call_close,
-        .call_send = &call_send,
-        .call_terminate = &call_terminate,
+        .call_close = if (implemented.call_close) &call_close else null,
+        .call_send = if (implemented.call_send) &call_send else null,
+        .call_terminate = if (implemented.call_terminate) &call_terminate else null,
 
         .deinit = &deinit,
     };
@@ -213,14 +215,17 @@ pub const PresentationConnection = struct {
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_id) @compileError("PresentationConnectionImpl declares no get_id: PresentationConnection.id is not implemented");
         return try PresentationConnectionImpl.get_id(instance);
     }
 
     pub fn get_url(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_url) @compileError("PresentationConnectionImpl declares no get_url: PresentationConnection.url is not implemented");
         return try PresentationConnectionImpl.get_url(instance);
     }
 
     pub fn get_state(instance: *runtime.Instance) anyerror!PresentationConnectionState {
+        if (comptime !implemented.get_state) @compileError("PresentationConnectionImpl declares no get_state: PresentationConnection.state is not implemented");
         return try PresentationConnectionImpl.get_state(instance);
     }
 
@@ -257,10 +262,12 @@ pub const PresentationConnection = struct {
     }
 
     pub fn get_binaryType(instance: *runtime.Instance) anyerror!BinaryType {
+        if (comptime !implemented.get_binaryType) @compileError("PresentationConnectionImpl declares no get_binaryType: PresentationConnection.binaryType is not implemented");
         return try PresentationConnectionImpl.get_binaryType(instance);
     }
 
     pub fn set_binaryType(instance: *runtime.Instance, value: BinaryType) anyerror!void {
+        if (comptime !implemented.set_binaryType) @compileError("PresentationConnectionImpl declares no set_binaryType: PresentationConnection.binaryType is not implemented");
         try PresentationConnectionImpl.set_binaryType(instance, value);
     }
 
@@ -275,14 +282,18 @@ pub const PresentationConnection = struct {
     }
 
     pub fn call_send(instance: *runtime.Instance, message: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_send) @compileError("PresentationConnectionImpl declares no call_send: PresentationConnection.send is not implemented");
+
         return try PresentationConnectionImpl.call_send(instance, message);
     }
 
     pub fn call_close(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_close) @compileError("PresentationConnectionImpl declares no call_close: PresentationConnection.close is not implemented");
         return try PresentationConnectionImpl.call_close(instance);
     }
 
     pub fn call_terminate(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_terminate) @compileError("PresentationConnectionImpl declares no call_terminate: PresentationConnection.terminate is not implemented");
         return try PresentationConnectionImpl.call_terminate(instance);
     }
 
@@ -332,5 +343,28 @@ pub const PresentationConnection = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "call_send__1", 0, "Blob" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_id = @hasDecl(PresentationConnectionImpl, "get_id"),
+        .get_url = @hasDecl(PresentationConnectionImpl, "get_url"),
+        .get_state = @hasDecl(PresentationConnectionImpl, "get_state"),
+        .get_onconnect = true,
+        .set_onconnect = true,
+        .get_onclose = true,
+        .set_onclose = true,
+        .get_onterminate = true,
+        .set_onterminate = true,
+        .get_binaryType = @hasDecl(PresentationConnectionImpl, "get_binaryType"),
+        .set_binaryType = @hasDecl(PresentationConnectionImpl, "set_binaryType"),
+        .get_onmessage = true,
+        .set_onmessage = true,
+        .call_send = webidl.exposure.overloadSet("PresentationConnection", "send", .{ @hasDecl(PresentationConnectionImpl, "call_send"), @hasDecl(PresentationConnectionImpl, "call_send__1"), @hasDecl(PresentationConnectionImpl, "call_send__2"), @hasDecl(PresentationConnectionImpl, "call_send__3") }),
+        .call_close = @hasDecl(PresentationConnectionImpl, "call_close"),
+        .call_terminate = @hasDecl(PresentationConnectionImpl, "call_terminate"),
     };
 };

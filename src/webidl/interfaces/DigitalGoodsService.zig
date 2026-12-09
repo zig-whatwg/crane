@@ -32,16 +32,18 @@ pub const DigitalGoodsService = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("DigitalGoodsService", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getDetails", "call_getDetails", 1 },
             .{ "listPurchases", "call_listPurchases", 0 },
             .{ "listPurchaseHistory", "call_listPurchaseHistory", 0 },
             .{ "consume", "call_consume", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -55,10 +57,10 @@ pub const DigitalGoodsService = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("DigitalGoodsService", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("DigitalGoodsService", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -72,10 +74,10 @@ pub const DigitalGoodsService = struct {
     );
 
     const delegates = .{
-        .call_consume = &call_consume,
-        .call_getDetails = &call_getDetails,
-        .call_listPurchaseHistory = &call_listPurchaseHistory,
-        .call_listPurchases = &call_listPurchases,
+        .call_consume = if (implemented.call_consume) &call_consume else null,
+        .call_getDetails = if (implemented.call_getDetails) &call_getDetails else null,
+        .call_listPurchaseHistory = if (implemented.call_listPurchaseHistory) &call_listPurchaseHistory else null,
+        .call_listPurchases = if (implemented.call_listPurchases) &call_listPurchases else null,
 
         .deinit = &deinit,
     };
@@ -166,18 +168,24 @@ pub const DigitalGoodsService = struct {
     }
 
     pub fn call_listPurchases(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_listPurchases) @compileError("DigitalGoodsServiceImpl declares no call_listPurchases: DigitalGoodsService.listPurchases is not implemented");
         return try DigitalGoodsServiceImpl.call_listPurchases(instance);
     }
 
     pub fn call_getDetails(instance: *runtime.Instance, itemIds: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getDetails) @compileError("DigitalGoodsServiceImpl declares no call_getDetails: DigitalGoodsService.getDetails is not implemented");
+
         return try DigitalGoodsServiceImpl.call_getDetails(instance, itemIds);
     }
 
     pub fn call_consume(instance: *runtime.Instance, purchaseToken: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_consume) @compileError("DigitalGoodsServiceImpl declares no call_consume: DigitalGoodsService.consume is not implemented");
+
         return try DigitalGoodsServiceImpl.call_consume(instance, purchaseToken);
     }
 
     pub fn call_listPurchaseHistory(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_listPurchaseHistory) @compileError("DigitalGoodsServiceImpl declares no call_listPurchaseHistory: DigitalGoodsService.listPurchaseHistory is not implemented");
         return try DigitalGoodsServiceImpl.call_listPurchaseHistory(instance);
     }
 
@@ -188,5 +196,16 @@ pub const DigitalGoodsService = struct {
         "call_getDetails",
         "call_consume",
         "call_listPurchaseHistory",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_listPurchases = @hasDecl(DigitalGoodsServiceImpl, "call_listPurchases"),
+        .call_getDetails = @hasDecl(DigitalGoodsServiceImpl, "call_getDetails"),
+        .call_consume = @hasDecl(DigitalGoodsServiceImpl, "call_consume"),
+        .call_listPurchaseHistory = @hasDecl(DigitalGoodsServiceImpl, "call_listPurchaseHistory"),
     };
 };

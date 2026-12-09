@@ -37,14 +37,16 @@ pub const PushEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .ServiceWorker = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("PushEvent", implemented, .{
             .{ "data", "get_data", null },
             .{ "notification", "get_notification", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -60,15 +62,15 @@ pub const PushEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("PushEvent", implemented, .{
             .{ "data", "get_data", null },
             .{ "notification", "get_notification", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("PushEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -80,8 +82,8 @@ pub const PushEvent = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
-        .get_notification = &get_notification,
+        .get_data = if (implemented.get_data) &get_data else null,
+        .get_notification = if (implemented.get_notification) &get_notification else null,
 
         .deinit = &deinit,
     };
@@ -179,6 +181,7 @@ pub const PushEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(PushEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("PushEventImpl declares no call_constructor: PushEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(PushEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -196,10 +199,22 @@ pub const PushEvent = struct {
     }
 
     pub fn get_data(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_data) @compileError("PushEventImpl declares no get_data: PushEvent.data is not implemented");
         return try PushEventImpl.get_data(instance);
     }
 
     pub fn get_notification(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_notification) @compileError("PushEventImpl declares no get_notification: PushEvent.notification is not implemented");
         return try PushEventImpl.get_notification(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_data = @hasDecl(PushEventImpl, "get_data"),
+        .get_notification = @hasDecl(PushEventImpl, "get_notification"),
+        .call_constructor = @hasDecl(PushEventImpl, "call_constructor"),
+    };
 };

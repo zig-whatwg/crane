@@ -35,15 +35,17 @@ pub const ContentIndex = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ContentIndex", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "add", "call_add", 1 },
             .{ "delete", "call_delete", 1 },
             .{ "getAll", "call_getAll", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -56,10 +58,10 @@ pub const ContentIndex = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("ContentIndex", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ContentIndex", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -73,9 +75,9 @@ pub const ContentIndex = struct {
     );
 
     const delegates = .{
-        .call_add = &call_add,
-        .call_delete = &call_delete,
-        .call_getAll = &call_getAll,
+        .call_add = if (implemented.call_add) &call_add else null,
+        .call_delete = if (implemented.call_delete) &call_delete else null,
+        .call_getAll = if (implemented.call_getAll) &call_getAll else null,
 
         .deinit = &deinit,
     };
@@ -166,14 +168,19 @@ pub const ContentIndex = struct {
     }
 
     pub fn call_delete(instance: *runtime.Instance, id: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_delete) @compileError("ContentIndexImpl declares no call_delete: ContentIndex.delete is not implemented");
+
         return try ContentIndexImpl.call_delete(instance, id);
     }
 
     pub fn call_getAll(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAll) @compileError("ContentIndexImpl declares no call_getAll: ContentIndex.getAll is not implemented");
         return try ContentIndexImpl.call_getAll(instance);
     }
 
     pub fn call_add(instance: *runtime.Instance, description: ContentDescription) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_add) @compileError("ContentIndexImpl declares no call_add: ContentIndex.add is not implemented");
+
         return try ContentIndexImpl.call_add(instance, description);
     }
 
@@ -183,5 +190,15 @@ pub const ContentIndex = struct {
         "call_delete",
         "call_getAll",
         "call_add",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_delete = @hasDecl(ContentIndexImpl, "call_delete"),
+        .call_getAll = @hasDecl(ContentIndexImpl, "call_getAll"),
+        .call_add = @hasDecl(ContentIndexImpl, "call_add"),
     };
 };

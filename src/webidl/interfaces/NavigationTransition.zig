@@ -29,17 +29,19 @@ pub const NavigationTransition = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("NavigationTransition", implemented, .{
             .{ "navigationType", "get_navigationType", null },
             .{ "from", "get_from", null },
             .{ "to", "get_to", null },
             .{ "committed", "get_committed", null },
             .{ "finished", "get_finished", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -48,16 +50,16 @@ pub const NavigationTransition = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("NavigationTransition", implemented, .{
             .{ "navigationType", "get_navigationType", null },
             .{ "from", "get_from", null },
             .{ "to", "get_to", null },
             .{ "committed", "get_committed", null },
             .{ "finished", "get_finished", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("NavigationTransition", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -76,11 +78,11 @@ pub const NavigationTransition = struct {
     );
 
     const delegates = .{
-        .get_committed = &get_committed,
-        .get_finished = &get_finished,
-        .get_from = &get_from,
-        .get_navigationType = &get_navigationType,
-        .get_to = &get_to,
+        .get_committed = if (implemented.get_committed) &get_committed else null,
+        .get_finished = if (implemented.get_finished) &get_finished else null,
+        .get_from = if (implemented.get_from) &get_from else null,
+        .get_navigationType = if (implemented.get_navigationType) &get_navigationType else null,
+        .get_to = if (implemented.get_to) &get_to else null,
 
         .deinit = &deinit,
     };
@@ -171,22 +173,27 @@ pub const NavigationTransition = struct {
     }
 
     pub fn get_navigationType(instance: *runtime.Instance) anyerror!NavigationType {
+        if (comptime !implemented.get_navigationType) @compileError("NavigationTransitionImpl declares no get_navigationType: NavigationTransition.navigationType is not implemented");
         return try NavigationTransitionImpl.get_navigationType(instance);
     }
 
     pub fn get_from(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_from) @compileError("NavigationTransitionImpl declares no get_from: NavigationTransition.from is not implemented");
         return try NavigationTransitionImpl.get_from(instance);
     }
 
     pub fn get_to(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_to) @compileError("NavigationTransitionImpl declares no get_to: NavigationTransition.to is not implemented");
         return try NavigationTransitionImpl.get_to(instance);
     }
 
     pub fn get_committed(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_committed) @compileError("NavigationTransitionImpl declares no get_committed: NavigationTransition.committed is not implemented");
         return try NavigationTransitionImpl.get_committed(instance);
     }
 
     pub fn get_finished(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_finished) @compileError("NavigationTransitionImpl declares no get_finished: NavigationTransition.finished is not implemented");
         return try NavigationTransitionImpl.get_finished(instance);
     }
 
@@ -196,5 +203,17 @@ pub const NavigationTransition = struct {
     pub const promise_returning = .{
         "get_committed",
         "get_finished",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_navigationType = @hasDecl(NavigationTransitionImpl, "get_navigationType"),
+        .get_from = @hasDecl(NavigationTransitionImpl, "get_from"),
+        .get_to = @hasDecl(NavigationTransitionImpl, "get_to"),
+        .get_committed = @hasDecl(NavigationTransitionImpl, "get_committed"),
+        .get_finished = @hasDecl(NavigationTransitionImpl, "get_finished"),
     };
 };

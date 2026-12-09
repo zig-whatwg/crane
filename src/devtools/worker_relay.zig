@@ -100,11 +100,12 @@ pub const WorkerDoor = struct {
     /// before the devtools thread has made the worker's target. Fixed at
     /// `create`.
     browser_token: u64,
-    /// The context's one interception job counter (ruling cdp2-2 (C)): the
-    /// page's requests and every worker's take their jobs from it, so the
-    /// ids run on across them as Chrome's do (probe7: interception-job-1..9
-    /// for a page and its dedicated worker in turn).
-    next_job: std.atomic.Value(u64) = .init(1),
+    /// The server's browser sessions' Fetch.enable, its one interception job
+    /// counter and its token source (fetch_interception.BrowserFetch;
+    /// [ruling cdp2-9]): the page's requests and every worker's take their
+    /// jobs from it, so the ids run on across them and across browser
+    /// contexts, as Chrome's process-wide counter does. A reference.
+    browser_fetch: *fetch_interception.BrowserFetch,
     /// How many page sessions have Fetch enabled (`page_fetch`'s length),
     /// read without the lock: a fetch on the Browser's thread or a worker's
     /// takes no lock while none has (the fetch path's cost).
@@ -129,8 +130,8 @@ pub const WorkerDoor = struct {
     /// threads for theirs (worker_fetch_observer.zig), written by a session's
     /// Fetch.enable, Fetch.disable and end. The list is this allocator's.
     page_fetch: std.ArrayListUnmanaged(fetch_interception.PageInterceptor) = .empty,
-    /// The dedicated workers' relays while they run, each a reference: where
-    /// a page session's decision finds the worker that holds its request,
+    /// The workers' relays while they run, each a reference: where a page or
+    /// browser session's decision finds the worker that holds its request,
     /// and where its holds are let go when its entry goes - from whichever
     /// thread removes it (`relays` gives the relay back at its `ending`, or
     /// at `close`).
@@ -150,9 +151,10 @@ pub const WorkerDoor = struct {
     /// cdpworker1-14). Keys OWNED.
     origin_waiters: std.StringHashMapUnmanaged(u32) = .empty,
 
-    pub fn create(allocator: Allocator, sink: EventSink, browser_token: u64) Allocator.Error!*WorkerDoor {
+    /// A door that holds `browser_fetch` (retained).
+    pub fn create(allocator: Allocator, sink: EventSink, browser_token: u64, browser_fetch: *fetch_interception.BrowserFetch) Allocator.Error!*WorkerDoor {
         const self = try allocator.create(WorkerDoor);
-        self.* = .{ .allocator = allocator, .sink = sink, .browser_token = browser_token };
+        self.* = .{ .allocator = allocator, .sink = sink, .browser_token = browser_token, .browser_fetch = browser_fetch.retain() };
         return self;
     }
 
@@ -174,7 +176,9 @@ pub const WorkerDoor = struct {
         // reference goes.
         invariant.assert(self.relays.items.len == 0, @src());
         self.relays.deinit(self.allocator);
+        const browser_fetch = self.browser_fetch;
         self.allocator.destroy(self);
+        browser_fetch.release();
     }
 
     pub fn lock(self: *WorkerDoor) void {
@@ -226,7 +230,18 @@ pub const WorkerDoor = struct {
         return list;
     }
 
-    /// What `tabRelays` returned, given back.
+    /// Any thread: every relay that runs now, each retained for the caller,
+    /// who gives them back with `freeTabRelays`.
+    pub fn allRelays(self: *WorkerDoor) Allocator.Error![]const *WorkerRelay {
+        self.lock();
+        defer self.unlock();
+        if (self.relays.items.len == 0) return &.{};
+        const list = try self.allocator.alloc(*WorkerRelay, self.relays.items.len);
+        for (self.relays.items, list) |relay, *slot| slot.* = relay.retain();
+        return list;
+    }
+
+    /// What `tabRelays` or `allRelays` returned, given back.
     pub fn freeTabRelays(self: *WorkerDoor, list: []const *WorkerRelay) void {
         for (list) |relay| relay.release();
         if (list.len > 0) self.allocator.free(list);
@@ -341,13 +356,24 @@ pub const WorkerDoor = struct {
         }
         relay.id = self.next_id;
         self.next_id += 1;
-        // A dedicated worker's requests may be held for its page's sessions
-        // (F3c2b): it is found here while it runs. No memory: it holds none.
-        if (opening.kind == .dedicated) {
-            if (self.relays.append(self.allocator, relay.retain())) |_| {
-                relay.registered = true;
-            } else |_| relay.release();
-        }
+        // Its target's id, made here on its own thread: its first request can
+        // pause before the devtools thread has made the target (lesson
+        // architecture-a-workers-first-request-can-come-before-its-devtools-
+        // target-exists), and addWorker adopts it.
+        relay.target_id = self.browser_fetch.freshToken();
+        // Chrome's factory rule: the browser sessions whose Fetch was enabled
+        // before this opened reach its requests (fetch_interception.
+        // BrowserFetch); noted under the list's lock (the door's, then the
+        // list's: the lock order).
+        self.browser_fetch.lock();
+        relay.fetch_clock = self.browser_fetch.clockLocked();
+        self.browser_fetch.unlock();
+        // Its requests may be held for its page's sessions (F3c2b) or the
+        // browser sessions (F3c2c): it is found here while it runs. No memory:
+        // it holds none for them.
+        if (self.relays.append(self.allocator, relay.retain())) |_| {
+            relay.registered = true;
+        } else |_| relay.release();
         // The worker's requests report to its sessions from now on, on this
         // thread (F3c1): its agent's own observer is the relay's.
         if (opening.fetches) |fetches| {
@@ -374,7 +400,9 @@ pub const WorkerRelay = struct {
     id: u64 = 0,
     kind: inspection.Kind,
     tab: u64,
-    /// A dedicated worker's frame (Chrome's parentFrameId).
+    /// A dedicated worker's frame (Chrome's parentFrameId), or a shared
+    /// worker's creator's frame, which its script's held request names
+    /// (worker_fetch_observer frameIdOf).
     frame: u64,
     parent: u64,
     /// The URL the worker was made with. OWNED.
@@ -400,19 +428,26 @@ pub const WorkerRelay = struct {
     /// worker's thread only.
     overrides: ?inspection.Overrides,
     /// Its target's id (the frameId of its held requests' Fetch.requestPaused,
-    /// as Chrome sends: result-chrome-5.txt). Written once by the devtools
-    /// thread as it makes the target (Server.addWorker), before any session
-    /// can enable Fetch on it; read by the worker's thread under the holds'
-    /// lock, after a session's Fetch.enable took that lock.
+    /// as Chrome sends: result-chrome-5.txt), made by its door as it opens,
+    /// before the worker's thread has the relay; the devtools thread's target
+    /// takes it (Server.addWorker).
     target_id: ?ids.Token = null,
     /// Its sessions' Fetch patterns and held requests (F3c2a): any thread,
     /// under its table's lock (worker_fetch_observer.zig).
     holds: worker_fetch_observer.Holds = .{},
-    /// A dedicated worker's relay its door registered as it opened
-    /// (WorkerDoor.relays): only then are its requests held for its page's
-    /// sessions, where a decision or a letGo can find them. Written before
-    /// the worker's thread has the relay.
+    /// Its door registered it as it opened (WorkerDoor.relays): only then are
+    /// its requests held for its page's or the browser sessions, where a
+    /// decision or a letGo can find them. Written before the worker's thread
+    /// has the relay.
     registered: bool = false,
+    /// The browser sessions' clock as it opened (fetch_interception.
+    /// BrowserFetch): the entries enabled before it reach its requests.
+    /// Written before the worker's thread has the relay, and - a dedicated
+    /// worker's - again when a session on its page enables or disables Fetch
+    /// (fetch_interception.remakeFactories, Chrome's DedicatedWorkerHosts-
+    /// ForDocument::UpdateSubresourceLoaderFactories; probe11 D2): under the
+    /// browser sessions' list's lock, which every read holds.
+    fetch_clock: u64 = 0,
 
     // The worker's thread only.
 
@@ -711,7 +746,9 @@ test "a door that is closed opens no relay and holds nothing" {
         }
     };
     var sink: Sink = .{};
-    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE);
+    const browser_fetch = try fetch_interception.BrowserFetch.create(std.testing.allocator, 0xC0FFEE);
+    defer browser_fetch.release();
+    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE, browser_fetch);
     defer door.release();
     const owner = try runtime.TaskSink.create(std.testing.allocator);
     defer owner.release();
@@ -739,29 +776,43 @@ test "a door that is closed opens no relay and holds nothing" {
     try std.testing.expectEqual(@as(usize, 3), sink.posts);
 }
 
-test "a dedicated relay still running when its door closes is given back by the close, and its ending after finds nothing to give back (F3c2b)" {
+test "relays still running when their door closes are given back by the close, and their endings after find nothing to give back; each made its target id and noted the browser sessions' clock as it opened (F3c2b, F3c2c)" {
     const Sink = struct {
         fn post(_: *anyopaque, event: WorkerEvent) void {
             event.drop(std.testing.allocator);
         }
     };
     var sink: u8 = 0;
-    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE);
+    const browser_fetch = try fetch_interception.BrowserFetch.create(std.testing.allocator, 0xC0FFEE);
+    defer browser_fetch.release();
+    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE, browser_fetch);
     defer door.release();
     const owner = try runtime.TaskSink.create(std.testing.allocator);
     defer owner.release();
     const link = try html.WorkerLink.create(std.testing.allocator, owner);
     defer link.release();
     const opened = door.htmlDoor().vtable.open(door, .{ .kind = .dedicated, .script_url = "https://a.test/w.js", .tab = 7, .parent = 0, .link = link }).?;
+    // A browser session's enable between the two openings: it reaches the
+    // second (fetch_interception.BrowserFetch's clock).
+    browser_fetch.lock();
+    browser_fetch.clock += 1;
+    browser_fetch.unlock();
     const shared = door.htmlDoor().vtable.open(door, .{ .kind = .shared, .script_url = "https://a.test/s.js", .tab = 7, .parent = 0, .link = link }).?;
-    // Only the dedicated one holds for its page's sessions.
     const found = try door.tabRelays(7);
-    try std.testing.expectEqual(@as(usize, 1), found.len);
-    try std.testing.expectEqual(@as(*anyopaque, opened.ptr), @as(*anyopaque, found[0]));
+    try std.testing.expectEqual(@as(usize, 2), found.len);
+    const first: *WorkerRelay = @ptrCast(@alignCast(opened.ptr));
+    const second: *WorkerRelay = @ptrCast(@alignCast(shared.ptr));
+    try std.testing.expect(first.fetch_clock < second.fetch_clock);
+    try std.testing.expect(first.target_id != null and second.target_id != null);
+    try std.testing.expect(!first.target_id.?.eql(second.target_id.?.slice()));
     door.freeTabRelays(found);
+    const all = try door.allRelays();
+    try std.testing.expectEqual(@as(usize, 2), all.len);
+    door.freeTabRelays(all);
 
     door.close();
     try std.testing.expectEqual(@as(usize, 0), (try door.tabRelays(7)).len);
+    try std.testing.expectEqual(@as(usize, 0), (try door.allRelays()).len);
     opened.ending();
     opened.release();
     shared.ending();
@@ -800,7 +851,9 @@ test "terminating a worker - on another thread, as its owner or the Browser's en
         }
     };
     var sink: u8 = 0;
-    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE);
+    const browser_fetch = try fetch_interception.BrowserFetch.create(std.testing.allocator, 0xC0FFEE);
+    defer browser_fetch.release();
+    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE, browser_fetch);
     defer door.release();
     const owner = try runtime.TaskSink.create(std.testing.allocator);
     defer owner.release();
@@ -828,4 +881,69 @@ test "terminating a worker - on another thread, as its owner or the Browser's en
 
     opened.ending();
     opened.release();
+}
+
+test "a hold its fetch drops as its worker closes - before the terminate listener noted the browser sessions' holds - is noted for its browser session: a later decision on it answers ok, whichever thread got there first (F3c2c Q2)" {
+    const observer = @import("fetch").network.observer;
+    const outbound = @import("outbound.zig");
+    const Sink = struct {
+        fn post(_: *anyopaque, event: WorkerEvent) void {
+            event.drop(std.testing.allocator);
+        }
+    };
+    const Never = struct {
+        fn resumed(_: *anyopaque, _: *const observer.Decision) void {
+            invariant.fail(@src(), "a hold its fetch dropped is never resumed");
+        }
+    };
+    var sink: u8 = 0;
+    const browser_fetch = try fetch_interception.BrowserFetch.create(std.testing.allocator, 0xC0FFEE);
+    defer browser_fetch.release();
+    const out = try outbound.Outbound.create(std.testing.allocator);
+    defer out.release();
+    const session_link = try outbound.SessionLink.create(std.testing.allocator, out, "");
+    defer session_link.release();
+    // The browser session: compared, never dereferenced here.
+    var session: u8 = 0;
+    fetch_interception.enableBrowser(browser_fetch, &session, session_link, std.testing.allocator, try std.testing.allocator.alloc(fetch_domain.Pattern, 0), false);
+    defer fetch_interception.disableBrowser(browser_fetch, &.{}, &.{}, &session);
+    const door = try WorkerDoor.create(std.testing.allocator, .{ .context = &sink, .post = Sink.post }, 0xC0FFEE, browser_fetch);
+    defer door.release();
+    const owner = try runtime.TaskSink.create(std.testing.allocator);
+    defer owner.release();
+    const link = try html.WorkerLink.create(std.testing.allocator, owner);
+    defer link.release();
+    const opened = door.htmlDoor().vtable.open(door, .{ .kind = .shared, .script_url = "https://a.test/shared.js", .tab = 0, .parent = 0, .link = link }).?;
+    defer {
+        opened.ending();
+        opened.release();
+    }
+    const relay: *WorkerRelay = @ptrCast(@alignCast(opened.ptr));
+
+    // Its script's request, held for the browser session as job 5.
+    var held: u8 = 0;
+    relay.holds.table.lock();
+    try std.testing.expect(relay.holds.table.putLocked(relay.allocator, 5, .{
+        .interception = .{ .context = &held, .resume_fn = Never.resumed, .request_id = 9, .any_thread = false },
+        .holder = &session,
+        .hop = 0,
+        .response_stage_requested = false,
+    }));
+    relay.holds.table.unlock();
+    // Target.closeTarget: WorkerLink.terminate sets the closing flag first.
+    // The worker's thread sees it and cancels its script's fetch - the
+    // network lets go of the hold - before the terminate listener runs.
+    try std.testing.expect(link.requestClose());
+    worker_fetch_observer.observerFor(relay).interception_dropped.?(relay, 9);
+    try std.testing.expectEqual(@as(usize, 0), relay.holds.table.paused.count());
+
+    // Chrome answers a later decision on it ok ([ruling cdp2-9] Q2).
+    const doors = [_]*WorkerDoor{door};
+    switch (fetch_interception.decideBrowser(browser_fetch, &doors, &.{}, &session, "interception-job-5.0", .{ .@"continue" = .{} }, null)) {
+        .ok => {},
+        .failed => |f| {
+            std.debug.print("the decision on the dropped hold answered {d} '{s}', not ok\n", .{ @backingInt(f.code), f.message });
+            return error.DecisionNotOk;
+        },
+    }
 }

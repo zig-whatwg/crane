@@ -36,8 +36,9 @@ pub const FontFace = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FontFace", implemented, .{
             .{ "family", "get_family", "set_family" },
             .{ "style", "get_style", "set_style" },
             .{ "weight", "get_weight", "set_weight" },
@@ -55,12 +56,13 @@ pub const FontFace = struct {
             .{ "variations", "get_variations", null },
             .{ "palettes", "get_palettes", null },
             .{ "width", "get_width", "set_width" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "load", "call_load", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -71,7 +73,7 @@ pub const FontFace = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("FontFace", implemented, .{
             .{ "family", "get_family", "set_family" },
             .{ "style", "get_style", "set_style" },
             .{ "weight", "get_weight", "set_weight" },
@@ -89,12 +91,12 @@ pub const FontFace = struct {
             .{ "variations", "get_variations", null },
             .{ "palettes", "get_palettes", null },
             .{ "width", "get_width", "set_width" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FontFace", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -106,38 +108,38 @@ pub const FontFace = struct {
     );
 
     const delegates = .{
-        .get_ascentOverride = &get_ascentOverride,
-        .get_descentOverride = &get_descentOverride,
-        .get_display = &get_display,
-        .get_family = &get_family,
-        .get_featureSettings = &get_featureSettings,
-        .get_features = &get_features,
-        .get_lineGapOverride = &get_lineGapOverride,
-        .get_loaded = &get_loaded,
-        .get_palettes = &get_palettes,
-        .get_status = &get_status,
-        .get_stretch = &get_stretch,
-        .get_style = &get_style,
-        .get_unicodeRange = &get_unicodeRange,
-        .get_variationSettings = &get_variationSettings,
-        .get_variations = &get_variations,
-        .get_weight = &get_weight,
-        .get_width = &get_width,
+        .get_ascentOverride = if (implemented.get_ascentOverride) &get_ascentOverride else null,
+        .get_descentOverride = if (implemented.get_descentOverride) &get_descentOverride else null,
+        .get_display = if (implemented.get_display) &get_display else null,
+        .get_family = if (implemented.get_family) &get_family else null,
+        .get_featureSettings = if (implemented.get_featureSettings) &get_featureSettings else null,
+        .get_features = if (implemented.get_features) &get_features else null,
+        .get_lineGapOverride = if (implemented.get_lineGapOverride) &get_lineGapOverride else null,
+        .get_loaded = if (implemented.get_loaded) &get_loaded else null,
+        .get_palettes = if (implemented.get_palettes) &get_palettes else null,
+        .get_status = if (implemented.get_status) &get_status else null,
+        .get_stretch = if (implemented.get_stretch) &get_stretch else null,
+        .get_style = if (implemented.get_style) &get_style else null,
+        .get_unicodeRange = if (implemented.get_unicodeRange) &get_unicodeRange else null,
+        .get_variationSettings = if (implemented.get_variationSettings) &get_variationSettings else null,
+        .get_variations = if (implemented.get_variations) &get_variations else null,
+        .get_weight = if (implemented.get_weight) &get_weight else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_ascentOverride = &set_ascentOverride,
-        .set_descentOverride = &set_descentOverride,
-        .set_display = &set_display,
-        .set_family = &set_family,
-        .set_featureSettings = &set_featureSettings,
-        .set_lineGapOverride = &set_lineGapOverride,
-        .set_stretch = &set_stretch,
-        .set_style = &set_style,
-        .set_unicodeRange = &set_unicodeRange,
-        .set_variationSettings = &set_variationSettings,
-        .set_weight = &set_weight,
-        .set_width = &set_width,
+        .set_ascentOverride = if (implemented.set_ascentOverride) &set_ascentOverride else null,
+        .set_descentOverride = if (implemented.set_descentOverride) &set_descentOverride else null,
+        .set_display = if (implemented.set_display) &set_display else null,
+        .set_family = if (implemented.set_family) &set_family else null,
+        .set_featureSettings = if (implemented.set_featureSettings) &set_featureSettings else null,
+        .set_lineGapOverride = if (implemented.set_lineGapOverride) &set_lineGapOverride else null,
+        .set_stretch = if (implemented.set_stretch) &set_stretch else null,
+        .set_style = if (implemented.set_style) &set_style else null,
+        .set_unicodeRange = if (implemented.set_unicodeRange) &set_unicodeRange else null,
+        .set_variationSettings = if (implemented.set_variationSettings) &set_variationSettings else null,
+        .set_weight = if (implemented.set_weight) &set_weight else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
-        .call_load = &call_load,
+        .call_load = if (implemented.call_load) &call_load else null,
 
         .deinit = &deinit,
     };
@@ -233,6 +235,7 @@ pub const FontFace = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, family: CSSOMString, source: CSSOMStringOrBufferSource, descriptors: webidl.Opt(FontFaceDescriptors)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("FontFaceImpl declares no call_constructor: FontFace's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(FontFaceImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -250,122 +253,152 @@ pub const FontFace = struct {
     }
 
     pub fn get_family(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_family) @compileError("FontFaceImpl declares no get_family: FontFace.family is not implemented");
         return try FontFaceImpl.get_family(instance);
     }
 
     pub fn set_family(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_family) @compileError("FontFaceImpl declares no set_family: FontFace.family is not implemented");
         try FontFaceImpl.set_family(instance, value);
     }
 
     pub fn get_style(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_style) @compileError("FontFaceImpl declares no get_style: FontFace.style is not implemented");
         return try FontFaceImpl.get_style(instance);
     }
 
     pub fn set_style(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_style) @compileError("FontFaceImpl declares no set_style: FontFace.style is not implemented");
         try FontFaceImpl.set_style(instance, value);
     }
 
     pub fn get_weight(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_weight) @compileError("FontFaceImpl declares no get_weight: FontFace.weight is not implemented");
         return try FontFaceImpl.get_weight(instance);
     }
 
     pub fn set_weight(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_weight) @compileError("FontFaceImpl declares no set_weight: FontFace.weight is not implemented");
         try FontFaceImpl.set_weight(instance, value);
     }
 
     pub fn get_stretch(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_stretch) @compileError("FontFaceImpl declares no get_stretch: FontFace.stretch is not implemented");
         return try FontFaceImpl.get_stretch(instance);
     }
 
     pub fn set_stretch(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_stretch) @compileError("FontFaceImpl declares no set_stretch: FontFace.stretch is not implemented");
         try FontFaceImpl.set_stretch(instance, value);
     }
 
     pub fn get_unicodeRange(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_unicodeRange) @compileError("FontFaceImpl declares no get_unicodeRange: FontFace.unicodeRange is not implemented");
         return try FontFaceImpl.get_unicodeRange(instance);
     }
 
     pub fn set_unicodeRange(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_unicodeRange) @compileError("FontFaceImpl declares no set_unicodeRange: FontFace.unicodeRange is not implemented");
         try FontFaceImpl.set_unicodeRange(instance, value);
     }
 
     pub fn get_featureSettings(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_featureSettings) @compileError("FontFaceImpl declares no get_featureSettings: FontFace.featureSettings is not implemented");
         return try FontFaceImpl.get_featureSettings(instance);
     }
 
     pub fn set_featureSettings(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_featureSettings) @compileError("FontFaceImpl declares no set_featureSettings: FontFace.featureSettings is not implemented");
         try FontFaceImpl.set_featureSettings(instance, value);
     }
 
     pub fn get_variationSettings(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_variationSettings) @compileError("FontFaceImpl declares no get_variationSettings: FontFace.variationSettings is not implemented");
         return try FontFaceImpl.get_variationSettings(instance);
     }
 
     pub fn set_variationSettings(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_variationSettings) @compileError("FontFaceImpl declares no set_variationSettings: FontFace.variationSettings is not implemented");
         try FontFaceImpl.set_variationSettings(instance, value);
     }
 
     pub fn get_display(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_display) @compileError("FontFaceImpl declares no get_display: FontFace.display is not implemented");
         return try FontFaceImpl.get_display(instance);
     }
 
     pub fn set_display(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_display) @compileError("FontFaceImpl declares no set_display: FontFace.display is not implemented");
         try FontFaceImpl.set_display(instance, value);
     }
 
     pub fn get_ascentOverride(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_ascentOverride) @compileError("FontFaceImpl declares no get_ascentOverride: FontFace.ascentOverride is not implemented");
         return try FontFaceImpl.get_ascentOverride(instance);
     }
 
     pub fn set_ascentOverride(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_ascentOverride) @compileError("FontFaceImpl declares no set_ascentOverride: FontFace.ascentOverride is not implemented");
         try FontFaceImpl.set_ascentOverride(instance, value);
     }
 
     pub fn get_descentOverride(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_descentOverride) @compileError("FontFaceImpl declares no get_descentOverride: FontFace.descentOverride is not implemented");
         return try FontFaceImpl.get_descentOverride(instance);
     }
 
     pub fn set_descentOverride(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_descentOverride) @compileError("FontFaceImpl declares no set_descentOverride: FontFace.descentOverride is not implemented");
         try FontFaceImpl.set_descentOverride(instance, value);
     }
 
     pub fn get_lineGapOverride(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_lineGapOverride) @compileError("FontFaceImpl declares no get_lineGapOverride: FontFace.lineGapOverride is not implemented");
         return try FontFaceImpl.get_lineGapOverride(instance);
     }
 
     pub fn set_lineGapOverride(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_lineGapOverride) @compileError("FontFaceImpl declares no set_lineGapOverride: FontFace.lineGapOverride is not implemented");
         try FontFaceImpl.set_lineGapOverride(instance, value);
     }
 
     pub fn get_status(instance: *runtime.Instance) anyerror!FontFaceLoadStatus {
+        if (comptime !implemented.get_status) @compileError("FontFaceImpl declares no get_status: FontFace.status is not implemented");
         return try FontFaceImpl.get_status(instance);
     }
 
     pub fn get_loaded(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_loaded) @compileError("FontFaceImpl declares no get_loaded: FontFace.loaded is not implemented");
         return try FontFaceImpl.get_loaded(instance);
     }
 
     pub fn get_features(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_features) @compileError("FontFaceImpl declares no get_features: FontFace.features is not implemented");
         return try FontFaceImpl.get_features(instance);
     }
 
     pub fn get_variations(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_variations) @compileError("FontFaceImpl declares no get_variations: FontFace.variations is not implemented");
         return try FontFaceImpl.get_variations(instance);
     }
 
     pub fn get_palettes(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_palettes) @compileError("FontFaceImpl declares no get_palettes: FontFace.palettes is not implemented");
         return try FontFaceImpl.get_palettes(instance);
     }
 
     pub fn get_width(instance: *runtime.Instance) anyerror!CSSOMString {
+        if (comptime !implemented.get_width) @compileError("FontFaceImpl declares no get_width: FontFace.width is not implemented");
         return try FontFaceImpl.get_width(instance);
     }
 
     pub fn set_width(instance: *runtime.Instance, value: CSSOMString) anyerror!void {
+        if (comptime !implemented.set_width) @compileError("FontFaceImpl declares no set_width: FontFace.width is not implemented");
         try FontFaceImpl.set_width(instance, value);
     }
 
     pub fn call_load(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_load) @compileError("FontFaceImpl declares no call_load: FontFace.load is not implemented");
         return try FontFaceImpl.call_load(instance);
     }
 
@@ -375,5 +408,43 @@ pub const FontFace = struct {
     pub const promise_returning = .{
         "get_loaded",
         "call_load",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_family = @hasDecl(FontFaceImpl, "get_family"),
+        .set_family = @hasDecl(FontFaceImpl, "set_family"),
+        .get_style = @hasDecl(FontFaceImpl, "get_style"),
+        .set_style = @hasDecl(FontFaceImpl, "set_style"),
+        .get_weight = @hasDecl(FontFaceImpl, "get_weight"),
+        .set_weight = @hasDecl(FontFaceImpl, "set_weight"),
+        .get_stretch = @hasDecl(FontFaceImpl, "get_stretch"),
+        .set_stretch = @hasDecl(FontFaceImpl, "set_stretch"),
+        .get_unicodeRange = @hasDecl(FontFaceImpl, "get_unicodeRange"),
+        .set_unicodeRange = @hasDecl(FontFaceImpl, "set_unicodeRange"),
+        .get_featureSettings = @hasDecl(FontFaceImpl, "get_featureSettings"),
+        .set_featureSettings = @hasDecl(FontFaceImpl, "set_featureSettings"),
+        .get_variationSettings = @hasDecl(FontFaceImpl, "get_variationSettings"),
+        .set_variationSettings = @hasDecl(FontFaceImpl, "set_variationSettings"),
+        .get_display = @hasDecl(FontFaceImpl, "get_display"),
+        .set_display = @hasDecl(FontFaceImpl, "set_display"),
+        .get_ascentOverride = @hasDecl(FontFaceImpl, "get_ascentOverride"),
+        .set_ascentOverride = @hasDecl(FontFaceImpl, "set_ascentOverride"),
+        .get_descentOverride = @hasDecl(FontFaceImpl, "get_descentOverride"),
+        .set_descentOverride = @hasDecl(FontFaceImpl, "set_descentOverride"),
+        .get_lineGapOverride = @hasDecl(FontFaceImpl, "get_lineGapOverride"),
+        .set_lineGapOverride = @hasDecl(FontFaceImpl, "set_lineGapOverride"),
+        .get_status = @hasDecl(FontFaceImpl, "get_status"),
+        .get_loaded = @hasDecl(FontFaceImpl, "get_loaded"),
+        .get_features = @hasDecl(FontFaceImpl, "get_features"),
+        .get_variations = @hasDecl(FontFaceImpl, "get_variations"),
+        .get_palettes = @hasDecl(FontFaceImpl, "get_palettes"),
+        .get_width = @hasDecl(FontFaceImpl, "get_width"),
+        .set_width = @hasDecl(FontFaceImpl, "set_width"),
+        .call_load = @hasDecl(FontFaceImpl, "call_load"),
+        .call_constructor = @hasDecl(FontFaceImpl, "call_constructor"),
     };
 };

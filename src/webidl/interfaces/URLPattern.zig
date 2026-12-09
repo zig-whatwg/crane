@@ -33,8 +33,9 @@ pub const URLPattern = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("URLPattern", implemented, .{
             .{ "protocol", "get_protocol", null },
             .{ "username", "get_username", null },
             .{ "password", "get_password", null },
@@ -44,13 +45,14 @@ pub const URLPattern = struct {
             .{ "search", "get_search", null },
             .{ "hash", "get_hash", null },
             .{ "hasRegExpGroups", "get_hasRegExpGroups", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "test", "call_test", 0 },
             .{ "exec", "call_exec", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -62,7 +64,7 @@ pub const URLPattern = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("URLPattern", implemented, .{
             .{ "protocol", "get_protocol", null },
             .{ "username", "get_username", null },
             .{ "password", "get_password", null },
@@ -72,12 +74,12 @@ pub const URLPattern = struct {
             .{ "search", "get_search", null },
             .{ "hash", "get_hash", null },
             .{ "hasRegExpGroups", "get_hasRegExpGroups", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("URLPattern", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -89,18 +91,18 @@ pub const URLPattern = struct {
     );
 
     const delegates = .{
-        .get_hasRegExpGroups = &get_hasRegExpGroups,
-        .get_hash = &get_hash,
-        .get_hostname = &get_hostname,
-        .get_password = &get_password,
-        .get_pathname = &get_pathname,
-        .get_port = &get_port,
-        .get_protocol = &get_protocol,
-        .get_search = &get_search,
-        .get_username = &get_username,
+        .get_hasRegExpGroups = if (implemented.get_hasRegExpGroups) &get_hasRegExpGroups else null,
+        .get_hash = if (implemented.get_hash) &get_hash else null,
+        .get_hostname = if (implemented.get_hostname) &get_hostname else null,
+        .get_password = if (implemented.get_password) &get_password else null,
+        .get_pathname = if (implemented.get_pathname) &get_pathname else null,
+        .get_port = if (implemented.get_port) &get_port else null,
+        .get_protocol = if (implemented.get_protocol) &get_protocol else null,
+        .get_search = if (implemented.get_search) &get_search else null,
+        .get_username = if (implemented.get_username) &get_username else null,
 
-        .call_exec = &call_exec,
-        .call_test = &call_test,
+        .call_exec = if (implemented.call_exec) &call_exec else null,
+        .call_test = if (implemented.call_test) &call_test else null,
 
         .deinit = &deinit,
     };
@@ -221,6 +223,7 @@ pub const URLPattern = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, args: ConstructorArgs) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("URLPatternImpl declares no call_constructor: URLPattern's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(URLPatternImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -238,46 +241,78 @@ pub const URLPattern = struct {
     }
 
     pub fn get_protocol(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_protocol) @compileError("URLPatternImpl declares no get_protocol: URLPattern.protocol is not implemented");
         return try URLPatternImpl.get_protocol(instance);
     }
 
     pub fn get_username(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_username) @compileError("URLPatternImpl declares no get_username: URLPattern.username is not implemented");
         return try URLPatternImpl.get_username(instance);
     }
 
     pub fn get_password(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_password) @compileError("URLPatternImpl declares no get_password: URLPattern.password is not implemented");
         return try URLPatternImpl.get_password(instance);
     }
 
     pub fn get_hostname(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_hostname) @compileError("URLPatternImpl declares no get_hostname: URLPattern.hostname is not implemented");
         return try URLPatternImpl.get_hostname(instance);
     }
 
     pub fn get_port(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_port) @compileError("URLPatternImpl declares no get_port: URLPattern.port is not implemented");
         return try URLPatternImpl.get_port(instance);
     }
 
     pub fn get_pathname(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_pathname) @compileError("URLPatternImpl declares no get_pathname: URLPattern.pathname is not implemented");
         return try URLPatternImpl.get_pathname(instance);
     }
 
     pub fn get_search(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_search) @compileError("URLPatternImpl declares no get_search: URLPattern.search is not implemented");
         return try URLPatternImpl.get_search(instance);
     }
 
     pub fn get_hash(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_hash) @compileError("URLPatternImpl declares no get_hash: URLPattern.hash is not implemented");
         return try URLPatternImpl.get_hash(instance);
     }
 
     pub fn get_hasRegExpGroups(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_hasRegExpGroups) @compileError("URLPatternImpl declares no get_hasRegExpGroups: URLPattern.hasRegExpGroups is not implemented");
         return try URLPatternImpl.get_hasRegExpGroups(instance);
     }
 
     pub fn call_test(instance: *runtime.Instance, input: webidl.Opt(URLPatternInput), baseURL: webidl.Opt(runtime.USVString)) anyerror!bool {
+        if (comptime !implemented.call_test) @compileError("URLPatternImpl declares no call_test: URLPattern.test is not implemented");
+
         return try URLPatternImpl.call_test(instance, input, baseURL);
     }
 
     pub fn call_exec(instance: *runtime.Instance, input: webidl.Opt(URLPatternInput), baseURL: webidl.Opt(runtime.USVString)) anyerror!?URLPatternResult {
+        if (comptime !implemented.call_exec) @compileError("URLPatternImpl declares no call_exec: URLPattern.exec is not implemented");
+
         return try URLPatternImpl.call_exec(instance, input, baseURL);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_protocol = @hasDecl(URLPatternImpl, "get_protocol"),
+        .get_username = @hasDecl(URLPatternImpl, "get_username"),
+        .get_password = @hasDecl(URLPatternImpl, "get_password"),
+        .get_hostname = @hasDecl(URLPatternImpl, "get_hostname"),
+        .get_port = @hasDecl(URLPatternImpl, "get_port"),
+        .get_pathname = @hasDecl(URLPatternImpl, "get_pathname"),
+        .get_search = @hasDecl(URLPatternImpl, "get_search"),
+        .get_hash = @hasDecl(URLPatternImpl, "get_hash"),
+        .get_hasRegExpGroups = @hasDecl(URLPatternImpl, "get_hasRegExpGroups"),
+        .call_test = @hasDecl(URLPatternImpl, "call_test"),
+        .call_exec = @hasDecl(URLPatternImpl, "call_exec"),
+        .call_constructor = @hasDecl(URLPatternImpl, "call_constructor"),
+    };
 };

@@ -99,8 +99,9 @@ pub const HTMLTextAreaElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLTextAreaElement", implemented, .{
             .{ "autocomplete", "get_autocomplete", "set_autocomplete" },
             .{ "cols", "get_cols", "set_cols" },
             .{ "dirName", "get_dirName", "set_dirName" },
@@ -125,17 +126,18 @@ pub const HTMLTextAreaElement = struct {
             .{ "selectionStart", "get_selectionStart", "set_selectionStart" },
             .{ "selectionEnd", "get_selectionEnd", "set_selectionEnd" },
             .{ "selectionDirection", "get_selectionDirection", "set_selectionDirection" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "checkValidity", "call_checkValidity", 0 },
             .{ "reportValidity", "call_reportValidity", 0 },
             .{ "setCustomValidity", "call_setCustomValidity", 1 },
             .{ "select", "call_select", 0 },
             .{ "setRangeText", "call_setRangeText", 1 },
             .{ "setSelectionRange", "call_setSelectionRange", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -268,7 +270,7 @@ pub const HTMLTextAreaElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLTextAreaElement", implemented, .{
             .{ "autocomplete", "get_autocomplete", "set_autocomplete" },
             .{ "cols", "get_cols", "set_cols" },
             .{ "dirName", "get_dirName", "set_dirName" },
@@ -293,12 +295,12 @@ pub const HTMLTextAreaElement = struct {
             .{ "selectionStart", "get_selectionStart", "set_selectionStart" },
             .{ "selectionEnd", "get_selectionEnd", "set_selectionEnd" },
             .{ "selectionDirection", "get_selectionDirection", "set_selectionDirection" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLTextAreaElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -315,55 +317,55 @@ pub const HTMLTextAreaElement = struct {
     );
 
     const delegates = .{
-        .get_autocomplete = &get_autocomplete,
-        .get_cols = &get_cols,
-        .get_defaultValue = &get_defaultValue,
-        .get_dirName = &get_dirName,
-        .get_disabled = &get_disabled,
-        .get_form = &get_form,
-        .get_labels = &get_labels,
-        .get_maxLength = &get_maxLength,
-        .get_minLength = &get_minLength,
-        .get_name = &get_name,
-        .get_placeholder = &get_placeholder,
-        .get_readOnly = &get_readOnly,
-        .get_required = &get_required,
-        .get_rows = &get_rows,
-        .get_selectionDirection = &get_selectionDirection,
-        .get_selectionEnd = &get_selectionEnd,
-        .get_selectionStart = &get_selectionStart,
-        .get_textLength = &get_textLength,
-        .get_type = &get_type,
-        .get_validationMessage = &get_validationMessage,
-        .get_validity = &get_validity,
-        .get_value = &get_value,
-        .get_willValidate = &get_willValidate,
-        .get_wrap = &get_wrap,
+        .get_autocomplete = if (implemented.get_autocomplete) &get_autocomplete else null,
+        .get_cols = if (implemented.get_cols) &get_cols else null,
+        .get_defaultValue = if (implemented.get_defaultValue) &get_defaultValue else null,
+        .get_dirName = if (implemented.get_dirName) &get_dirName else null,
+        .get_disabled = if (implemented.get_disabled) &get_disabled else null,
+        .get_form = if (implemented.get_form) &get_form else null,
+        .get_labels = if (implemented.get_labels) &get_labels else null,
+        .get_maxLength = if (implemented.get_maxLength) &get_maxLength else null,
+        .get_minLength = if (implemented.get_minLength) &get_minLength else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_placeholder = if (implemented.get_placeholder) &get_placeholder else null,
+        .get_readOnly = if (implemented.get_readOnly) &get_readOnly else null,
+        .get_required = if (implemented.get_required) &get_required else null,
+        .get_rows = if (implemented.get_rows) &get_rows else null,
+        .get_selectionDirection = if (implemented.get_selectionDirection) &get_selectionDirection else null,
+        .get_selectionEnd = if (implemented.get_selectionEnd) &get_selectionEnd else null,
+        .get_selectionStart = if (implemented.get_selectionStart) &get_selectionStart else null,
+        .get_textLength = if (implemented.get_textLength) &get_textLength else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_validationMessage = if (implemented.get_validationMessage) &get_validationMessage else null,
+        .get_validity = if (implemented.get_validity) &get_validity else null,
+        .get_value = if (implemented.get_value) &get_value else null,
+        .get_willValidate = if (implemented.get_willValidate) &get_willValidate else null,
+        .get_wrap = if (implemented.get_wrap) &get_wrap else null,
 
-        .set_autocomplete = &set_autocomplete,
-        .set_cols = &set_cols,
-        .set_defaultValue = &set_defaultValue,
-        .set_dirName = &set_dirName,
-        .set_disabled = &set_disabled,
-        .set_maxLength = &set_maxLength,
-        .set_minLength = &set_minLength,
-        .set_name = &set_name,
-        .set_placeholder = &set_placeholder,
-        .set_readOnly = &set_readOnly,
-        .set_required = &set_required,
-        .set_rows = &set_rows,
-        .set_selectionDirection = &set_selectionDirection,
-        .set_selectionEnd = &set_selectionEnd,
-        .set_selectionStart = &set_selectionStart,
-        .set_value = &set_value,
-        .set_wrap = &set_wrap,
+        .set_autocomplete = if (implemented.set_autocomplete) &set_autocomplete else null,
+        .set_cols = if (implemented.set_cols) &set_cols else null,
+        .set_defaultValue = if (implemented.set_defaultValue) &set_defaultValue else null,
+        .set_dirName = if (implemented.set_dirName) &set_dirName else null,
+        .set_disabled = if (implemented.set_disabled) &set_disabled else null,
+        .set_maxLength = if (implemented.set_maxLength) &set_maxLength else null,
+        .set_minLength = if (implemented.set_minLength) &set_minLength else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_placeholder = if (implemented.set_placeholder) &set_placeholder else null,
+        .set_readOnly = if (implemented.set_readOnly) &set_readOnly else null,
+        .set_required = if (implemented.set_required) &set_required else null,
+        .set_rows = if (implemented.set_rows) &set_rows else null,
+        .set_selectionDirection = if (implemented.set_selectionDirection) &set_selectionDirection else null,
+        .set_selectionEnd = if (implemented.set_selectionEnd) &set_selectionEnd else null,
+        .set_selectionStart = if (implemented.set_selectionStart) &set_selectionStart else null,
+        .set_value = if (implemented.set_value) &set_value else null,
+        .set_wrap = if (implemented.set_wrap) &set_wrap else null,
 
-        .call_checkValidity = &call_checkValidity,
-        .call_reportValidity = &call_reportValidity,
-        .call_select = &call_select,
-        .call_setCustomValidity = &call_setCustomValidity,
-        .call_setRangeText = &call_setRangeText,
-        .call_setSelectionRange = &call_setSelectionRange,
+        .call_checkValidity = if (implemented.call_checkValidity) &call_checkValidity else null,
+        .call_reportValidity = if (implemented.call_reportValidity) &call_reportValidity else null,
+        .call_select = if (implemented.call_select) &call_select else null,
+        .call_setCustomValidity = if (implemented.call_setCustomValidity) &call_setCustomValidity else null,
+        .call_setRangeText = if (implemented.call_setRangeText) &call_setRangeText else null,
+        .call_setSelectionRange = if (implemented.call_setSelectionRange) &call_setSelectionRange else null,
 
         .deinit = &deinit,
     };
@@ -461,6 +463,7 @@ pub const HTMLTextAreaElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLTextAreaElementImpl declares no call_constructor: HTMLTextAreaElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLTextAreaElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -481,6 +484,7 @@ pub const HTMLTextAreaElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_autocomplete(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_autocomplete) @compileError("HTMLTextAreaElementImpl declares no get_autocomplete: HTMLTextAreaElement.autocomplete is not implemented");
         return try HTMLTextAreaElementImpl.get_autocomplete(instance);
     }
 
@@ -543,6 +547,7 @@ pub const HTMLTextAreaElement = struct {
     }
 
     pub fn get_form(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_form) @compileError("HTMLTextAreaElementImpl declares no get_form: HTMLTextAreaElement.form is not implemented");
         return try HTMLTextAreaElementImpl.get_form(instance);
     }
 
@@ -675,16 +680,19 @@ pub const HTMLTextAreaElement = struct {
     }
 
     pub fn get_type(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_type) @compileError("HTMLTextAreaElementImpl declares no get_type: HTMLTextAreaElement.type is not implemented");
         return try HTMLTextAreaElementImpl.get_type(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_defaultValue(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_defaultValue) @compileError("HTMLTextAreaElementImpl declares no get_defaultValue: HTMLTextAreaElement.defaultValue is not implemented");
         return try HTMLTextAreaElementImpl.get_defaultValue(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_defaultValue(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_defaultValue) @compileError("HTMLTextAreaElementImpl declares no set_defaultValue: HTMLTextAreaElement.defaultValue is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -694,79 +702,101 @@ pub const HTMLTextAreaElement = struct {
 
     /// Extended attributes: [LegacyNullToEmptyString]
     pub fn get_value(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_value) @compileError("HTMLTextAreaElementImpl declares no get_value: HTMLTextAreaElement.value is not implemented");
         return try HTMLTextAreaElementImpl.get_value(instance);
     }
 
     /// Extended attributes: [LegacyNullToEmptyString]
     pub fn set_value(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_value) @compileError("HTMLTextAreaElementImpl declares no set_value: HTMLTextAreaElement.value is not implemented");
         try HTMLTextAreaElementImpl.set_value(instance, value);
     }
 
     pub fn get_textLength(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_textLength) @compileError("HTMLTextAreaElementImpl declares no get_textLength: HTMLTextAreaElement.textLength is not implemented");
         return try HTMLTextAreaElementImpl.get_textLength(instance);
     }
 
     pub fn get_willValidate(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_willValidate) @compileError("HTMLTextAreaElementImpl declares no get_willValidate: HTMLTextAreaElement.willValidate is not implemented");
         return try HTMLTextAreaElementImpl.get_willValidate(instance);
     }
 
     pub fn get_validity(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_validity) @compileError("HTMLTextAreaElementImpl declares no get_validity: HTMLTextAreaElement.validity is not implemented");
         return try HTMLTextAreaElementImpl.get_validity(instance);
     }
 
     pub fn get_validationMessage(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_validationMessage) @compileError("HTMLTextAreaElementImpl declares no get_validationMessage: HTMLTextAreaElement.validationMessage is not implemented");
         return try HTMLTextAreaElementImpl.get_validationMessage(instance);
     }
 
     pub fn get_labels(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_labels) @compileError("HTMLTextAreaElementImpl declares no get_labels: HTMLTextAreaElement.labels is not implemented");
         return try HTMLTextAreaElementImpl.get_labels(instance);
     }
 
     pub fn get_selectionStart(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_selectionStart) @compileError("HTMLTextAreaElementImpl declares no get_selectionStart: HTMLTextAreaElement.selectionStart is not implemented");
         return try HTMLTextAreaElementImpl.get_selectionStart(instance);
     }
 
     pub fn set_selectionStart(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_selectionStart) @compileError("HTMLTextAreaElementImpl declares no set_selectionStart: HTMLTextAreaElement.selectionStart is not implemented");
         try HTMLTextAreaElementImpl.set_selectionStart(instance, value);
     }
 
     pub fn get_selectionEnd(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_selectionEnd) @compileError("HTMLTextAreaElementImpl declares no get_selectionEnd: HTMLTextAreaElement.selectionEnd is not implemented");
         return try HTMLTextAreaElementImpl.get_selectionEnd(instance);
     }
 
     pub fn set_selectionEnd(instance: *runtime.Instance, value: u32) anyerror!void {
+        if (comptime !implemented.set_selectionEnd) @compileError("HTMLTextAreaElementImpl declares no set_selectionEnd: HTMLTextAreaElement.selectionEnd is not implemented");
         try HTMLTextAreaElementImpl.set_selectionEnd(instance, value);
     }
 
     pub fn get_selectionDirection(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_selectionDirection) @compileError("HTMLTextAreaElementImpl declares no get_selectionDirection: HTMLTextAreaElement.selectionDirection is not implemented");
         return try HTMLTextAreaElementImpl.get_selectionDirection(instance);
     }
 
     pub fn set_selectionDirection(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_selectionDirection) @compileError("HTMLTextAreaElementImpl declares no set_selectionDirection: HTMLTextAreaElement.selectionDirection is not implemented");
         try HTMLTextAreaElementImpl.set_selectionDirection(instance, value);
     }
 
     pub fn call_setRangeText(instance: *runtime.Instance, replacement: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setRangeText) @compileError("HTMLTextAreaElementImpl declares no call_setRangeText: HTMLTextAreaElement.setRangeText is not implemented");
+
         return try HTMLTextAreaElementImpl.call_setRangeText(instance, replacement);
     }
 
     pub fn call_select(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_select) @compileError("HTMLTextAreaElementImpl declares no call_select: HTMLTextAreaElement.select is not implemented");
         return try HTMLTextAreaElementImpl.call_select(instance);
     }
 
     pub fn call_setCustomValidity(instance: *runtime.Instance, @"error": runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_setCustomValidity) @compileError("HTMLTextAreaElementImpl declares no call_setCustomValidity: HTMLTextAreaElement.setCustomValidity is not implemented");
+
         return try HTMLTextAreaElementImpl.call_setCustomValidity(instance, @"error");
     }
 
     pub fn call_reportValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_reportValidity) @compileError("HTMLTextAreaElementImpl declares no call_reportValidity: HTMLTextAreaElement.reportValidity is not implemented");
         return try HTMLTextAreaElementImpl.call_reportValidity(instance);
     }
 
     pub fn call_setSelectionRange(instance: *runtime.Instance, start: u32, end: u32, direction: webidl.Opt(runtime.DOMString)) anyerror!void {
+        if (comptime !implemented.call_setSelectionRange) @compileError("HTMLTextAreaElementImpl declares no call_setSelectionRange: HTMLTextAreaElement.setSelectionRange is not implemented");
+
         return try HTMLTextAreaElementImpl.call_setSelectionRange(instance, start, end, direction);
     }
 
     pub fn call_checkValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_checkValidity) @compileError("HTMLTextAreaElementImpl declares no call_checkValidity: HTMLTextAreaElement.checkValidity is not implemented");
         return try HTMLTextAreaElementImpl.call_checkValidity(instance);
     }
 
@@ -813,5 +843,60 @@ pub const HTMLTextAreaElement = struct {
         "set_rows",
         "set_wrap",
         "set_defaultValue",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_autocomplete = @hasDecl(HTMLTextAreaElementImpl, "get_autocomplete"),
+        .set_autocomplete = true,
+        .get_cols = true,
+        .set_cols = true,
+        .get_dirName = true,
+        .set_dirName = true,
+        .get_disabled = true,
+        .set_disabled = true,
+        .get_form = @hasDecl(HTMLTextAreaElementImpl, "get_form"),
+        .get_maxLength = true,
+        .set_maxLength = true,
+        .get_minLength = true,
+        .set_minLength = true,
+        .get_name = true,
+        .set_name = true,
+        .get_placeholder = true,
+        .set_placeholder = true,
+        .get_readOnly = true,
+        .set_readOnly = true,
+        .get_required = true,
+        .set_required = true,
+        .get_rows = true,
+        .set_rows = true,
+        .get_wrap = true,
+        .set_wrap = true,
+        .get_type = @hasDecl(HTMLTextAreaElementImpl, "get_type"),
+        .get_defaultValue = @hasDecl(HTMLTextAreaElementImpl, "get_defaultValue"),
+        .set_defaultValue = @hasDecl(HTMLTextAreaElementImpl, "set_defaultValue"),
+        .get_value = @hasDecl(HTMLTextAreaElementImpl, "get_value"),
+        .set_value = @hasDecl(HTMLTextAreaElementImpl, "set_value"),
+        .get_textLength = @hasDecl(HTMLTextAreaElementImpl, "get_textLength"),
+        .get_willValidate = @hasDecl(HTMLTextAreaElementImpl, "get_willValidate"),
+        .get_validity = @hasDecl(HTMLTextAreaElementImpl, "get_validity"),
+        .get_validationMessage = @hasDecl(HTMLTextAreaElementImpl, "get_validationMessage"),
+        .get_labels = @hasDecl(HTMLTextAreaElementImpl, "get_labels"),
+        .get_selectionStart = @hasDecl(HTMLTextAreaElementImpl, "get_selectionStart"),
+        .set_selectionStart = @hasDecl(HTMLTextAreaElementImpl, "set_selectionStart"),
+        .get_selectionEnd = @hasDecl(HTMLTextAreaElementImpl, "get_selectionEnd"),
+        .set_selectionEnd = @hasDecl(HTMLTextAreaElementImpl, "set_selectionEnd"),
+        .get_selectionDirection = @hasDecl(HTMLTextAreaElementImpl, "get_selectionDirection"),
+        .set_selectionDirection = @hasDecl(HTMLTextAreaElementImpl, "set_selectionDirection"),
+        .call_setRangeText = webidl.exposure.overloadSet("HTMLTextAreaElement", "setRangeText", .{ @hasDecl(HTMLTextAreaElementImpl, "call_setRangeText"), @hasDecl(HTMLTextAreaElementImpl, "call_setRangeText__1") }),
+        .call_select = @hasDecl(HTMLTextAreaElementImpl, "call_select"),
+        .call_setCustomValidity = @hasDecl(HTMLTextAreaElementImpl, "call_setCustomValidity"),
+        .call_reportValidity = @hasDecl(HTMLTextAreaElementImpl, "call_reportValidity"),
+        .call_setSelectionRange = @hasDecl(HTMLTextAreaElementImpl, "call_setSelectionRange"),
+        .call_checkValidity = @hasDecl(HTMLTextAreaElementImpl, "call_checkValidity"),
+        .call_constructor = @hasDecl(HTMLTextAreaElementImpl, "call_constructor"),
     };
 };

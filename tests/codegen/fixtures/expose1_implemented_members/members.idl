@@ -1,0 +1,42 @@
+// Fixture for tests/codegen/expose1_implemented_members_test.zig (GH #216): a
+// member is exposed if and only if its impl function exists. Every kind of
+// member a generated file binds - a writable and a readonly attribute, an
+// event handler (whose steps the generated file writes itself), an
+// operation, an overload set, a static operation and attribute, a bare
+// stringifier, a [Default] toJSON, a constructor, an included mixin's
+// members - and a namespace's operation.
+[LegacyTreatNonObjectAsNull]
+callback EventHandlerNonNull = any (Event event);
+typedef EventHandlerNonNull? EventHandler;
+
+[Exposed=Window]
+interface Event {
+  readonly attribute DOMString type;
+};
+
+[Exposed=Window]
+interface Gadget {
+  constructor(DOMString name);
+  attribute DOMString label;
+  readonly attribute long size;
+  attribute EventHandler onping;
+  undefined spin();
+  undefined twist(long turns);
+  undefined twist(DOMString how);
+  static undefined reset();
+  static readonly attribute long count;
+  stringifier;
+  [Default] object toJSON();
+};
+
+interface mixin Pocket {
+  readonly attribute long depth;
+  attribute DOMString lining;
+  undefined empty();
+};
+Gadget includes Pocket;
+
+[Exposed=Window]
+namespace Toolbox {
+  undefined hammer(long times);
+};

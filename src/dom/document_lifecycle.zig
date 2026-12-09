@@ -48,6 +48,8 @@ pub const Implementation = struct {
     is_completely_loaded: *const fn (document: *runtime.Instance) bool,
     is_initial_about_blank: *const fn (document: *runtime.Instance) bool,
     mark_initial_about_blank: *const fn (document: *runtime.Instance) void,
+    /// `document` "is initial about:blank" - the flag alone (`setIsInitialAboutBlank`).
+    set_is_initial_about_blank: *const fn (document: *runtime.Instance) void,
     is_unloading: *const fn (document: *runtime.Instance) bool,
     fire_beforeunload: *const fn (document: *runtime.Instance, unload_prompt_shown: bool) BeforeUnloadResult,
     unload: *const fn (document: *runtime.Instance, destroy: UnloadDestroy, timing: ?*UnloadTimingInfo) void,
@@ -237,6 +239,18 @@ pub fn isInitialAboutBlank(document: *runtime.Instance) bool {
 pub fn markInitialAboutBlank(document: *runtime.Instance) void {
     const impl = implementation.get() orelse return;
     impl.mark_initial_about_blank(document);
+}
+
+/// A navigable's synchronously committed first navigation to about:blank
+/// made `document`, which "is initial about:blank" as the document it
+/// replaced was - in all three browsers ([ruling blank1-1] M6; Chrome keeps
+/// the frame on its initial empty document, Firefox keeps the very document,
+/// WebKit marks the new one) - from before its parser runs. The flag alone:
+/// unlike `markInitialAboutBlank`, the document is loaded by its parser and
+/// shown by its load (readiness, completely loaded, page showing).
+pub fn setIsInitialAboutBlank(document: *runtime.Instance) void {
+    const impl = implementation.get() orelse return;
+    impl.set_is_initial_about_blank(document);
 }
 
 /// Whether `document`'s unload counter is above zero - it is firing
@@ -460,6 +474,7 @@ test "without an installed implementation nothing is asked of a document" {
     delayLoadEvent(&document);
     undelayLoadEvent(&document);
     markInitialAboutBlank(&document);
+    setIsInitialAboutBlank(&document);
     unload(&document);
     unloadLeavingDestroy(&document);
     abort(&document);

@@ -100,8 +100,9 @@ pub const SVGFETurbulenceElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFETurbulenceElement", implemented, .{
             .{ "baseFrequencyX", "get_baseFrequencyX", null },
             .{ "baseFrequencyY", "get_baseFrequencyY", null },
             .{ "numOctaves", "get_numOctaves", null },
@@ -113,7 +114,7 @@ pub const SVGFETurbulenceElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -131,8 +132,9 @@ pub const SVGFETurbulenceElement = struct {
             "result",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -263,7 +265,7 @@ pub const SVGFETurbulenceElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFETurbulenceElement", implemented, .{
             .{ "baseFrequencyX", "get_baseFrequencyX", null },
             .{ "baseFrequencyY", "get_baseFrequencyY", null },
             .{ "numOctaves", "get_numOctaves", null },
@@ -275,10 +277,10 @@ pub const SVGFETurbulenceElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFETurbulenceElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -343,17 +345,17 @@ pub const SVGFETurbulenceElement = struct {
         .get_SVG_TURBULENCE_TYPE_FRACTALNOISE = &get_SVG_TURBULENCE_TYPE_FRACTALNOISE,
         .get_SVG_TURBULENCE_TYPE_TURBULENCE = &get_SVG_TURBULENCE_TYPE_TURBULENCE,
         .get_SVG_TURBULENCE_TYPE_UNKNOWN = &get_SVG_TURBULENCE_TYPE_UNKNOWN,
-        .get_baseFrequencyX = &get_baseFrequencyX,
-        .get_baseFrequencyY = &get_baseFrequencyY,
-        .get_height = &get_height,
-        .get_numOctaves = &get_numOctaves,
-        .get_result = &get_result,
-        .get_seed = &get_seed,
-        .get_stitchTiles = &get_stitchTiles,
-        .get_type = &get_type,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_baseFrequencyX = if (implemented.get_baseFrequencyX) &get_baseFrequencyX else null,
+        .get_baseFrequencyY = if (implemented.get_baseFrequencyY) &get_baseFrequencyY else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_numOctaves = if (implemented.get_numOctaves) &get_numOctaves else null,
+        .get_result = if (implemented.get_result) &get_result else null,
+        .get_seed = if (implemented.get_seed) &get_seed else null,
+        .get_stitchTiles = if (implemented.get_stitchTiles) &get_stitchTiles else null,
+        .get_type = if (implemented.get_type) &get_type else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -448,6 +450,7 @@ pub const SVGFETurbulenceElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_baseFrequencyX(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_baseFrequencyX) @compileError("SVGFETurbulenceElementImpl declares no get_baseFrequencyX: SVGFETurbulenceElement.baseFrequencyX is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_baseFrequencyX) |cached| {
@@ -461,6 +464,7 @@ pub const SVGFETurbulenceElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_baseFrequencyY(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_baseFrequencyY) @compileError("SVGFETurbulenceElementImpl declares no get_baseFrequencyY: SVGFETurbulenceElement.baseFrequencyY is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_baseFrequencyY) |cached| {
@@ -474,6 +478,7 @@ pub const SVGFETurbulenceElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_numOctaves(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_numOctaves) @compileError("SVGFETurbulenceElementImpl declares no get_numOctaves: SVGFETurbulenceElement.numOctaves is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_numOctaves) |cached| {
@@ -487,6 +492,7 @@ pub const SVGFETurbulenceElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_seed(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_seed) @compileError("SVGFETurbulenceElementImpl declares no get_seed: SVGFETurbulenceElement.seed is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_seed) |cached| {
@@ -500,6 +506,7 @@ pub const SVGFETurbulenceElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_stitchTiles(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_stitchTiles) @compileError("SVGFETurbulenceElementImpl declares no get_stitchTiles: SVGFETurbulenceElement.stitchTiles is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_stitchTiles) |cached| {
@@ -513,6 +520,7 @@ pub const SVGFETurbulenceElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_type(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_type) @compileError("SVGFETurbulenceElementImpl declares no get_type: SVGFETurbulenceElement.type is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_type) |cached| {
@@ -588,4 +596,22 @@ pub const SVGFETurbulenceElement = struct {
         state.own.cached_result = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_baseFrequencyX = @hasDecl(SVGFETurbulenceElementImpl, "get_baseFrequencyX"),
+        .get_baseFrequencyY = @hasDecl(SVGFETurbulenceElementImpl, "get_baseFrequencyY"),
+        .get_numOctaves = @hasDecl(SVGFETurbulenceElementImpl, "get_numOctaves"),
+        .get_seed = @hasDecl(SVGFETurbulenceElementImpl, "get_seed"),
+        .get_stitchTiles = @hasDecl(SVGFETurbulenceElementImpl, "get_stitchTiles"),
+        .get_type = @hasDecl(SVGFETurbulenceElementImpl, "get_type"),
+        .get_x = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_x,
+        .get_y = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_y,
+        .get_width = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_width,
+        .get_height = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_height,
+        .get_result = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_result,
+    };
 };

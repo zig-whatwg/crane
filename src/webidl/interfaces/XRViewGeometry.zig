@@ -28,14 +28,16 @@ pub const XRViewGeometry = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRViewGeometry", implemented, .{
             .{ "projectionMatrix", "get_projectionMatrix", null },
             .{ "transform", "get_transform", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -44,13 +46,13 @@ pub const XRViewGeometry = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRViewGeometry", implemented, .{
             .{ "projectionMatrix", "get_projectionMatrix", null },
             .{ "transform", "get_transform", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRViewGeometry", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -74,11 +76,13 @@ pub const XRViewGeometry = struct {
     }
 
     pub fn get_projectionMatrix(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_projectionMatrix) @compileError("XRViewGeometryImpl declares no get_projectionMatrix: XRViewGeometry.projectionMatrix is not implemented");
         return try XRViewGeometryImpl.get_projectionMatrix(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_transform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_transform) @compileError("XRViewGeometryImpl declares no get_transform: XRViewGeometry.transform is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_transform) |cached| {
@@ -89,4 +93,13 @@ pub const XRViewGeometry = struct {
         state.own.cached_transform = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_projectionMatrix = @hasDecl(XRViewGeometryImpl, "get_projectionMatrix"),
+        .get_transform = @hasDecl(XRViewGeometryImpl, "get_transform"),
+    };
 };

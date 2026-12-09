@@ -104,7 +104,9 @@ test "[ReflectSetter] reflects on setting only: the getter stays the impl's" {
     const out = buffer.written();
     try testing.expect(contains(out, "return try CellImpl.get_href(instance);"));
     try testing.expect(!contains(out, "reflection.get("));
-    try testing.expect(!contains(out, "@hasDecl(CellImpl, \"get_href\")"));
+    // No reflection fallback for the getter (its `implemented` answer and
+    // gate do name the impl's function: GH #216).
+    try testing.expect(!contains(out, "if (comptime @hasDecl(CellImpl, \"get_href\")) return"));
     try testing.expect(contains(out, "try reflection.set(runtime.USVString, instance, .{ .name = \"href\" }, value);"));
 }
 

@@ -29,15 +29,17 @@ pub const XRCPUDepthInformation = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XRCPUDepthInformation", implemented, .{
             .{ "data", "get_data", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getDepthInMeters", "call_getDepthInMeters", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -48,12 +50,12 @@ pub const XRCPUDepthInformation = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("XRCPUDepthInformation", implemented, .{
             .{ "data", "get_data", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XRCPUDepthInformation", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -68,9 +70,9 @@ pub const XRCPUDepthInformation = struct {
     );
 
     const delegates = .{
-        .get_data = &get_data,
+        .get_data = if (implemented.get_data) &get_data else null,
 
-        .call_getDepthInMeters = &call_getDepthInMeters,
+        .call_getDepthInMeters = if (implemented.call_getDepthInMeters) &call_getDepthInMeters else null,
 
         .deinit = &deinit,
     };
@@ -165,10 +167,13 @@ pub const XRCPUDepthInformation = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_data(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_data) @compileError("XRCPUDepthInformationImpl declares no get_data: XRCPUDepthInformation.data is not implemented");
         return try XRCPUDepthInformationImpl.get_data(instance);
     }
 
     pub fn call_getDepthInMeters(instance: *runtime.Instance, x: f32, y: f32) anyerror!f32 {
+        if (comptime !implemented.call_getDepthInMeters) @compileError("XRCPUDepthInformationImpl declares no call_getDepthInMeters: XRCPUDepthInformation.getDepthInMeters is not implemented");
+
         return try XRCPUDepthInformationImpl.call_getDepthInMeters(instance, x, y);
     }
 
@@ -177,5 +182,14 @@ pub const XRCPUDepthInformation = struct {
     /// setter's value is bit 0).
     pub const restricted_floats = .{
         .{ "call_getDepthInMeters", 0b11 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_data = @hasDecl(XRCPUDepthInformationImpl, "get_data"),
+        .call_getDepthInMeters = @hasDecl(XRCPUDepthInformationImpl, "call_getDepthInMeters"),
     };
 };

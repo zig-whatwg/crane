@@ -36,14 +36,15 @@ pub const BluetoothLEScanFilter = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BluetoothLEScanFilter", implemented, .{
             .{ "name", "get_name", null },
             .{ "namePrefix", "get_namePrefix", null },
             .{ "services", "get_services", null },
             .{ "manufacturerData", "get_manufacturerData", null },
             .{ "serviceData", "get_serviceData", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -51,8 +52,9 @@ pub const BluetoothLEScanFilter = struct {
             "services",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -61,18 +63,18 @@ pub const BluetoothLEScanFilter = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BluetoothLEScanFilter", implemented, .{
             .{ "name", "get_name", null },
             .{ "namePrefix", "get_namePrefix", null },
             .{ "services", "get_services", null },
             .{ "manufacturerData", "get_manufacturerData", null },
             .{ "serviceData", "get_serviceData", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BluetoothLEScanFilter", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -84,11 +86,11 @@ pub const BluetoothLEScanFilter = struct {
     );
 
     const delegates = .{
-        .get_manufacturerData = &get_manufacturerData,
-        .get_name = &get_name,
-        .get_namePrefix = &get_namePrefix,
-        .get_serviceData = &get_serviceData,
-        .get_services = &get_services,
+        .get_manufacturerData = if (implemented.get_manufacturerData) &get_manufacturerData else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_namePrefix = if (implemented.get_namePrefix) &get_namePrefix else null,
+        .get_serviceData = if (implemented.get_serviceData) &get_serviceData else null,
+        .get_services = if (implemented.get_services) &get_services else null,
 
         .deinit = &deinit,
     };
@@ -184,6 +186,7 @@ pub const BluetoothLEScanFilter = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, init_data: webidl.Opt(BluetoothLEScanFilterInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("BluetoothLEScanFilterImpl declares no call_constructor: BluetoothLEScanFilter's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(BluetoothLEScanFilterImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -201,22 +204,40 @@ pub const BluetoothLEScanFilter = struct {
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("BluetoothLEScanFilterImpl declares no get_name: BluetoothLEScanFilter.name is not implemented");
         return try BluetoothLEScanFilterImpl.get_name(instance);
     }
 
     pub fn get_namePrefix(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_namePrefix) @compileError("BluetoothLEScanFilterImpl declares no get_namePrefix: BluetoothLEScanFilter.namePrefix is not implemented");
         return try BluetoothLEScanFilterImpl.get_namePrefix(instance);
     }
 
     pub fn get_services(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_services) @compileError("BluetoothLEScanFilterImpl declares no get_services: BluetoothLEScanFilter.services is not implemented");
         return try BluetoothLEScanFilterImpl.get_services(instance);
     }
 
     pub fn get_manufacturerData(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_manufacturerData) @compileError("BluetoothLEScanFilterImpl declares no get_manufacturerData: BluetoothLEScanFilter.manufacturerData is not implemented");
         return try BluetoothLEScanFilterImpl.get_manufacturerData(instance);
     }
 
     pub fn get_serviceData(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_serviceData) @compileError("BluetoothLEScanFilterImpl declares no get_serviceData: BluetoothLEScanFilter.serviceData is not implemented");
         return try BluetoothLEScanFilterImpl.get_serviceData(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_name = @hasDecl(BluetoothLEScanFilterImpl, "get_name"),
+        .get_namePrefix = @hasDecl(BluetoothLEScanFilterImpl, "get_namePrefix"),
+        .get_services = @hasDecl(BluetoothLEScanFilterImpl, "get_services"),
+        .get_manufacturerData = @hasDecl(BluetoothLEScanFilterImpl, "get_manufacturerData"),
+        .get_serviceData = @hasDecl(BluetoothLEScanFilterImpl, "get_serviceData"),
+        .call_constructor = @hasDecl(BluetoothLEScanFilterImpl, "call_constructor"),
+    };
 };

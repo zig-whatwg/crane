@@ -40,8 +40,9 @@ pub const Attr = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Attr", implemented, .{
             .{ "namespaceURI", "get_namespaceURI", null },
             .{ "prefix", "get_prefix", null },
             .{ "localName", "get_localName", null },
@@ -49,10 +50,11 @@ pub const Attr = struct {
             .{ "value", "get_value", "set_value" },
             .{ "ownerElement", "get_ownerElement", null },
             .{ "specified", "get_specified", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -81,7 +83,7 @@ pub const Attr = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Attr", implemented, .{
             .{ "namespaceURI", "get_namespaceURI", null },
             .{ "prefix", "get_prefix", null },
             .{ "localName", "get_localName", null },
@@ -89,10 +91,10 @@ pub const Attr = struct {
             .{ "value", "get_value", "set_value" },
             .{ "ownerElement", "get_ownerElement", null },
             .{ "specified", "get_specified", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Attr", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -106,15 +108,15 @@ pub const Attr = struct {
     );
 
     const delegates = .{
-        .get_localName = &get_localName,
-        .get_name = &get_name,
-        .get_namespaceURI = &get_namespaceURI,
-        .get_ownerElement = &get_ownerElement,
-        .get_prefix = &get_prefix,
-        .get_specified = &get_specified,
-        .get_value = &get_value,
+        .get_localName = if (implemented.get_localName) &get_localName else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_namespaceURI = if (implemented.get_namespaceURI) &get_namespaceURI else null,
+        .get_ownerElement = if (implemented.get_ownerElement) &get_ownerElement else null,
+        .get_prefix = if (implemented.get_prefix) &get_prefix else null,
+        .get_specified = if (implemented.get_specified) &get_specified else null,
+        .get_value = if (implemented.get_value) &get_value else null,
 
-        .set_value = &set_value,
+        .set_value = if (implemented.set_value) &set_value else null,
 
         .deinit = &deinit,
     };
@@ -207,28 +209,34 @@ pub const Attr = struct {
     }
 
     pub fn get_namespaceURI(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_namespaceURI) @compileError("AttrImpl declares no get_namespaceURI: Attr.namespaceURI is not implemented");
         return try AttrImpl.get_namespaceURI(instance);
     }
 
     pub fn get_prefix(instance: *runtime.Instance) anyerror!?runtime.DOMString {
+        if (comptime !implemented.get_prefix) @compileError("AttrImpl declares no get_prefix: Attr.prefix is not implemented");
         return try AttrImpl.get_prefix(instance);
     }
 
     pub fn get_localName(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_localName) @compileError("AttrImpl declares no get_localName: Attr.localName is not implemented");
         return try AttrImpl.get_localName(instance);
     }
 
     pub fn get_name(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_name) @compileError("AttrImpl declares no get_name: Attr.name is not implemented");
         return try AttrImpl.get_name(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn get_value(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_value) @compileError("AttrImpl declares no get_value: Attr.value is not implemented");
         return try AttrImpl.get_value(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_value(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_value) @compileError("AttrImpl declares no set_value: Attr.value is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -237,10 +245,12 @@ pub const Attr = struct {
     }
 
     pub fn get_ownerElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_ownerElement) @compileError("AttrImpl declares no get_ownerElement: Attr.ownerElement is not implemented");
         return try AttrImpl.get_ownerElement(instance);
     }
 
     pub fn get_specified(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_specified) @compileError("AttrImpl declares no get_specified: Attr.specified is not implemented");
         return try AttrImpl.get_specified(instance);
     }
 
@@ -250,5 +260,20 @@ pub const Attr = struct {
     /// pending.
     pub const ce_reactions = .{
         "set_value",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_namespaceURI = @hasDecl(AttrImpl, "get_namespaceURI"),
+        .get_prefix = @hasDecl(AttrImpl, "get_prefix"),
+        .get_localName = @hasDecl(AttrImpl, "get_localName"),
+        .get_name = @hasDecl(AttrImpl, "get_name"),
+        .get_value = @hasDecl(AttrImpl, "get_value"),
+        .set_value = @hasDecl(AttrImpl, "set_value"),
+        .get_ownerElement = @hasDecl(AttrImpl, "get_ownerElement"),
+        .get_specified = @hasDecl(AttrImpl, "get_specified"),
     };
 };

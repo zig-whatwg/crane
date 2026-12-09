@@ -31,16 +31,18 @@ pub const FileReaderSync = struct {
             .SharedWorker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FileReaderSync", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "readAsArrayBuffer", "call_readAsArrayBuffer", 1 },
             .{ "readAsBinaryString", "call_readAsBinaryString", 1 },
             .{ "readAsText", "call_readAsText", 1 },
             .{ "readAsDataURL", "call_readAsDataURL", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -54,12 +56,12 @@ pub const FileReaderSync = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("FileReaderSync", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FileReaderSync", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -71,10 +73,10 @@ pub const FileReaderSync = struct {
     );
 
     const delegates = .{
-        .call_readAsArrayBuffer = &call_readAsArrayBuffer,
-        .call_readAsBinaryString = &call_readAsBinaryString,
-        .call_readAsDataURL = &call_readAsDataURL,
-        .call_readAsText = &call_readAsText,
+        .call_readAsArrayBuffer = if (implemented.call_readAsArrayBuffer) &call_readAsArrayBuffer else null,
+        .call_readAsBinaryString = if (implemented.call_readAsBinaryString) &call_readAsBinaryString else null,
+        .call_readAsDataURL = if (implemented.call_readAsDataURL) &call_readAsDataURL else null,
+        .call_readAsText = if (implemented.call_readAsText) &call_readAsText else null,
 
         .deinit = &deinit,
     };
@@ -170,6 +172,7 @@ pub const FileReaderSync = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("FileReaderSyncImpl declares no call_constructor: FileReaderSync's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(FileReaderSyncImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -187,18 +190,26 @@ pub const FileReaderSync = struct {
     }
 
     pub fn call_readAsDataURL(instance: *runtime.Instance, blob: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_readAsDataURL) @compileError("FileReaderSyncImpl declares no call_readAsDataURL: FileReaderSync.readAsDataURL is not implemented");
+
         return try FileReaderSyncImpl.call_readAsDataURL(instance, blob);
     }
 
     pub fn call_readAsArrayBuffer(instance: *runtime.Instance, blob: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_readAsArrayBuffer) @compileError("FileReaderSyncImpl declares no call_readAsArrayBuffer: FileReaderSync.readAsArrayBuffer is not implemented");
+
         return try FileReaderSyncImpl.call_readAsArrayBuffer(instance, blob);
     }
 
     pub fn call_readAsBinaryString(instance: *runtime.Instance, blob: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_readAsBinaryString) @compileError("FileReaderSyncImpl declares no call_readAsBinaryString: FileReaderSync.readAsBinaryString is not implemented");
+
         return try FileReaderSyncImpl.call_readAsBinaryString(instance, blob);
     }
 
     pub fn call_readAsText(instance: *runtime.Instance, blob: *runtime.Instance, encoding: webidl.Opt(runtime.DOMString)) anyerror!runtime.DOMString {
+        if (comptime !implemented.call_readAsText) @compileError("FileReaderSyncImpl declares no call_readAsText: FileReaderSync.readAsText is not implemented");
+
         return try FileReaderSyncImpl.call_readAsText(instance, blob, encoding);
     }
 
@@ -211,5 +222,17 @@ pub const FileReaderSync = struct {
         .{ "call_readAsArrayBuffer", 0, "Blob" },
         .{ "call_readAsBinaryString", 0, "Blob" },
         .{ "call_readAsText", 0, "Blob" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_readAsDataURL = @hasDecl(FileReaderSyncImpl, "call_readAsDataURL"),
+        .call_readAsArrayBuffer = @hasDecl(FileReaderSyncImpl, "call_readAsArrayBuffer"),
+        .call_readAsBinaryString = @hasDecl(FileReaderSyncImpl, "call_readAsBinaryString"),
+        .call_readAsText = @hasDecl(FileReaderSyncImpl, "call_readAsText"),
+        .call_constructor = @hasDecl(FileReaderSyncImpl, "call_constructor"),
     };
 };

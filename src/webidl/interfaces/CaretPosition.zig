@@ -28,16 +28,18 @@ pub const CaretPosition = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CaretPosition", implemented, .{
             .{ "offsetNode", "get_offsetNode", null },
             .{ "offset", "get_offset", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getClientRect", "call_getClientRect", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -48,13 +50,13 @@ pub const CaretPosition = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CaretPosition", implemented, .{
             .{ "offsetNode", "get_offsetNode", null },
             .{ "offset", "get_offset", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CaretPosition", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -68,10 +70,10 @@ pub const CaretPosition = struct {
     );
 
     const delegates = .{
-        .get_offset = &get_offset,
-        .get_offsetNode = &get_offsetNode,
+        .get_offset = if (implemented.get_offset) &get_offset else null,
+        .get_offsetNode = if (implemented.get_offsetNode) &get_offsetNode else null,
 
-        .call_getClientRect = &call_getClientRect,
+        .call_getClientRect = if (implemented.call_getClientRect) &call_getClientRect else null,
 
         .deinit = &deinit,
     };
@@ -162,15 +164,18 @@ pub const CaretPosition = struct {
     }
 
     pub fn get_offsetNode(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_offsetNode) @compileError("CaretPositionImpl declares no get_offsetNode: CaretPosition.offsetNode is not implemented");
         return try CaretPositionImpl.get_offsetNode(instance);
     }
 
     pub fn get_offset(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_offset) @compileError("CaretPositionImpl declares no get_offset: CaretPosition.offset is not implemented");
         return try CaretPositionImpl.get_offset(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_getClientRect(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_getClientRect) @compileError("CaretPositionImpl declares no call_getClientRect: CaretPosition.getClientRect is not implemented");
         // [NewObject] - Caller owns the returned object
         return try CaretPositionImpl.call_getClientRect(instance);
     }
@@ -179,5 +184,15 @@ pub const CaretPosition = struct {
     /// the binding frees itself when it cannot wrap it.
     pub const new_object_operations = .{
         "call_getClientRect",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_offsetNode = @hasDecl(CaretPositionImpl, "get_offsetNode"),
+        .get_offset = @hasDecl(CaretPositionImpl, "get_offset"),
+        .call_getClientRect = @hasDecl(CaretPositionImpl, "call_getClientRect"),
     };
 };

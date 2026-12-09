@@ -30,11 +30,13 @@ pub const XSLTProcessor = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("XSLTProcessor", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "importStylesheet", "call_importStylesheet", 1 },
             .{ "transformToFragment", "call_transformToFragment", 2 },
             .{ "transformToDocument", "call_transformToDocument", 1 },
@@ -43,7 +45,7 @@ pub const XSLTProcessor = struct {
             .{ "removeParameter", "call_removeParameter", 2 },
             .{ "clearParameters", "call_clearParameters", 0 },
             .{ "reset", "call_reset", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -61,12 +63,12 @@ pub const XSLTProcessor = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("XSLTProcessor", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("XSLTProcessor", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -78,14 +80,14 @@ pub const XSLTProcessor = struct {
     );
 
     const delegates = .{
-        .call_clearParameters = &call_clearParameters,
-        .call_getParameter = &call_getParameter,
-        .call_importStylesheet = &call_importStylesheet,
-        .call_removeParameter = &call_removeParameter,
-        .call_reset = &call_reset,
-        .call_setParameter = &call_setParameter,
-        .call_transformToDocument = &call_transformToDocument,
-        .call_transformToFragment = &call_transformToFragment,
+        .call_clearParameters = if (implemented.call_clearParameters) &call_clearParameters else null,
+        .call_getParameter = if (implemented.call_getParameter) &call_getParameter else null,
+        .call_importStylesheet = if (implemented.call_importStylesheet) &call_importStylesheet else null,
+        .call_removeParameter = if (implemented.call_removeParameter) &call_removeParameter else null,
+        .call_reset = if (implemented.call_reset) &call_reset else null,
+        .call_setParameter = if (implemented.call_setParameter) &call_setParameter else null,
+        .call_transformToDocument = if (implemented.call_transformToDocument) &call_transformToDocument else null,
+        .call_transformToFragment = if (implemented.call_transformToFragment) &call_transformToFragment else null,
 
         .deinit = &deinit,
     };
@@ -181,6 +183,7 @@ pub const XSLTProcessor = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("XSLTProcessorImpl declares no call_constructor: XSLTProcessor's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(XSLTProcessorImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -199,6 +202,7 @@ pub const XSLTProcessor = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_transformToDocument(instance: *runtime.Instance, source: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_transformToDocument) @compileError("XSLTProcessorImpl declares no call_transformToDocument: XSLTProcessor.transformToDocument is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -214,19 +218,25 @@ pub const XSLTProcessor = struct {
     }
 
     pub fn call_setParameter(instance: *runtime.Instance, namespaceURI: runtime.DOMString, localName: runtime.DOMString, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.call_setParameter) @compileError("XSLTProcessorImpl declares no call_setParameter: XSLTProcessor.setParameter is not implemented");
+
         return try XSLTProcessorImpl.call_setParameter(instance, namespaceURI, localName, value);
     }
 
     pub fn call_clearParameters(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_clearParameters) @compileError("XSLTProcessorImpl declares no call_clearParameters: XSLTProcessor.clearParameters is not implemented");
         return try XSLTProcessorImpl.call_clearParameters(instance);
     }
 
     pub fn call_removeParameter(instance: *runtime.Instance, namespaceURI: runtime.DOMString, localName: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.call_removeParameter) @compileError("XSLTProcessorImpl declares no call_removeParameter: XSLTProcessor.removeParameter is not implemented");
+
         return try XSLTProcessorImpl.call_removeParameter(instance, namespaceURI, localName);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_transformToFragment(instance: *runtime.Instance, source: *runtime.Instance, output: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_transformToFragment) @compileError("XSLTProcessorImpl declares no call_transformToFragment: XSLTProcessor.transformToFragment is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
 
@@ -242,14 +252,19 @@ pub const XSLTProcessor = struct {
     }
 
     pub fn call_getParameter(instance: *runtime.Instance, namespaceURI: runtime.DOMString, localName: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getParameter) @compileError("XSLTProcessorImpl declares no call_getParameter: XSLTProcessor.getParameter is not implemented");
+
         return try XSLTProcessorImpl.call_getParameter(instance, namespaceURI, localName);
     }
 
     pub fn call_reset(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_reset) @compileError("XSLTProcessorImpl declares no call_reset: XSLTProcessor.reset is not implemented");
         return try XSLTProcessorImpl.call_reset(instance);
     }
 
     pub fn call_importStylesheet(instance: *runtime.Instance, style: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_importStylesheet) @compileError("XSLTProcessorImpl declares no call_importStylesheet: XSLTProcessor.importStylesheet is not implemented");
+
         return try XSLTProcessorImpl.call_importStylesheet(instance, style);
     }
 
@@ -279,5 +294,21 @@ pub const XSLTProcessor = struct {
     pub const ce_reactions = .{
         "call_transformToDocument",
         "call_transformToFragment",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_transformToDocument = @hasDecl(XSLTProcessorImpl, "call_transformToDocument"),
+        .call_setParameter = @hasDecl(XSLTProcessorImpl, "call_setParameter"),
+        .call_clearParameters = @hasDecl(XSLTProcessorImpl, "call_clearParameters"),
+        .call_removeParameter = @hasDecl(XSLTProcessorImpl, "call_removeParameter"),
+        .call_transformToFragment = @hasDecl(XSLTProcessorImpl, "call_transformToFragment"),
+        .call_getParameter = @hasDecl(XSLTProcessorImpl, "call_getParameter"),
+        .call_reset = @hasDecl(XSLTProcessorImpl, "call_reset"),
+        .call_importStylesheet = @hasDecl(XSLTProcessorImpl, "call_importStylesheet"),
+        .call_constructor = @hasDecl(XSLTProcessorImpl, "call_constructor"),
     };
 };

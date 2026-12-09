@@ -77,8 +77,9 @@ pub const GPUDevice = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("GPUDevice", implemented, .{
             .{ "features", "get_features", null },
             .{ "limits", "get_limits", null },
             .{ "adapterInfo", "get_adapterInfo", null },
@@ -86,7 +87,7 @@ pub const GPUDevice = struct {
             .{ "lost", "get_lost", null },
             .{ "onuncapturederror", "get_onuncapturederror", "set_onuncapturederror" },
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -97,8 +98,9 @@ pub const GPUDevice = struct {
             "queue",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "destroy", "call_destroy", 0 },
             .{ "createBuffer", "call_createBuffer", 1 },
             .{ "createTexture", "call_createTexture", 1 },
@@ -117,7 +119,7 @@ pub const GPUDevice = struct {
             .{ "createQuerySet", "call_createQuerySet", 1 },
             .{ "pushErrorScope", "call_pushErrorScope", 1 },
             .{ "popErrorScope", "call_popErrorScope", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -150,7 +152,7 @@ pub const GPUDevice = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("GPUDevice", implemented, .{
             .{ "features", "get_features", null },
             .{ "limits", "get_limits", null },
             .{ "adapterInfo", "get_adapterInfo", null },
@@ -158,10 +160,10 @@ pub const GPUDevice = struct {
             .{ "lost", "get_lost", null },
             .{ "onuncapturederror", "get_onuncapturederror", "set_onuncapturederror" },
             .{ "label", "get_label", "set_label" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("GPUDevice", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -179,35 +181,35 @@ pub const GPUDevice = struct {
     );
 
     const delegates = .{
-        .get_adapterInfo = &get_adapterInfo,
-        .get_features = &get_features,
-        .get_label = &get_label,
-        .get_limits = &get_limits,
-        .get_lost = &get_lost,
-        .get_onuncapturederror = &get_onuncapturederror,
-        .get_queue = &get_queue,
+        .get_adapterInfo = if (implemented.get_adapterInfo) &get_adapterInfo else null,
+        .get_features = if (implemented.get_features) &get_features else null,
+        .get_label = if (implemented.get_label) &get_label else null,
+        .get_limits = if (implemented.get_limits) &get_limits else null,
+        .get_lost = if (implemented.get_lost) &get_lost else null,
+        .get_onuncapturederror = if (implemented.get_onuncapturederror) &get_onuncapturederror else null,
+        .get_queue = if (implemented.get_queue) &get_queue else null,
 
-        .set_label = &set_label,
-        .set_onuncapturederror = &set_onuncapturederror,
+        .set_label = if (implemented.set_label) &set_label else null,
+        .set_onuncapturederror = if (implemented.set_onuncapturederror) &set_onuncapturederror else null,
 
-        .call_createBindGroup = &call_createBindGroup,
-        .call_createBindGroupLayout = &call_createBindGroupLayout,
-        .call_createBuffer = &call_createBuffer,
-        .call_createCommandEncoder = &call_createCommandEncoder,
-        .call_createComputePipeline = &call_createComputePipeline,
-        .call_createComputePipelineAsync = &call_createComputePipelineAsync,
-        .call_createPipelineLayout = &call_createPipelineLayout,
-        .call_createQuerySet = &call_createQuerySet,
-        .call_createRenderBundleEncoder = &call_createRenderBundleEncoder,
-        .call_createRenderPipeline = &call_createRenderPipeline,
-        .call_createRenderPipelineAsync = &call_createRenderPipelineAsync,
-        .call_createSampler = &call_createSampler,
-        .call_createShaderModule = &call_createShaderModule,
-        .call_createTexture = &call_createTexture,
-        .call_destroy = &call_destroy,
-        .call_importExternalTexture = &call_importExternalTexture,
-        .call_popErrorScope = &call_popErrorScope,
-        .call_pushErrorScope = &call_pushErrorScope,
+        .call_createBindGroup = if (implemented.call_createBindGroup) &call_createBindGroup else null,
+        .call_createBindGroupLayout = if (implemented.call_createBindGroupLayout) &call_createBindGroupLayout else null,
+        .call_createBuffer = if (implemented.call_createBuffer) &call_createBuffer else null,
+        .call_createCommandEncoder = if (implemented.call_createCommandEncoder) &call_createCommandEncoder else null,
+        .call_createComputePipeline = if (implemented.call_createComputePipeline) &call_createComputePipeline else null,
+        .call_createComputePipelineAsync = if (implemented.call_createComputePipelineAsync) &call_createComputePipelineAsync else null,
+        .call_createPipelineLayout = if (implemented.call_createPipelineLayout) &call_createPipelineLayout else null,
+        .call_createQuerySet = if (implemented.call_createQuerySet) &call_createQuerySet else null,
+        .call_createRenderBundleEncoder = if (implemented.call_createRenderBundleEncoder) &call_createRenderBundleEncoder else null,
+        .call_createRenderPipeline = if (implemented.call_createRenderPipeline) &call_createRenderPipeline else null,
+        .call_createRenderPipelineAsync = if (implemented.call_createRenderPipelineAsync) &call_createRenderPipelineAsync else null,
+        .call_createSampler = if (implemented.call_createSampler) &call_createSampler else null,
+        .call_createShaderModule = if (implemented.call_createShaderModule) &call_createShaderModule else null,
+        .call_createTexture = if (implemented.call_createTexture) &call_createTexture else null,
+        .call_destroy = if (implemented.call_destroy) &call_destroy else null,
+        .call_importExternalTexture = if (implemented.call_importExternalTexture) &call_importExternalTexture else null,
+        .call_popErrorScope = if (implemented.call_popErrorScope) &call_popErrorScope else null,
+        .call_pushErrorScope = if (implemented.call_pushErrorScope) &call_pushErrorScope else null,
 
         .deinit = &deinit,
     };
@@ -302,6 +304,7 @@ pub const GPUDevice = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_features(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_features) @compileError("GPUDeviceImpl declares no get_features: GPUDevice.features is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_features) |cached| {
@@ -315,6 +318,7 @@ pub const GPUDevice = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_limits(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_limits) @compileError("GPUDeviceImpl declares no get_limits: GPUDevice.limits is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_limits) |cached| {
@@ -328,6 +332,7 @@ pub const GPUDevice = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_adapterInfo(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_adapterInfo) @compileError("GPUDeviceImpl declares no get_adapterInfo: GPUDevice.adapterInfo is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_adapterInfo) |cached| {
@@ -341,6 +346,7 @@ pub const GPUDevice = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_queue(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_queue) @compileError("GPUDeviceImpl declares no get_queue: GPUDevice.queue is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_queue) |cached| {
@@ -353,6 +359,7 @@ pub const GPUDevice = struct {
     }
 
     pub fn get_lost(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_lost) @compileError("GPUDeviceImpl declares no get_lost: GPUDevice.lost is not implemented");
         return try GPUDeviceImpl.get_lost(instance);
     }
 
@@ -372,74 +379,108 @@ pub const GPUDevice = struct {
     pub const set_label = mixins.GPUObjectBase.set_label;
 
     pub fn call_createComputePipeline(instance: *runtime.Instance, descriptor: GPUComputePipelineDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createComputePipeline) @compileError("GPUDeviceImpl declares no call_createComputePipeline: GPUDevice.createComputePipeline is not implemented");
+
         return try GPUDeviceImpl.call_createComputePipeline(instance, descriptor);
     }
 
     pub fn call_createBindGroup(instance: *runtime.Instance, descriptor: GPUBindGroupDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createBindGroup) @compileError("GPUDeviceImpl declares no call_createBindGroup: GPUDevice.createBindGroup is not implemented");
+
         return try GPUDeviceImpl.call_createBindGroup(instance, descriptor);
     }
 
     pub fn call_destroy(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_destroy) @compileError("GPUDeviceImpl declares no call_destroy: GPUDevice.destroy is not implemented");
         return try GPUDeviceImpl.call_destroy(instance);
     }
 
     pub fn call_createComputePipelineAsync(instance: *runtime.Instance, descriptor: GPUComputePipelineDescriptor) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_createComputePipelineAsync) @compileError("GPUDeviceImpl declares no call_createComputePipelineAsync: GPUDevice.createComputePipelineAsync is not implemented");
+
         return try GPUDeviceImpl.call_createComputePipelineAsync(instance, descriptor);
     }
 
     pub fn call_createBindGroupLayout(instance: *runtime.Instance, descriptor: GPUBindGroupLayoutDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createBindGroupLayout) @compileError("GPUDeviceImpl declares no call_createBindGroupLayout: GPUDevice.createBindGroupLayout is not implemented");
+
         return try GPUDeviceImpl.call_createBindGroupLayout(instance, descriptor);
     }
 
     pub fn call_createSampler(instance: *runtime.Instance, descriptor: webidl.Opt(GPUSamplerDescriptor)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createSampler) @compileError("GPUDeviceImpl declares no call_createSampler: GPUDevice.createSampler is not implemented");
+
         return try GPUDeviceImpl.call_createSampler(instance, descriptor);
     }
 
     pub fn call_importExternalTexture(instance: *runtime.Instance, descriptor: GPUExternalTextureDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_importExternalTexture) @compileError("GPUDeviceImpl declares no call_importExternalTexture: GPUDevice.importExternalTexture is not implemented");
+
         return try GPUDeviceImpl.call_importExternalTexture(instance, descriptor);
     }
 
     pub fn call_createRenderPipeline(instance: *runtime.Instance, descriptor: GPURenderPipelineDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createRenderPipeline) @compileError("GPUDeviceImpl declares no call_createRenderPipeline: GPUDevice.createRenderPipeline is not implemented");
+
         return try GPUDeviceImpl.call_createRenderPipeline(instance, descriptor);
     }
 
     pub fn call_createQuerySet(instance: *runtime.Instance, descriptor: GPUQuerySetDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createQuerySet) @compileError("GPUDeviceImpl declares no call_createQuerySet: GPUDevice.createQuerySet is not implemented");
+
         return try GPUDeviceImpl.call_createQuerySet(instance, descriptor);
     }
 
     pub fn call_createRenderBundleEncoder(instance: *runtime.Instance, descriptor: GPURenderBundleEncoderDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createRenderBundleEncoder) @compileError("GPUDeviceImpl declares no call_createRenderBundleEncoder: GPUDevice.createRenderBundleEncoder is not implemented");
+
         return try GPUDeviceImpl.call_createRenderBundleEncoder(instance, descriptor);
     }
 
     pub fn call_createTexture(instance: *runtime.Instance, descriptor: GPUTextureDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createTexture) @compileError("GPUDeviceImpl declares no call_createTexture: GPUDevice.createTexture is not implemented");
+
         return try GPUDeviceImpl.call_createTexture(instance, descriptor);
     }
 
     pub fn call_createPipelineLayout(instance: *runtime.Instance, descriptor: GPUPipelineLayoutDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createPipelineLayout) @compileError("GPUDeviceImpl declares no call_createPipelineLayout: GPUDevice.createPipelineLayout is not implemented");
+
         return try GPUDeviceImpl.call_createPipelineLayout(instance, descriptor);
     }
 
     pub fn call_createCommandEncoder(instance: *runtime.Instance, descriptor: webidl.Opt(GPUCommandEncoderDescriptor)) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createCommandEncoder) @compileError("GPUDeviceImpl declares no call_createCommandEncoder: GPUDevice.createCommandEncoder is not implemented");
+
         return try GPUDeviceImpl.call_createCommandEncoder(instance, descriptor);
     }
 
     pub fn call_pushErrorScope(instance: *runtime.Instance, filter: GPUErrorFilter) anyerror!void {
+        if (comptime !implemented.call_pushErrorScope) @compileError("GPUDeviceImpl declares no call_pushErrorScope: GPUDevice.pushErrorScope is not implemented");
+
         return try GPUDeviceImpl.call_pushErrorScope(instance, filter);
     }
 
     pub fn call_createShaderModule(instance: *runtime.Instance, descriptor: GPUShaderModuleDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createShaderModule) @compileError("GPUDeviceImpl declares no call_createShaderModule: GPUDevice.createShaderModule is not implemented");
+
         return try GPUDeviceImpl.call_createShaderModule(instance, descriptor);
     }
 
     pub fn call_createRenderPipelineAsync(instance: *runtime.Instance, descriptor: GPURenderPipelineDescriptor) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_createRenderPipelineAsync) @compileError("GPUDeviceImpl declares no call_createRenderPipelineAsync: GPUDevice.createRenderPipelineAsync is not implemented");
+
         return try GPUDeviceImpl.call_createRenderPipelineAsync(instance, descriptor);
     }
 
     pub fn call_popErrorScope(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_popErrorScope) @compileError("GPUDeviceImpl declares no call_popErrorScope: GPUDevice.popErrorScope is not implemented");
         return try GPUDeviceImpl.call_popErrorScope(instance);
     }
 
     pub fn call_createBuffer(instance: *runtime.Instance, descriptor: GPUBufferDescriptor) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_createBuffer) @compileError("GPUDeviceImpl declares no call_createBuffer: GPUDevice.createBuffer is not implemented");
+
         return try GPUDeviceImpl.call_createBuffer(instance, descriptor);
     }
 
@@ -454,5 +495,39 @@ pub const GPUDevice = struct {
         "call_createComputePipelineAsync",
         "call_createRenderPipelineAsync",
         "call_popErrorScope",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_features = @hasDecl(GPUDeviceImpl, "get_features"),
+        .get_limits = @hasDecl(GPUDeviceImpl, "get_limits"),
+        .get_adapterInfo = @hasDecl(GPUDeviceImpl, "get_adapterInfo"),
+        .get_queue = @hasDecl(GPUDeviceImpl, "get_queue"),
+        .get_lost = @hasDecl(GPUDeviceImpl, "get_lost"),
+        .get_onuncapturederror = true,
+        .set_onuncapturederror = true,
+        .get_label = mixins.GPUObjectBase.implemented.get_label,
+        .set_label = mixins.GPUObjectBase.implemented.set_label,
+        .call_createComputePipeline = @hasDecl(GPUDeviceImpl, "call_createComputePipeline"),
+        .call_createBindGroup = @hasDecl(GPUDeviceImpl, "call_createBindGroup"),
+        .call_destroy = @hasDecl(GPUDeviceImpl, "call_destroy"),
+        .call_createComputePipelineAsync = @hasDecl(GPUDeviceImpl, "call_createComputePipelineAsync"),
+        .call_createBindGroupLayout = @hasDecl(GPUDeviceImpl, "call_createBindGroupLayout"),
+        .call_createSampler = @hasDecl(GPUDeviceImpl, "call_createSampler"),
+        .call_importExternalTexture = @hasDecl(GPUDeviceImpl, "call_importExternalTexture"),
+        .call_createRenderPipeline = @hasDecl(GPUDeviceImpl, "call_createRenderPipeline"),
+        .call_createQuerySet = @hasDecl(GPUDeviceImpl, "call_createQuerySet"),
+        .call_createRenderBundleEncoder = @hasDecl(GPUDeviceImpl, "call_createRenderBundleEncoder"),
+        .call_createTexture = @hasDecl(GPUDeviceImpl, "call_createTexture"),
+        .call_createPipelineLayout = @hasDecl(GPUDeviceImpl, "call_createPipelineLayout"),
+        .call_createCommandEncoder = @hasDecl(GPUDeviceImpl, "call_createCommandEncoder"),
+        .call_pushErrorScope = @hasDecl(GPUDeviceImpl, "call_pushErrorScope"),
+        .call_createShaderModule = @hasDecl(GPUDeviceImpl, "call_createShaderModule"),
+        .call_createRenderPipelineAsync = @hasDecl(GPUDeviceImpl, "call_createRenderPipelineAsync"),
+        .call_popErrorScope = @hasDecl(GPUDeviceImpl, "call_popErrorScope"),
+        .call_createBuffer = @hasDecl(GPUDeviceImpl, "call_createBuffer"),
     };
 };

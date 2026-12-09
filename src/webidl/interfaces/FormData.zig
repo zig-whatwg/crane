@@ -34,18 +34,20 @@ pub const FormData = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("FormData", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "append", "call_append", 2 },
             .{ "delete", "call_delete", 1 },
             .{ "get", "call_get", 1 },
             .{ "getAll", "call_getAll", 1 },
             .{ "has", "call_has", 1 },
             .{ "set", "call_set", 2 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -61,12 +63,12 @@ pub const FormData = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("FormData", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("FormData", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// Iterable declaration (for Symbol.iterator support)
         pub const iterable = .{
@@ -84,12 +86,12 @@ pub const FormData = struct {
     );
 
     const delegates = .{
-        .call_append = &call_append,
-        .call_delete = &call_delete,
-        .call_get = &call_get,
-        .call_getAll = &call_getAll,
-        .call_has = &call_has,
-        .call_set = &call_set,
+        .call_append = if (implemented.call_append) &call_append else null,
+        .call_delete = if (implemented.call_delete) &call_delete else null,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_getAll = if (implemented.call_getAll) &call_getAll else null,
+        .call_has = if (implemented.call_has) &call_has else null,
+        .call_set = if (implemented.call_set) &call_set else null,
 
         .deinit = &deinit,
     };
@@ -185,6 +187,7 @@ pub const FormData = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, form: webidl.Opt(*runtime.Instance), submitter: webidl.Opt(?*runtime.Instance)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("FormDataImpl declares no call_constructor: FormData's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(FormDataImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -210,26 +213,38 @@ pub const FormData = struct {
     };
 
     pub fn call_delete(instance: *runtime.Instance, name: runtime.USVString) anyerror!void {
+        if (comptime !implemented.call_delete) @compileError("FormDataImpl declares no call_delete: FormData.delete is not implemented");
+
         return try FormDataImpl.call_delete(instance, name);
     }
 
     pub fn call_get(instance: *runtime.Instance, name: runtime.USVString) anyerror!?FormDataEntryValue {
+        if (comptime !implemented.call_get) @compileError("FormDataImpl declares no call_get: FormData.get is not implemented");
+
         return try FormDataImpl.call_get(instance, name);
     }
 
     pub fn call_getAll(instance: *runtime.Instance, name: runtime.USVString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_getAll) @compileError("FormDataImpl declares no call_getAll: FormData.getAll is not implemented");
+
         return try FormDataImpl.call_getAll(instance, name);
     }
 
     pub fn call_has(instance: *runtime.Instance, name: runtime.USVString) anyerror!bool {
+        if (comptime !implemented.call_has) @compileError("FormDataImpl declares no call_has: FormData.has is not implemented");
+
         return try FormDataImpl.call_has(instance, name);
     }
 
     pub fn call_set(instance: *runtime.Instance, name: runtime.USVString, value: runtime.USVString) anyerror!void {
+        if (comptime !implemented.call_set) @compileError("FormDataImpl declares no call_set: FormData.set is not implemented");
+
         return try FormDataImpl.call_set(instance, name, value);
     }
 
     pub fn call_append(instance: *runtime.Instance, name: runtime.USVString, value: runtime.USVString) anyerror!void {
+        if (comptime !implemented.call_append) @compileError("FormDataImpl declares no call_append: FormData.append is not implemented");
+
         return try FormDataImpl.call_append(instance, name, value);
     }
 
@@ -271,6 +286,20 @@ pub const FormData = struct {
     pub const interface_arguments = .{
         .{ "call_set__1", 1, "Blob" },
         .{ "call_append__1", 1, "Blob" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_delete = @hasDecl(FormDataImpl, "call_delete"),
+        .call_get = @hasDecl(FormDataImpl, "call_get"),
+        .call_getAll = @hasDecl(FormDataImpl, "call_getAll"),
+        .call_has = @hasDecl(FormDataImpl, "call_has"),
+        .call_set = webidl.exposure.overloadSet("FormData", "set", .{ @hasDecl(FormDataImpl, "call_set"), @hasDecl(FormDataImpl, "call_set__1") }),
+        .call_append = webidl.exposure.overloadSet("FormData", "append", .{ @hasDecl(FormDataImpl, "call_append"), @hasDecl(FormDataImpl, "call_append__1") }),
+        .call_constructor = @hasDecl(FormDataImpl, "call_constructor"),
     };
 
     /// Get entries for pair iterable support (used by V8 for iteration)

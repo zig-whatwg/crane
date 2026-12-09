@@ -103,8 +103,9 @@ pub const SVGPatternElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGPatternElement", implemented, .{
             .{ "patternUnits", "get_patternUnits", null },
             .{ "patternContentUnits", "get_patternContentUnits", null },
             .{ "patternTransform", "get_patternTransform", null },
@@ -115,7 +116,7 @@ pub const SVGPatternElement = struct {
             .{ "viewBox", "get_viewBox", null },
             .{ "preserveAspectRatio", "get_preserveAspectRatio", null },
             .{ "href", "get_href", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -132,8 +133,9 @@ pub const SVGPatternElement = struct {
             "href",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -254,7 +256,7 @@ pub const SVGPatternElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGPatternElement", implemented, .{
             .{ "patternUnits", "get_patternUnits", null },
             .{ "patternContentUnits", "get_patternContentUnits", null },
             .{ "patternTransform", "get_patternTransform", null },
@@ -265,10 +267,10 @@ pub const SVGPatternElement = struct {
             .{ "viewBox", "get_viewBox", null },
             .{ "preserveAspectRatio", "get_preserveAspectRatio", null },
             .{ "href", "get_href", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGPatternElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -292,16 +294,16 @@ pub const SVGPatternElement = struct {
     );
 
     const delegates = .{
-        .get_height = &get_height,
-        .get_href = &get_href,
-        .get_patternContentUnits = &get_patternContentUnits,
-        .get_patternTransform = &get_patternTransform,
-        .get_patternUnits = &get_patternUnits,
-        .get_preserveAspectRatio = &get_preserveAspectRatio,
-        .get_viewBox = &get_viewBox,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_href = if (implemented.get_href) &get_href else null,
+        .get_patternContentUnits = if (implemented.get_patternContentUnits) &get_patternContentUnits else null,
+        .get_patternTransform = if (implemented.get_patternTransform) &get_patternTransform else null,
+        .get_patternUnits = if (implemented.get_patternUnits) &get_patternUnits else null,
+        .get_preserveAspectRatio = if (implemented.get_preserveAspectRatio) &get_preserveAspectRatio else null,
+        .get_viewBox = if (implemented.get_viewBox) &get_viewBox else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -396,6 +398,7 @@ pub const SVGPatternElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_patternUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_patternUnits) @compileError("SVGPatternElementImpl declares no get_patternUnits: SVGPatternElement.patternUnits is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_patternUnits) |cached| {
@@ -409,6 +412,7 @@ pub const SVGPatternElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_patternContentUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_patternContentUnits) @compileError("SVGPatternElementImpl declares no get_patternContentUnits: SVGPatternElement.patternContentUnits is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_patternContentUnits) |cached| {
@@ -422,6 +426,7 @@ pub const SVGPatternElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_patternTransform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_patternTransform) @compileError("SVGPatternElementImpl declares no get_patternTransform: SVGPatternElement.patternTransform is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_patternTransform) |cached| {
@@ -435,6 +440,7 @@ pub const SVGPatternElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_x(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_x) @compileError("SVGPatternElementImpl declares no get_x: SVGPatternElement.x is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_x) |cached| {
@@ -448,6 +454,7 @@ pub const SVGPatternElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_y(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_y) @compileError("SVGPatternElementImpl declares no get_y: SVGPatternElement.y is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_y) |cached| {
@@ -461,6 +468,7 @@ pub const SVGPatternElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_width(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_width) @compileError("SVGPatternElementImpl declares no get_width: SVGPatternElement.width is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_width) |cached| {
@@ -474,6 +482,7 @@ pub const SVGPatternElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_height(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_height) @compileError("SVGPatternElementImpl declares no get_height: SVGPatternElement.height is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_height) |cached| {
@@ -523,4 +532,21 @@ pub const SVGPatternElement = struct {
         state.own.cached_href = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_patternUnits = @hasDecl(SVGPatternElementImpl, "get_patternUnits"),
+        .get_patternContentUnits = @hasDecl(SVGPatternElementImpl, "get_patternContentUnits"),
+        .get_patternTransform = @hasDecl(SVGPatternElementImpl, "get_patternTransform"),
+        .get_x = @hasDecl(SVGPatternElementImpl, "get_x"),
+        .get_y = @hasDecl(SVGPatternElementImpl, "get_y"),
+        .get_width = @hasDecl(SVGPatternElementImpl, "get_width"),
+        .get_height = @hasDecl(SVGPatternElementImpl, "get_height"),
+        .get_viewBox = mixins.SVGFitToViewBox.implemented.get_viewBox,
+        .get_preserveAspectRatio = mixins.SVGFitToViewBox.implemented.get_preserveAspectRatio,
+        .get_href = mixins.SVGURIReference.implemented.get_href,
+    };
 };

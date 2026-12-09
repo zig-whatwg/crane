@@ -111,8 +111,9 @@ pub const HTMLVideoElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLVideoElement", implemented, .{
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
             .{ "videoWidth", "get_videoWidth", null },
@@ -122,15 +123,16 @@ pub const HTMLVideoElement = struct {
             .{ "onenterpictureinpicture", "get_onenterpictureinpicture", "set_onenterpictureinpicture" },
             .{ "onleavepictureinpicture", "get_onleavepictureinpicture", "set_onleavepictureinpicture" },
             .{ "disablePictureInPicture", "get_disablePictureInPicture", "set_disablePictureInPicture" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getVideoPlaybackQuality", "call_getVideoPlaybackQuality", 0 },
             .{ "requestPictureInPicture", "call_requestPictureInPicture", 0 },
             .{ "requestVideoFrameCallback", "call_requestVideoFrameCallback", 1 },
             .{ "cancelVideoFrameCallback", "call_cancelVideoFrameCallback", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -271,7 +273,7 @@ pub const HTMLVideoElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLVideoElement", implemented, .{
             .{ "width", "get_width", "set_width" },
             .{ "height", "get_height", "set_height" },
             .{ "videoWidth", "get_videoWidth", null },
@@ -281,12 +283,12 @@ pub const HTMLVideoElement = struct {
             .{ "onenterpictureinpicture", "get_onenterpictureinpicture", "set_onenterpictureinpicture" },
             .{ "onleavepictureinpicture", "get_onleavepictureinpicture", "set_onleavepictureinpicture" },
             .{ "disablePictureInPicture", "get_disablePictureInPicture", "set_disablePictureInPicture" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLVideoElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     /// HTML 3.2.3 [HTMLConstructor]: the constructor's steps are HTML's "HTML
@@ -303,28 +305,28 @@ pub const HTMLVideoElement = struct {
     );
 
     const delegates = .{
-        .get_disablePictureInPicture = &get_disablePictureInPicture,
-        .get_height = &get_height,
-        .get_onenterpictureinpicture = &get_onenterpictureinpicture,
-        .get_onleavepictureinpicture = &get_onleavepictureinpicture,
-        .get_playsInline = &get_playsInline,
-        .get_poster = &get_poster,
-        .get_videoHeight = &get_videoHeight,
-        .get_videoWidth = &get_videoWidth,
-        .get_width = &get_width,
+        .get_disablePictureInPicture = if (implemented.get_disablePictureInPicture) &get_disablePictureInPicture else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_onenterpictureinpicture = if (implemented.get_onenterpictureinpicture) &get_onenterpictureinpicture else null,
+        .get_onleavepictureinpicture = if (implemented.get_onleavepictureinpicture) &get_onleavepictureinpicture else null,
+        .get_playsInline = if (implemented.get_playsInline) &get_playsInline else null,
+        .get_poster = if (implemented.get_poster) &get_poster else null,
+        .get_videoHeight = if (implemented.get_videoHeight) &get_videoHeight else null,
+        .get_videoWidth = if (implemented.get_videoWidth) &get_videoWidth else null,
+        .get_width = if (implemented.get_width) &get_width else null,
 
-        .set_disablePictureInPicture = &set_disablePictureInPicture,
-        .set_height = &set_height,
-        .set_onenterpictureinpicture = &set_onenterpictureinpicture,
-        .set_onleavepictureinpicture = &set_onleavepictureinpicture,
-        .set_playsInline = &set_playsInline,
-        .set_poster = &set_poster,
-        .set_width = &set_width,
+        .set_disablePictureInPicture = if (implemented.set_disablePictureInPicture) &set_disablePictureInPicture else null,
+        .set_height = if (implemented.set_height) &set_height else null,
+        .set_onenterpictureinpicture = if (implemented.set_onenterpictureinpicture) &set_onenterpictureinpicture else null,
+        .set_onleavepictureinpicture = if (implemented.set_onleavepictureinpicture) &set_onleavepictureinpicture else null,
+        .set_playsInline = if (implemented.set_playsInline) &set_playsInline else null,
+        .set_poster = if (implemented.set_poster) &set_poster else null,
+        .set_width = if (implemented.set_width) &set_width else null,
 
-        .call_cancelVideoFrameCallback = &call_cancelVideoFrameCallback,
-        .call_getVideoPlaybackQuality = &call_getVideoPlaybackQuality,
-        .call_requestPictureInPicture = &call_requestPictureInPicture,
-        .call_requestVideoFrameCallback = &call_requestVideoFrameCallback,
+        .call_cancelVideoFrameCallback = if (implemented.call_cancelVideoFrameCallback) &call_cancelVideoFrameCallback else null,
+        .call_getVideoPlaybackQuality = if (implemented.call_getVideoPlaybackQuality) &call_getVideoPlaybackQuality else null,
+        .call_requestPictureInPicture = if (implemented.call_requestPictureInPicture) &call_requestPictureInPicture else null,
+        .call_requestVideoFrameCallback = if (implemented.call_requestVideoFrameCallback) &call_requestVideoFrameCallback else null,
 
         .deinit = &deinit,
     };
@@ -422,6 +424,7 @@ pub const HTMLVideoElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLVideoElementImpl declares no call_constructor: HTMLVideoElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLVideoElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -473,10 +476,12 @@ pub const HTMLVideoElement = struct {
     }
 
     pub fn get_videoWidth(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_videoWidth) @compileError("HTMLVideoElementImpl declares no get_videoWidth: HTMLVideoElement.videoWidth is not implemented");
         return try HTMLVideoElementImpl.get_videoWidth(instance);
     }
 
     pub fn get_videoHeight(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_videoHeight) @compileError("HTMLVideoElementImpl declares no get_videoHeight: HTMLVideoElement.videoHeight is not implemented");
         return try HTMLVideoElementImpl.get_videoHeight(instance);
     }
 
@@ -536,11 +541,13 @@ pub const HTMLVideoElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_disablePictureInPicture(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_disablePictureInPicture) @compileError("HTMLVideoElementImpl declares no get_disablePictureInPicture: HTMLVideoElement.disablePictureInPicture is not implemented");
         return try HTMLVideoElementImpl.get_disablePictureInPicture(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_disablePictureInPicture(instance: *runtime.Instance, value: bool) anyerror!void {
+        if (comptime !implemented.set_disablePictureInPicture) @compileError("HTMLVideoElementImpl declares no set_disablePictureInPicture: HTMLVideoElement.disablePictureInPicture is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -549,19 +556,25 @@ pub const HTMLVideoElement = struct {
     }
 
     pub fn call_requestVideoFrameCallback(instance: *runtime.Instance, callback: VideoFrameRequestCallback) anyerror!u32 {
+        if (comptime !implemented.call_requestVideoFrameCallback) @compileError("HTMLVideoElementImpl declares no call_requestVideoFrameCallback: HTMLVideoElement.requestVideoFrameCallback is not implemented");
+
         return try HTMLVideoElementImpl.call_requestVideoFrameCallback(instance, callback);
     }
 
     pub fn call_cancelVideoFrameCallback(instance: *runtime.Instance, handle: u32) anyerror!void {
+        if (comptime !implemented.call_cancelVideoFrameCallback) @compileError("HTMLVideoElementImpl declares no call_cancelVideoFrameCallback: HTMLVideoElement.cancelVideoFrameCallback is not implemented");
+
         return try HTMLVideoElementImpl.call_cancelVideoFrameCallback(instance, handle);
     }
 
     pub fn call_getVideoPlaybackQuality(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.call_getVideoPlaybackQuality) @compileError("HTMLVideoElementImpl declares no call_getVideoPlaybackQuality: HTMLVideoElement.getVideoPlaybackQuality is not implemented");
         return try HTMLVideoElementImpl.call_getVideoPlaybackQuality(instance);
     }
 
     /// Extended attributes: [NewObject]
     pub fn call_requestPictureInPicture(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_requestPictureInPicture) @compileError("HTMLVideoElementImpl declares no call_requestPictureInPicture: HTMLVideoElement.requestPictureInPicture is not implemented");
         // [NewObject] - Caller owns the returned object
         return try HTMLVideoElementImpl.call_requestPictureInPicture(instance);
     }
@@ -585,5 +598,33 @@ pub const HTMLVideoElement = struct {
         "set_poster",
         "set_playsInline",
         "set_disablePictureInPicture",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_width = true,
+        .set_width = true,
+        .get_height = true,
+        .set_height = true,
+        .get_videoWidth = @hasDecl(HTMLVideoElementImpl, "get_videoWidth"),
+        .get_videoHeight = @hasDecl(HTMLVideoElementImpl, "get_videoHeight"),
+        .get_poster = true,
+        .set_poster = true,
+        .get_playsInline = true,
+        .set_playsInline = true,
+        .get_onenterpictureinpicture = true,
+        .set_onenterpictureinpicture = true,
+        .get_onleavepictureinpicture = true,
+        .set_onleavepictureinpicture = true,
+        .get_disablePictureInPicture = @hasDecl(HTMLVideoElementImpl, "get_disablePictureInPicture"),
+        .set_disablePictureInPicture = @hasDecl(HTMLVideoElementImpl, "set_disablePictureInPicture"),
+        .call_requestVideoFrameCallback = @hasDecl(HTMLVideoElementImpl, "call_requestVideoFrameCallback"),
+        .call_cancelVideoFrameCallback = @hasDecl(HTMLVideoElementImpl, "call_cancelVideoFrameCallback"),
+        .call_getVideoPlaybackQuality = @hasDecl(HTMLVideoElementImpl, "call_getVideoPlaybackQuality"),
+        .call_requestPictureInPicture = @hasDecl(HTMLVideoElementImpl, "call_requestPictureInPicture"),
+        .call_constructor = @hasDecl(HTMLVideoElementImpl, "call_constructor"),
     };
 };

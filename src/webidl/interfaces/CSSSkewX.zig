@@ -36,13 +36,15 @@ pub const CSSSkewX = struct {
             .LayoutWorklet = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CSSSkewX", implemented, .{
             .{ "ax", "get_ax", "set_ax" },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -53,14 +55,14 @@ pub const CSSSkewX = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("CSSSkewX", implemented, .{
             .{ "ax", "get_ax", "set_ax" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CSSSkewX", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -72,9 +74,9 @@ pub const CSSSkewX = struct {
     );
 
     const delegates = .{
-        .get_ax = &get_ax,
+        .get_ax = if (implemented.get_ax) &get_ax else null,
 
-        .set_ax = &set_ax,
+        .set_ax = if (implemented.set_ax) &set_ax else null,
 
         .deinit = &deinit,
     };
@@ -172,6 +174,7 @@ pub const CSSSkewX = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, ax: *runtime.Instance) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CSSSkewXImpl declares no call_constructor: CSSSkewX's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CSSSkewXImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -196,10 +199,12 @@ pub const CSSSkewX = struct {
     };
 
     pub fn get_ax(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_ax) @compileError("CSSSkewXImpl declares no get_ax: CSSSkewX.ax is not implemented");
         return try CSSSkewXImpl.get_ax(instance);
     }
 
     pub fn set_ax(instance: *runtime.Instance, value: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.set_ax) @compileError("CSSSkewXImpl declares no set_ax: CSSSkewX.ax is not implemented");
         try CSSSkewXImpl.set_ax(instance, value);
     }
 
@@ -209,5 +214,15 @@ pub const CSSSkewX = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_ax", 0, "CSSNumericValue" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_ax = @hasDecl(CSSSkewXImpl, "get_ax"),
+        .set_ax = @hasDecl(CSSSkewXImpl, "set_ax"),
+        .call_constructor = @hasDecl(CSSSkewXImpl, "call_constructor"),
     };
 };

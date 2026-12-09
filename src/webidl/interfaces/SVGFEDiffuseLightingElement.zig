@@ -98,8 +98,9 @@ pub const SVGFEDiffuseLightingElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGFEDiffuseLightingElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "surfaceScale", "get_surfaceScale", null },
             .{ "diffuseConstant", "get_diffuseConstant", null },
@@ -110,7 +111,7 @@ pub const SVGFEDiffuseLightingElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -127,8 +128,9 @@ pub const SVGFEDiffuseLightingElement = struct {
             "result",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -249,7 +251,7 @@ pub const SVGFEDiffuseLightingElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGFEDiffuseLightingElement", implemented, .{
             .{ "in1", "get_in1", null },
             .{ "surfaceScale", "get_surfaceScale", null },
             .{ "diffuseConstant", "get_diffuseConstant", null },
@@ -260,10 +262,10 @@ pub const SVGFEDiffuseLightingElement = struct {
             .{ "width", "get_width", null },
             .{ "height", "get_height", null },
             .{ "result", "get_result", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGFEDiffuseLightingElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -287,16 +289,16 @@ pub const SVGFEDiffuseLightingElement = struct {
     );
 
     const delegates = .{
-        .get_diffuseConstant = &get_diffuseConstant,
-        .get_height = &get_height,
-        .get_in1 = &get_in1,
-        .get_kernelUnitLengthX = &get_kernelUnitLengthX,
-        .get_kernelUnitLengthY = &get_kernelUnitLengthY,
-        .get_result = &get_result,
-        .get_surfaceScale = &get_surfaceScale,
-        .get_width = &get_width,
-        .get_x = &get_x,
-        .get_y = &get_y,
+        .get_diffuseConstant = if (implemented.get_diffuseConstant) &get_diffuseConstant else null,
+        .get_height = if (implemented.get_height) &get_height else null,
+        .get_in1 = if (implemented.get_in1) &get_in1 else null,
+        .get_kernelUnitLengthX = if (implemented.get_kernelUnitLengthX) &get_kernelUnitLengthX else null,
+        .get_kernelUnitLengthY = if (implemented.get_kernelUnitLengthY) &get_kernelUnitLengthY else null,
+        .get_result = if (implemented.get_result) &get_result else null,
+        .get_surfaceScale = if (implemented.get_surfaceScale) &get_surfaceScale else null,
+        .get_width = if (implemented.get_width) &get_width else null,
+        .get_x = if (implemented.get_x) &get_x else null,
+        .get_y = if (implemented.get_y) &get_y else null,
 
         .deinit = &deinit,
     };
@@ -391,6 +393,7 @@ pub const SVGFEDiffuseLightingElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_in1(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_in1) @compileError("SVGFEDiffuseLightingElementImpl declares no get_in1: SVGFEDiffuseLightingElement.in1 is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_in1) |cached| {
@@ -404,6 +407,7 @@ pub const SVGFEDiffuseLightingElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_surfaceScale(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_surfaceScale) @compileError("SVGFEDiffuseLightingElementImpl declares no get_surfaceScale: SVGFEDiffuseLightingElement.surfaceScale is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_surfaceScale) |cached| {
@@ -417,6 +421,7 @@ pub const SVGFEDiffuseLightingElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_diffuseConstant(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_diffuseConstant) @compileError("SVGFEDiffuseLightingElementImpl declares no get_diffuseConstant: SVGFEDiffuseLightingElement.diffuseConstant is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_diffuseConstant) |cached| {
@@ -430,6 +435,7 @@ pub const SVGFEDiffuseLightingElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_kernelUnitLengthX(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_kernelUnitLengthX) @compileError("SVGFEDiffuseLightingElementImpl declares no get_kernelUnitLengthX: SVGFEDiffuseLightingElement.kernelUnitLengthX is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_kernelUnitLengthX) |cached| {
@@ -443,6 +449,7 @@ pub const SVGFEDiffuseLightingElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_kernelUnitLengthY(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_kernelUnitLengthY) @compileError("SVGFEDiffuseLightingElementImpl declares no get_kernelUnitLengthY: SVGFEDiffuseLightingElement.kernelUnitLengthY is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_kernelUnitLengthY) |cached| {
@@ -518,4 +525,21 @@ pub const SVGFEDiffuseLightingElement = struct {
         state.own.cached_result = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_in1 = @hasDecl(SVGFEDiffuseLightingElementImpl, "get_in1"),
+        .get_surfaceScale = @hasDecl(SVGFEDiffuseLightingElementImpl, "get_surfaceScale"),
+        .get_diffuseConstant = @hasDecl(SVGFEDiffuseLightingElementImpl, "get_diffuseConstant"),
+        .get_kernelUnitLengthX = @hasDecl(SVGFEDiffuseLightingElementImpl, "get_kernelUnitLengthX"),
+        .get_kernelUnitLengthY = @hasDecl(SVGFEDiffuseLightingElementImpl, "get_kernelUnitLengthY"),
+        .get_x = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_x,
+        .get_y = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_y,
+        .get_width = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_width,
+        .get_height = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_height,
+        .get_result = mixins.SVGFilterPrimitiveStandardAttributes.implemented.get_result,
+    };
 };

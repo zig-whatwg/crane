@@ -34,15 +34,17 @@ pub const ToggleEvent = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("ToggleEvent", implemented, .{
             .{ "oldState", "get_oldState", null },
             .{ "newState", "get_newState", null },
             .{ "source", "get_source", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -57,16 +59,16 @@ pub const ToggleEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("ToggleEvent", implemented, .{
             .{ "oldState", "get_oldState", null },
             .{ "newState", "get_newState", null },
             .{ "source", "get_source", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("ToggleEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -78,9 +80,9 @@ pub const ToggleEvent = struct {
     );
 
     const delegates = .{
-        .get_newState = &get_newState,
-        .get_oldState = &get_oldState,
-        .get_source = &get_source,
+        .get_newState = if (implemented.get_newState) &get_newState else null,
+        .get_oldState = if (implemented.get_oldState) &get_oldState else null,
+        .get_source = if (implemented.get_source) &get_source else null,
 
         .deinit = &deinit,
     };
@@ -178,6 +180,7 @@ pub const ToggleEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(ToggleEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("ToggleEventImpl declares no call_constructor: ToggleEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(ToggleEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -195,14 +198,28 @@ pub const ToggleEvent = struct {
     }
 
     pub fn get_oldState(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_oldState) @compileError("ToggleEventImpl declares no get_oldState: ToggleEvent.oldState is not implemented");
         return try ToggleEventImpl.get_oldState(instance);
     }
 
     pub fn get_newState(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_newState) @compileError("ToggleEventImpl declares no get_newState: ToggleEvent.newState is not implemented");
         return try ToggleEventImpl.get_newState(instance);
     }
 
     pub fn get_source(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_source) @compileError("ToggleEventImpl declares no get_source: ToggleEvent.source is not implemented");
         return try ToggleEventImpl.get_source(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_oldState = @hasDecl(ToggleEventImpl, "get_oldState"),
+        .get_newState = @hasDecl(ToggleEventImpl, "get_newState"),
+        .get_source = @hasDecl(ToggleEventImpl, "get_source"),
+        .call_constructor = @hasDecl(ToggleEventImpl, "call_constructor"),
+    };
 };

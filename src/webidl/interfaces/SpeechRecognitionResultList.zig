@@ -28,15 +28,17 @@ pub const SpeechRecognitionResultList = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SpeechRecognitionResultList", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "item", "call_item", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -47,12 +49,12 @@ pub const SpeechRecognitionResultList = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SpeechRecognitionResultList", implemented, .{
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SpeechRecognitionResultList", implemented, .{});
 
         pub const has_constructor = false;
 
@@ -73,9 +75,9 @@ pub const SpeechRecognitionResultList = struct {
     );
 
     const delegates = .{
-        .get_length = &get_length,
+        .get_length = if (implemented.get_length) &get_length else null,
 
-        .call_item = &call_item,
+        .call_item = if (implemented.call_item) &call_item else null,
 
         .deinit = &deinit,
     };
@@ -166,10 +168,22 @@ pub const SpeechRecognitionResultList = struct {
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("SpeechRecognitionResultListImpl declares no get_length: SpeechRecognitionResultList.length is not implemented");
         return try SpeechRecognitionResultListImpl.get_length(instance);
     }
 
     pub fn call_item(instance: *runtime.Instance, index: u32) anyerror!?*runtime.Instance {
+        if (comptime !implemented.call_item) @compileError("SpeechRecognitionResultListImpl declares no call_item: SpeechRecognitionResultList.item is not implemented");
+
         return try SpeechRecognitionResultListImpl.call_item(instance, index);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_length = @hasDecl(SpeechRecognitionResultListImpl, "get_length"),
+        .call_item = @hasDecl(SpeechRecognitionResultListImpl, "call_item"),
+    };
 };

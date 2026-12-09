@@ -38,8 +38,9 @@ pub const SecurityPolicyViolationEvent = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SecurityPolicyViolationEvent", implemented, .{
             .{ "documentURI", "get_documentURI", null },
             .{ "referrer", "get_referrer", null },
             .{ "blockedURI", "get_blockedURI", null },
@@ -52,10 +53,11 @@ pub const SecurityPolicyViolationEvent = struct {
             .{ "statusCode", "get_statusCode", null },
             .{ "lineNumber", "get_lineNumber", null },
             .{ "columnNumber", "get_columnNumber", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -70,7 +72,7 @@ pub const SecurityPolicyViolationEvent = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SecurityPolicyViolationEvent", implemented, .{
             .{ "documentURI", "get_documentURI", null },
             .{ "referrer", "get_referrer", null },
             .{ "blockedURI", "get_blockedURI", null },
@@ -83,12 +85,12 @@ pub const SecurityPolicyViolationEvent = struct {
             .{ "statusCode", "get_statusCode", null },
             .{ "lineNumber", "get_lineNumber", null },
             .{ "columnNumber", "get_columnNumber", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SecurityPolicyViolationEvent", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -112,18 +114,18 @@ pub const SecurityPolicyViolationEvent = struct {
     );
 
     const delegates = .{
-        .get_blockedURI = &get_blockedURI,
-        .get_columnNumber = &get_columnNumber,
-        .get_disposition = &get_disposition,
-        .get_documentURI = &get_documentURI,
-        .get_effectiveDirective = &get_effectiveDirective,
-        .get_lineNumber = &get_lineNumber,
-        .get_originalPolicy = &get_originalPolicy,
-        .get_referrer = &get_referrer,
-        .get_sample = &get_sample,
-        .get_sourceFile = &get_sourceFile,
-        .get_statusCode = &get_statusCode,
-        .get_violatedDirective = &get_violatedDirective,
+        .get_blockedURI = if (implemented.get_blockedURI) &get_blockedURI else null,
+        .get_columnNumber = if (implemented.get_columnNumber) &get_columnNumber else null,
+        .get_disposition = if (implemented.get_disposition) &get_disposition else null,
+        .get_documentURI = if (implemented.get_documentURI) &get_documentURI else null,
+        .get_effectiveDirective = if (implemented.get_effectiveDirective) &get_effectiveDirective else null,
+        .get_lineNumber = if (implemented.get_lineNumber) &get_lineNumber else null,
+        .get_originalPolicy = if (implemented.get_originalPolicy) &get_originalPolicy else null,
+        .get_referrer = if (implemented.get_referrer) &get_referrer else null,
+        .get_sample = if (implemented.get_sample) &get_sample else null,
+        .get_sourceFile = if (implemented.get_sourceFile) &get_sourceFile else null,
+        .get_statusCode = if (implemented.get_statusCode) &get_statusCode else null,
+        .get_violatedDirective = if (implemented.get_violatedDirective) &get_violatedDirective else null,
 
         .deinit = &deinit,
     };
@@ -221,6 +223,7 @@ pub const SecurityPolicyViolationEvent = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, @"type": runtime.DOMString, eventInitDict: webidl.Opt(SecurityPolicyViolationEventInit)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("SecurityPolicyViolationEventImpl declares no call_constructor: SecurityPolicyViolationEvent's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(SecurityPolicyViolationEventImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -238,50 +241,82 @@ pub const SecurityPolicyViolationEvent = struct {
     }
 
     pub fn get_documentURI(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_documentURI) @compileError("SecurityPolicyViolationEventImpl declares no get_documentURI: SecurityPolicyViolationEvent.documentURI is not implemented");
         return try SecurityPolicyViolationEventImpl.get_documentURI(instance);
     }
 
     pub fn get_referrer(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_referrer) @compileError("SecurityPolicyViolationEventImpl declares no get_referrer: SecurityPolicyViolationEvent.referrer is not implemented");
         return try SecurityPolicyViolationEventImpl.get_referrer(instance);
     }
 
     pub fn get_blockedURI(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_blockedURI) @compileError("SecurityPolicyViolationEventImpl declares no get_blockedURI: SecurityPolicyViolationEvent.blockedURI is not implemented");
         return try SecurityPolicyViolationEventImpl.get_blockedURI(instance);
     }
 
     pub fn get_effectiveDirective(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_effectiveDirective) @compileError("SecurityPolicyViolationEventImpl declares no get_effectiveDirective: SecurityPolicyViolationEvent.effectiveDirective is not implemented");
         return try SecurityPolicyViolationEventImpl.get_effectiveDirective(instance);
     }
 
     pub fn get_violatedDirective(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_violatedDirective) @compileError("SecurityPolicyViolationEventImpl declares no get_violatedDirective: SecurityPolicyViolationEvent.violatedDirective is not implemented");
         return try SecurityPolicyViolationEventImpl.get_violatedDirective(instance);
     }
 
     pub fn get_originalPolicy(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_originalPolicy) @compileError("SecurityPolicyViolationEventImpl declares no get_originalPolicy: SecurityPolicyViolationEvent.originalPolicy is not implemented");
         return try SecurityPolicyViolationEventImpl.get_originalPolicy(instance);
     }
 
     pub fn get_sourceFile(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_sourceFile) @compileError("SecurityPolicyViolationEventImpl declares no get_sourceFile: SecurityPolicyViolationEvent.sourceFile is not implemented");
         return try SecurityPolicyViolationEventImpl.get_sourceFile(instance);
     }
 
     pub fn get_sample(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_sample) @compileError("SecurityPolicyViolationEventImpl declares no get_sample: SecurityPolicyViolationEvent.sample is not implemented");
         return try SecurityPolicyViolationEventImpl.get_sample(instance);
     }
 
     pub fn get_disposition(instance: *runtime.Instance) anyerror!SecurityPolicyViolationEventDisposition {
+        if (comptime !implemented.get_disposition) @compileError("SecurityPolicyViolationEventImpl declares no get_disposition: SecurityPolicyViolationEvent.disposition is not implemented");
         return try SecurityPolicyViolationEventImpl.get_disposition(instance);
     }
 
     pub fn get_statusCode(instance: *runtime.Instance) anyerror!u16 {
+        if (comptime !implemented.get_statusCode) @compileError("SecurityPolicyViolationEventImpl declares no get_statusCode: SecurityPolicyViolationEvent.statusCode is not implemented");
         return try SecurityPolicyViolationEventImpl.get_statusCode(instance);
     }
 
     pub fn get_lineNumber(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_lineNumber) @compileError("SecurityPolicyViolationEventImpl declares no get_lineNumber: SecurityPolicyViolationEvent.lineNumber is not implemented");
         return try SecurityPolicyViolationEventImpl.get_lineNumber(instance);
     }
 
     pub fn get_columnNumber(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_columnNumber) @compileError("SecurityPolicyViolationEventImpl declares no get_columnNumber: SecurityPolicyViolationEvent.columnNumber is not implemented");
         return try SecurityPolicyViolationEventImpl.get_columnNumber(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_documentURI = @hasDecl(SecurityPolicyViolationEventImpl, "get_documentURI"),
+        .get_referrer = @hasDecl(SecurityPolicyViolationEventImpl, "get_referrer"),
+        .get_blockedURI = @hasDecl(SecurityPolicyViolationEventImpl, "get_blockedURI"),
+        .get_effectiveDirective = @hasDecl(SecurityPolicyViolationEventImpl, "get_effectiveDirective"),
+        .get_violatedDirective = @hasDecl(SecurityPolicyViolationEventImpl, "get_violatedDirective"),
+        .get_originalPolicy = @hasDecl(SecurityPolicyViolationEventImpl, "get_originalPolicy"),
+        .get_sourceFile = @hasDecl(SecurityPolicyViolationEventImpl, "get_sourceFile"),
+        .get_sample = @hasDecl(SecurityPolicyViolationEventImpl, "get_sample"),
+        .get_disposition = @hasDecl(SecurityPolicyViolationEventImpl, "get_disposition"),
+        .get_statusCode = @hasDecl(SecurityPolicyViolationEventImpl, "get_statusCode"),
+        .get_lineNumber = @hasDecl(SecurityPolicyViolationEventImpl, "get_lineNumber"),
+        .get_columnNumber = @hasDecl(SecurityPolicyViolationEventImpl, "get_columnNumber"),
+        .call_constructor = @hasDecl(SecurityPolicyViolationEventImpl, "call_constructor"),
+    };
 };

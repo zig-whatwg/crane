@@ -35,11 +35,12 @@ pub const MLOperand = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("MLOperand", implemented, .{
             .{ "dataType", "get_dataType", null },
             .{ "shape", "get_shape", null },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -47,8 +48,9 @@ pub const MLOperand = struct {
             "shape",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -57,13 +59,13 @@ pub const MLOperand = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("MLOperand", implemented, .{
             .{ "dataType", "get_dataType", null },
             .{ "shape", "get_shape", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("MLOperand", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -77,8 +79,8 @@ pub const MLOperand = struct {
     );
 
     const delegates = .{
-        .get_dataType = &get_dataType,
-        .get_shape = &get_shape,
+        .get_dataType = if (implemented.get_dataType) &get_dataType else null,
+        .get_shape = if (implemented.get_shape) &get_shape else null,
 
         .deinit = &deinit,
     };
@@ -169,10 +171,21 @@ pub const MLOperand = struct {
     }
 
     pub fn get_dataType(instance: *runtime.Instance) anyerror!MLOperandDataType {
+        if (comptime !implemented.get_dataType) @compileError("MLOperandImpl declares no get_dataType: MLOperand.dataType is not implemented");
         return try MLOperandImpl.get_dataType(instance);
     }
 
     pub fn get_shape(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_shape) @compileError("MLOperandImpl declares no get_shape: MLOperand.shape is not implemented");
         return try MLOperandImpl.get_shape(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_dataType = @hasDecl(MLOperandImpl, "get_dataType"),
+        .get_shape = @hasDecl(MLOperandImpl, "get_shape"),
+    };
 };

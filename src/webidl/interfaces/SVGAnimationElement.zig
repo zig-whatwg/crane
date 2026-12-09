@@ -97,15 +97,16 @@ pub const SVGAnimationElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGAnimationElement", implemented, .{
             .{ "targetElement", "get_targetElement", null },
             .{ "onbegin", "get_onbegin", "set_onbegin" },
             .{ "onend", "get_onend", "set_onend" },
             .{ "onrepeat", "get_onrepeat", "set_onrepeat" },
             .{ "requiredExtensions", "get_requiredExtensions", null },
             .{ "systemLanguage", "get_systemLanguage", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -114,8 +115,9 @@ pub const SVGAnimationElement = struct {
             "systemLanguage",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "getStartTime", "call_getStartTime", 0 },
             .{ "getCurrentTime", "call_getCurrentTime", 0 },
             .{ "getSimpleDuration", "call_getSimpleDuration", 0 },
@@ -123,7 +125,7 @@ pub const SVGAnimationElement = struct {
             .{ "beginElementAt", "call_beginElementAt", 1 },
             .{ "endElement", "call_endElement", 0 },
             .{ "endElementAt", "call_endElementAt", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -252,17 +254,17 @@ pub const SVGAnimationElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGAnimationElement", implemented, .{
             .{ "targetElement", "get_targetElement", null },
             .{ "onbegin", "get_onbegin", "set_onbegin" },
             .{ "onend", "get_onend", "set_onend" },
             .{ "onrepeat", "get_onrepeat", "set_onrepeat" },
             .{ "requiredExtensions", "get_requiredExtensions", null },
             .{ "systemLanguage", "get_systemLanguage", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGAnimationElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -278,24 +280,24 @@ pub const SVGAnimationElement = struct {
     );
 
     const delegates = .{
-        .get_onbegin = &get_onbegin,
-        .get_onend = &get_onend,
-        .get_onrepeat = &get_onrepeat,
-        .get_requiredExtensions = &get_requiredExtensions,
-        .get_systemLanguage = &get_systemLanguage,
-        .get_targetElement = &get_targetElement,
+        .get_onbegin = if (implemented.get_onbegin) &get_onbegin else null,
+        .get_onend = if (implemented.get_onend) &get_onend else null,
+        .get_onrepeat = if (implemented.get_onrepeat) &get_onrepeat else null,
+        .get_requiredExtensions = if (implemented.get_requiredExtensions) &get_requiredExtensions else null,
+        .get_systemLanguage = if (implemented.get_systemLanguage) &get_systemLanguage else null,
+        .get_targetElement = if (implemented.get_targetElement) &get_targetElement else null,
 
-        .set_onbegin = &set_onbegin,
-        .set_onend = &set_onend,
-        .set_onrepeat = &set_onrepeat,
+        .set_onbegin = if (implemented.set_onbegin) &set_onbegin else null,
+        .set_onend = if (implemented.set_onend) &set_onend else null,
+        .set_onrepeat = if (implemented.set_onrepeat) &set_onrepeat else null,
 
-        .call_beginElement = &call_beginElement,
-        .call_beginElementAt = &call_beginElementAt,
-        .call_endElement = &call_endElement,
-        .call_endElementAt = &call_endElementAt,
-        .call_getCurrentTime = &call_getCurrentTime,
-        .call_getSimpleDuration = &call_getSimpleDuration,
-        .call_getStartTime = &call_getStartTime,
+        .call_beginElement = if (implemented.call_beginElement) &call_beginElement else null,
+        .call_beginElementAt = if (implemented.call_beginElementAt) &call_beginElementAt else null,
+        .call_endElement = if (implemented.call_endElement) &call_endElement else null,
+        .call_endElementAt = if (implemented.call_endElementAt) &call_endElementAt else null,
+        .call_getCurrentTime = if (implemented.call_getCurrentTime) &call_getCurrentTime else null,
+        .call_getSimpleDuration = if (implemented.call_getSimpleDuration) &call_getSimpleDuration else null,
+        .call_getStartTime = if (implemented.call_getStartTime) &call_getStartTime else null,
 
         .deinit = &deinit,
     };
@@ -389,6 +391,7 @@ pub const SVGAnimationElement = struct {
     }
 
     pub fn get_targetElement(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_targetElement) @compileError("SVGAnimationElementImpl declares no get_targetElement: SVGAnimationElement.targetElement is not implemented");
         return try SVGAnimationElementImpl.get_targetElement(instance);
     }
 
@@ -451,30 +454,39 @@ pub const SVGAnimationElement = struct {
     }
 
     pub fn call_getStartTime(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.call_getStartTime) @compileError("SVGAnimationElementImpl declares no call_getStartTime: SVGAnimationElement.getStartTime is not implemented");
         return try SVGAnimationElementImpl.call_getStartTime(instance);
     }
 
     pub fn call_beginElementAt(instance: *runtime.Instance, offset: f32) anyerror!void {
+        if (comptime !implemented.call_beginElementAt) @compileError("SVGAnimationElementImpl declares no call_beginElementAt: SVGAnimationElement.beginElementAt is not implemented");
+
         return try SVGAnimationElementImpl.call_beginElementAt(instance, offset);
     }
 
     pub fn call_endElementAt(instance: *runtime.Instance, offset: f32) anyerror!void {
+        if (comptime !implemented.call_endElementAt) @compileError("SVGAnimationElementImpl declares no call_endElementAt: SVGAnimationElement.endElementAt is not implemented");
+
         return try SVGAnimationElementImpl.call_endElementAt(instance, offset);
     }
 
     pub fn call_getCurrentTime(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.call_getCurrentTime) @compileError("SVGAnimationElementImpl declares no call_getCurrentTime: SVGAnimationElement.getCurrentTime is not implemented");
         return try SVGAnimationElementImpl.call_getCurrentTime(instance);
     }
 
     pub fn call_getSimpleDuration(instance: *runtime.Instance) anyerror!f32 {
+        if (comptime !implemented.call_getSimpleDuration) @compileError("SVGAnimationElementImpl declares no call_getSimpleDuration: SVGAnimationElement.getSimpleDuration is not implemented");
         return try SVGAnimationElementImpl.call_getSimpleDuration(instance);
     }
 
     pub fn call_endElement(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_endElement) @compileError("SVGAnimationElementImpl declares no call_endElement: SVGAnimationElement.endElement is not implemented");
         return try SVGAnimationElementImpl.call_endElement(instance);
     }
 
     pub fn call_beginElement(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_beginElement) @compileError("SVGAnimationElementImpl declares no call_beginElement: SVGAnimationElement.beginElement is not implemented");
         return try SVGAnimationElementImpl.call_beginElement(instance);
     }
 
@@ -487,5 +499,28 @@ pub const SVGAnimationElement = struct {
     pub const restricted_floats = .{
         .{ "call_beginElementAt", 0b1 },
         .{ "call_endElementAt", 0b1 },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_targetElement = @hasDecl(SVGAnimationElementImpl, "get_targetElement"),
+        .get_onbegin = true,
+        .set_onbegin = true,
+        .get_onend = true,
+        .set_onend = true,
+        .get_onrepeat = true,
+        .set_onrepeat = true,
+        .get_requiredExtensions = mixins.SVGTests.implemented.get_requiredExtensions,
+        .get_systemLanguage = mixins.SVGTests.implemented.get_systemLanguage,
+        .call_getStartTime = @hasDecl(SVGAnimationElementImpl, "call_getStartTime"),
+        .call_beginElementAt = @hasDecl(SVGAnimationElementImpl, "call_beginElementAt"),
+        .call_endElementAt = @hasDecl(SVGAnimationElementImpl, "call_endElementAt"),
+        .call_getCurrentTime = @hasDecl(SVGAnimationElementImpl, "call_getCurrentTime"),
+        .call_getSimpleDuration = @hasDecl(SVGAnimationElementImpl, "call_getSimpleDuration"),
+        .call_endElement = @hasDecl(SVGAnimationElementImpl, "call_endElement"),
+        .call_beginElement = @hasDecl(SVGAnimationElementImpl, "call_beginElement"),
     };
 };

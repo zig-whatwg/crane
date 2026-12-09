@@ -30,14 +30,16 @@ pub const TransformStream = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("TransformStream", implemented, .{
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
-        };
+        });
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -46,15 +48,15 @@ pub const TransformStream = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("TransformStream", implemented, .{
             .{ "readable", "get_readable", null },
             .{ "writable", "get_writable", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("TransformStream", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -66,8 +68,8 @@ pub const TransformStream = struct {
     );
 
     const delegates = .{
-        .get_readable = &get_readable,
-        .get_writable = &get_writable,
+        .get_readable = if (implemented.get_readable) &get_readable else null,
+        .get_writable = if (implemented.get_writable) &get_writable else null,
 
         .deinit = &deinit,
     };
@@ -163,6 +165,7 @@ pub const TransformStream = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context, transformer: webidl.Opt(runtime.JSValue), writableStrategy: webidl.Opt(QueuingStrategy), readableStrategy: webidl.Opt(QueuingStrategy)) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("TransformStreamImpl declares no call_constructor: TransformStream's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(TransformStreamImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -180,10 +183,22 @@ pub const TransformStream = struct {
     }
 
     pub fn get_readable(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_readable) @compileError("TransformStreamImpl declares no get_readable: TransformStream.readable is not implemented");
         return try TransformStreamImpl.get_readable(instance);
     }
 
     pub fn get_writable(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_writable) @compileError("TransformStreamImpl declares no get_writable: TransformStream.writable is not implemented");
         return try TransformStreamImpl.get_writable(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_readable = @hasDecl(TransformStreamImpl, "get_readable"),
+        .get_writable = @hasDecl(TransformStreamImpl, "get_writable"),
+        .call_constructor = @hasDecl(TransformStreamImpl, "call_constructor"),
+    };
 };

@@ -43,10 +43,11 @@ pub const BluetoothLEScanPermissionResult = struct {
         /// src/webidl/codegen/interface_object_removals.zig); "*" is every global.
         pub const no_interface_object_in = .{"*"};
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("BluetoothLEScanPermissionResult", implemented, .{
             .{ "scans", "get_scans", "set_scans" },
-        };
+        });
 
         /// FrozenArray<T> attributes: their getters return the array as a JSValue, and
         /// the binding gives each isolated world a frozen array of its own.
@@ -54,8 +55,9 @@ pub const BluetoothLEScanPermissionResult = struct {
             "scans",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -69,12 +71,12 @@ pub const BluetoothLEScanPermissionResult = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("BluetoothLEScanPermissionResult", implemented, .{
             .{ "scans", "get_scans", "set_scans" },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("BluetoothLEScanPermissionResult", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -88,9 +90,9 @@ pub const BluetoothLEScanPermissionResult = struct {
     );
 
     const delegates = .{
-        .get_scans = &get_scans,
+        .get_scans = if (implemented.get_scans) &get_scans else null,
 
-        .set_scans = &set_scans,
+        .set_scans = if (implemented.set_scans) &set_scans else null,
 
         .deinit = &deinit,
     };
@@ -183,10 +185,12 @@ pub const BluetoothLEScanPermissionResult = struct {
     }
 
     pub fn get_scans(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_scans) @compileError("BluetoothLEScanPermissionResultImpl declares no get_scans: BluetoothLEScanPermissionResult.scans is not implemented");
         return try BluetoothLEScanPermissionResultImpl.get_scans(instance);
     }
 
     pub fn set_scans(instance: *runtime.Instance, value: runtime.JSValue) anyerror!void {
+        if (comptime !implemented.set_scans) @compileError("BluetoothLEScanPermissionResultImpl declares no set_scans: BluetoothLEScanPermissionResult.scans is not implemented");
         try BluetoothLEScanPermissionResultImpl.set_scans(instance, value);
     }
 
@@ -196,5 +200,14 @@ pub const BluetoothLEScanPermissionResult = struct {
     /// interface; a nullable, sequence or record value by its elements').
     pub const interface_arguments = .{
         .{ "set_scans", 0, "BluetoothLEScan" },
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_scans = @hasDecl(BluetoothLEScanPermissionResultImpl, "get_scans"),
+        .set_scans = @hasDecl(BluetoothLEScanPermissionResultImpl, "set_scans"),
     };
 };

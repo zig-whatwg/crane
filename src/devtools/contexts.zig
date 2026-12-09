@@ -79,7 +79,10 @@ fn registerWithToken(token: u64, realm: runtime.Context, bc: *frames.BrowsingCon
     var arena_state = std.heap.FixedBufferAllocator.init(&buffer);
     const arena = arena_state.allocator();
     const world_name = worldNameOf(realm);
+    // auxData's isDefault: every frame's main world, as Blink's
+    // MainThreadDebugger::ContextCreated says it.
     const is_default = world_name == null;
+    const top = bc.getTop();
     const frame_id = @import("ids.zig").frameId(token, bc.id);
     const aux = std.fmt.allocPrint(arena, "{{\"isDefault\":{},\"type\":\"{s}\",\"frameId\":\"{s}\"}}", .{
         is_default, if (is_default) "default" else "isolated", frame_id.slice(),
@@ -88,11 +91,23 @@ fn registerWithToken(token: u64, realm: runtime.Context, bc: *frames.BrowsingCon
     const origin = originOf(bc, &origin_buffer);
     return engine.inspectorContextCreated(&.{
         .realm = realm,
-        .group = groupOf(bc.getTop().id),
+        .group = groupOf(top.id),
         .name = world_name orelse "",
         .origin = origin,
         .aux_data = aux,
-        .is_default = is_default,
+        // The GROUP's default - where Runtime.evaluate, callFunctionOn
+        // without objectId, compileScript and runScript run when they name
+        // no context (V8's ensureContext asks ensureDefaultContextInGroup) -
+        // is the tab's top-level main world alone: Blink answers the group's
+        // local root frame's main world (third_party/blink/renderer/core/
+        // inspector/main_thread_debugger.cc ensureDefaultContextInGroup and
+        // ContextGroupId: frame->LocalFrameRoot(); Chromium 461c62b66d,
+        // BSD-3, reproduced, not copied), never a child frame's. With every
+        // frame's main world marked, the adapter's first marked realm of the
+        // group - in a list every tab of the agent shares, whose removals
+        // swap the last entry into the freed slot - could be a loading
+        // frame's once another tab's realm went (GH #213).
+        .is_default = is_default and top == bc,
     }) catch null;
 }
 

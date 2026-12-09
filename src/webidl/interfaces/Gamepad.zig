@@ -34,8 +34,9 @@ pub const Gamepad = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Gamepad", implemented, .{
             .{ "id", "get_id", null },
             .{ "index", "get_index", null },
             .{ "connected", "get_connected", null },
@@ -48,7 +49,7 @@ pub const Gamepad = struct {
             .{ "hand", "get_hand", null },
             .{ "hapticActuators", "get_hapticActuators", null },
             .{ "pose", "get_pose", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -65,8 +66,9 @@ pub const Gamepad = struct {
             "hapticActuators",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{};
@@ -75,7 +77,7 @@ pub const Gamepad = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("Gamepad", implemented, .{
             .{ "id", "get_id", null },
             .{ "index", "get_index", null },
             .{ "connected", "get_connected", null },
@@ -88,10 +90,10 @@ pub const Gamepad = struct {
             .{ "hand", "get_hand", null },
             .{ "hapticActuators", "get_hapticActuators", null },
             .{ "pose", "get_pose", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Gamepad", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -106,18 +108,18 @@ pub const Gamepad = struct {
     );
 
     const delegates = .{
-        .get_axes = &get_axes,
-        .get_buttons = &get_buttons,
-        .get_connected = &get_connected,
-        .get_hand = &get_hand,
-        .get_hapticActuators = &get_hapticActuators,
-        .get_id = &get_id,
-        .get_index = &get_index,
-        .get_mapping = &get_mapping,
-        .get_pose = &get_pose,
-        .get_timestamp = &get_timestamp,
-        .get_touches = &get_touches,
-        .get_vibrationActuator = &get_vibrationActuator,
+        .get_axes = if (implemented.get_axes) &get_axes else null,
+        .get_buttons = if (implemented.get_buttons) &get_buttons else null,
+        .get_connected = if (implemented.get_connected) &get_connected else null,
+        .get_hand = if (implemented.get_hand) &get_hand else null,
+        .get_hapticActuators = if (implemented.get_hapticActuators) &get_hapticActuators else null,
+        .get_id = if (implemented.get_id) &get_id else null,
+        .get_index = if (implemented.get_index) &get_index else null,
+        .get_mapping = if (implemented.get_mapping) &get_mapping else null,
+        .get_pose = if (implemented.get_pose) &get_pose else null,
+        .get_timestamp = if (implemented.get_timestamp) &get_timestamp else null,
+        .get_touches = if (implemented.get_touches) &get_touches else null,
+        .get_vibrationActuator = if (implemented.get_vibrationActuator) &get_vibrationActuator else null,
 
         .deinit = &deinit,
     };
@@ -209,39 +211,48 @@ pub const Gamepad = struct {
     }
 
     pub fn get_id(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_id) @compileError("GamepadImpl declares no get_id: Gamepad.id is not implemented");
         return try GamepadImpl.get_id(instance);
     }
 
     pub fn get_index(instance: *runtime.Instance) anyerror!i32 {
+        if (comptime !implemented.get_index) @compileError("GamepadImpl declares no get_index: Gamepad.index is not implemented");
         return try GamepadImpl.get_index(instance);
     }
 
     pub fn get_connected(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.get_connected) @compileError("GamepadImpl declares no get_connected: Gamepad.connected is not implemented");
         return try GamepadImpl.get_connected(instance);
     }
 
     pub fn get_timestamp(instance: *runtime.Instance) anyerror!DOMHighResTimeStamp {
+        if (comptime !implemented.get_timestamp) @compileError("GamepadImpl declares no get_timestamp: Gamepad.timestamp is not implemented");
         return try GamepadImpl.get_timestamp(instance);
     }
 
     pub fn get_mapping(instance: *runtime.Instance) anyerror!GamepadMappingType {
+        if (comptime !implemented.get_mapping) @compileError("GamepadImpl declares no get_mapping: Gamepad.mapping is not implemented");
         return try GamepadImpl.get_mapping(instance);
     }
 
     pub fn get_axes(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_axes) @compileError("GamepadImpl declares no get_axes: Gamepad.axes is not implemented");
         return try GamepadImpl.get_axes(instance);
     }
 
     pub fn get_buttons(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_buttons) @compileError("GamepadImpl declares no get_buttons: Gamepad.buttons is not implemented");
         return try GamepadImpl.get_buttons(instance);
     }
 
     pub fn get_touches(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_touches) @compileError("GamepadImpl declares no get_touches: Gamepad.touches is not implemented");
         return try GamepadImpl.get_touches(instance);
     }
 
     /// Extended attributes: [SameObject]
     pub fn get_vibrationActuator(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_vibrationActuator) @compileError("GamepadImpl declares no get_vibrationActuator: Gamepad.vibrationActuator is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_vibrationActuator) |cached| {
@@ -254,14 +265,36 @@ pub const Gamepad = struct {
     }
 
     pub fn get_hand(instance: *runtime.Instance) anyerror!GamepadHand {
+        if (comptime !implemented.get_hand) @compileError("GamepadImpl declares no get_hand: Gamepad.hand is not implemented");
         return try GamepadImpl.get_hand(instance);
     }
 
     pub fn get_hapticActuators(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.get_hapticActuators) @compileError("GamepadImpl declares no get_hapticActuators: Gamepad.hapticActuators is not implemented");
         return try GamepadImpl.get_hapticActuators(instance);
     }
 
     pub fn get_pose(instance: *runtime.Instance) anyerror!?*runtime.Instance {
+        if (comptime !implemented.get_pose) @compileError("GamepadImpl declares no get_pose: Gamepad.pose is not implemented");
         return try GamepadImpl.get_pose(instance);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_id = @hasDecl(GamepadImpl, "get_id"),
+        .get_index = @hasDecl(GamepadImpl, "get_index"),
+        .get_connected = @hasDecl(GamepadImpl, "get_connected"),
+        .get_timestamp = @hasDecl(GamepadImpl, "get_timestamp"),
+        .get_mapping = @hasDecl(GamepadImpl, "get_mapping"),
+        .get_axes = @hasDecl(GamepadImpl, "get_axes"),
+        .get_buttons = @hasDecl(GamepadImpl, "get_buttons"),
+        .get_touches = @hasDecl(GamepadImpl, "get_touches"),
+        .get_vibrationActuator = @hasDecl(GamepadImpl, "get_vibrationActuator"),
+        .get_hand = @hasDecl(GamepadImpl, "get_hand"),
+        .get_hapticActuators = @hasDecl(GamepadImpl, "get_hapticActuators"),
+        .get_pose = @hasDecl(GamepadImpl, "get_pose"),
+    };
 };

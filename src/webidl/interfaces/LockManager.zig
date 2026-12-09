@@ -34,14 +34,16 @@ pub const LockManager = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("LockManager", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "request", "call_request", 2 },
             .{ "query", "call_query", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -53,10 +55,10 @@ pub const LockManager = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("LockManager", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("LockManager", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -70,8 +72,8 @@ pub const LockManager = struct {
     );
 
     const delegates = .{
-        .call_query = &call_query,
-        .call_request = &call_request,
+        .call_query = if (implemented.call_query) &call_query else null,
+        .call_request = if (implemented.call_request) &call_request else null,
 
         .deinit = &deinit,
     };
@@ -162,10 +164,13 @@ pub const LockManager = struct {
     }
 
     pub fn call_query(instance: *runtime.Instance) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_query) @compileError("LockManagerImpl declares no call_query: LockManager.query is not implemented");
         return try LockManagerImpl.call_query(instance);
     }
 
     pub fn call_request(instance: *runtime.Instance, name: runtime.DOMString, callback: LockGrantedCallback) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_request) @compileError("LockManagerImpl declares no call_request: LockManager.request is not implemented");
+
         return try LockManagerImpl.call_request(instance, name, callback);
     }
 
@@ -194,5 +199,14 @@ pub const LockManager = struct {
         "call_query",
         "call_request",
         "call_request__1",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_query = @hasDecl(LockManagerImpl, "call_query"),
+        .call_request = webidl.exposure.overloadSet("LockManager", "request", .{ @hasDecl(LockManagerImpl, "call_request"), @hasDecl(LockManagerImpl, "call_request__1") }),
     };
 };

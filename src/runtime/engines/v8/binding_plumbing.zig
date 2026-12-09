@@ -959,8 +959,6 @@ pub const Getter = struct {
     window_access: ?[]const u8 = null,
 
     pub const Kind = enum {
-        /// The impl's getter returns void: a skipped property.
-        not_implemented,
         /// A constant: the getter takes no instance.
         constant,
         instance,
@@ -1030,11 +1028,6 @@ pub fn attributeGetter(info: *const v8.FunctionCallbackInfo, self: *const Getter
     }
 
     switch (self.kind) {
-        // Skip void return types (skipped properties)
-        .not_implemented => {
-            conv.throwError(isolate_inner, "Property not implemented");
-            return;
-        },
         // Static getter (constants)
         .constant => {
             self.read_constant.?(info);

@@ -84,6 +84,13 @@
 //!       measured as crane (docs/performance.md, "Re-measuring Crane")
 //!   perf_bench serve --root=<tests/perf> [--port=<n>]
 //!       the pages alone, for a person to open in a browser
+//!   perf_bench load --engine=crane|chrome --bin=<path> --out=<dir> [--ctx]
+//!                   [--concurrency=5] [--pages=40] [--timeout-ms=20000]
+//!                   [--urls=<file>] [--net] [--port=9410] [--no-warmup]
+//!       concurrent page loads over CDP, the external stress harness of GH
+//!       #208 (load.zig): <concurrency> pages at once until <pages> loaded,
+//!       in the default browser context or (--ctx) a context per page;
+//!       results.jsonl, summary.json and proc.jsonl in <out>
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -106,6 +113,7 @@ pub const card = @import("card.zig");
 pub const chart = @import("chart.zig");
 pub const cost = @import("cost.zig");
 pub const window = @import("window.zig");
+pub const load = @import("load.zig");
 
 /// The fatal path, bounded (lane infra1, queue 254, [ruling infra1-4]):
 /// Zig std's segfault handler and panic, after the fatal signals are given
@@ -123,7 +131,7 @@ const crash_handler = @import("crash_handler");
 const fatal_deadline_s = 15;
 
 const usage =
-    \\usage: perf_bench run|check|check-suite|gc-bench|validate|report|cost|window|serve [options]
+    \\usage: perf_bench run|check|check-suite|gc-bench|validate|report|cost|window|serve|load [options]
     \\       (docs/performance.md; tools/perf_bench/main.zig lists every option)
     \\
 ;
@@ -286,6 +294,23 @@ pub fn main(init: std.process.Init) !void {
         try writeReport(arena, io, &args);
     } else if (std.mem.eql(u8, cmd, "cost")) {
         try writeCost(arena, io, &args);
+    } else if (std.mem.eql(u8, cmd, "load")) {
+        const urls: []const []const u8 = if (args.get("urls")) |path| try load.readUrls(arena, io, path) else &load.default_urls;
+        const options: load.Options = .{
+            .engine = std.meta.stringToEnum(load.Engine, args.get("engine") orelse "crane") orelse fail("--engine is crane or chrome", .{}),
+            .bin = args.need("bin"),
+            .out = args.need("out"),
+            .contexts = args.get("ctx") != null,
+            .concurrency = args.int(u32, "concurrency", 5),
+            .pages = args.int(u32, "pages", 40),
+            .timeout_ms = args.int(u32, "timeout-ms", 20_000),
+            .net = args.get("net") != null,
+            .port = args.int(u16, "port", 9410),
+            .urls = urls,
+            .warmup_url = if (args.get("no-warmup") != null) null else "https://example.com/",
+        };
+        if (options.concurrency == 0 or options.pages == 0 or urls.len == 0) fail("--concurrency, --pages and the URL list must not be empty", .{});
+        std.process.exit(try load.run(init.gpa, arena, io, &options));
     } else if (std.mem.eql(u8, cmd, "serve")) {
         const s = try server.Server.start(init.gpa, io, .{ .root = args.need("root"), .port = args.int(u16, "port", 8000) });
         defer s.stop();
@@ -831,4 +856,5 @@ test {
     _ = chart;
     _ = cost;
     _ = window;
+    _ = load;
 }

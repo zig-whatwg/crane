@@ -98,13 +98,14 @@ pub const SVGGradientElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("SVGGradientElement", implemented, .{
             .{ "gradientUnits", "get_gradientUnits", null },
             .{ "gradientTransform", "get_gradientTransform", null },
             .{ "spreadMethod", "get_spreadMethod", null },
             .{ "href", "get_href", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -115,8 +116,9 @@ pub const SVGGradientElement = struct {
             "href",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{};
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{});
 
         /// Constants binding hints for V8Interface (JS name, getter fn name)
         pub const constants = .{
@@ -245,15 +247,15 @@ pub const SVGGradientElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("SVGGradientElement", implemented, .{
             .{ "gradientUnits", "get_gradientUnits", null },
             .{ "gradientTransform", "get_gradientTransform", null },
             .{ "spreadMethod", "get_spreadMethod", null },
             .{ "href", "get_href", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("SVGGradientElement", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -299,10 +301,10 @@ pub const SVGGradientElement = struct {
         .get_SVG_SPREADMETHOD_REFLECT = &get_SVG_SPREADMETHOD_REFLECT,
         .get_SVG_SPREADMETHOD_REPEAT = &get_SVG_SPREADMETHOD_REPEAT,
         .get_SVG_SPREADMETHOD_UNKNOWN = &get_SVG_SPREADMETHOD_UNKNOWN,
-        .get_gradientTransform = &get_gradientTransform,
-        .get_gradientUnits = &get_gradientUnits,
-        .get_href = &get_href,
-        .get_spreadMethod = &get_spreadMethod,
+        .get_gradientTransform = if (implemented.get_gradientTransform) &get_gradientTransform else null,
+        .get_gradientUnits = if (implemented.get_gradientUnits) &get_gradientUnits else null,
+        .get_href = if (implemented.get_href) &get_href else null,
+        .get_spreadMethod = if (implemented.get_spreadMethod) &get_spreadMethod else null,
 
         .deinit = &deinit,
     };
@@ -397,6 +399,7 @@ pub const SVGGradientElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_gradientUnits(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_gradientUnits) @compileError("SVGGradientElementImpl declares no get_gradientUnits: SVGGradientElement.gradientUnits is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_gradientUnits) |cached| {
@@ -410,6 +413,7 @@ pub const SVGGradientElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_gradientTransform(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_gradientTransform) @compileError("SVGGradientElementImpl declares no get_gradientTransform: SVGGradientElement.gradientTransform is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_gradientTransform) |cached| {
@@ -423,6 +427,7 @@ pub const SVGGradientElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_spreadMethod(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_spreadMethod) @compileError("SVGGradientElementImpl declares no get_spreadMethod: SVGGradientElement.spreadMethod is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_spreadMethod) |cached| {
@@ -446,4 +451,15 @@ pub const SVGGradientElement = struct {
         state.own.cached_href = value;
         return value;
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_gradientUnits = @hasDecl(SVGGradientElementImpl, "get_gradientUnits"),
+        .get_gradientTransform = @hasDecl(SVGGradientElementImpl, "get_gradientTransform"),
+        .get_spreadMethod = @hasDecl(SVGGradientElementImpl, "get_spreadMethod"),
+        .get_href = mixins.SVGURIReference.implemented.get_href,
+    };
 };

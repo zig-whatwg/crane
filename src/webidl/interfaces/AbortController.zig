@@ -27,10 +27,11 @@ pub const AbortController = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in_all_contexts = true;
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("AbortController", implemented, .{
             .{ "signal", "get_signal", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -38,10 +39,11 @@ pub const AbortController = struct {
             "signal",
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "abort", "call_abort", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -52,14 +54,14 @@ pub const AbortController = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("AbortController", implemented, .{
             .{ "signal", "get_signal", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("AbortController", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -72,9 +74,9 @@ pub const AbortController = struct {
     );
 
     const delegates = .{
-        .get_signal = &get_signal,
+        .get_signal = if (implemented.get_signal) &get_signal else null,
 
-        .call_abort = &call_abort,
+        .call_abort = if (implemented.call_abort) &call_abort else null,
 
         .deinit = &deinit,
     };
@@ -171,6 +173,7 @@ pub const AbortController = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("AbortControllerImpl declares no call_constructor: AbortController's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(AbortControllerImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -189,6 +192,7 @@ pub const AbortController = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_signal(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_signal) @compileError("AbortControllerImpl declares no get_signal: AbortController.signal is not implemented");
         const state = instance.getState(State);
         // [SameObject] - Return cached instance
         if (state.own.cached_signal) |cached| {
@@ -201,6 +205,18 @@ pub const AbortController = struct {
     }
 
     pub fn call_abort(instance: *runtime.Instance, reason: webidl.Opt(runtime.JSValue)) anyerror!void {
+        if (comptime !implemented.call_abort) @compileError("AbortControllerImpl declares no call_abort: AbortController.abort is not implemented");
+
         return try AbortControllerImpl.call_abort(instance, reason);
     }
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_signal = @hasDecl(AbortControllerImpl, "get_signal"),
+        .call_abort = @hasDecl(AbortControllerImpl, "call_abort"),
+        .call_constructor = @hasDecl(AbortControllerImpl, "call_constructor"),
+    };
 };

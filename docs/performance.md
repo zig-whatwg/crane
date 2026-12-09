@@ -1166,6 +1166,41 @@ a pair that is one binary: on Linux, 7 launches a side do not read a 3% memory b
 and a Linux pair's memory verdict is evidence to weigh, not a gate. The bar is read on chat.local
 or chat3.local.
 
+## Concurrent page loads: `perf_bench load`
+
+`perf_bench load` (tools/perf_bench/load.zig; lane conc1, GH #208) is the external stress harness
+that found #208, as a tool: one CDP client loading real sites `--concurrency` at a time until
+`--pages` have loaded, in the default browser context or (`--ctx`) a context per page, against
+Crane's daemon or Chrome:
+
+```bash
+perf_bench load --engine=crane  --bin=<dir>/crane --out=<dir> --concurrency=5 --pages=40 [--ctx] [--net]
+perf_bench load --engine=chrome --bin="<Chrome for Testing>" --out=<dir> --concurrency=5 --pages=40
+```
+
+- **A page loads** when its own session hears Page.loadEventFired, or a readiness read
+  (`Runtime.evaluate` of `[document.readyState, document.title, location.href, window ===
+  window.top]` every 500 ms) answers "complete" on a URL that is not about:blank - a new tab
+  answers "complete" from its initial about:blank until its navigation commits, which the
+  original harness counted as loads. Otherwise it fails at `--timeout-ms` (20 s).
+- **The steps**: `Target.createBrowserContext` (`--ctx`), `Target.createTarget` about:blank, a
+  flat `Target.attachToTarget`, `Network.enable` (`--net`), `Page.enable`, `Page.navigate`; each
+  step's time is in the page's row. A page's target is closed when it ends and its context
+  disposed 500 ms later, as the harness did. One warm-up page (example.com) loads alone first and
+  is not counted (`--no-warmup` skips it).
+- **Out**: `results.jsonl` (a row per page: load and readyState times, steps, readiness reads that
+  failed or ran outside the top frame, and with `--net` the requests still open when a page never
+  loaded), `summary.json` (pages, ok, failed, the load median, p95 and max - the harness's
+  definitions: the sorted values' element at index n/2 and n*0.95 - per site, step medians,
+  disposal times, the process tree's CPU and footprint) and `proc.jsonl` (the tree each second).
+- **Where**: real sites, so the network is part of every figure; run it on a Mac pool host in a
+  closed window and compare runs from one window only, interleaving the sides. It is a diagnosis
+  and a done-when check, never a cost pair: the published performance series stays the suite's.
+- **What #208's measurement read at main 2965c360c** (chat3, 2026-12-08, the same method as a
+  script before this tool; tmp/plans/conc1-design.md section 1): Crane c=1 1,595 ms median; c=5 in the default context 3,571-4,610 ms with the Browser thread
+  79-87% busy (style recalculation 63-72% of its samples); c=5 with a context per page 1,531-1,627
+  ms; Chrome 157 288 ms at c=1 and 347 ms at c=5.
+
 ## /performance/
 
 `perf_bench report` writes `index.html` and `card.png` from every journal below `--journals`:

@@ -30,15 +30,17 @@ pub const Permissions = struct {
             .Worker = true,
         };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("Permissions", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "query", "call_query", 1 },
             .{ "request", "call_request", 1 },
             .{ "revoke", "call_revoke", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -51,10 +53,10 @@ pub const Permissions = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("Permissions", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("Permissions", implemented, .{});
 
         pub const has_constructor = false;
     };
@@ -68,9 +70,9 @@ pub const Permissions = struct {
     );
 
     const delegates = .{
-        .call_query = &call_query,
-        .call_request = &call_request,
-        .call_revoke = &call_revoke,
+        .call_query = if (implemented.call_query) &call_query else null,
+        .call_request = if (implemented.call_request) &call_request else null,
+        .call_revoke = if (implemented.call_revoke) &call_revoke else null,
 
         .deinit = &deinit,
     };
@@ -161,14 +163,20 @@ pub const Permissions = struct {
     }
 
     pub fn call_revoke(instance: *runtime.Instance, permissionDesc: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_revoke) @compileError("PermissionsImpl declares no call_revoke: Permissions.revoke is not implemented");
+
         return try PermissionsImpl.call_revoke(instance, permissionDesc);
     }
 
     pub fn call_query(instance: *runtime.Instance, permissionDesc: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_query) @compileError("PermissionsImpl declares no call_query: Permissions.query is not implemented");
+
         return try PermissionsImpl.call_query(instance, permissionDesc);
     }
 
     pub fn call_request(instance: *runtime.Instance, permissionDesc: runtime.JSValue) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_request) @compileError("PermissionsImpl declares no call_request: Permissions.request is not implemented");
+
         return try PermissionsImpl.call_request(instance, permissionDesc);
     }
 
@@ -186,5 +194,15 @@ pub const Permissions = struct {
         "call_revoke",
         "call_query",
         "call_request",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_revoke = @hasDecl(PermissionsImpl, "call_revoke"),
+        .call_query = @hasDecl(PermissionsImpl, "call_query"),
+        .call_request = @hasDecl(PermissionsImpl, "call_request"),
     };
 };

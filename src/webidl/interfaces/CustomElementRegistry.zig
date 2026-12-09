@@ -31,18 +31,20 @@ pub const CustomElementRegistry = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{};
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("CustomElementRegistry", implemented, .{});
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "define", "call_define", 2 },
             .{ "get", "call_get", 1 },
             .{ "getName", "call_getName", 1 },
             .{ "whenDefined", "call_whenDefined", 1 },
             .{ "upgrade", "call_upgrade", 1 },
             .{ "initialize", "call_initialize", 1 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -58,12 +60,12 @@ pub const CustomElementRegistry = struct {
         pub const inherited_methods = .{};
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{};
+        pub const eager_properties = webidl.exposure.attributes("CustomElementRegistry", implemented, .{});
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("CustomElementRegistry", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
     };
 
     pub const State = runtime.FlattenedState(
@@ -75,12 +77,12 @@ pub const CustomElementRegistry = struct {
     );
 
     const delegates = .{
-        .call_define = &call_define,
-        .call_get = &call_get,
-        .call_getName = &call_getName,
-        .call_initialize = &call_initialize,
-        .call_upgrade = &call_upgrade,
-        .call_whenDefined = &call_whenDefined,
+        .call_define = if (implemented.call_define) &call_define else null,
+        .call_get = if (implemented.call_get) &call_get else null,
+        .call_getName = if (implemented.call_getName) &call_getName else null,
+        .call_initialize = if (implemented.call_initialize) &call_initialize else null,
+        .call_upgrade = if (implemented.call_upgrade) &call_upgrade else null,
+        .call_whenDefined = if (implemented.call_whenDefined) &call_whenDefined else null,
 
         .deinit = &deinit,
     };
@@ -176,6 +178,7 @@ pub const CustomElementRegistry = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("CustomElementRegistryImpl declares no call_constructor: CustomElementRegistry's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(CustomElementRegistryImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -193,19 +196,26 @@ pub const CustomElementRegistry = struct {
     }
 
     pub fn call_whenDefined(instance: *runtime.Instance, name: runtime.DOMString) anyerror!runtime.JSValue {
+        if (comptime !implemented.call_whenDefined) @compileError("CustomElementRegistryImpl declares no call_whenDefined: CustomElementRegistry.whenDefined is not implemented");
+
         return try CustomElementRegistryImpl.call_whenDefined(instance, name);
     }
 
     pub fn call_get(instance: *runtime.Instance, name: runtime.DOMString) anyerror!CustomElementConstructorOrUndefined {
+        if (comptime !implemented.call_get) @compileError("CustomElementRegistryImpl declares no call_get: CustomElementRegistry.get is not implemented");
+
         return try CustomElementRegistryImpl.call_get(instance, name);
     }
 
     pub fn call_getName(instance: *runtime.Instance, constructor: CustomElementConstructor) anyerror!?runtime.DOMString {
+        if (comptime !implemented.call_getName) @compileError("CustomElementRegistryImpl declares no call_getName: CustomElementRegistry.getName is not implemented");
+
         return try CustomElementRegistryImpl.call_getName(instance, constructor);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn call_define(instance: *runtime.Instance, name: runtime.DOMString, constructor: CustomElementConstructor, options: webidl.Opt(ElementDefinitionOptions)) anyerror!void {
+        if (comptime !implemented.call_define) @compileError("CustomElementRegistryImpl declares no call_define: CustomElementRegistry.define is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -215,6 +225,7 @@ pub const CustomElementRegistry = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_initialize(instance: *runtime.Instance, root: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_initialize) @compileError("CustomElementRegistryImpl declares no call_initialize: CustomElementRegistry.initialize is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -224,6 +235,7 @@ pub const CustomElementRegistry = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_upgrade(instance: *runtime.Instance, root: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_upgrade) @compileError("CustomElementRegistryImpl declares no call_upgrade: CustomElementRegistry.upgrade is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -254,5 +266,19 @@ pub const CustomElementRegistry = struct {
         "call_define",
         "call_initialize",
         "call_upgrade",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .call_whenDefined = @hasDecl(CustomElementRegistryImpl, "call_whenDefined"),
+        .call_get = @hasDecl(CustomElementRegistryImpl, "call_get"),
+        .call_getName = @hasDecl(CustomElementRegistryImpl, "call_getName"),
+        .call_define = @hasDecl(CustomElementRegistryImpl, "call_define"),
+        .call_initialize = @hasDecl(CustomElementRegistryImpl, "call_initialize"),
+        .call_upgrade = @hasDecl(CustomElementRegistryImpl, "call_upgrade"),
+        .call_constructor = @hasDecl(CustomElementRegistryImpl, "call_constructor"),
     };
 };

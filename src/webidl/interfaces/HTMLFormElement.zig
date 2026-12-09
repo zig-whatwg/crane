@@ -100,8 +100,9 @@ pub const HTMLFormElement = struct {
         /// Global contexts where this interface is exposed
         pub const exposed_in = .{ .Window = true };
 
-        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties
-        pub const properties = .{
+        /// Property binding hints for V8Interface (JS name, getter fn name, setter fn name or null) - ONLY own properties,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const properties = webidl.exposure.attributes("HTMLFormElement", implemented, .{
             .{ "acceptCharset", "get_acceptCharset", "set_acceptCharset" },
             .{ "action", "get_action", "set_action" },
             .{ "autocomplete", "get_autocomplete", "set_autocomplete" },
@@ -115,7 +116,7 @@ pub const HTMLFormElement = struct {
             .{ "relList", "get_relList", "set_relList" },
             .{ "elements", "get_elements", null },
             .{ "length", "get_length", null },
-        };
+        });
 
         /// [SameObject] attributes whose child the owner keeps (in its State, its rare
         /// data or its impl): the binding ties the child's wrapper to the owner's.
@@ -130,14 +131,15 @@ pub const HTMLFormElement = struct {
             .{ "relList", "value" },
         };
 
-        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods
-        pub const methods = .{
+        /// Method binding hints for V8Interface (JS name, Zig function name, arity) - ONLY own instance methods,
+        /// and only those implemented (GH #216: webidl.exposure)
+        pub const methods = webidl.exposure.operations(implemented, .{
             .{ "submit", "call_submit", 0 },
             .{ "requestSubmit", "call_requestSubmit", 0 },
             .{ "reset", "call_reset", 0 },
             .{ "checkValidity", "call_checkValidity", 0 },
             .{ "reportValidity", "call_reportValidity", 0 },
-        };
+        });
 
         /// Methods defined/overridden by this interface
         pub const own_methods = .{
@@ -269,7 +271,7 @@ pub const HTMLFormElement = struct {
         };
 
         /// Properties to define eagerly (frequently accessed) - ONLY own properties
-        pub const eager_properties = .{
+        pub const eager_properties = webidl.exposure.attributes("HTMLFormElement", implemented, .{
             .{ "acceptCharset", "get_acceptCharset", "set_acceptCharset" },
             .{ "action", "get_action", "set_action" },
             .{ "autocomplete", "get_autocomplete", "set_autocomplete" },
@@ -283,12 +285,12 @@ pub const HTMLFormElement = struct {
             .{ "relList", "get_relList", "set_relList" },
             .{ "elements", "get_elements", null },
             .{ "length", "get_length", null },
-        };
+        });
 
         /// Properties to define lazily (rarely accessed) - ONLY own properties
-        pub const lazy_properties = .{};
+        pub const lazy_properties = webidl.exposure.attributes("HTMLFormElement", implemented, .{});
 
-        pub const has_constructor = true;
+        pub const has_constructor = implemented.call_constructor;
 
         /// WebIDL 2.5.6 special operations, own or inherited (the derived-most):
         /// the function that runs each. The binding installs indexed and named
@@ -318,37 +320,37 @@ pub const HTMLFormElement = struct {
     );
 
     const delegates = .{
-        .get_acceptCharset = &get_acceptCharset,
-        .get_action = &get_action,
-        .get_autocomplete = &get_autocomplete,
-        .get_elements = &get_elements,
-        .get_encoding = &get_encoding,
-        .get_enctype = &get_enctype,
-        .get_length = &get_length,
-        .get_method = &get_method,
-        .get_name = &get_name,
-        .get_noValidate = &get_noValidate,
-        .get_rel = &get_rel,
-        .get_relList = &get_relList,
-        .get_target = &get_target,
+        .get_acceptCharset = if (implemented.get_acceptCharset) &get_acceptCharset else null,
+        .get_action = if (implemented.get_action) &get_action else null,
+        .get_autocomplete = if (implemented.get_autocomplete) &get_autocomplete else null,
+        .get_elements = if (implemented.get_elements) &get_elements else null,
+        .get_encoding = if (implemented.get_encoding) &get_encoding else null,
+        .get_enctype = if (implemented.get_enctype) &get_enctype else null,
+        .get_length = if (implemented.get_length) &get_length else null,
+        .get_method = if (implemented.get_method) &get_method else null,
+        .get_name = if (implemented.get_name) &get_name else null,
+        .get_noValidate = if (implemented.get_noValidate) &get_noValidate else null,
+        .get_rel = if (implemented.get_rel) &get_rel else null,
+        .get_relList = if (implemented.get_relList) &get_relList else null,
+        .get_target = if (implemented.get_target) &get_target else null,
 
-        .set_acceptCharset = &set_acceptCharset,
-        .set_action = &set_action,
-        .set_autocomplete = &set_autocomplete,
-        .set_encoding = &set_encoding,
-        .set_enctype = &set_enctype,
-        .set_method = &set_method,
-        .set_name = &set_name,
-        .set_noValidate = &set_noValidate,
-        .set_rel = &set_rel,
-        .set_relList = &set_relList,
-        .set_target = &set_target,
+        .set_acceptCharset = if (implemented.set_acceptCharset) &set_acceptCharset else null,
+        .set_action = if (implemented.set_action) &set_action else null,
+        .set_autocomplete = if (implemented.set_autocomplete) &set_autocomplete else null,
+        .set_encoding = if (implemented.set_encoding) &set_encoding else null,
+        .set_enctype = if (implemented.set_enctype) &set_enctype else null,
+        .set_method = if (implemented.set_method) &set_method else null,
+        .set_name = if (implemented.set_name) &set_name else null,
+        .set_noValidate = if (implemented.set_noValidate) &set_noValidate else null,
+        .set_rel = if (implemented.set_rel) &set_rel else null,
+        .set_relList = if (implemented.set_relList) &set_relList else null,
+        .set_target = if (implemented.set_target) &set_target else null,
 
-        .call_checkValidity = &call_checkValidity,
-        .call_reportValidity = &call_reportValidity,
-        .call_requestSubmit = &call_requestSubmit,
-        .call_reset = &call_reset,
-        .call_submit = &call_submit,
+        .call_checkValidity = if (implemented.call_checkValidity) &call_checkValidity else null,
+        .call_reportValidity = if (implemented.call_reportValidity) &call_reportValidity else null,
+        .call_requestSubmit = if (implemented.call_requestSubmit) &call_requestSubmit else null,
+        .call_reset = if (implemented.call_reset) &call_reset else null,
+        .call_submit = if (implemented.call_submit) &call_submit else null,
 
         .deinit = &deinit,
     };
@@ -447,6 +449,7 @@ pub const HTMLFormElement = struct {
     /// Note: Uses ctx.allocator internally for all allocations to ensure
     /// consistency with deinit which uses instance.ctx.allocator
     pub fn call_constructor(ctx: runtime.Context) !*runtime.Instance {
+        if (comptime !implemented.call_constructor) @compileError("HTMLFormElementImpl declares no call_constructor: HTMLFormElement's constructor is not implemented");
         if (comptime @FieldType(std.meta.ArgsTuple(@TypeOf(HTMLFormElementImpl.call_constructor)), "0") == *runtime.Instance) {
             // WebIDL 3.7.1 step 1.8: internally create a new object implementing
             // the interface. Until it is returned, the construction is its only
@@ -483,6 +486,7 @@ pub const HTMLFormElement = struct {
 
     /// Extended attributes: [CEReactions], [ReflectSetter]
     pub fn get_action(instance: *runtime.Instance) anyerror!runtime.USVString {
+        if (comptime !implemented.get_action) @compileError("HTMLFormElementImpl declares no get_action: HTMLFormElement.action is not implemented");
         return try HTMLFormElementImpl.get_action(instance);
     }
 
@@ -498,11 +502,13 @@ pub const HTMLFormElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_autocomplete(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_autocomplete) @compileError("HTMLFormElementImpl declares no get_autocomplete: HTMLFormElement.autocomplete is not implemented");
         return try HTMLFormElementImpl.get_autocomplete(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_autocomplete(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_autocomplete) @compileError("HTMLFormElementImpl declares no set_autocomplete: HTMLFormElement.autocomplete is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -512,11 +518,13 @@ pub const HTMLFormElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_enctype(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_enctype) @compileError("HTMLFormElementImpl declares no get_enctype: HTMLFormElement.enctype is not implemented");
         return try HTMLFormElementImpl.get_enctype(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_enctype(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_enctype) @compileError("HTMLFormElementImpl declares no set_enctype: HTMLFormElement.enctype is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -526,11 +534,13 @@ pub const HTMLFormElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_encoding(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_encoding) @compileError("HTMLFormElementImpl declares no get_encoding: HTMLFormElement.encoding is not implemented");
         return try HTMLFormElementImpl.get_encoding(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_encoding(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_encoding) @compileError("HTMLFormElementImpl declares no set_encoding: HTMLFormElement.encoding is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -540,11 +550,13 @@ pub const HTMLFormElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn get_method(instance: *runtime.Instance) anyerror!runtime.DOMString {
+        if (comptime !implemented.get_method) @compileError("HTMLFormElementImpl declares no get_method: HTMLFormElement.method is not implemented");
         return try HTMLFormElementImpl.get_method(instance);
     }
 
     /// Extended attributes: [CEReactions]
     pub fn set_method(instance: *runtime.Instance, value: runtime.DOMString) anyerror!void {
+        if (comptime !implemented.set_method) @compileError("HTMLFormElementImpl declares no set_method: HTMLFormElement.method is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -642,10 +654,12 @@ pub const HTMLFormElement = struct {
 
     /// Extended attributes: [SameObject]
     pub fn get_elements(instance: *runtime.Instance) anyerror!*runtime.Instance {
+        if (comptime !implemented.get_elements) @compileError("HTMLFormElementImpl declares no get_elements: HTMLFormElement.elements is not implemented");
         return try HTMLFormElementImpl.get_elements(instance);
     }
 
     pub fn get_length(instance: *runtime.Instance) anyerror!u32 {
+        if (comptime !implemented.get_length) @compileError("HTMLFormElementImpl declares no get_length: HTMLFormElement.length is not implemented");
         return try HTMLFormElementImpl.get_length(instance);
     }
 
@@ -667,6 +681,7 @@ pub const HTMLFormElement = struct {
 
     /// Extended attributes: [CEReactions]
     pub fn call_reset(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_reset) @compileError("HTMLFormElementImpl declares no call_reset: HTMLFormElement.reset is not implemented");
         // [CEReactions] - Trigger Custom Element lifecycle callbacks
         const ce_scope = runtime.CEReactions.begin(instance);
         defer runtime.CEReactions.end(ce_scope);
@@ -675,18 +690,23 @@ pub const HTMLFormElement = struct {
     }
 
     pub fn call_submit(instance: *runtime.Instance) anyerror!void {
+        if (comptime !implemented.call_submit) @compileError("HTMLFormElementImpl declares no call_submit: HTMLFormElement.submit is not implemented");
         return try HTMLFormElementImpl.call_submit(instance);
     }
 
     pub fn call_reportValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_reportValidity) @compileError("HTMLFormElementImpl declares no call_reportValidity: HTMLFormElement.reportValidity is not implemented");
         return try HTMLFormElementImpl.call_reportValidity(instance);
     }
 
     pub fn call_requestSubmit(instance: *runtime.Instance, submitter: webidl.Opt(?*runtime.Instance)) anyerror!void {
+        if (comptime !implemented.call_requestSubmit) @compileError("HTMLFormElementImpl declares no call_requestSubmit: HTMLFormElement.requestSubmit is not implemented");
+
         return try HTMLFormElementImpl.call_requestSubmit(instance, submitter);
     }
 
     pub fn call_checkValidity(instance: *runtime.Instance) anyerror!bool {
+        if (comptime !implemented.call_checkValidity) @compileError("HTMLFormElementImpl declares no call_checkValidity: HTMLFormElement.checkValidity is not implemented");
         return try HTMLFormElementImpl.call_checkValidity(instance);
     }
 
@@ -714,6 +734,43 @@ pub const HTMLFormElement = struct {
         "set_target",
         "set_rel",
         "call_reset",
+    };
+
+    /// GH #216 (src/webidl/AGENTS.md, "Names are the binding map"): whether
+    /// each member function has steps - the impl's function, or steps this file
+    /// writes itself. A member is exposed if and only if it does: the Meta
+    /// tables keep only these rows (webidl.exposure).
+    pub const implemented = .{
+        .get_acceptCharset = true,
+        .set_acceptCharset = true,
+        .get_action = @hasDecl(HTMLFormElementImpl, "get_action"),
+        .set_action = true,
+        .get_autocomplete = @hasDecl(HTMLFormElementImpl, "get_autocomplete"),
+        .set_autocomplete = @hasDecl(HTMLFormElementImpl, "set_autocomplete"),
+        .get_enctype = @hasDecl(HTMLFormElementImpl, "get_enctype"),
+        .set_enctype = @hasDecl(HTMLFormElementImpl, "set_enctype"),
+        .get_encoding = @hasDecl(HTMLFormElementImpl, "get_encoding"),
+        .set_encoding = @hasDecl(HTMLFormElementImpl, "set_encoding"),
+        .get_method = @hasDecl(HTMLFormElementImpl, "get_method"),
+        .set_method = @hasDecl(HTMLFormElementImpl, "set_method"),
+        .get_name = true,
+        .set_name = true,
+        .get_noValidate = true,
+        .set_noValidate = true,
+        .get_target = true,
+        .set_target = true,
+        .get_rel = true,
+        .set_rel = true,
+        .get_relList = true,
+        .set_relList = true,
+        .get_elements = @hasDecl(HTMLFormElementImpl, "get_elements"),
+        .get_length = @hasDecl(HTMLFormElementImpl, "get_length"),
+        .call_reset = @hasDecl(HTMLFormElementImpl, "call_reset"),
+        .call_submit = @hasDecl(HTMLFormElementImpl, "call_submit"),
+        .call_reportValidity = @hasDecl(HTMLFormElementImpl, "call_reportValidity"),
+        .call_requestSubmit = @hasDecl(HTMLFormElementImpl, "call_requestSubmit"),
+        .call_checkValidity = @hasDecl(HTMLFormElementImpl, "call_checkValidity"),
+        .call_constructor = @hasDecl(HTMLFormElementImpl, "call_constructor"),
     };
 
     /// Get supported property names for named property enumeration (Reflect.ownKeys, etc.)
