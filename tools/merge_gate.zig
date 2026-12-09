@@ -145,6 +145,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const stdout_stream = @import("stdout_stream.zig");
+const cost_rows = @import("cost_rows.zig");
 const release_targets = @import("release_targets");
 
 const mem = std.mem;
@@ -1816,6 +1817,15 @@ pub const CostRun = struct {
     tip: []const u8 = "",
     base: []const u8 = "",
     only: []const u8 = "",
+    /// WINDOW's `workloads=`: the workloads the window measured (perf_bench
+    /// window since lane costfast1); null in an older window's.
+    workloads: ?[]const []const u8 = null,
+    /// WINDOW's `steps=` named the memory pass (M, or a full P).
+    memory_pass: bool = false,
+    /// WINDOW's `host=`: the host that timed it.
+    host: []const u8 = "",
+    /// WINDOW's `os=` (perf_bench window since lane costfast1): macos or linux.
+    os: []const u8 = "",
     end: ?Found = null,
     exit: ?u8 = null,
     verdict: ?Found = null,
@@ -1825,7 +1835,7 @@ pub const CostRun = struct {
 };
 
 /// WINDOW's `key=value` lines.
-pub fn parseWindowFile(run: *CostRun, text: []const u8) void {
+pub fn parseWindowFile(arena: Allocator, run: *CostRun, text: []const u8) Allocator.Error!void {
     var lines = mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         const l = mem.trimEnd(u8, raw, "\r");
@@ -1835,7 +1845,21 @@ pub fn parseWindowFile(run: *CostRun, text: []const u8) void {
         if (mem.eql(u8, key, "tip") or mem.eql(u8, key, "base")) {
             const commit = if (mem.lastIndexOfScalar(u8, value, ' ')) |sp| value[sp + 1 ..] else "";
             if (mem.eql(u8, key, "tip")) run.tip = commit else run.base = commit;
-        } else if (mem.eql(u8, key, "only")) run.only = value;
+        } else if (mem.eql(u8, key, "only")) {
+            run.only = value;
+        } else if (mem.eql(u8, key, "workloads")) {
+            var list: std.ArrayList([]const u8) = .empty;
+            var it = mem.tokenizeScalar(u8, value, ',');
+            while (it.next()) |w| try list.append(arena, mem.trim(u8, w, " "));
+            run.workloads = list.items;
+        } else if (mem.eql(u8, key, "steps")) {
+            var it = mem.tokenizeAny(u8, value, " ,");
+            while (it.next()) |st| if (mem.eql(u8, st, "M") or mem.eql(u8, st, "P")) {
+                run.memory_pass = true;
+            };
+        } else if (mem.eql(u8, key, "host")) {
+            run.host = value;
+        } else if (mem.eql(u8, key, "os")) run.os = value;
     }
 }
 
@@ -2353,7 +2377,7 @@ pub fn readEvidence(arena: Allocator, files: []const EvidenceFile) !Evidence {
             } else if (mem.eql(u8, base, "cost-tip-vs-base.txt")) {
                 var run: CostRun = .{ .dir = dir };
                 try parseCost(arena, &run, f.text);
-                if (text_of(files, try j(arena, dir, "WINDOW"))) |t| parseWindowFile(&run, t);
+                if (text_of(files, try j(arena, dir, "WINDOW"))) |t| try parseWindowFile(arena, &run, t);
                 if (text_of(files, try j(arena, dir, "window.log"))) |t| parseWindowLog(&run, t);
                 try costs.append(arena, run);
             }
@@ -2671,7 +2695,28 @@ fn ruled(rulings: []Ruling, held: []const u8, kind: RulingKind, key: []const u8,
     return false;
 }
 
-pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []const u8, hot_text: ?[]const u8) !Report {
+/// The cost policy at the merge base: the row map, the memory list and the
+/// suite (lane costfast1, [ruling costfast1-1]); before them, the hot-path
+/// list, any of whose paths needs a whole-suite pair.
+pub const CostPolicy = struct {
+    hot: ?[]const u8 = null,
+    rows: ?[]const u8 = null,
+    memory: ?[]const u8 = null,
+    suite: ?[]const u8 = null,
+};
+
+/// What a lane's window must run (`merge_gate --cost-plan`).
+pub fn writeCostPlan(arena: Allocator, w: *Io.Writer, git: Git, tip_rev: []const u8, main_ref: []const u8, policy: CostPolicy) !void {
+    _ = arena;
+    _ = w;
+    _ = git;
+    _ = tip_rev;
+    _ = main_ref;
+    _ = policy;
+}
+
+pub fn check(arena: Allocator, git: Git, opts: Options, ev: Evidence, held: []const u8, policy: CostPolicy) !Report {
+    const hot_text = policy.hot;
     var report: Report = .{ .arena = arena };
     const tip = (try git.resolve(arena, opts.tip)) orelse {
         try report.refused("tip: {s} is no commit here", .{opts.tip});
@@ -3266,7 +3311,7 @@ pub fn main(init: std.process.Init) !u8 {
         break :blk try git.show(arena, mb, "tools/merge_gate_hot_paths.txt");
     };
     try w.print("merge_gate: lane {s} tip {s}; evidence {s} ({d} files); rulings from {s}\n", .{ opts.lane, tip_full, opts.evidence, files.len, opts.held });
-    var report = try check(arena, git, opts, ev, held, hot);
+    var report = try check(arena, git, opts, ev, held, .{ .hot = hot });
     try writeReport(w, &report, opts, tip_full);
     return @backingInt(if (report.problems == 0) Exit.pass else Exit.refuse);
 }
@@ -3990,7 +4035,7 @@ test "the check: everything at the lane's last tree before a docs commit and mai
     try fakeRepo(ar, &g);
     // Evidence at sha_a: the tip adds a lesson and main's src/css/m.zig.
     const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
-    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     for (report.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expectEqual(@as(u32, 0), report.problems);
     try testing.expect(reportHas(&report, "OK zig build test on linux", "1 docs, 0 test files, 0 gate data files and 1 files of main's"));
@@ -4007,18 +4052,18 @@ test "the check: a subtest loss without a ruling, an unknown ruling id, a lane c
     try fakeRepo(ar, &g);
     // The /css/p.html :: b loss is in a file that GAINED; it has no ruling.
     const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = "lane1-1\twpt-loss\turl/a.html\nlane1-1\twpt-loss\t/url/a.html :: x\n" }});
-    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&report, "REFUSED A/B subtest loss without a ruling", "/css/p.html :: b"));
     try testing.expectEqual(@as(u32, 1), report.problems);
 
     // Self-ruled: an id held-files does not carry from main.
     const self_ruled = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = "lane1-9\twpt-loss\turl/a.html\n" }});
-    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, self_ruled, held_text, "src/dom/**\twhy\n");
+    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, self_ruled, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r2, "REFUSED ruling lane1-9", "no `[ruling lane1-9]` line"));
 
     // The lane changed src/dom/a.zig again after the evidence was taken.
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "src/dom/a.zig\x00");
-    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r3, "MISSING release console smoke on macos", "src/dom/a.zig (a file the lane changes"));
     try testing.expect(reportHas(&r3, "MISSING A/B", "a file the lane changes"));
     try testing.expect(reportHas(&r3, "MISSING zig build test on macos", "a file the lane changes"));
@@ -4032,7 +4077,7 @@ test "the check: a test file changed after the gates leaves product evidence sta
     try fakeRepo(ar, &g);
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "tests/dom/a_test.zig\x00");
     const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
-    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&report, "OK release console smoke", "1 test files"));
     try testing.expect(reportHas(&report, "MISSING zig build test on macos", "a test file: it needs its own run"));
     try testing.expect(reportHas(&report, "MISSING test-verify (plain) on linux", "a test file"));
@@ -4047,7 +4092,7 @@ test "the check: no cost pair for a hot-path change, an exemption added without 
     try g.put(ar, "show " ++ sha_b ++ ":tools/wpt_gate_exemptions.txt", "[css/new.html]\nkind = needs-renderer\n");
     const files = [_]EvidenceFile{.{ .path = "rulings.txt", .text = "" }};
     const ev = try readEvidence(ar, &files);
-    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const report = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&report, "MISSING cost pair", "src/dom/a.zig (pattern src/dom/**)"));
     try testing.expect(reportHas(&report, "REFUSED tools/wpt_gate_exemptions.txt", "new exemption [css/new.html]"));
     try testing.expect(reportHas(&report, "MISSING release console smoke", "no log of it"));
@@ -4056,12 +4101,155 @@ test "the check: no cost pair for a hot-path change, an exemption added without 
     try testing.expectEqual(@as(u32, 14), report.problems);
     // An A/B main waived.
     const waived = try readEvidence(ar, &[_]EvidenceFile{.{ .path = "rulings.txt", .text = "lane1-2\tab-waived\t*\n" }});
-    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, waived, held_text ++ "- 3:01 PM ET main: [ruling lane1-2] no runner change: no A/B\n", "src/dom/**\twhy\n");
+    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, waived, held_text ++ "- 3:01 PM ET main: [ruling lane1-2] no runner change: no A/B\n", .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r3, "OK ruling lane1-2 (ab-waived *)", "no runner change"));
     try testing.expect(!reportHas(&r3, "MISSING A/B", ""));
     // No hot path touched: no cost needed.
-    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/never/**\twhy\n");
+    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/never/**\twhy\n" });
     try testing.expect(reportHas(&r2, "NOTE cost: not required", ""));
+}
+
+// ---------------------------------------------------------------------------
+// Lane costfast1 ([ruling costfast1-1], 2026-12-09): the rows and passes a
+// lane's pair needs come from the row map and the memory list at the merge
+// base (tools/cost_rows.zig).
+
+const costfast_suite =
+    \\{"format": "crane-perf-suite/1", "pages": [
+    \\  {"page": "memory/idle.html", "kind": "idle", "workloads": ["memory.idle-page"]},
+    \\  {"page": "workloads/overhead.html", "kind": "timed", "workloads": ["overhead.empty"]},
+    \\  {"page": "workloads/tree.html", "kind": "timed", "workloads": ["dom.build-tree", "dom.clone-node"]},
+    \\  {"page": "workloads/json.html", "kind": "timed", "workloads": ["json.parse"]},
+    \\  {"page": "load/news.html", "kind": "chain", "workloads": ["load.news"]},
+    \\  {"page": "memory/growth.html", "kind": "chain", "workloads": ["memory.page-growth"]}
+    \\]}
+;
+const costfast_rows = "src/dom/**\tdom.*\tnodes\nsrc/css/**\tdom.*\tstyle\n";
+const costfast_memory = "src/never/**\tnothing\n@ArrayList\ta growing list\n";
+
+/// The lane's gate evidence at `tree` with `cost` as its only cost window.
+fn evidenceWithCost(ar: Allocator, comptime tree: []const u8, cost: []const EvidenceFile) !Evidence {
+    var all: std.ArrayList(EvidenceFile) = .empty;
+    for (try evidenceFiles(ar, tree)) |f| if (!mem.startsWith(u8, f.path, "cost/")) try all.append(ar, f);
+    try all.append(ar, .{ .path = "rulings.txt", .text = rulings_text });
+    try all.appendSlice(ar, cost);
+    return readEvidence(ar, all.items);
+}
+
+fn targetedWindow(comptime tree: []const u8, comptime steps: []const u8, comptime workloads: []const u8) [3]EvidenceFile {
+    return .{
+        .{ .path = "cost/WINDOW", .text = "tip=/w/tip " ++ tree[0..10] ++ "\nbase=/w/base 1111111111\nsteps=" ++ steps ++ "\nonly=workloads/tree.html,memory/idle.html\nworkloads=" ++ workloads ++ "\nhost=chat3\n" },
+        .{ .path = "cost/window.log", .text = "WINDOW END 9:00 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = "cost/cost-tip-vs-base.txt", .text = "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: within the bar\n" },
+    };
+}
+
+test "WINDOW: the workloads a window measured, its passes and its host" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var run: CostRun = .{ .dir = "cost" };
+    try parseWindowFile(ar, &run, "tip=/w/t abc1234567\nbase=/w/b def7654321\nsteps=D M C\nonly=workloads/tree.html\nworkloads=dom.build-tree, load.news\nhost=server2\n");
+    try testing.expect(run.memory_pass);
+    try testing.expectEqualStrings("server2", run.host);
+    try testing.expectEqual(@as(usize, 2), run.workloads.?.len);
+    try testing.expectEqualStrings("load.news", run.workloads.?[1]);
+    var old: CostRun = .{ .dir = "cost" };
+    try parseWindowFile(ar, &old, "tip=/w/t abc1234567\nbase=/w/b def7654321\nsteps=D C\nonly=\n");
+    try testing.expect(!old.memory_pass);
+    try testing.expect(old.workloads == null);
+}
+
+test "cost rows: a targeted window that covers the diff's rows passes with no ruling; one that misses a row is refused" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const policy: CostPolicy = .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite };
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    // src/dom/a.zig needs dom.* and the baseline: 6 workloads on 5 pages.
+    const covers = try evidenceWithCost(ar, sha_a, &targetedWindow(sha_a, "D C", "dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth,load.news"));
+    const r1 = try check(ar, g.git(), opts, covers, held_text, policy);
+    for (r1.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r1.problems);
+    try testing.expect(reportHas(&r1, "NOTE cost: src/dom/a.zig", "src/dom/** (line 1): dom.*"));
+    try testing.expect(reportHas(&r1, "OK cost: the window's rows cover", "the 6 workloads"));
+    try testing.expect(reportHas(&r1, "NOTE cost: the memory pass is not required", ""));
+
+    const short = try evidenceWithCost(ar, sha_a, &targetedWindow(sha_a, "D C", "dom.build-tree,overhead.empty,memory.idle-page,memory.page-growth,load.news"));
+    const r2 = try check(ar, g.git(), opts, short, held_text, policy);
+    try testing.expect(reportHas(&r2, "REFUSED cost: the window's rows do not cover", "dom.clone-node"));
+    try testing.expectEqual(@as(u32, 1), r2.problems);
+}
+
+test "cost rows: a memory-relevant diff needs the memory pass - by its path, or by a call its lines name" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const d_only = try evidenceWithCost(ar, sha_a, &targetedWindow(sha_a, "D C", "dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth,load.news"));
+    // By path.
+    const by_path: CostPolicy = .{ .rows = costfast_rows, .memory = "src/dom/**\tnodes\n", .suite = costfast_suite };
+    const r1 = try check(ar, g.git(), opts, d_only, held_text, by_path);
+    try testing.expect(reportHas(&r1, "REFUSED cost: the memory pass is required", "src/dom/a.zig (src/dom/**: nodes)"));
+    // By a call an added line names (rule (b)).
+    try g.put(ar, "diff -U0 --no-color " ++ sha_n ++ " " ++ sha_b ++ " -- src/dom/a.zig", "+++ b/src/dom/a.zig\n@@ -1 +1 @@\n+    var l: std.ArrayList(u8) = .empty;\n");
+    const by_call: CostPolicy = .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite };
+    const r2 = try check(ar, g.git(), opts, d_only, held_text, by_call);
+    try testing.expect(reportHas(&r2, "REFUSED cost: the memory pass is required", "src/dom/a.zig names ArrayList"));
+    // A window with the memory pass passes.
+    const with_m = try evidenceWithCost(ar, sha_a, &targetedWindow(sha_a, "D M C", "dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth,load.news"));
+    const r3 = try check(ar, g.git(), opts, with_m, held_text, by_call);
+    try testing.expectEqual(@as(u32, 0), r3.problems);
+    try testing.expect(reportHas(&r3, "OK cost: the memory pass ran", "src/dom/a.zig names ArrayList"));
+}
+
+test "cost rows: a whole-suite line needs every workload; a Linux window is noted; no line, no pair" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    const wide: CostPolicy = .{ .rows = "src/dom/**\t*\tnodes\n", .memory = costfast_memory, .suite = costfast_suite };
+    const targeted = try evidenceWithCost(ar, sha_a, &targetedWindow(sha_a, "D C", "dom.build-tree,dom.clone-node,overhead.empty,memory.idle-page,memory.page-growth,load.news"));
+    const r1 = try check(ar, g.git(), opts, targeted, held_text, wide);
+    try testing.expect(reportHas(&r1, "REFUSED cost: the window's rows do not cover", "json.parse"));
+    // The whole suite (no --only) covers it, timed on Linux.
+    const whole = try evidenceWithCost(ar, sha_a, &.{
+        .{ .path = "cost/WINDOW", .text = "tip=/w/tip " ++ sha_a[0..10] ++ "\nbase=/w/base 1111111111\nsteps=D C\nonly=\nhost=server2\nos=linux\n" },
+        .{ .path = "cost/window.log", .text = "WINDOW END 9:00 PM ET -> /w: exit 0 (within)\n" },
+        .{ .path = "cost/cost-tip-vs-base.txt", .text = "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: within the bar\n" },
+    });
+    const r2 = try check(ar, g.git(), opts, whole, held_text, wide);
+    try testing.expectEqual(@as(u32, 0), r2.problems);
+    try testing.expect(reportHas(&r2, "OK cost: the window ran the whole suite", ""));
+    try testing.expect(reportHas(&r2, "NOTE cost: timed on server2", "the daily full run of main on a Mac"));
+    // No line matches: no pair needed.
+    const none: CostPolicy = .{ .rows = "src/never/**\t*\tx\n", .memory = costfast_memory, .suite = costfast_suite };
+    const r3 = try check(ar, g.git(), opts, targeted, held_text, none);
+    try testing.expect(reportHas(&r3, "NOTE cost: not required", "no path the row map names"));
+    // A map line that does not parse is refused with its number.
+    const bad: CostPolicy = .{ .rows = "src/dom/**\n", .memory = costfast_memory, .suite = costfast_suite };
+    const r4 = try check(ar, g.git(), opts, targeted, held_text, bad);
+    try testing.expect(reportHas(&r4, "REFUSED cost: tools/merge_gate_cost_rows.txt:1", ""));
+}
+
+test "cost plan: what a lane's window runs" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try fakeRepo(ar, &g);
+    var out: Io.Writer.Allocating = .init(ar);
+    try writeCostPlan(ar, &out.writer, g.git(), sha_b, "main", .{ .rows = costfast_rows, .memory = costfast_memory, .suite = costfast_suite });
+    const text = out.written();
+    try testing.expect(mem.indexOf(u8, text, "src/dom/a.zig -> src/dom/** (line 1): dom.*") != null);
+    try testing.expect(mem.indexOf(u8, text, "memory pass: not required") != null);
+    try testing.expect(mem.indexOf(u8, text, "--only=memory/idle.html,workloads/overhead.html,workloads/tree.html,load/news.html,memory/growth.html --steps=D,C") != null);
 }
 
 test "the blob id is git's" {
@@ -4122,7 +4310,7 @@ test "the check: a lane change to a gate data file after the gates voids the A/B
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00tests/wpt_0_1_worklist.txt\x00");
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "tests/wpt_0_1_worklist.txt\x00");
     const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
-    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r, "OK release console smoke on macos", "1 gate data files"));
     try testing.expect(reportHas(&r, "OK cost pair", "src/dom/a.zig"));
     try testing.expect(reportHas(&r, "OK zig build test-browser on linux", "1 gate data files"));
@@ -4136,7 +4324,7 @@ test "the check: a lane change to a gate data file after the gates voids the A/B
     try fakeRepo(ar, &g2);
     try g2.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00docs/lessons/l.md\x00tools/wpt_loss_dispositions.txt\x00");
     try g2.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "tools/wpt_loss_dispositions.txt\x00");
-    const r2 = try check(ar, g2.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const r2 = try check(ar, g2.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r2, "OK zig build test on macos", "1 gate data files"));
     try testing.expect(reportHas(&r2, "OK test-verify (-Dsanitize-thread) on linux", "1 gate data files"));
     try testing.expect(reportHas(&r2, "MISSING A/B", "tools/wpt_loss_dispositions.txt (a gate data file the WPT runners read"));
@@ -4201,7 +4389,7 @@ test "the check: an unstable WPT verify passes only with a `verify` ruling for e
     const held = held_text ++ "- 3:02 PM ET main: [ruling lane1-6] verify: a-cost.html renames its subtests each run\n";
     // A ruling for a-cost.html only: b.html's entry still refuses.
     const one = try unstableEvidence(ar, sha_a, rulings_text ++ "lane1-6\tverify\ttests/wpt/crane/a-cost.html\n", true);
-    const r1 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, one, held, "src/dom/**\twhy\n");
+    const r1 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, one, held, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r1, "OK ruling lane1-6 (verify tests/wpt/crane/a-cost.html)", "covers 2 of the 3 unstable entries"));
     try testing.expect(reportHas(&r1, "OK   covered by lane1-6", "ab2/verify.log:3: subtest /crane/a-cost.html | 100 starts: 105.625 ms"));
     try testing.expect(reportHas(&r1, "OK   covered by lane1-6", "ab2/verify.log:4:"));
@@ -4210,16 +4398,16 @@ test "the check: an unstable WPT verify passes only with a `verify` ruling for e
     // Both files ruled: it passes.
     const held2 = held ++ "- 3:03 PM ET main: [ruling lane1-7] verify: b.html times out once in ten\n";
     const both = try unstableEvidence(ar, sha_a, rulings_text ++ "lane1-6\tverify\ttests/wpt/crane/a-cost.html\nlane1-7\tverify\t/crane/b.html\n", true);
-    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, both, held2, "src/dom/**\twhy\n");
+    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, both, held2, .{ .hot = "src/dom/**\twhy\n" });
     for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expectEqual(@as(u32, 0), r2.problems);
     // A ruling held-files does not carry: refused once, its entries not again.
-    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, both, held, "src/dom/**\twhy\n");
+    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, both, held, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r3, "REFUSED ruling lane1-7", "no `[ruling lane1-7]` line"));
     try testing.expectEqual(@as(u32, 1), r3.problems);
     // No tally in the evidence: the entries cannot be read, so it refuses.
     const blind = try unstableEvidence(ar, sha_a, rulings_text ++ "lane1-6\tverify\ttests/wpt/crane/a-cost.html\nlane1-7\tverify\t/crane/b.html\n", false);
-    const r4 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, blind, held2, "src/dom/**\twhy\n");
+    const r4 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, blind, held2, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r4, "REFUSED WPT verify not STABLE", "no tally of its unstable entries"));
 }
 
@@ -4249,7 +4437,7 @@ test "verify coverage: a changed tools/**/*.zig or tests/wpt_runner/*.zig with t
     try g.put(ar, "show " ++ sha_b ++ ":tests/wpt_runner/z.zig", "test \"z\" {}\n");
     try g.put(ar, "show " ++ sha_b ++ ":tools/perf_bench/w.zig", "test \"w\" {}\n");
     const ev = try evidenceFor(ar, sha_b, &.{.{ .path = "rulings.txt", .text = rulings_text }});
-    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r, "MISSING test-verify (plain) on macos", "does not name tools/x.zig"));
     try testing.expect(!reportHas(&r, "MISSING", "tools/y.zig"));
     try testing.expect(reportHas(&r, "NOTE verify needs", "tools/x.zig"));
@@ -4269,7 +4457,7 @@ test "verify coverage: the launcher's own files are exempt, and the report says 
     try g.put(ar, "show " ++ sha_b ++ ":tools/test_launcher/verify.zig", "test \"v\" {}\n");
     try g.put(ar, "show " ++ sha_b ++ ":tools/x.zig", "test \"x\" {}\n");
     const ev = try evidenceFor(ar, sha_b, &.{.{ .path = "rulings.txt", .text = rulings_text }});
-    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r, "NOTE verify needs", "tools/x.zig"));
     try testing.expect(!reportHas(&r, "NOTE verify needs", "tools/test_launcher/verify.zig"));
     try testing.expect(reportHas(&r, "NOTE verify: tools/test_launcher/verify.zig is exempt", "the launcher cannot verify itself"));
@@ -4284,7 +4472,7 @@ test "the check: a test file main merged after the gates is main's change, not t
     try fakeRepo(ar, &g);
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_a ++ " " ++ sha_b, "tests/html/m_test.zig\x00src/css/m.zig\x00");
     const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
-    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expect(reportHas(&r, "OK zig build test on macos", "0 test files, 0 gate data files and 2 files of main's"));
     try testing.expectEqual(@as(u32, 0), r.problems);
@@ -4304,7 +4492,7 @@ test "the check: a file of the lane's that main's merge changed after the eviden
 
     // 1. No ruling: every gate's evidence is refused.
     const none = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
-    const r1 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, none, held2, "src/dom/**\twhy\n");
+    const r1 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, none, held2, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r1, "MISSING zig build test on macos", "src/dom/a.zig (a file the lane changes"));
     try testing.expect(reportHas(&r1, "MISSING A/B", "a file the lane changes"));
     try testing.expect(reportHas(&r1, "MISSING release console smoke on macos", "a file the lane changes"));
@@ -4312,7 +4500,7 @@ test "the check: a file of the lane's that main's merge changed after the eviden
     // 2. main's ruling for that file at the evidence's tree: it stands, and
     // the report names the ruling beside the file.
     const stands = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text ++ stands_line }});
-    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, stands, held2, "src/dom/**\twhy\n");
+    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, stands, held2, .{ .hot = "src/dom/**\twhy\n" });
     for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expectEqual(@as(u32, 0), r2.problems);
     try testing.expect(reportHas(&r2, "OK zig build test on macos", "src/dom/a.zig stands by [ruling lane1-2]: main's hunk renames a comment only"));
@@ -4324,13 +4512,13 @@ test "the check: a file of the lane's that main's merge changed after the eviden
     // which tree the ruling is for.
     const other_line = "lane1-2\tevidence-stands\tsrc/dom/a.zig\t" ++ sha_m[0..10] ++ "\tmain's hunk renames a comment only\n";
     const other = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text ++ other_line }});
-    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, other, held2, "src/dom/**\twhy\n");
+    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, other, held2, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r3, "MISSING zig build test on macos", "[ruling lane1-2] lets src/dom/a.zig stand for evidence at 1111111111 only"));
     try testing.expect(reportHas(&r3, "MISSING A/B", "[ruling lane1-2] lets src/dom/a.zig stand for evidence at 1111111111 only"));
 
     // 4. The lane's own line with no ruling of main's behind it counts for
     // nothing.
-    const r4 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, stands, held_text, "src/dom/**\twhy\n");
+    const r4 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, stands, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r4, "MISSING zig build test on macos", "no `[ruling lane1-2]` line from main or the user"));
 }
 
@@ -4349,7 +4537,7 @@ test "the check: an `evidence-stands` ruling never covers a test file or a gate 
         "- 11:00 AM ET main: [ruling lane1-2] evidence-stands tests/dom/a_test.zig\n" ++
         "- 11:01 AM ET main: [ruling lane1-3] evidence-stands tools/wpt_build_differences.txt\n";
     const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = lines }});
-    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held2, "src/dom/**\twhy\n");
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held2, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r, "REFUSED ruling lane1-2", "never covers a test file or a gate data file: tests/dom/a_test.zig"));
     try testing.expect(reportHas(&r, "REFUSED ruling lane1-3", "never covers a test file or a gate data file: tools/wpt_build_differences.txt"));
     // The suites' evidence still needs its own run.
@@ -4475,7 +4663,7 @@ test "the check: a loss and an unstable verify entry of a known timing-bound sub
     try g.put(ar, "show " ++ sha_n ++ ":tools/wpt_loss_dispositions.txt", dispositions_text);
     try g.put(ar, "show " ++ sha_n ++ ":tools/wpt_build_differences.txt", differences_text);
     try g.put(ar, "show " ++ sha_b ++ ":tools/wpt_build_differences.txt", differences_text);
-    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expectEqual(@as(u32, 0), r.problems);
     try testing.expect(reportHas(&r, "OK A/B loss, known timing-bound (disposition 237)", "LOST  " ++ nav));
@@ -4487,7 +4675,7 @@ test "the check: a loss and an unstable verify entry of a known timing-bound sub
     var g2: FakeGit = .{};
     try fakeRepo(ar, &g2);
     try g2.put(ar, "show " ++ sha_b ++ ":tools/wpt_loss_dispositions.txt", dispositions_text);
-    const r2 = try check(ar, g2.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const r2 = try check(ar, g2.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r2, "REFUSED A/B loss without a ruling", nav));
     try testing.expect(reportHas(&r2, "REFUSED A/B subtest loss without a ruling", "Service worker controlled navigation timing"));
     try testing.expect(reportHas(&r2, "REFUSED WPT verify unstable entry without a `verify` ruling", "ab3/verify.log:3:"));
@@ -4517,7 +4705,7 @@ test "the check: a file loss made only of subtests PASS|FAIL on both builds is k
         try files.append(ar, .{ .path = "ab4/ab-compare.txt", .text = text });
         try files.append(ar, .{ .path = "ab4/bug-compare.txt", .text = bug_text });
         const ev = try readEvidence(ar, files.items);
-        const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+        const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
         if (k == 0) {
             try testing.expectEqual(@as(u32, 0), r.problems);
             try testing.expect(reportHas(&r, "OK A/B loss, known PASS|FAIL on both builds (tools/wpt_build_differences.txt:5, upstream wpt#64475)", "LOST  js/import.html"));
@@ -4547,7 +4735,7 @@ test "known timing-bound: a one-subtest file whose flip leaves it OK with none p
             "    /{s} :: Service worker controlled navigation timing  PASS -> FAIL\n", .{ sha_a[0..10], nav, change, nav }) });
         try files.append(ar, .{ .path = "ab5/bug-compare.txt", .text = bug_text });
         const ev = try readEvidence(ar, files.items);
-        const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+        const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
         if (k == 0) {
             for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
             try testing.expectEqual(@as(u32, 0), r.problems);
@@ -4641,7 +4829,7 @@ test "the check: a lane that changes the build graph needs check-cross-links for
 
     // No check at all: each target is missing, with the command to run.
     const none = try evidenceFor(ar, sha_a, &.{rulings});
-    const r1 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, none, held_text, "src/dom/**\twhy\n");
+    const r1 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, none, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r1, "NOTE check-cross-links needs", "build.zig"));
     try testing.expect(reportHas(&r1, "MISSING zig build check-cross-links for macos-x86_64 on macos", "zig build check-cross-links -Dtarget=x86_64-macos.13.0 -Dcpu=baseline -Dchannel=nightly -frosetta -j2 --summary line"));
     try testing.expect(reportHas(&r1, "MISSING zig build check-cross-links for linux-arm64 on linux", "-Dtarget=aarch64-linux-gnu.2.31 -Dcpu=baseline -Dchannel=nightly -fqemu"));
@@ -4655,7 +4843,7 @@ test "the check: a lane that changes the build graph needs check-cross-links for
         .{ .path = "cross-mac.log", .text = remoteLog(t, "macos", cross_mac_cmd, two_ok, "0") },
         .{ .path = "cross-linux.log", .text = remoteLog(t, "linux", cross_linux_cmd, two_ok, "0") },
     });
-    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, all, held_text, "src/dom/**\twhy\n");
+    const r2 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, all, held_text, .{ .hot = "src/dom/**\twhy\n" });
     for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expectEqual(@as(u32, 0), r2.problems);
     try testing.expect(reportHas(&r2, "OK zig build check-cross-links for macos-x86_64 on macos", "cross-mac.log"));
@@ -4669,7 +4857,7 @@ test "the check: a lane that changes the build graph needs check-cross-links for
         .{ .path = "cross-mac.log", .text = remoteLog(t, "macos", "zig build check-cross-links -Dtarget=aarch64-macos.13.0 -Dcpu=apple_m1 -Dchannel=nightly -j2 --summary line; zig build check-cross-links -Dtarget=x86_64-macos.13.0 -Dcpu=baseline -Dchannel=nightly -j2 --summary line;", two_ok, "0") },
         .{ .path = "cross-linux.log", .text = remoteLog(t, "linux", cross_linux_cmd, "Build Summary: 1/1 steps succeeded\nBuild Summary: 0/2 steps succeeded (1 failed)\n", "1") },
     });
-    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, wrong, held_text, "src/dom/**\twhy\n");
+    const r3 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, wrong, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r3, "OK zig build check-cross-links for macos-arm64 on macos", "cross-mac.log"));
     try testing.expect(reportHas(&r3, "MISSING zig build check-cross-links for macos-x86_64 on macos", "cross-mac.log: its arguments lack -frosetta"));
     try testing.expect(reportHas(&r3, "MISSING zig build check-cross-links for linux-arm64 on linux", "cross-linux.log"));
@@ -4684,7 +4872,7 @@ test "the check: a lane that changes no build file needs no check-cross-links" {
     var g: FakeGit = .{};
     try fakeRepo(ar, &g);
     const ev = try evidenceFor(ar, sha_a, &.{.{ .path = "rulings.txt", .text = rulings_text }});
-    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, "src/dom/**\twhy\n");
+    const r = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r, "NOTE check-cross-links: not required", "changes no file of a release build's graph"));
     try testing.expectEqual(@as(u32, 0), r.problems);
 }
@@ -4810,7 +4998,7 @@ test "the check: a test run must hold every suite the newest reference run held 
     var ev = try randomEvidence(ar, test_body);
     ev.floor = try floorFiles(ar, sha_m, floor_body);
     try testing.expectEqual(@as(usize, 2), ev.floor.len);
-    const r1 = try check(ar, g.git(), opts, ev, held_text, "src/dom/**\twhy\n");
+    const r1 = try check(ar, g.git(), opts, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r1, "MISSING zig build test on macos", "tests-css"));
     try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "tests-css"));
     try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "other/evidence/gate-linux.log"));
@@ -4818,7 +5006,7 @@ test "the check: a test run must hold every suite the newest reference run held 
     // Every suite, at the reference's count: no problem, and the reference is named.
     var ev2 = try randomEvidence(ar, floor_body);
     ev2.floor = ev.floor;
-    const r2 = try check(ar, g.git(), opts, ev2, held_text, "src/dom/**\twhy\n");
+    const r2 = try check(ar, g.git(), opts, ev2, held_text, .{ .hot = "src/dom/**\twhy\n" });
     for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expectEqual(@as(u32, 0), r2.problems);
     try testing.expect(reportHas(&r2, "OK   per-suite floor", "2 suites"));
@@ -4834,7 +5022,7 @@ test "the check: a test run must hold every suite the newest reference run held 
         \\
     );
     ev3.floor = ev.floor;
-    const r3 = try check(ar, g.git(), opts, ev3, held_text, "src/dom/**\twhy\n");
+    const r3 = try check(ar, g.git(), opts, ev3, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "tests-css ran 1000 tests, the reference 1872"));
 
     // The newest reference wins: an older one (sha_o) with a suite main has
@@ -4851,12 +5039,12 @@ test "the check: a test run must hold every suite the newest reference run held 
     ));
     try refs.appendSlice(ar, ev.floor);
     ev4.floor = refs.items;
-    const r4 = try check(ar, g.git(), opts, ev4, held_text, "src/dom/**\twhy\n");
+    const r4 = try check(ar, g.git(), opts, ev4, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expectEqual(@as(u32, 0), r4.problems);
 
     // No reference at all: the floor is not checked, and says so.
     const ev5 = try randomEvidence(ar, test_body);
-    const r5 = try check(ar, g.git(), opts, ev5, held_text, "src/dom/**\twhy\n");
+    const r5 = try check(ar, g.git(), opts, ev5, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expectEqual(@as(u32, 0), r5.problems);
     try testing.expect(reportHas(&r5, "NOTE per-suite floor", "no reference"));
 }
@@ -4887,7 +5075,7 @@ test "a run made before a merge of main is held to the reference at its own merg
     try refs.appendSlice(ar, try floorFiles(ar, sha_n, main_added));
     var ev = try randomEvidence(ar, floor_body);
     ev.floor = refs.items;
-    const r = try check(ar, g.git(), opts, ev, held_text, "src/dom/**\twhy\n");
+    const r = try check(ar, g.git(), opts, ev, held_text, .{ .hot = "src/dom/**\twhy\n" });
     for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expectEqual(@as(u32, 0), r.problems);
     try testing.expect(reportHas(&r, "OK   per-suite floor", "(tree " ++ sha_m[0..10] ++ ")"));
@@ -4904,7 +5092,7 @@ test "a run made before a merge of main is held to the reference at its own merg
         \\
     );
     ev2.floor = refs.items;
-    const r2 = try check(ar, g.git(), opts, ev2, held_text, "src/dom/**\twhy\n");
+    const r2 = try check(ar, g.git(), opts, ev2, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r2, "MISSING zig build test on linux", "tests-css ran 1000 tests, the reference 1872"));
 
     // [ruling infra2-18]: the fallbacks keep the old behaviour, and never pass
@@ -4912,7 +5100,7 @@ test "a run made before a merge of main is held to the reference at its own merg
     // (sha_n's 2072, so this run of 1872 is refused as it always was).
     var ev3 = try randomEvidence(ar, floor_body);
     ev3.floor = try floorFiles(ar, sha_n, main_added);
-    const r3 = try check(ar, g.git(), opts, ev3, held_text, "src/dom/**\twhy\n");
+    const r3 = try check(ar, g.git(), opts, ev3, held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "tests-css ran 1872 tests, the reference 2072"));
     // A run with no merge base with main: the tip's base.
     var lone: FakeGit = .{};
@@ -5070,14 +5258,14 @@ test "the check: a FLAKY clears only by a `flaky` ruling of main's whose issue i
     const held5 = held_text ++ "- 1:21 PM ET main: [ruling lane1-5] flaky: devtools G7, the known #199 crash, present at main\n";
 
     // 1. No ruling: the Linux test gate is missing, and says what it needs.
-    const r1 = try check(ar, g.git(), opts, try flakyEvidence(ar, ""), held5, "src/dom/**\twhy\n");
+    const r1 = try check(ar, g.git(), opts, try flakyEvidence(ar, ""), held5, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "FLAKY " ++ flaky_name[0..40]));
     try testing.expect(reportHas(&r1, "MISSING zig build test on linux", "no `flaky` ruling"));
     try testing.expect(reportHas(&r1, "OK zig build test on macos", ""));
 
     // 2. main's ruling: the gate counts, and the report names the test, the
     // issue and the commit.
-    const r2 = try check(ar, g.git(), opts, try flakyEvidence(ar, ruling), held5, "src/dom/**\twhy\n");
+    const r2 = try check(ar, g.git(), opts, try flakyEvidence(ar, ruling), held5, .{ .hot = "src/dom/**\twhy\n" });
     for (r2.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
     try testing.expectEqual(@as(u32, 0), r2.problems);
     try testing.expect(reportHas(&r2, "OK zig build test on linux", ""));
@@ -5085,33 +5273,33 @@ test "the check: a FLAKY clears only by a `flaky` ruling of main's whose issue i
 
     // 3. The owning issue is closed: the flake is no longer known.
     const closed_line = "lane1-5\tflaky\ttests-devtools\t" ++ flaky_name ++ "\t#50\t" ++ sha_m[0..10] ++ "\n";
-    const r3 = try check(ar, g.git(), opts, try flakyEvidence(ar, closed_line), held5, "src/dom/**\twhy\n");
+    const r3 = try check(ar, g.git(), opts, try flakyEvidence(ar, closed_line), held5, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r3, "MISSING zig build test on linux", "issue #50 is closed"));
 
     // 4. The commit is not main's (a lane commit): refused.
     const lane_line = "lane1-5\tflaky\ttests-devtools\t" ++ flaky_name ++ "\t#199\t" ++ sha_a[0..10] ++ "\n";
-    const r4 = try check(ar, g.git(), opts, try flakyEvidence(ar, lane_line), held5, "src/dom/**\twhy\n");
+    const r4 = try check(ar, g.git(), opts, try flakyEvidence(ar, lane_line), held5, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r4, "MISSING zig build test on linux", "aaaaaaaaaa is not a commit of main's"));
 
     // 5. The issue's state cannot be read: refused.
     var none: FakeIssues = .{};
-    const r5 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .issues = none.issues() }, try flakyEvidence(ar, ruling), held5, "src/dom/**\twhy\n");
+    const r5 = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "", .issues = none.issues() }, try flakyEvidence(ar, ruling), held5, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r5, "MISSING zig build test on linux", "the state of issue #199 cannot be read"));
-    const r5b = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, try flakyEvidence(ar, ruling), held5, "src/dom/**\twhy\n");
+    const r5b = try check(ar, g.git(), .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" }, try flakyEvidence(ar, ruling), held5, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r5b, "MISSING zig build test on linux", "the state of issue #199 cannot be read"));
 
     // 6. The lane's own line with no ruling of main's behind it.
-    const r6 = try check(ar, g.git(), opts, try flakyEvidence(ar, ruling), held_text, "src/dom/**\twhy\n");
+    const r6 = try check(ar, g.git(), opts, try flakyEvidence(ar, ruling), held_text, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r6, "MISSING zig build test on linux", "no `[ruling lane1-5]` line from main or the user"));
 
     // 7. A ruling for another test of the suite clears nothing.
     const other_line = "lane1-5\tflaky\ttests-devtools\tcdpt2_target_lifecycle_test.test.G8\t#199\t" ++ sha_m[0..10] ++ "\n";
-    const r7 = try check(ar, g.git(), opts, try flakyEvidence(ar, other_line), held5, "src/dom/**\twhy\n");
+    const r7 = try check(ar, g.git(), opts, try flakyEvidence(ar, other_line), held5, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r7, "MISSING zig build test on linux", "no `flaky` ruling"));
 
     // 8. The branch changes the test's file: the flake may be the branch's.
     try g.put(ar, "diff --name-only --no-renames -z " ++ sha_n ++ " " ++ sha_b, "src/dom/a.zig\x00tests/dom/a_test.zig\x00tests/devtools/cdpt2_target_lifecycle_test.zig\x00docs/lessons/l.md\x00");
-    const r8 = try check(ar, g.git(), opts, try flakyEvidence(ar, ruling), held5, "src/dom/**\twhy\n");
+    const r8 = try check(ar, g.git(), opts, try flakyEvidence(ar, ruling), held5, .{ .hot = "src/dom/**\twhy\n" });
     try testing.expect(reportHas(&r8, "MISSING zig build test on linux", "the branch changes tests/devtools/cdpt2_target_lifecycle_test.zig"));
 }
 
