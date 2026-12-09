@@ -171,6 +171,30 @@ pub fn buildStaticLibcurl(
     // fork moves past 8.18.0 (to a curl with 3dd7f5890f), this undefine can
     // go; CURLOPT_NOSIGNAL in options.zig `apply` stays.
     undefineConfigHeaderValue(libcurl.root_module, "curl_config.h", "HAVE_SIGACTION");
+    // libcurl resolves host names on threads of its own on Darwin as on Linux
+    // (GH #231): curl's threaded resolver (lib/asyn-thrdd.c - a thread per
+    // lookup, a pipe that wakes the multi handle), so a slow getaddrinfo
+    // holds only its own transfer, and the transfer's connect timeout covers
+    // the lookup (no alarm() needed: it is not even compiled, hostip.c
+    // USE_ALARM_TIMEOUT wants CURLRES_SYNCH). The curl package turns
+    // USE_THREADS_POSIX on where its `threaded-resolver` option is on (the
+    // default) and the target is neither Windows nor `isBSD()` - which in
+    // Zig counts every Darwin target - so a Crane on macOS called getaddrinfo
+    // inside curl_multi_perform, on the Browser's network thread: one slow
+    // lookup stalled every fetch, navigation and WebSocket of the Browser,
+    // with no timeout once every handle asked for no signals (GH #228).
+    // Upstream curl builds it wherever pthreads are (CMakeLists.txt:
+    // USE_THREADS_POSIX from CMAKE_USE_PTHREADS_INIT; Apple's own curl
+    // reports AsynchDNS), and its configure counts Darwin 6 and later's
+    // getaddrinfo as thread-safe (m4/curl-functions.m4) - which the package
+    // already records (HAVE_GETADDRINFO_THREADSAFE), with <pthread.h> and
+    // the pthread link it gives every target with the option on. Browsers
+    // never resolve on their network loop either: Chrome posts getaddrinfo
+    // to its thread pool (net/dns/host_resolver_system_task.cc), Firefox to
+    // nsHostResolver's threads. Linux is unchanged: the package sets the
+    // value there already. tests/fetch/dns1_resolver_test.zig pins it (curl's
+    // AsynchDNS feature, and a held lookup that holds nothing else).
+    if (target.result.os.tag.isDarwin()) setConfigHeaderValue(libcurl.root_module, "curl_config.h", "USE_THREADS_POSIX", .{ .boolean = true });
 
     // The TLS library and zlib: the versions build.zig.zon pins, not the curl
     // package's.
@@ -459,10 +483,16 @@ fn replaceLinkedLibrary(library: *std.Build.Step.Compile, name: []const u8, repl
 /// writes where its upstream leaves it unset. The build fails if the header or
 /// the value is not there, so a dependency bump that renames them is seen.
 fn undefineConfigHeaderValue(module: *std.Build.Module, include_path: []const u8, name: []const u8) void {
+    setConfigHeaderValue(module, include_path, name, .undef);
+}
+
+/// Give `name`, a value the recipe's config header already has, `value` in
+/// `module`'s own copy of that header (copyCLibrary).
+fn setConfigHeaderValue(module: *std.Build.Module, include_path: []const u8, name: []const u8, value: std.Build.Step.ConfigHeader.Value) void {
     for (module.include_dirs.items) |dir| switch (dir) {
         .config_header_step => |header| if (std.mem.eql(u8, header.include_path, include_path)) {
-            const value = header.values.getPtr(name) orelse std.debug.panic("{s} has no {s}", .{ include_path, name });
-            value.* = .undef;
+            const slot = header.values.getPtr(name) orelse std.debug.panic("{s} has no {s}", .{ include_path, name });
+            slot.* = value;
             return;
         },
         else => {},

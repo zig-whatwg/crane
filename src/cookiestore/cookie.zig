@@ -42,11 +42,36 @@ pub const SameSite = enum {
     }
 };
 
+/// The scheme of the URL that created a cookie, as Chromium records it
+/// (net::CookieSourceScheme; the DevTools protocol's Network.CookieSourceScheme
+/// reports it): `unset` for a cookie whose creator is not known - one read
+/// from a profile record written before the store kept it, as Chromium's own
+/// legacy rows read (lane cookie1, [ruling cookie1-1]).
+pub const SourceScheme = enum { unset, non_secure, secure };
+
+/// A cookie's priority (Chromium's net::CookiePriority; the DevTools
+/// protocol's Network.CookiePriority). Only a DevTools client sets one other
+/// than `medium`: a `Priority` attribute in a set-cookie-string is ignored,
+/// as Firefox (mozilla-firefox/firefox 79ef9b8f93
+/// netwerk/cookie/CookieParser.cpp: no Priority attribute), WebKit
+/// (WebKit/WebKit 14ce3547c5 Source/WebCore/platform/Cookie.h: no priority
+/// field) and RFC 6265bis do - Chromium alone parses it (157.0.8103.78
+/// net/cookies/parsed_cookie.cc kPriorityTokenName) - and it changes no
+/// eviction (Chromium's priority-aware CookieMonster::GarbageCollect is its
+/// own policy) ([ruling cookie1-2]).
+pub const Priority = enum { low, medium, high };
+
 /// Partition key for CHIPS (Cookies Having Independent Partitioned State)
 /// https://developer.mozilla.org/en-US/docs/Web/Privacy/Privacy_sandbox/Partitioned_cookies
 pub const PartitionKey = struct {
     /// Top-level site origin (scheme + eTLD+1)
     top_level_site: []const u8,
+
+    /// Whether the cookie's frame had an ancestor cross-site to
+    /// `top_level_site` (Chromium's CookiePartitionKey ancestor chain bit,
+    /// part of the key: two cookies whose keys differ only here are two
+    /// cookies - net/cookies/cookie_partition_key.h operator==).
+    has_cross_site_ancestor: bool = false,
 
     /// Allocator used (null if borrowed)
     allocator: ?std.mem.Allocator = null,
@@ -81,13 +106,14 @@ pub const PartitionKey = struct {
     pub fn clone(self: Self, allocator: std.mem.Allocator) !Self {
         return Self{
             .top_level_site = try allocator.dupe(u8, self.top_level_site),
+            .has_cross_site_ancestor = self.has_cross_site_ancestor,
             .allocator = allocator,
         };
     }
 
-    /// Check equality
+    /// Check equality: the site and the ancestor chain bit.
     pub fn eql(self: Self, other: Self) bool {
-        return std.mem.eql(u8, self.top_level_site, other.top_level_site);
+        return std.mem.eql(u8, self.top_level_site, other.top_level_site) and self.has_cross_site_ancestor == other.has_cross_site_ancestor;
     }
 };
 
@@ -135,6 +161,19 @@ pub const Cookie = struct {
 
     /// Partition key for CHIPS (null if not partitioned)
     partition_key: ?PartitionKey = null,
+
+    /// See `Priority`: `medium` unless a DevTools client set another.
+    priority: Priority = .medium,
+
+    /// The scheme and port of the URL that created the cookie (Chromium's
+    /// CanonicalCookie source_scheme_ and source_port_), recorded by "Store
+    /// a Cookie" from its caller's `StoreOptions.source`
+    /// (http_integration.zig): `unset` and -1 when not known. Only reported
+    /// (DevTools' Network.Cookie sourceScheme and sourcePort); no retrieval
+    /// reads them - Chromium binds cookies to them only behind its
+    /// scheme- and port-bound cookie features.
+    source_scheme: SourceScheme = .unset,
+    source_port: i32 = -1,
 
     /// The last access time last written to the Browser's profile directory
     /// (cookiestore/storage_integration.zig): an access is written only

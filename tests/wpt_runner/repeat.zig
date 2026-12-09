@@ -61,13 +61,14 @@ pub fn totalRuns(n: usize, alternating: bool) usize {
 
 /// The directory runner binary `exe` runs from: `<root>` for
 /// `<root>/zig-out/bin/<exe>`, the layout of a build and of a
-/// ~/crane-frozen/main-<sha>/ copy. A runner finds its V8 snapshot from its
-/// working directory (browser.Process: zig-out/bin/whatwg_snapshot.bin
-/// first), so `--repeat-with`'s runner, started from the supervisor's
-/// directory, restored the SUPERVISOR's snapshot - accepted whenever the two
-/// builds' external-reference counts matched, the only thing the stamp
-/// checks - or none. From its own root it restores its own, as it does in a
-/// sweep. Null for any other layout: the runner inherits the directory.
+/// ~/crane-frozen/main-<sha>/ copy. A runner once found its V8 snapshot
+/// from its working directory, so `--repeat-with`'s runner, started from the
+/// supervisor's directory, restored the SUPERVISOR's snapshot - accepted
+/// whenever the two builds' external-reference counts matched, the only
+/// thing the stamp then checked - or none. From its own root it restores its
+/// own, as it does in a sweep (a runner since GitHub #211 carries its
+/// snapshot inside, and one from before reads the file beside it). Null for
+/// any other layout: the runner inherits the directory.
 pub fn runnerRoot(exe: []const u8) ?[]const u8 {
     const bin = std.fs.path.dirname(exe) orelse return null;
     if (!std.mem.eql(u8, std.fs.path.basename(bin), "bin")) return null;

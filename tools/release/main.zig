@@ -1286,7 +1286,7 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
         .native, .rosetta => {
             const result = try smoke.run(c.gpa, io, &.{}, binary, log_path);
             defer c.gpa.free(result.banner);
-            c.log.line("{s}: smoke: {s}; exit status after SIGINT: {?d}; banner: {s}", .{ t.name, if (result.ran) "ran 42" else "NO ran 42", result.exit_status, result.banner });
+            c.log.line("{s}: smoke: {s}, {s}; exit status after SIGINT: {?d}; banner: {s}", .{ t.name, if (result.ran) "ran 42" else "NO ran 42", snapshotWords(result), result.exit_status, result.banner });
             if (!result.passed()) return error.Smoke;
             ran = if (t.run == .native) .native else .rosetta;
         },
@@ -1295,7 +1295,7 @@ fn buildTarget(c: *Context, t: targets.Target, repo: []const u8, tag: []const u8
             if (Io.Dir.cwd().access(io, libc, .{})) |_| {
                 const result = try smoke.run(c.gpa, io, &.{ "qemu-aarch64", "-L", libc }, binary, log_path);
                 defer c.gpa.free(result.banner);
-                c.log.line("{s}: smoke under qemu-aarch64: {s}; exit status after SIGINT: {?d}", .{ t.name, if (result.ran) "ran 42" else "NO ran 42", result.exit_status });
+                c.log.line("{s}: smoke under qemu-aarch64: {s}, {s}; exit status after SIGINT: {?d}", .{ t.name, if (result.ran) "ran 42" else "NO ran 42", snapshotWords(result), result.exit_status });
                 if (!result.passed()) return error.Smoke;
                 ran = .qemu;
             } else |_| {
@@ -1475,12 +1475,30 @@ fn libraryConsumerCheck(c: *Context, t: targets.Target, repo: []const u8, out: [
         },
     }
     try run.append(a, exe);
-    const answer = try c.capture(null, run.items);
-    if (std.mem.indexOf(u8, answer, "ran 42") == null) {
-        c.log.line("{s}: library consumer printed {s}, not ran 42", .{ t.name, answer });
+    // Its stdout's answer, and its stderr, where the process says it started
+    // without a snapshot: the consumer passes no snapshot_path, so it starts
+    // from the one built into lib/libcrane.a (GitHub #211), or fails here.
+    const ran = try std.process.run(a, io, .{ .argv = run.items });
+    const answer = std.mem.trim(u8, ran.stdout, " \t\r\n");
+    const exited_ok = switch (ran.term) {
+        .exited => |code| code == 0,
+        else => false,
+    };
+    if (!exited_ok or std.mem.indexOf(u8, answer, "ran 42") == null) {
+        c.log.line("{s}: library consumer printed {s}, not ran 42 ({any}): {s}", .{ t.name, answer, ran.term, std.mem.trim(u8, ran.stderr, " \t\r\n") });
         return error.LibraryConsumer;
     }
-    c.log.line("{s}: library consumer: linked lib/libcrane.a + crane-link.txt ({s}) alone with {s}, ran 42", .{ t.name, std.mem.trim(u8, link_text, " \t\r\n"), linker });
+    if (smoke.startedWithoutSnapshot(ran.stderr)) {
+        c.log.line("{s}: library consumer started without the snapshot built into lib/libcrane.a: {s}", .{ t.name, std.mem.trim(u8, ran.stderr, " \t\r\n") });
+        return error.LibraryConsumer;
+    }
+    c.log.line("{s}: library consumer: linked lib/libcrane.a + crane-link.txt ({s}) alone with {s}, ran 42 from its built-in snapshot", .{ t.name, std.mem.trim(u8, link_text, " \t\r\n"), linker });
+}
+
+/// How a smoke's program started: from the snapshot built into it, or not
+/// (smoke.Result.snapshot; GitHub #211).
+fn snapshotWords(result: smoke.Result) []const u8 {
+    return if (result.snapshot) "from its built-in snapshot" else "WITHOUT its snapshot";
 }
 
 /// One of the night's pre-releases on GitHub (`series`: the CLI's, with its
