@@ -1675,8 +1675,8 @@ test "the SHARED BASE section: after the block, unindented first line, every STA
     try testing.expect(std.mem.indexOf(u8, text, "  the 2 changed files rerun on both sides in this window, 3 times") != null);
     try testing.expect(std.mem.indexOf(u8, text, "  STALE dom/a.html: stored OK 5, in-window base OK 4, OK 4, OK 4: compared with the first") != null);
     // merge_gate's reader of the block: THE A/B ends at the first unindented line.
-    const both = ab_compare_fixture ++ text;
-    try testing.expect(both[ab_compare_fixture.len] != ' ');
+    const both = try std.mem.concat(a, u8, &.{ ab_compare_fixture, text });
+    try testing.expect(both.len > ab_compare_fixture.len and both[ab_compare_fixture.len] != ' ');
 }
 
 const ab_compare_fixture = "==== THE A/B 9:44 AM ET: base 5a4bfd4a7 against tip 4757838a5\n  files: base 1 tip 1; OK 1 -> 1; ERROR 0 -> 0; TIMEOUT 0 -> 0; CRASH 0 -> 0\n";
