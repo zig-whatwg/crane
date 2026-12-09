@@ -118,8 +118,11 @@ fn patterns() !void {
         \\[throws(() => ctx.createPattern(empty, 'repeat')), throws(() => ctx.createPattern(empty, 'bogus'))].join(',')
     , "InvalidStateError,InvalidStateError");
     // An img that is not fully decodable is "bad": null (step 2), before
-    // the repetition is looked at.
+    // the repetition is looked at; so is an SVG image element, whose image
+    // Crane does not load (WPT 2d.pattern.image.nosrc,
+    // 2d.pattern.svgimage.zerowidth).
     try expect(browser, "String(ctx.createPattern(new Image(), 'bogus'))", "null");
+    try expect(browser, "String(ctx.createPattern(document.createElementNS('http://www.w3.org/2000/svg', 'image'), 'repeat'))", "null");
     // CanvasPattern.setTransform(DOMMatrix2DInit).
     try expect(browser,
         \\const p = ctx.createPattern(source, 'repeat');
@@ -207,6 +210,13 @@ fn settings() !void {
     ++ attributes ++
         \\)(c.getContext('2d', { alpha: false, willReadFrequently: true, colorSpace: 'display-p3', colorType: 'float16' }).getContextAttributes())
     , "false,false,display-p3,float16,true");
+    // getContext's step 1: options that are not an object are null - every
+    // setting its default, no TypeError (WPT 2d.canvas.context.extraargs.create).
+    try expect(browser,
+        \\[false, 123, 'test', null, undefined, Symbol.hasInstance].map((o) => {
+        \\  const c = document.createElement('canvas').getContext('2d', o);
+        \\  return c === null ? 'null' : String(c.getContextAttributes().alpha); }).join(',')
+    , "true,true,true,true,true,true");
     // The 2D context creation algorithm's step 1 converts the options: an
     // invalid enum value is a TypeError, and a second getContext returns
     // the first context whatever its options say.
