@@ -1432,12 +1432,22 @@ fn libraryConsumerCheck(c: *Context, t: targets.Target, repo: []const u8, out: [
     const link_text = try Io.Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ root, "lib", "crane-link.txt" }), a, .limited(64 << 10));
     const exe = try std.fs.path.join(a, &.{ root, "c-consumer" });
     var argv: std.ArrayList([]const u8) = .empty;
+    var linker: []const u8 = "cc";
     switch (t.builder) {
         .macos => {
             const arch = if (std.mem.startsWith(u8, t.zig_target, "aarch64")) "arm64" else "x86_64";
             try argv.appendSlice(a, &.{ "cc", "-arch", arch, try std.fmt.allocPrint(a, "-mmacosx-version-min={s}", .{targets.macos_floor}) });
         },
-        .linux => {
+        // The host's own C compiler, as a user links it (GitHub #225: zig cc
+        // adds libm by itself, so the check passed while gcc/GNU ld failed
+        // the published line). A target this host's cc does not build for
+        // (linux-arm64 here: no aarch64 C toolchain, only the runtime
+        // libraries qemu needs) is linked with zig cc, and the log says so.
+        .linux => if (t.run == .native) {
+            try argv.append(a, "cc");
+        } else {
+            c.log.line("{s}: library consumer linked with zig cc: no {s} C toolchain on this host (the link line is the native target's code)", .{ t.name, t.zig_target });
+            linker = "zig cc";
             try argv.appendSlice(a, try c.paths.root.zigEnv(a));
             try argv.appendSlice(a, &.{ c.zig, "cc", "-target", t.zig_target, try std.fmt.allocPrint(a, "-mcpu={s}", .{t.cpu}) });
         },
@@ -1470,7 +1480,7 @@ fn libraryConsumerCheck(c: *Context, t: targets.Target, repo: []const u8, out: [
         c.log.line("{s}: library consumer printed {s}, not ran 42", .{ t.name, answer });
         return error.LibraryConsumer;
     }
-    c.log.line("{s}: library consumer: linked lib/libcrane.a + crane-link.txt ({s}) alone, ran 42", .{ t.name, std.mem.trim(u8, link_text, " \t\r\n") });
+    c.log.line("{s}: library consumer: linked lib/libcrane.a + crane-link.txt ({s}) alone with {s}, ran 42", .{ t.name, std.mem.trim(u8, link_text, " \t\r\n"), linker });
 }
 
 /// One of the night's pre-releases on GitHub (`series`: the CLI's, with its
