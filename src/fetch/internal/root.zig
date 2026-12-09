@@ -46,6 +46,8 @@ pub const canGet = guards.canGet;
 pub const origins = @import("origins.zig");
 pub const mime = @import("mime.zig");
 pub const user_agent = @import("user_agent.zig");
+pub const load_priority = @import("load_priority.zig");
+pub const InternalPriority = load_priority.InternalPriority;
 
 pub const body = @import("body.zig");
 pub const body_pipe = @import("body_pipe.zig");
@@ -161,6 +163,7 @@ test {
     _ = origins;
     _ = mime;
     _ = user_agent;
+    _ = load_priority;
     _ = header_list;
     _ = validation;
     _ = parsing;

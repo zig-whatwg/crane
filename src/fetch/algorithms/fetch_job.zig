@@ -41,6 +41,7 @@ const service_worker_fetch = @import("../internal/service_worker_fetch.zig");
 const document_resources = @import("../internal/document_resources.zig");
 const cache_transaction = @import("../cache/transaction.zig");
 const origins = @import("../internal/origins.zig");
+const load_priority = @import("../internal/load_priority.zig");
 
 /// Error types for fetch.
 pub const FetchError = error{
@@ -493,6 +494,18 @@ pub const FetchJob = struct {
                 self.request.header_list.append("Accept-Language", v) catch return FetchError.OutOfMemory;
                 self.request.accept_language_by_fetch = true;
             }
+        }
+
+        // Step 15: "If request's internal priority is null, then use
+        // request's priority, initiator, destination, and render-blocking in
+        // an implementation-defined manner to set request's internal priority
+        // to an implementation-defined object." Chrome 157's model
+        // (fetch.internal.load_priority): a table lookup, no allocation - its
+        // inputs those four, the initiator type (a beacon, a ping) and HTML's
+        // favicon mark. HTML sets it first for a classic script, whose
+        // async or defer Blink reads too (script_request.zig).
+        if (self.request.internal_priority == null) {
+            self.request.internal_priority = load_priority.forRequest(self.request);
         }
 
         // A tab's DevTools extra headers (CDP Network.setExtraHTTPHeaders;
