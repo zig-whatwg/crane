@@ -916,4 +916,5 @@ test {
     _ = cost;
     _ = window;
     _ = load;
+    _ = daily;
 }

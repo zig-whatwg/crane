@@ -98,7 +98,7 @@ const over_cost =
     \\
 ;
 
-const merges =
+const merges_log =
     \\fcb38cc8a Merge lane/dns1 fcb38cc8a (Fixes #231): macOS builds resolve host names on curl's threaded resolver
     \\1889f5b9b Merge lane/cookie1 d54b92e07 (Fixes #229): the DevTools protocol's cookie commands
     \\
@@ -109,7 +109,7 @@ test "a daily run over the bar: each row, and the merges between the two mains t
     defer arena.deinit();
     const a = arena.allocator();
     var out: Io.Writer.Allocating = .init(a);
-    const r = try write(a, &out.writer, over_cost, merges, "1889f5b9b", "5a4bfd4a7", "chat3");
+    const r = try write(a, &out.writer, over_cost, merges_log, "1889f5b9b", "5a4bfd4a7", "chat3");
     try testing.expectEqual(Outcome.over, r.outcome);
     try testing.expectEqual(@as(u8, 1), r.outcome.exitCode());
     try testing.expectEqual(@as(usize, 2), r.over.len);
@@ -127,7 +127,7 @@ test "a daily run within the bar, and one with no verdict" {
     defer arena.deinit();
     const a = arena.allocator();
     var out: Io.Writer.Allocating = .init(a);
-    const within = try write(a, &out.writer, "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: within the bar\n", merges, "1889f5b9b", "5a4bfd4a7", "chat3");
+    const within = try write(a, &out.writer, "TIME AND INSTRUCTIONS OVER THE BAR (x)\n  none\nVERDICT: within the bar\n", merges_log, "1889f5b9b", "5a4bfd4a7", "chat3");
     try testing.expectEqual(Outcome.within, within.outcome);
     try testing.expectEqualStrings("daily cost run: main 1889f5b9b against 5a4bfd4a7: within the bar (2 merge(s) between them)", within.summary);
     var out2: Io.Writer.Allocating = .init(a);
