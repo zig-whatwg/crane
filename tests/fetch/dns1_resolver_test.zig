@@ -143,8 +143,10 @@ const Stub = struct {
         const known = self.next.load(.acquire);
         if (known != 0) return @ptrFromInt(known);
         const found: *const anyopaque = sanitizer: {
-            if (builtin.os.tag == .linux) {
-                if (@extern(?*const Getaddrinfo, .{ .name = "__interceptor_getaddrinfo", .linkage = .weak })) |interceptor| break :sanitizer interceptor;
+            // Named only in a sanitized build: the linker refuses the name
+            // where no runtime defines it, weak or not.
+            if (builtin.os.tag == .linux and builtin.sanitize_thread) {
+                break :sanitizer @extern(*const Getaddrinfo, .{ .name = "__interceptor_getaddrinfo" });
             }
             // RTLD_NEXT: (void *)-1 in glibc's and Darwin's dlfcn.h.
             const rtld_next: *anyopaque = @ptrFromInt(std.math.maxInt(usize));
