@@ -246,12 +246,12 @@ pub const VideoDecoder = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_ondequeue(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(VideoDecoderImpl, "get_ondequeue")) return try VideoDecoderImpl.get_ondequeue(instance);
+        if (comptime !@hasDecl(VideoDecoderImpl, "get_ondequeue")) @compileError("VideoDecoderImpl.get_ondequeue was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondequeue");
     }
 
     pub fn set_ondequeue(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(VideoDecoderImpl, "set_ondequeue")) return try VideoDecoderImpl.set_ondequeue(instance, value);
+        if (comptime !@hasDecl(VideoDecoderImpl, "set_ondequeue")) @compileError("VideoDecoderImpl.set_ondequeue was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondequeue", value);
     }
 
@@ -311,16 +311,16 @@ pub const VideoDecoder = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_state = @hasDecl(VideoDecoderImpl, "get_state"),
-        .get_decodeQueueSize = @hasDecl(VideoDecoderImpl, "get_decodeQueueSize"),
+        .get_state = false, // VideoDecoderImpl.get_state is a NotImplemented stub
+        .get_decodeQueueSize = false, // VideoDecoderImpl.get_decodeQueueSize is a NotImplemented stub
         .get_ondequeue = true,
         .set_ondequeue = true,
-        .call_reset = @hasDecl(VideoDecoderImpl, "call_reset"),
-        .call_configure = @hasDecl(VideoDecoderImpl, "call_configure"),
-        .call_decode = @hasDecl(VideoDecoderImpl, "call_decode"),
-        .call_flush = @hasDecl(VideoDecoderImpl, "call_flush"),
-        .call_close = @hasDecl(VideoDecoderImpl, "call_close"),
-        .call_static_isConfigSupported = @hasDecl(VideoDecoderImpl, "call_static_isConfigSupported"),
+        .call_reset = false, // VideoDecoderImpl.call_reset is a NotImplemented stub
+        .call_configure = false, // VideoDecoderImpl.call_configure is a NotImplemented stub
+        .call_decode = false, // VideoDecoderImpl.call_decode is a NotImplemented stub
+        .call_flush = false, // VideoDecoderImpl.call_flush is a NotImplemented stub
+        .call_close = false, // VideoDecoderImpl.call_close is a NotImplemented stub
+        .call_static_isConfigSupported = false, // VideoDecoderImpl.call_static_isConfigSupported is a NotImplemented stub
         .call_constructor = @hasDecl(VideoDecoderImpl, "call_constructor"),
     };
 };

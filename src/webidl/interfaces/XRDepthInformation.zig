@@ -245,10 +245,10 @@ pub const XRDepthInformation = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_width = @hasDecl(XRDepthInformationImpl, "get_width"),
-        .get_height = @hasDecl(XRDepthInformationImpl, "get_height"),
-        .get_normDepthBufferFromNormView = @hasDecl(XRDepthInformationImpl, "get_normDepthBufferFromNormView"),
-        .get_rawValueToMeters = @hasDecl(XRDepthInformationImpl, "get_rawValueToMeters"),
+        .get_width = false, // XRDepthInformationImpl.get_width is a NotImplemented stub
+        .get_height = false, // XRDepthInformationImpl.get_height is a NotImplemented stub
+        .get_normDepthBufferFromNormView = false, // XRDepthInformationImpl.get_normDepthBufferFromNormView is a NotImplemented stub
+        .get_rawValueToMeters = false, // XRDepthInformationImpl.get_rawValueToMeters is a NotImplemented stub
         .get_projectionMatrix = mixins.XRViewGeometry.implemented.get_projectionMatrix,
         .get_transform = mixins.XRViewGeometry.implemented.get_transform,
     };

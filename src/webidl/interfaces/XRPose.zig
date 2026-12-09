@@ -228,9 +228,9 @@ pub const XRPose = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_transform = @hasDecl(XRPoseImpl, "get_transform"),
+        .get_transform = false, // XRPoseImpl.get_transform is a NotImplemented stub
         .get_linearVelocity = @hasDecl(XRPoseImpl, "get_linearVelocity"),
         .get_angularVelocity = @hasDecl(XRPoseImpl, "get_angularVelocity"),
-        .get_emulatedPosition = @hasDecl(XRPoseImpl, "get_emulatedPosition"),
+        .get_emulatedPosition = false, // XRPoseImpl.get_emulatedPosition is a NotImplemented stub
     };
 };

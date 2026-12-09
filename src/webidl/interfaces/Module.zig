@@ -219,9 +219,9 @@ pub const Module = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_static_imports = @hasDecl(ModuleImpl, "call_static_imports"),
-        .call_static_customSections = @hasDecl(ModuleImpl, "call_static_customSections"),
-        .call_static_exports = @hasDecl(ModuleImpl, "call_static_exports"),
+        .call_static_imports = false, // ModuleImpl.call_static_imports is a NotImplemented stub
+        .call_static_customSections = false, // ModuleImpl.call_static_customSections is a NotImplemented stub
+        .call_static_exports = false, // ModuleImpl.call_static_exports is a NotImplemented stub
         .call_constructor = @hasDecl(ModuleImpl, "call_constructor"),
     };
 };

@@ -216,6 +216,6 @@ pub const RTCIdentityProviderGlobalScope = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_rtcIdentityProvider = @hasDecl(RTCIdentityProviderGlobalScopeImpl, "get_rtcIdentityProvider"),
+        .get_rtcIdentityProvider = false, // RTCIdentityProviderGlobalScopeImpl.get_rtcIdentityProvider is a NotImplemented stub
     };
 };

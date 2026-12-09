@@ -263,9 +263,9 @@ pub const HTMLElement = struct {
 
         /// [PutForwards] attributes: setting the attribute forwards to a property on the value
         /// Format: { "attrName", "forwardedProperty" }
-        pub const put_forwards_attributes = .{
-            .{ "style", "cssText" },
-        };
+        pub const put_forwards_attributes = webidl.exposure.rows(.{
+            .{ implemented.get_style, .{ "style", "cssText" } },
+        });
 
         /// [LegacyLenientThis] attributes: do NOT throw TypeError on invalid this
         /// Getters return undefined, setters silently return

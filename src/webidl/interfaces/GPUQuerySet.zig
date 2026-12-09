@@ -199,10 +199,10 @@ pub const GPUQuerySet = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_type = @hasDecl(GPUQuerySetImpl, "get_type"),
-        .get_count = @hasDecl(GPUQuerySetImpl, "get_count"),
+        .get_type = false, // GPUQuerySetImpl.get_type is a NotImplemented stub
+        .get_count = false, // GPUQuerySetImpl.get_count is a NotImplemented stub
         .get_label = mixins.GPUObjectBase.implemented.get_label,
         .set_label = mixins.GPUObjectBase.implemented.set_label,
-        .call_destroy = @hasDecl(GPUQuerySetImpl, "call_destroy"),
+        .call_destroy = false, // GPUQuerySetImpl.call_destroy is a NotImplemented stub
     };
 };

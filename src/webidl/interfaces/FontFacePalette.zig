@@ -207,8 +207,8 @@ pub const FontFacePalette = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(FontFacePaletteImpl, "get_length"),
-        .get_usableWithLightBackground = @hasDecl(FontFacePaletteImpl, "get_usableWithLightBackground"),
-        .get_usableWithDarkBackground = @hasDecl(FontFacePaletteImpl, "get_usableWithDarkBackground"),
+        .get_length = false, // FontFacePaletteImpl.get_length is a NotImplemented stub
+        .get_usableWithLightBackground = false, // FontFacePaletteImpl.get_usableWithLightBackground is a NotImplemented stub
+        .get_usableWithDarkBackground = false, // FontFacePaletteImpl.get_usableWithDarkBackground is a NotImplemented stub
     };
 };

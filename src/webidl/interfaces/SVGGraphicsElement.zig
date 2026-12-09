@@ -437,6 +437,6 @@ pub const SVGGraphicsElement = struct {
         .get_systemLanguage = mixins.SVGTests.implemented.get_systemLanguage,
         .call_getCTM = @hasDecl(SVGGraphicsElementImpl, "call_getCTM"),
         .call_getScreenCTM = @hasDecl(SVGGraphicsElementImpl, "call_getScreenCTM"),
-        .call_getBBox = @hasDecl(SVGGraphicsElementImpl, "call_getBBox"),
+        .call_getBBox = false, // SVGGraphicsElementImpl.call_getBBox is a NotImplemented stub
     };
 };

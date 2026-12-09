@@ -217,9 +217,9 @@ pub const AudioProcessingEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_playbackTime = @hasDecl(AudioProcessingEventImpl, "get_playbackTime"),
-        .get_inputBuffer = @hasDecl(AudioProcessingEventImpl, "get_inputBuffer"),
-        .get_outputBuffer = @hasDecl(AudioProcessingEventImpl, "get_outputBuffer"),
+        .get_playbackTime = false, // AudioProcessingEventImpl.get_playbackTime is a NotImplemented stub
+        .get_inputBuffer = false, // AudioProcessingEventImpl.get_inputBuffer is a NotImplemented stub
+        .get_outputBuffer = false, // AudioProcessingEventImpl.get_outputBuffer is a NotImplemented stub
         .call_constructor = @hasDecl(AudioProcessingEventImpl, "call_constructor"),
     };
 };

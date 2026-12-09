@@ -210,8 +210,8 @@ pub const PresentationConnectionCloseEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_reason = @hasDecl(PresentationConnectionCloseEventImpl, "get_reason"),
-        .get_message = @hasDecl(PresentationConnectionCloseEventImpl, "get_message"),
+        .get_reason = false, // PresentationConnectionCloseEventImpl.get_reason is a NotImplemented stub
+        .get_message = false, // PresentationConnectionCloseEventImpl.get_message is a NotImplemented stub
         .call_constructor = @hasDecl(PresentationConnectionCloseEventImpl, "call_constructor"),
     };
 };

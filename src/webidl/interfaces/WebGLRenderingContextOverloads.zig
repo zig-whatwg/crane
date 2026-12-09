@@ -285,23 +285,23 @@ pub const WebGLRenderingContextOverloads = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_texSubImage2D = webidl.exposure.overloadSet("WebGLRenderingContextOverloads", "texSubImage2D", .{ @hasDecl(WebGLRenderingContextOverloadsImpl, "call_texSubImage2D"), @hasDecl(WebGLRenderingContextOverloadsImpl, "call_texSubImage2D__1") }),
-        .call_uniformMatrix4fv = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_uniformMatrix4fv"),
-        .call_compressedTexImage2D = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_compressedTexImage2D"),
-        .call_uniform4iv = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_uniform4iv"),
-        .call_texImage2D = webidl.exposure.overloadSet("WebGLRenderingContextOverloads", "texImage2D", .{ @hasDecl(WebGLRenderingContextOverloadsImpl, "call_texImage2D"), @hasDecl(WebGLRenderingContextOverloadsImpl, "call_texImage2D__1") }),
-        .call_uniformMatrix3fv = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_uniformMatrix3fv"),
-        .call_bufferData = webidl.exposure.overloadSet("WebGLRenderingContextOverloads", "bufferData", .{ @hasDecl(WebGLRenderingContextOverloadsImpl, "call_bufferData"), @hasDecl(WebGLRenderingContextOverloadsImpl, "call_bufferData__1") }),
-        .call_compressedTexSubImage2D = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_compressedTexSubImage2D"),
-        .call_readPixels = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_readPixels"),
-        .call_bufferSubData = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_bufferSubData"),
-        .call_uniform4fv = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_uniform4fv"),
-        .call_uniform3iv = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_uniform3iv"),
-        .call_uniform3fv = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_uniform3fv"),
-        .call_uniform1iv = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_uniform1iv"),
-        .call_uniformMatrix2fv = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_uniformMatrix2fv"),
-        .call_uniform2iv = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_uniform2iv"),
-        .call_uniform2fv = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_uniform2fv"),
-        .call_uniform1fv = @hasDecl(WebGLRenderingContextOverloadsImpl, "call_uniform1fv"),
+        .call_texSubImage2D = webidl.exposure.overloadSet("WebGLRenderingContextOverloads", "texSubImage2D", .{ false, @hasDecl(WebGLRenderingContextOverloadsImpl, "call_texSubImage2D__1") }),
+        .call_uniformMatrix4fv = false, // WebGLRenderingContextOverloadsImpl.call_uniformMatrix4fv is a NotImplemented stub
+        .call_compressedTexImage2D = false, // WebGLRenderingContextOverloadsImpl.call_compressedTexImage2D is a NotImplemented stub
+        .call_uniform4iv = false, // WebGLRenderingContextOverloadsImpl.call_uniform4iv is a NotImplemented stub
+        .call_texImage2D = webidl.exposure.overloadSet("WebGLRenderingContextOverloads", "texImage2D", .{ false, @hasDecl(WebGLRenderingContextOverloadsImpl, "call_texImage2D__1") }),
+        .call_uniformMatrix3fv = false, // WebGLRenderingContextOverloadsImpl.call_uniformMatrix3fv is a NotImplemented stub
+        .call_bufferData = webidl.exposure.overloadSet("WebGLRenderingContextOverloads", "bufferData", .{ false, @hasDecl(WebGLRenderingContextOverloadsImpl, "call_bufferData__1") }),
+        .call_compressedTexSubImage2D = false, // WebGLRenderingContextOverloadsImpl.call_compressedTexSubImage2D is a NotImplemented stub
+        .call_readPixels = false, // WebGLRenderingContextOverloadsImpl.call_readPixels is a NotImplemented stub
+        .call_bufferSubData = false, // WebGLRenderingContextOverloadsImpl.call_bufferSubData is a NotImplemented stub
+        .call_uniform4fv = false, // WebGLRenderingContextOverloadsImpl.call_uniform4fv is a NotImplemented stub
+        .call_uniform3iv = false, // WebGLRenderingContextOverloadsImpl.call_uniform3iv is a NotImplemented stub
+        .call_uniform3fv = false, // WebGLRenderingContextOverloadsImpl.call_uniform3fv is a NotImplemented stub
+        .call_uniform1iv = false, // WebGLRenderingContextOverloadsImpl.call_uniform1iv is a NotImplemented stub
+        .call_uniformMatrix2fv = false, // WebGLRenderingContextOverloadsImpl.call_uniformMatrix2fv is a NotImplemented stub
+        .call_uniform2iv = false, // WebGLRenderingContextOverloadsImpl.call_uniform2iv is a NotImplemented stub
+        .call_uniform2fv = false, // WebGLRenderingContextOverloadsImpl.call_uniform2fv is a NotImplemented stub
+        .call_uniform1fv = false, // WebGLRenderingContextOverloadsImpl.call_uniform1fv is a NotImplemented stub
     };
 };

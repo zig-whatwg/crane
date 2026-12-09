@@ -280,19 +280,19 @@ pub const FontMetrics = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_width = @hasDecl(FontMetricsImpl, "get_width"),
-        .get_advances = @hasDecl(FontMetricsImpl, "get_advances"),
-        .get_boundingBoxLeft = @hasDecl(FontMetricsImpl, "get_boundingBoxLeft"),
-        .get_boundingBoxRight = @hasDecl(FontMetricsImpl, "get_boundingBoxRight"),
-        .get_height = @hasDecl(FontMetricsImpl, "get_height"),
-        .get_emHeightAscent = @hasDecl(FontMetricsImpl, "get_emHeightAscent"),
-        .get_emHeightDescent = @hasDecl(FontMetricsImpl, "get_emHeightDescent"),
-        .get_boundingBoxAscent = @hasDecl(FontMetricsImpl, "get_boundingBoxAscent"),
-        .get_boundingBoxDescent = @hasDecl(FontMetricsImpl, "get_boundingBoxDescent"),
-        .get_fontBoundingBoxAscent = @hasDecl(FontMetricsImpl, "get_fontBoundingBoxAscent"),
-        .get_fontBoundingBoxDescent = @hasDecl(FontMetricsImpl, "get_fontBoundingBoxDescent"),
-        .get_dominantBaseline = @hasDecl(FontMetricsImpl, "get_dominantBaseline"),
-        .get_baselines = @hasDecl(FontMetricsImpl, "get_baselines"),
-        .get_fonts = @hasDecl(FontMetricsImpl, "get_fonts"),
+        .get_width = false, // FontMetricsImpl.get_width is a NotImplemented stub
+        .get_advances = false, // FontMetricsImpl.get_advances is a NotImplemented stub
+        .get_boundingBoxLeft = false, // FontMetricsImpl.get_boundingBoxLeft is a NotImplemented stub
+        .get_boundingBoxRight = false, // FontMetricsImpl.get_boundingBoxRight is a NotImplemented stub
+        .get_height = false, // FontMetricsImpl.get_height is a NotImplemented stub
+        .get_emHeightAscent = false, // FontMetricsImpl.get_emHeightAscent is a NotImplemented stub
+        .get_emHeightDescent = false, // FontMetricsImpl.get_emHeightDescent is a NotImplemented stub
+        .get_boundingBoxAscent = false, // FontMetricsImpl.get_boundingBoxAscent is a NotImplemented stub
+        .get_boundingBoxDescent = false, // FontMetricsImpl.get_boundingBoxDescent is a NotImplemented stub
+        .get_fontBoundingBoxAscent = false, // FontMetricsImpl.get_fontBoundingBoxAscent is a NotImplemented stub
+        .get_fontBoundingBoxDescent = false, // FontMetricsImpl.get_fontBoundingBoxDescent is a NotImplemented stub
+        .get_dominantBaseline = false, // FontMetricsImpl.get_dominantBaseline is a NotImplemented stub
+        .get_baselines = false, // FontMetricsImpl.get_baselines is a NotImplemented stub
+        .get_fonts = false, // FontMetricsImpl.get_fonts is a NotImplemented stub
     };
 };

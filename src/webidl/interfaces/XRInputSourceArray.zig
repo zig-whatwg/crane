@@ -185,6 +185,6 @@ pub const XRInputSourceArray = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(XRInputSourceArrayImpl, "get_length"),
+        .get_length = false, // XRInputSourceArrayImpl.get_length is a NotImplemented stub
     };
 };

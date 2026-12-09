@@ -201,7 +201,7 @@ pub const XRGPUDepthInformation = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_texture = @hasDecl(XRGPUDepthInformationImpl, "get_texture"),
-        .call_getViewDescriptor = @hasDecl(XRGPUDepthInformationImpl, "call_getViewDescriptor"),
+        .get_texture = false, // XRGPUDepthInformationImpl.get_texture is a NotImplemented stub
+        .call_getViewDescriptor = false, // XRGPUDepthInformationImpl.call_getViewDescriptor is a NotImplemented stub
     };
 };

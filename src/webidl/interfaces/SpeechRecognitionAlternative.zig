@@ -172,7 +172,7 @@ pub const SpeechRecognitionAlternative = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_transcript = @hasDecl(SpeechRecognitionAlternativeImpl, "get_transcript"),
-        .get_confidence = @hasDecl(SpeechRecognitionAlternativeImpl, "get_confidence"),
+        .get_transcript = false, // SpeechRecognitionAlternativeImpl.get_transcript is a NotImplemented stub
+        .get_confidence = false, // SpeechRecognitionAlternativeImpl.get_confidence is a NotImplemented stub
     };
 };

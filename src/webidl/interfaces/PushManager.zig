@@ -207,9 +207,9 @@ pub const PushManager = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_static_supportedContentEncodings = @hasDecl(PushManagerImpl, "get_static_supportedContentEncodings"),
-        .call_subscribe = @hasDecl(PushManagerImpl, "call_subscribe"),
-        .call_getSubscription = @hasDecl(PushManagerImpl, "call_getSubscription"),
-        .call_permissionState = @hasDecl(PushManagerImpl, "call_permissionState"),
+        .get_static_supportedContentEncodings = false, // PushManagerImpl.get_static_supportedContentEncodings is a NotImplemented stub
+        .call_subscribe = false, // PushManagerImpl.call_subscribe is a NotImplemented stub
+        .call_getSubscription = false, // PushManagerImpl.call_getSubscription is a NotImplemented stub
+        .call_permissionState = false, // PushManagerImpl.call_permissionState is a NotImplemented stub
     };
 };

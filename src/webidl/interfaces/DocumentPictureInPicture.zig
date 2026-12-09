@@ -191,12 +191,12 @@ pub const DocumentPictureInPicture = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onenter(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(DocumentPictureInPictureImpl, "get_onenter")) return try DocumentPictureInPictureImpl.get_onenter(instance);
+        if (comptime !@hasDecl(DocumentPictureInPictureImpl, "get_onenter")) @compileError("DocumentPictureInPictureImpl.get_onenter was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onenter");
     }
 
     pub fn set_onenter(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(DocumentPictureInPictureImpl, "set_onenter")) return try DocumentPictureInPictureImpl.set_onenter(instance, value);
+        if (comptime !@hasDecl(DocumentPictureInPictureImpl, "set_onenter")) @compileError("DocumentPictureInPictureImpl.set_onenter was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onenter", value);
     }
 
@@ -222,9 +222,9 @@ pub const DocumentPictureInPicture = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_window = @hasDecl(DocumentPictureInPictureImpl, "get_window"),
+        .get_window = false, // DocumentPictureInPictureImpl.get_window is a NotImplemented stub
         .get_onenter = true,
         .set_onenter = true,
-        .call_requestWindow = @hasDecl(DocumentPictureInPictureImpl, "call_requestWindow"),
+        .call_requestWindow = false, // DocumentPictureInPictureImpl.call_requestWindow is a NotImplemented stub
     };
 };

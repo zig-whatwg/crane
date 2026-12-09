@@ -195,10 +195,10 @@ pub const SpeechSynthesisVoice = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_voiceURI = @hasDecl(SpeechSynthesisVoiceImpl, "get_voiceURI"),
-        .get_name = @hasDecl(SpeechSynthesisVoiceImpl, "get_name"),
-        .get_lang = @hasDecl(SpeechSynthesisVoiceImpl, "get_lang"),
-        .get_localService = @hasDecl(SpeechSynthesisVoiceImpl, "get_localService"),
-        .get_default = @hasDecl(SpeechSynthesisVoiceImpl, "get_default"),
+        .get_voiceURI = false, // SpeechSynthesisVoiceImpl.get_voiceURI is a NotImplemented stub
+        .get_name = false, // SpeechSynthesisVoiceImpl.get_name is a NotImplemented stub
+        .get_lang = false, // SpeechSynthesisVoiceImpl.get_lang is a NotImplemented stub
+        .get_localService = false, // SpeechSynthesisVoiceImpl.get_localService is a NotImplemented stub
+        .get_default = false, // SpeechSynthesisVoiceImpl.get_default is a NotImplemented stub
     };
 };

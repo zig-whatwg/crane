@@ -190,6 +190,6 @@ pub const XRHitTestResult = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .call_getPose = @hasDecl(XRHitTestResultImpl, "call_getPose"),
-        .call_createAnchor = @hasDecl(XRHitTestResultImpl, "call_createAnchor"),
+        .call_createAnchor = false, // XRHitTestResultImpl.call_createAnchor is a NotImplemented stub
     };
 };

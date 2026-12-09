@@ -325,7 +325,7 @@ pub const RTCIceCandidate = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_candidate = @hasDecl(RTCIceCandidateImpl, "get_candidate"),
+        .get_candidate = false, // RTCIceCandidateImpl.get_candidate is a NotImplemented stub
         .get_sdpMid = @hasDecl(RTCIceCandidateImpl, "get_sdpMid"),
         .get_sdpMLineIndex = @hasDecl(RTCIceCandidateImpl, "get_sdpMLineIndex"),
         .get_foundation = @hasDecl(RTCIceCandidateImpl, "get_foundation"),
@@ -341,7 +341,7 @@ pub const RTCIceCandidate = struct {
         .get_usernameFragment = @hasDecl(RTCIceCandidateImpl, "get_usernameFragment"),
         .get_relayProtocol = @hasDecl(RTCIceCandidateImpl, "get_relayProtocol"),
         .get_url = @hasDecl(RTCIceCandidateImpl, "get_url"),
-        .call_toJSON = @hasDecl(RTCIceCandidateImpl, "call_toJSON"),
+        .call_toJSON = false, // RTCIceCandidateImpl.call_toJSON is a NotImplemented stub
         .call_constructor = @hasDecl(RTCIceCandidateImpl, "call_constructor"),
     };
 };

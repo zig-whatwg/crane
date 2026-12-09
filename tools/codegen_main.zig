@@ -108,13 +108,7 @@ fn check(allocator: std.mem.Allocator, io: std.Io, sources: []const []const u8, 
         std.debug.print("  {s} {s}\n", .{ entry.path, what });
     }
     if (shown < report.entries.items.len) std.debug.print("  ... and {d} more\n", .{report.entries.items.len - shown});
-    std.debug.print(
-        \\
-        \\Generated files are never edited by hand. Fix src/webidl/codegen/ or the IDL
-        \\(specs/idl, specs/supplementary), then regenerate and commit the result:
-        \\  zig build codegen -- --dest-root src/webidl/
-        \\
-    , .{});
+    std.debug.print("\n{s}", .{codegen.drift.regenerate_message});
     std.process.exit(1);
 }
 

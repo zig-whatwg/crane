@@ -200,7 +200,7 @@ pub const ContentVisibilityAutoStateChangeEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_skipped = @hasDecl(ContentVisibilityAutoStateChangeEventImpl, "get_skipped"),
+        .get_skipped = false, // ContentVisibilityAutoStateChangeEventImpl.get_skipped is a NotImplemented stub
         .call_constructor = @hasDecl(ContentVisibilityAutoStateChangeEventImpl, "call_constructor"),
     };
 };

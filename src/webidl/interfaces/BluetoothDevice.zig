@@ -304,10 +304,10 @@ pub const BluetoothDevice = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_id = @hasDecl(BluetoothDeviceImpl, "get_id"),
+        .get_id = false, // BluetoothDeviceImpl.get_id is a NotImplemented stub
         .get_name = @hasDecl(BluetoothDeviceImpl, "get_name"),
         .get_gatt = @hasDecl(BluetoothDeviceImpl, "get_gatt"),
-        .get_watchingAdvertisements = @hasDecl(BluetoothDeviceImpl, "get_watchingAdvertisements"),
+        .get_watchingAdvertisements = false, // BluetoothDeviceImpl.get_watchingAdvertisements is a NotImplemented stub
         .get_onadvertisementreceived = mixins.BluetoothDeviceEventHandlers.implemented.get_onadvertisementreceived,
         .set_onadvertisementreceived = mixins.BluetoothDeviceEventHandlers.implemented.set_onadvertisementreceived,
         .get_ongattserverdisconnected = mixins.BluetoothDeviceEventHandlers.implemented.get_ongattserverdisconnected,
@@ -320,7 +320,7 @@ pub const BluetoothDevice = struct {
         .set_onservicechanged = mixins.ServiceEventHandlers.implemented.set_onservicechanged,
         .get_onserviceremoved = mixins.ServiceEventHandlers.implemented.get_onserviceremoved,
         .set_onserviceremoved = mixins.ServiceEventHandlers.implemented.set_onserviceremoved,
-        .call_forget = @hasDecl(BluetoothDeviceImpl, "call_forget"),
-        .call_watchAdvertisements = @hasDecl(BluetoothDeviceImpl, "call_watchAdvertisements"),
+        .call_forget = false, // BluetoothDeviceImpl.call_forget is a NotImplemented stub
+        .call_watchAdvertisements = false, // BluetoothDeviceImpl.call_watchAdvertisements is a NotImplemented stub
     };
 };

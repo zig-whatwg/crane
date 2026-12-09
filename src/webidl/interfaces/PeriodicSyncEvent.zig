@@ -202,7 +202,7 @@ pub const PeriodicSyncEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_tag = @hasDecl(PeriodicSyncEventImpl, "get_tag"),
+        .get_tag = false, // PeriodicSyncEventImpl.get_tag is a NotImplemented stub
         .call_constructor = @hasDecl(PeriodicSyncEventImpl, "call_constructor"),
     };
 };

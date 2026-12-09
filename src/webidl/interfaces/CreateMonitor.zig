@@ -175,12 +175,12 @@ pub const CreateMonitor = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_ondownloadprogress(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(CreateMonitorImpl, "get_ondownloadprogress")) return try CreateMonitorImpl.get_ondownloadprogress(instance);
+        if (comptime !@hasDecl(CreateMonitorImpl, "get_ondownloadprogress")) @compileError("CreateMonitorImpl.get_ondownloadprogress was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondownloadprogress");
     }
 
     pub fn set_ondownloadprogress(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(CreateMonitorImpl, "set_ondownloadprogress")) return try CreateMonitorImpl.set_ondownloadprogress(instance, value);
+        if (comptime !@hasDecl(CreateMonitorImpl, "set_ondownloadprogress")) @compileError("CreateMonitorImpl.set_ondownloadprogress was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondownloadprogress", value);
     }
 

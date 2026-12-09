@@ -226,9 +226,9 @@ pub const TextDetector = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_static_availability = @hasDecl(TextDetectorImpl, "call_static_availability"),
-        .call_static_create = @hasDecl(TextDetectorImpl, "call_static_create"),
-        .call_detect = @hasDecl(TextDetectorImpl, "call_detect"),
+        .call_static_availability = false, // TextDetectorImpl.call_static_availability is a NotImplemented stub
+        .call_static_create = false, // TextDetectorImpl.call_static_create is a NotImplemented stub
+        .call_detect = false, // TextDetectorImpl.call_detect is a NotImplemented stub
         .call_constructor = @hasDecl(TextDetectorImpl, "call_constructor"),
     };
 };

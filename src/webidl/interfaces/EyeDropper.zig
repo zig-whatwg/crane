@@ -195,7 +195,7 @@ pub const EyeDropper = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_open = @hasDecl(EyeDropperImpl, "call_open"),
+        .call_open = false, // EyeDropperImpl.call_open is a NotImplemented stub
         .call_constructor = @hasDecl(EyeDropperImpl, "call_constructor"),
     };
 };

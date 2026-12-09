@@ -207,7 +207,7 @@ pub const CanvasCaptureMediaStreamTrack = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_canvas = @hasDecl(CanvasCaptureMediaStreamTrackImpl, "get_canvas"),
-        .call_requestFrame = @hasDecl(CanvasCaptureMediaStreamTrackImpl, "call_requestFrame"),
+        .get_canvas = false, // CanvasCaptureMediaStreamTrackImpl.get_canvas is a NotImplemented stub
+        .call_requestFrame = false, // CanvasCaptureMediaStreamTrackImpl.call_requestFrame is a NotImplemented stub
     };
 };

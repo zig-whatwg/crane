@@ -181,7 +181,7 @@ pub const CSSCustomMediaRule = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_name = @hasDecl(CSSCustomMediaRuleImpl, "get_name"),
-        .get_query = @hasDecl(CSSCustomMediaRuleImpl, "get_query"),
+        .get_name = false, // CSSCustomMediaRuleImpl.get_name is a NotImplemented stub
+        .get_query = false, // CSSCustomMediaRuleImpl.get_query is a NotImplemented stub
     };
 };

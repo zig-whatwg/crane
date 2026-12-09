@@ -277,10 +277,10 @@ pub const FileSystemHandle = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_kind = @hasDecl(FileSystemHandleImpl, "get_kind"),
-        .get_name = @hasDecl(FileSystemHandleImpl, "get_name"),
-        .call_queryPermission = @hasDecl(FileSystemHandleImpl, "call_queryPermission"),
-        .call_isSameEntry = @hasDecl(FileSystemHandleImpl, "call_isSameEntry"),
-        .call_requestPermission = @hasDecl(FileSystemHandleImpl, "call_requestPermission"),
+        .get_kind = false, // FileSystemHandleImpl.get_kind is a NotImplemented stub
+        .get_name = false, // FileSystemHandleImpl.get_name is a NotImplemented stub
+        .call_queryPermission = false, // FileSystemHandleImpl.call_queryPermission is a NotImplemented stub
+        .call_isSameEntry = false, // FileSystemHandleImpl.call_isSameEntry is a NotImplemented stub
+        .call_requestPermission = false, // FileSystemHandleImpl.call_requestPermission is a NotImplemented stub
     };
 };

@@ -208,8 +208,8 @@ pub const CharacterBoundsUpdateEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_rangeStart = @hasDecl(CharacterBoundsUpdateEventImpl, "get_rangeStart"),
-        .get_rangeEnd = @hasDecl(CharacterBoundsUpdateEventImpl, "get_rangeEnd"),
+        .get_rangeStart = false, // CharacterBoundsUpdateEventImpl.get_rangeStart is a NotImplemented stub
+        .get_rangeEnd = false, // CharacterBoundsUpdateEventImpl.get_rangeEnd is a NotImplemented stub
         .call_constructor = @hasDecl(CharacterBoundsUpdateEventImpl, "call_constructor"),
     };
 };

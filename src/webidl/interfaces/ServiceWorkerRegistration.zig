@@ -434,16 +434,16 @@ pub const ServiceWorkerRegistration = struct {
         .get_updateViaCache = @hasDecl(ServiceWorkerRegistrationImpl, "get_updateViaCache"),
         .get_onupdatefound = true,
         .set_onupdatefound = true,
-        .get_backgroundFetch = @hasDecl(ServiceWorkerRegistrationImpl, "get_backgroundFetch"),
-        .get_sync = @hasDecl(ServiceWorkerRegistrationImpl, "get_sync"),
-        .get_index = @hasDecl(ServiceWorkerRegistrationImpl, "get_index"),
+        .get_backgroundFetch = false, // ServiceWorkerRegistrationImpl.get_backgroundFetch is a NotImplemented stub
+        .get_sync = false, // ServiceWorkerRegistrationImpl.get_sync is a NotImplemented stub
+        .get_index = false, // ServiceWorkerRegistrationImpl.get_index is a NotImplemented stub
         .get_cookies = @hasDecl(ServiceWorkerRegistrationImpl, "get_cookies"),
-        .get_periodicSync = @hasDecl(ServiceWorkerRegistrationImpl, "get_periodicSync"),
-        .get_paymentManager = @hasDecl(ServiceWorkerRegistrationImpl, "get_paymentManager"),
+        .get_periodicSync = false, // ServiceWorkerRegistrationImpl.get_periodicSync is a NotImplemented stub
+        .get_paymentManager = false, // ServiceWorkerRegistrationImpl.get_paymentManager is a NotImplemented stub
         .get_pushManager = mixins.PushManagerAttribute.implemented.get_pushManager,
         .call_unregister = @hasDecl(ServiceWorkerRegistrationImpl, "call_unregister"),
-        .call_getNotifications = @hasDecl(ServiceWorkerRegistrationImpl, "call_getNotifications"),
+        .call_getNotifications = false, // ServiceWorkerRegistrationImpl.call_getNotifications is a NotImplemented stub
         .call_update = @hasDecl(ServiceWorkerRegistrationImpl, "call_update"),
-        .call_showNotification = @hasDecl(ServiceWorkerRegistrationImpl, "call_showNotification"),
+        .call_showNotification = false, // ServiceWorkerRegistrationImpl.call_showNotification is a NotImplemented stub
     };
 };

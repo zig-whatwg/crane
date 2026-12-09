@@ -218,10 +218,10 @@ pub const Table = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_length = @hasDecl(TableImpl, "get_length"),
-        .call_set = @hasDecl(TableImpl, "call_set"),
-        .call_get = @hasDecl(TableImpl, "call_get"),
-        .call_grow = @hasDecl(TableImpl, "call_grow"),
+        .get_length = false, // TableImpl.get_length is a NotImplemented stub
+        .call_set = false, // TableImpl.call_set is a NotImplemented stub
+        .call_get = false, // TableImpl.call_get is a NotImplemented stub
+        .call_grow = false, // TableImpl.call_grow is a NotImplemented stub
         .call_constructor = @hasDecl(TableImpl, "call_constructor"),
     };
 };

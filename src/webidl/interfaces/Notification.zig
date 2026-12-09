@@ -472,7 +472,7 @@ pub const Notification = struct {
         .get_requireInteraction = @hasDecl(NotificationImpl, "get_requireInteraction"),
         .get_data = @hasDecl(NotificationImpl, "get_data"),
         .get_actions = @hasDecl(NotificationImpl, "get_actions"),
-        .call_static_requestPermission = @hasDecl(NotificationImpl, "call_static_requestPermission"),
+        .call_static_requestPermission = false, // NotificationImpl.call_static_requestPermission is a NotImplemented stub
         .call_close = @hasDecl(NotificationImpl, "call_close"),
         .call_constructor = @hasDecl(NotificationImpl, "call_constructor"),
     };

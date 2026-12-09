@@ -218,7 +218,7 @@ pub const GamepadEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_gamepad = @hasDecl(GamepadEventImpl, "get_gamepad"),
+        .get_gamepad = false, // GamepadEventImpl.get_gamepad is a NotImplemented stub
         .call_constructor = @hasDecl(GamepadEventImpl, "call_constructor"),
     };
 };

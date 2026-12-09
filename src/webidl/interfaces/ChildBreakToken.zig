@@ -172,7 +172,7 @@ pub const ChildBreakToken = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_breakType = @hasDecl(ChildBreakTokenImpl, "get_breakType"),
-        .get_child = @hasDecl(ChildBreakTokenImpl, "get_child"),
+        .get_breakType = false, // ChildBreakTokenImpl.get_breakType is a NotImplemented stub
+        .get_child = false, // ChildBreakTokenImpl.get_child is a NotImplemented stub
     };
 };

@@ -238,11 +238,11 @@ pub const PushSubscription = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_endpoint = @hasDecl(PushSubscriptionImpl, "get_endpoint"),
+        .get_endpoint = false, // PushSubscriptionImpl.get_endpoint is a NotImplemented stub
         .get_expirationTime = @hasDecl(PushSubscriptionImpl, "get_expirationTime"),
-        .get_options = @hasDecl(PushSubscriptionImpl, "get_options"),
-        .call_toJSON = @hasDecl(PushSubscriptionImpl, "call_toJSON"),
-        .call_unsubscribe = @hasDecl(PushSubscriptionImpl, "call_unsubscribe"),
+        .get_options = false, // PushSubscriptionImpl.get_options is a NotImplemented stub
+        .call_toJSON = false, // PushSubscriptionImpl.call_toJSON is a NotImplemented stub
+        .call_unsubscribe = false, // PushSubscriptionImpl.call_unsubscribe is a NotImplemented stub
         .call_getKey = @hasDecl(PushSubscriptionImpl, "call_getKey"),
     };
 };

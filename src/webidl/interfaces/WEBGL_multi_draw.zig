@@ -198,9 +198,9 @@ pub const WEBGL_multi_draw = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_multiDrawElementsWEBGL = @hasDecl(WEBGL_multi_drawImpl, "call_multiDrawElementsWEBGL"),
-        .call_multiDrawElementsInstancedWEBGL = @hasDecl(WEBGL_multi_drawImpl, "call_multiDrawElementsInstancedWEBGL"),
-        .call_multiDrawArraysInstancedWEBGL = @hasDecl(WEBGL_multi_drawImpl, "call_multiDrawArraysInstancedWEBGL"),
-        .call_multiDrawArraysWEBGL = @hasDecl(WEBGL_multi_drawImpl, "call_multiDrawArraysWEBGL"),
+        .call_multiDrawElementsWEBGL = false, // WEBGL_multi_drawImpl.call_multiDrawElementsWEBGL is a NotImplemented stub
+        .call_multiDrawElementsInstancedWEBGL = false, // WEBGL_multi_drawImpl.call_multiDrawElementsInstancedWEBGL is a NotImplemented stub
+        .call_multiDrawArraysInstancedWEBGL = false, // WEBGL_multi_drawImpl.call_multiDrawArraysInstancedWEBGL is a NotImplemented stub
+        .call_multiDrawArraysWEBGL = false, // WEBGL_multi_drawImpl.call_multiDrawArraysWEBGL is a NotImplemented stub
     };
 };

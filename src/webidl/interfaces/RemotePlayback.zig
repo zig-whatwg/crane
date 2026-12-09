@@ -204,32 +204,32 @@ pub const RemotePlayback = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onconnecting(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RemotePlaybackImpl, "get_onconnecting")) return try RemotePlaybackImpl.get_onconnecting(instance);
+        if (comptime !@hasDecl(RemotePlaybackImpl, "get_onconnecting")) @compileError("RemotePlaybackImpl.get_onconnecting was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onconnecting");
     }
 
     pub fn set_onconnecting(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RemotePlaybackImpl, "set_onconnecting")) return try RemotePlaybackImpl.set_onconnecting(instance, value);
+        if (comptime !@hasDecl(RemotePlaybackImpl, "set_onconnecting")) @compileError("RemotePlaybackImpl.set_onconnecting was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onconnecting", value);
     }
 
     pub fn get_onconnect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RemotePlaybackImpl, "get_onconnect")) return try RemotePlaybackImpl.get_onconnect(instance);
+        if (comptime !@hasDecl(RemotePlaybackImpl, "get_onconnect")) @compileError("RemotePlaybackImpl.get_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onconnect");
     }
 
     pub fn set_onconnect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RemotePlaybackImpl, "set_onconnect")) return try RemotePlaybackImpl.set_onconnect(instance, value);
+        if (comptime !@hasDecl(RemotePlaybackImpl, "set_onconnect")) @compileError("RemotePlaybackImpl.set_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onconnect", value);
     }
 
     pub fn get_ondisconnect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(RemotePlaybackImpl, "get_ondisconnect")) return try RemotePlaybackImpl.get_ondisconnect(instance);
+        if (comptime !@hasDecl(RemotePlaybackImpl, "get_ondisconnect")) @compileError("RemotePlaybackImpl.get_ondisconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondisconnect");
     }
 
     pub fn set_ondisconnect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(RemotePlaybackImpl, "set_ondisconnect")) return try RemotePlaybackImpl.set_ondisconnect(instance, value);
+        if (comptime !@hasDecl(RemotePlaybackImpl, "set_ondisconnect")) @compileError("RemotePlaybackImpl.set_ondisconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondisconnect", value);
     }
 
@@ -266,15 +266,15 @@ pub const RemotePlayback = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_state = @hasDecl(RemotePlaybackImpl, "get_state"),
+        .get_state = false, // RemotePlaybackImpl.get_state is a NotImplemented stub
         .get_onconnecting = true,
         .set_onconnecting = true,
         .get_onconnect = true,
         .set_onconnect = true,
         .get_ondisconnect = true,
         .set_ondisconnect = true,
-        .call_cancelWatchAvailability = @hasDecl(RemotePlaybackImpl, "call_cancelWatchAvailability"),
-        .call_watchAvailability = @hasDecl(RemotePlaybackImpl, "call_watchAvailability"),
-        .call_prompt = @hasDecl(RemotePlaybackImpl, "call_prompt"),
+        .call_cancelWatchAvailability = false, // RemotePlaybackImpl.call_cancelWatchAvailability is a NotImplemented stub
+        .call_watchAvailability = false, // RemotePlaybackImpl.call_watchAvailability is a NotImplemented stub
+        .call_prompt = false, // RemotePlaybackImpl.call_prompt is a NotImplemented stub
     };
 };

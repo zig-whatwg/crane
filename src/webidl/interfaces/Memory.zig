@@ -216,10 +216,10 @@ pub const Memory = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_buffer = @hasDecl(MemoryImpl, "get_buffer"),
-        .call_toResizableBuffer = @hasDecl(MemoryImpl, "call_toResizableBuffer"),
-        .call_grow = @hasDecl(MemoryImpl, "call_grow"),
-        .call_toFixedLengthBuffer = @hasDecl(MemoryImpl, "call_toFixedLengthBuffer"),
+        .get_buffer = false, // MemoryImpl.get_buffer is a NotImplemented stub
+        .call_toResizableBuffer = false, // MemoryImpl.call_toResizableBuffer is a NotImplemented stub
+        .call_grow = false, // MemoryImpl.call_grow is a NotImplemented stub
+        .call_toFixedLengthBuffer = false, // MemoryImpl.call_toFixedLengthBuffer is a NotImplemented stub
         .call_constructor = @hasDecl(MemoryImpl, "call_constructor"),
     };
 };

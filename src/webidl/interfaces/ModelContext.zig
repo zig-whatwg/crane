@@ -279,8 +279,8 @@ pub const ModelContext = struct {
         .set_ontoolactivated = true,
         .get_ontoolcancel = true,
         .set_ontoolcancel = true,
-        .call_getTools = @hasDecl(ModelContextImpl, "call_getTools"),
-        .call_registerTool = @hasDecl(ModelContextImpl, "call_registerTool"),
-        .call_executeTool = @hasDecl(ModelContextImpl, "call_executeTool"),
+        .call_getTools = false, // ModelContextImpl.call_getTools is a NotImplemented stub
+        .call_registerTool = false, // ModelContextImpl.call_registerTool is a NotImplemented stub
+        .call_executeTool = false, // ModelContextImpl.call_executeTool is a NotImplemented stub
     };
 };

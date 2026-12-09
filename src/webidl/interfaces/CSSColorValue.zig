@@ -187,6 +187,6 @@ pub const CSSColorValue = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_static_parse = @hasDecl(CSSColorValueImpl, "call_static_parse"),
+        .call_static_parse = false, // CSSColorValueImpl.call_static_parse is a NotImplemented stub
     };
 };

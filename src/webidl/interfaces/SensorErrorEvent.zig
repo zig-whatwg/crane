@@ -209,7 +209,7 @@ pub const SensorErrorEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_error = @hasDecl(SensorErrorEventImpl, "get_error"),
+        .get_error = false, // SensorErrorEventImpl.get_error is a NotImplemented stub
         .call_constructor = @hasDecl(SensorErrorEventImpl, "call_constructor"),
     };
 };

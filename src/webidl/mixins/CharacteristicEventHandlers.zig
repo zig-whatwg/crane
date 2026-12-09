@@ -26,12 +26,12 @@ pub fn installHooks() void {
 const event_handlers = @import("dom").event_handlers;
 
 pub fn get_oncharacteristicvaluechanged(instance: *runtime.Instance) anyerror!EventHandler {
-    if (comptime @hasDecl(CharacteristicEventHandlersImpl, "get_oncharacteristicvaluechanged")) return try CharacteristicEventHandlersImpl.get_oncharacteristicvaluechanged(instance);
+    if (comptime !@hasDecl(CharacteristicEventHandlersImpl, "get_oncharacteristicvaluechanged")) @compileError("CharacteristicEventHandlersImpl.get_oncharacteristicvaluechanged was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
     return event_handlers.value(EventHandler, instance, "oncharacteristicvaluechanged");
 }
 
 pub fn set_oncharacteristicvaluechanged(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-    if (comptime @hasDecl(CharacteristicEventHandlersImpl, "set_oncharacteristicvaluechanged")) return try CharacteristicEventHandlersImpl.set_oncharacteristicvaluechanged(instance, value);
+    if (comptime !@hasDecl(CharacteristicEventHandlersImpl, "set_oncharacteristicvaluechanged")) @compileError("CharacteristicEventHandlersImpl.set_oncharacteristicvaluechanged was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
     try event_handlers.setValue(EventHandler, instance, "oncharacteristicvaluechanged", value);
 }
 

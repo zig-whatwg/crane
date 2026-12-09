@@ -181,7 +181,7 @@ pub const PaintWorkletGlobalScope = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_devicePixelRatio = @hasDecl(PaintWorkletGlobalScopeImpl, "get_devicePixelRatio"),
+        .get_devicePixelRatio = false, // PaintWorkletGlobalScopeImpl.get_devicePixelRatio is a NotImplemented stub
         .call_registerPaint = @hasDecl(PaintWorkletGlobalScopeImpl, "call_registerPaint"),
     };
 };

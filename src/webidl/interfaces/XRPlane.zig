@@ -222,10 +222,10 @@ pub const XRPlane = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_planeSpace = @hasDecl(XRPlaneImpl, "get_planeSpace"),
-        .get_polygon = @hasDecl(XRPlaneImpl, "get_polygon"),
+        .get_planeSpace = false, // XRPlaneImpl.get_planeSpace is a NotImplemented stub
+        .get_polygon = false, // XRPlaneImpl.get_polygon is a NotImplemented stub
         .get_orientation = @hasDecl(XRPlaneImpl, "get_orientation"),
-        .get_lastChangedTime = @hasDecl(XRPlaneImpl, "get_lastChangedTime"),
+        .get_lastChangedTime = false, // XRPlaneImpl.get_lastChangedTime is a NotImplemented stub
         .get_semanticLabel = @hasDecl(XRPlaneImpl, "get_semanticLabel"),
     };
 };

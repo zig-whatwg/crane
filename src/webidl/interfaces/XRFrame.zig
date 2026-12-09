@@ -384,20 +384,20 @@ pub const XRFrame = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_session = @hasDecl(XRFrameImpl, "get_session"),
-        .get_predictedDisplayTime = @hasDecl(XRFrameImpl, "get_predictedDisplayTime"),
-        .get_trackedAnchors = @hasDecl(XRFrameImpl, "get_trackedAnchors"),
+        .get_session = false, // XRFrameImpl.get_session is a NotImplemented stub
+        .get_predictedDisplayTime = false, // XRFrameImpl.get_predictedDisplayTime is a NotImplemented stub
+        .get_trackedAnchors = false, // XRFrameImpl.get_trackedAnchors is a NotImplemented stub
         .get_body = @hasDecl(XRFrameImpl, "get_body"),
-        .get_detectedMeshes = @hasDecl(XRFrameImpl, "get_detectedMeshes"),
-        .get_detectedPlanes = @hasDecl(XRFrameImpl, "get_detectedPlanes"),
-        .call_fillJointRadii = @hasDecl(XRFrameImpl, "call_fillJointRadii"),
-        .call_getHitTestResultsForTransientInput = @hasDecl(XRFrameImpl, "call_getHitTestResultsForTransientInput"),
+        .get_detectedMeshes = false, // XRFrameImpl.get_detectedMeshes is a NotImplemented stub
+        .get_detectedPlanes = false, // XRFrameImpl.get_detectedPlanes is a NotImplemented stub
+        .call_fillJointRadii = false, // XRFrameImpl.call_fillJointRadii is a NotImplemented stub
+        .call_getHitTestResultsForTransientInput = false, // XRFrameImpl.call_getHitTestResultsForTransientInput is a NotImplemented stub
         .call_getLightEstimate = @hasDecl(XRFrameImpl, "call_getLightEstimate"),
-        .call_createAnchor = @hasDecl(XRFrameImpl, "call_createAnchor"),
+        .call_createAnchor = false, // XRFrameImpl.call_createAnchor is a NotImplemented stub
         .call_getDepthInformation = @hasDecl(XRFrameImpl, "call_getDepthInformation"),
-        .call_getHitTestResults = @hasDecl(XRFrameImpl, "call_getHitTestResults"),
+        .call_getHitTestResults = false, // XRFrameImpl.call_getHitTestResults is a NotImplemented stub
         .call_getPose = @hasDecl(XRFrameImpl, "call_getPose"),
-        .call_fillPoses = @hasDecl(XRFrameImpl, "call_fillPoses"),
+        .call_fillPoses = false, // XRFrameImpl.call_fillPoses is a NotImplemented stub
         .call_getViewerPose = @hasDecl(XRFrameImpl, "call_getViewerPose"),
         .call_getJointPose = @hasDecl(XRFrameImpl, "call_getJointPose"),
     };

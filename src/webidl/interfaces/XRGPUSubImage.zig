@@ -242,9 +242,9 @@ pub const XRGPUSubImage = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_colorTexture = @hasDecl(XRGPUSubImageImpl, "get_colorTexture"),
+        .get_colorTexture = false, // XRGPUSubImageImpl.get_colorTexture is a NotImplemented stub
         .get_depthStencilTexture = @hasDecl(XRGPUSubImageImpl, "get_depthStencilTexture"),
         .get_motionVectorTexture = @hasDecl(XRGPUSubImageImpl, "get_motionVectorTexture"),
-        .call_getViewDescriptor = @hasDecl(XRGPUSubImageImpl, "call_getViewDescriptor"),
+        .call_getViewDescriptor = false, // XRGPUSubImageImpl.call_getViewDescriptor is a NotImplemented stub
     };
 };

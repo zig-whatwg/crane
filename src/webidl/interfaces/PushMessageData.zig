@@ -197,10 +197,10 @@ pub const PushMessageData = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_arrayBuffer = @hasDecl(PushMessageDataImpl, "call_arrayBuffer"),
-        .call_bytes = @hasDecl(PushMessageDataImpl, "call_bytes"),
-        .call_json = @hasDecl(PushMessageDataImpl, "call_json"),
-        .call_text = @hasDecl(PushMessageDataImpl, "call_text"),
-        .call_blob = @hasDecl(PushMessageDataImpl, "call_blob"),
+        .call_arrayBuffer = false, // PushMessageDataImpl.call_arrayBuffer is a NotImplemented stub
+        .call_bytes = false, // PushMessageDataImpl.call_bytes is a NotImplemented stub
+        .call_json = false, // PushMessageDataImpl.call_json is a NotImplemented stub
+        .call_text = false, // PushMessageDataImpl.call_text is a NotImplemented stub
+        .call_blob = false, // PushMessageDataImpl.call_blob is a NotImplemented stub
     };
 };

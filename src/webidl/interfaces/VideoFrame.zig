@@ -400,22 +400,22 @@ pub const VideoFrame = struct {
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
         .get_format = @hasDecl(VideoFrameImpl, "get_format"),
-        .get_codedWidth = @hasDecl(VideoFrameImpl, "get_codedWidth"),
-        .get_codedHeight = @hasDecl(VideoFrameImpl, "get_codedHeight"),
+        .get_codedWidth = false, // VideoFrameImpl.get_codedWidth is a NotImplemented stub
+        .get_codedHeight = false, // VideoFrameImpl.get_codedHeight is a NotImplemented stub
         .get_codedRect = @hasDecl(VideoFrameImpl, "get_codedRect"),
         .get_visibleRect = @hasDecl(VideoFrameImpl, "get_visibleRect"),
-        .get_rotation = @hasDecl(VideoFrameImpl, "get_rotation"),
-        .get_flip = @hasDecl(VideoFrameImpl, "get_flip"),
-        .get_displayWidth = @hasDecl(VideoFrameImpl, "get_displayWidth"),
-        .get_displayHeight = @hasDecl(VideoFrameImpl, "get_displayHeight"),
+        .get_rotation = false, // VideoFrameImpl.get_rotation is a NotImplemented stub
+        .get_flip = false, // VideoFrameImpl.get_flip is a NotImplemented stub
+        .get_displayWidth = false, // VideoFrameImpl.get_displayWidth is a NotImplemented stub
+        .get_displayHeight = false, // VideoFrameImpl.get_displayHeight is a NotImplemented stub
         .get_duration = @hasDecl(VideoFrameImpl, "get_duration"),
-        .get_timestamp = @hasDecl(VideoFrameImpl, "get_timestamp"),
-        .get_colorSpace = @hasDecl(VideoFrameImpl, "get_colorSpace"),
-        .call_allocationSize = @hasDecl(VideoFrameImpl, "call_allocationSize"),
-        .call_close = @hasDecl(VideoFrameImpl, "call_close"),
-        .call_metadata = @hasDecl(VideoFrameImpl, "call_metadata"),
-        .call_copyTo = @hasDecl(VideoFrameImpl, "call_copyTo"),
-        .call_clone = @hasDecl(VideoFrameImpl, "call_clone"),
+        .get_timestamp = false, // VideoFrameImpl.get_timestamp is a NotImplemented stub
+        .get_colorSpace = false, // VideoFrameImpl.get_colorSpace is a NotImplemented stub
+        .call_allocationSize = false, // VideoFrameImpl.call_allocationSize is a NotImplemented stub
+        .call_close = false, // VideoFrameImpl.call_close is a NotImplemented stub
+        .call_metadata = false, // VideoFrameImpl.call_metadata is a NotImplemented stub
+        .call_copyTo = false, // VideoFrameImpl.call_copyTo is a NotImplemented stub
+        .call_clone = false, // VideoFrameImpl.call_clone is a NotImplemented stub
         .call_constructor = @hasDecl(VideoFrameImpl, "call_constructor"),
     };
 };

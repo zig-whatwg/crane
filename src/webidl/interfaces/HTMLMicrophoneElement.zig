@@ -458,7 +458,7 @@ pub const HTMLMicrophoneElement = struct {
         .set_onerror = true,
         .get_oncancel = true,
         .set_oncancel = true,
-        .call_setConstraints = @hasDecl(HTMLMicrophoneElementImpl, "call_setConstraints"),
+        .call_setConstraints = false, // HTMLMicrophoneElementImpl.call_setConstraints is a NotImplemented stub
         .call_constructor = @hasDecl(HTMLMicrophoneElementImpl, "call_constructor"),
     };
 };

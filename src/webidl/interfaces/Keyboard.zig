@@ -231,7 +231,7 @@ pub const Keyboard = struct {
         .get_onlayoutchange = true,
         .set_onlayoutchange = true,
         .call_unlock = @hasDecl(KeyboardImpl, "call_unlock"),
-        .call_getLayoutMap = @hasDecl(KeyboardImpl, "call_getLayoutMap"),
+        .call_getLayoutMap = false, // KeyboardImpl.call_getLayoutMap is a NotImplemented stub
         .call_lock = @hasDecl(KeyboardImpl, "call_lock"),
     };
 };

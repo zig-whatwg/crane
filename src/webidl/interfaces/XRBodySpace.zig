@@ -183,6 +183,6 @@ pub const XRBodySpace = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_jointName = @hasDecl(XRBodySpaceImpl, "get_jointName"),
+        .get_jointName = false, // XRBodySpaceImpl.get_jointName is a NotImplemented stub
     };
 };

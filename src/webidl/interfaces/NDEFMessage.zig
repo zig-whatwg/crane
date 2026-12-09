@@ -198,7 +198,7 @@ pub const NDEFMessage = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_records = @hasDecl(NDEFMessageImpl, "get_records"),
+        .get_records = false, // NDEFMessageImpl.get_records is a NotImplemented stub
         .call_constructor = @hasDecl(NDEFMessageImpl, "call_constructor"),
     };
 };

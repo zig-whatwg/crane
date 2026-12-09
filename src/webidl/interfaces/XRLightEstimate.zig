@@ -180,8 +180,8 @@ pub const XRLightEstimate = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_sphericalHarmonicsCoefficients = @hasDecl(XRLightEstimateImpl, "get_sphericalHarmonicsCoefficients"),
-        .get_primaryLightDirection = @hasDecl(XRLightEstimateImpl, "get_primaryLightDirection"),
-        .get_primaryLightIntensity = @hasDecl(XRLightEstimateImpl, "get_primaryLightIntensity"),
+        .get_sphericalHarmonicsCoefficients = false, // XRLightEstimateImpl.get_sphericalHarmonicsCoefficients is a NotImplemented stub
+        .get_primaryLightDirection = false, // XRLightEstimateImpl.get_primaryLightDirection is a NotImplemented stub
+        .get_primaryLightIntensity = false, // XRLightEstimateImpl.get_primaryLightIntensity is a NotImplemented stub
     };
 };

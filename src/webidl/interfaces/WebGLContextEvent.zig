@@ -203,7 +203,7 @@ pub const WebGLContextEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_statusMessage = @hasDecl(WebGLContextEventImpl, "get_statusMessage"),
+        .get_statusMessage = false, // WebGLContextEventImpl.get_statusMessage is a NotImplemented stub
         .call_constructor = @hasDecl(WebGLContextEventImpl, "call_constructor"),
     };
 };

@@ -258,12 +258,12 @@ pub const BackgroundFetchRegistration = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onprogress(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(BackgroundFetchRegistrationImpl, "get_onprogress")) return try BackgroundFetchRegistrationImpl.get_onprogress(instance);
+        if (comptime !@hasDecl(BackgroundFetchRegistrationImpl, "get_onprogress")) @compileError("BackgroundFetchRegistrationImpl.get_onprogress was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onprogress");
     }
 
     pub fn set_onprogress(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(BackgroundFetchRegistrationImpl, "set_onprogress")) return try BackgroundFetchRegistrationImpl.set_onprogress(instance, value);
+        if (comptime !@hasDecl(BackgroundFetchRegistrationImpl, "set_onprogress")) @compileError("BackgroundFetchRegistrationImpl.set_onprogress was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onprogress", value);
     }
 
@@ -300,18 +300,18 @@ pub const BackgroundFetchRegistration = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_id = @hasDecl(BackgroundFetchRegistrationImpl, "get_id"),
-        .get_uploadTotal = @hasDecl(BackgroundFetchRegistrationImpl, "get_uploadTotal"),
-        .get_uploaded = @hasDecl(BackgroundFetchRegistrationImpl, "get_uploaded"),
-        .get_downloadTotal = @hasDecl(BackgroundFetchRegistrationImpl, "get_downloadTotal"),
-        .get_downloaded = @hasDecl(BackgroundFetchRegistrationImpl, "get_downloaded"),
-        .get_result = @hasDecl(BackgroundFetchRegistrationImpl, "get_result"),
-        .get_failureReason = @hasDecl(BackgroundFetchRegistrationImpl, "get_failureReason"),
-        .get_recordsAvailable = @hasDecl(BackgroundFetchRegistrationImpl, "get_recordsAvailable"),
+        .get_id = false, // BackgroundFetchRegistrationImpl.get_id is a NotImplemented stub
+        .get_uploadTotal = false, // BackgroundFetchRegistrationImpl.get_uploadTotal is a NotImplemented stub
+        .get_uploaded = false, // BackgroundFetchRegistrationImpl.get_uploaded is a NotImplemented stub
+        .get_downloadTotal = false, // BackgroundFetchRegistrationImpl.get_downloadTotal is a NotImplemented stub
+        .get_downloaded = false, // BackgroundFetchRegistrationImpl.get_downloaded is a NotImplemented stub
+        .get_result = false, // BackgroundFetchRegistrationImpl.get_result is a NotImplemented stub
+        .get_failureReason = false, // BackgroundFetchRegistrationImpl.get_failureReason is a NotImplemented stub
+        .get_recordsAvailable = false, // BackgroundFetchRegistrationImpl.get_recordsAvailable is a NotImplemented stub
         .get_onprogress = true,
         .set_onprogress = true,
-        .call_abort = @hasDecl(BackgroundFetchRegistrationImpl, "call_abort"),
-        .call_match = @hasDecl(BackgroundFetchRegistrationImpl, "call_match"),
-        .call_matchAll = @hasDecl(BackgroundFetchRegistrationImpl, "call_matchAll"),
+        .call_abort = false, // BackgroundFetchRegistrationImpl.call_abort is a NotImplemented stub
+        .call_match = false, // BackgroundFetchRegistrationImpl.call_match is a NotImplemented stub
+        .call_matchAll = false, // BackgroundFetchRegistrationImpl.call_matchAll is a NotImplemented stub
     };
 };

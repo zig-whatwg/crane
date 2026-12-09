@@ -198,6 +198,6 @@ pub const WEBGL_provoking_vertex = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_provokingVertexWEBGL = @hasDecl(WEBGL_provoking_vertexImpl, "call_provokingVertexWEBGL"),
+        .call_provokingVertexWEBGL = false, // WEBGL_provoking_vertexImpl.call_provokingVertexWEBGL is a NotImplemented stub
     };
 };

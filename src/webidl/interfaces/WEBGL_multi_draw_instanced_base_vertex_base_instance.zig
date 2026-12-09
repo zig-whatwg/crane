@@ -181,7 +181,7 @@ pub const WEBGL_multi_draw_instanced_base_vertex_base_instance = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .call_multiDrawArraysInstancedBaseInstanceWEBGL = @hasDecl(WEBGL_multi_draw_instanced_base_vertex_base_instanceImpl, "call_multiDrawArraysInstancedBaseInstanceWEBGL"),
-        .call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL = @hasDecl(WEBGL_multi_draw_instanced_base_vertex_base_instanceImpl, "call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL"),
+        .call_multiDrawArraysInstancedBaseInstanceWEBGL = false, // WEBGL_multi_draw_instanced_base_vertex_base_instanceImpl.call_multiDrawArraysInstancedBaseInstanceWEBGL is a NotImplemented stub
+        .call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL = false, // WEBGL_multi_draw_instanced_base_vertex_base_instanceImpl.call_multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL is a NotImplemented stub
     };
 };

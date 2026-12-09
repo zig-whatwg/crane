@@ -190,12 +190,12 @@ pub const ScriptProcessorNode = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onaudioprocess(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(ScriptProcessorNodeImpl, "get_onaudioprocess")) return try ScriptProcessorNodeImpl.get_onaudioprocess(instance);
+        if (comptime !@hasDecl(ScriptProcessorNodeImpl, "get_onaudioprocess")) @compileError("ScriptProcessorNodeImpl.get_onaudioprocess was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onaudioprocess");
     }
 
     pub fn set_onaudioprocess(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(ScriptProcessorNodeImpl, "set_onaudioprocess")) return try ScriptProcessorNodeImpl.set_onaudioprocess(instance, value);
+        if (comptime !@hasDecl(ScriptProcessorNodeImpl, "set_onaudioprocess")) @compileError("ScriptProcessorNodeImpl.set_onaudioprocess was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onaudioprocess", value);
     }
 
@@ -214,6 +214,6 @@ pub const ScriptProcessorNode = struct {
     pub const implemented = .{
         .get_onaudioprocess = true,
         .set_onaudioprocess = true,
-        .get_bufferSize = @hasDecl(ScriptProcessorNodeImpl, "get_bufferSize"),
+        .get_bufferSize = false, // ScriptProcessorNodeImpl.get_bufferSize is a NotImplemented stub
     };
 };

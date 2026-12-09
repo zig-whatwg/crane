@@ -235,9 +235,9 @@ pub const RTCPeerConnectionIceErrorEvent = struct {
     pub const implemented = .{
         .get_address = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "get_address"),
         .get_port = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "get_port"),
-        .get_url = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "get_url"),
-        .get_errorCode = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "get_errorCode"),
-        .get_errorText = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "get_errorText"),
+        .get_url = false, // RTCPeerConnectionIceErrorEventImpl.get_url is a NotImplemented stub
+        .get_errorCode = false, // RTCPeerConnectionIceErrorEventImpl.get_errorCode is a NotImplemented stub
+        .get_errorText = false, // RTCPeerConnectionIceErrorEventImpl.get_errorText is a NotImplemented stub
         .call_constructor = @hasDecl(RTCPeerConnectionIceErrorEventImpl, "call_constructor"),
     };
 };

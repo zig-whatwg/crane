@@ -226,13 +226,13 @@ pub const ScreenDetailed = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_availLeft = @hasDecl(ScreenDetailedImpl, "get_availLeft"),
-        .get_availTop = @hasDecl(ScreenDetailedImpl, "get_availTop"),
-        .get_left = @hasDecl(ScreenDetailedImpl, "get_left"),
-        .get_top = @hasDecl(ScreenDetailedImpl, "get_top"),
-        .get_isPrimary = @hasDecl(ScreenDetailedImpl, "get_isPrimary"),
-        .get_isInternal = @hasDecl(ScreenDetailedImpl, "get_isInternal"),
-        .get_devicePixelRatio = @hasDecl(ScreenDetailedImpl, "get_devicePixelRatio"),
-        .get_label = @hasDecl(ScreenDetailedImpl, "get_label"),
+        .get_availLeft = false, // ScreenDetailedImpl.get_availLeft is a NotImplemented stub
+        .get_availTop = false, // ScreenDetailedImpl.get_availTop is a NotImplemented stub
+        .get_left = false, // ScreenDetailedImpl.get_left is a NotImplemented stub
+        .get_top = false, // ScreenDetailedImpl.get_top is a NotImplemented stub
+        .get_isPrimary = false, // ScreenDetailedImpl.get_isPrimary is a NotImplemented stub
+        .get_isInternal = false, // ScreenDetailedImpl.get_isInternal is a NotImplemented stub
+        .get_devicePixelRatio = false, // ScreenDetailedImpl.get_devicePixelRatio is a NotImplemented stub
+        .get_label = false, // ScreenDetailedImpl.get_label is a NotImplemented stub
     };
 };

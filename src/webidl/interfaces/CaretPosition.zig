@@ -191,8 +191,8 @@ pub const CaretPosition = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_offsetNode = @hasDecl(CaretPositionImpl, "get_offsetNode"),
-        .get_offset = @hasDecl(CaretPositionImpl, "get_offset"),
+        .get_offsetNode = false, // CaretPositionImpl.get_offsetNode is a NotImplemented stub
+        .get_offset = false, // CaretPositionImpl.get_offset is a NotImplemented stub
         .call_getClientRect = @hasDecl(CaretPositionImpl, "call_getClientRect"),
     };
 };

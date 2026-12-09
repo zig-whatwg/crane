@@ -171,7 +171,7 @@ pub const XRCamera = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_width = @hasDecl(XRCameraImpl, "get_width"),
-        .get_height = @hasDecl(XRCameraImpl, "get_height"),
+        .get_width = false, // XRCameraImpl.get_width is a NotImplemented stub
+        .get_height = false, // XRCameraImpl.get_height is a NotImplemented stub
     };
 };

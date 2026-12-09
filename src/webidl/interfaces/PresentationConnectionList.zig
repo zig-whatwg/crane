@@ -190,12 +190,12 @@ pub const PresentationConnectionList = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onconnectionavailable(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(PresentationConnectionListImpl, "get_onconnectionavailable")) return try PresentationConnectionListImpl.get_onconnectionavailable(instance);
+        if (comptime !@hasDecl(PresentationConnectionListImpl, "get_onconnectionavailable")) @compileError("PresentationConnectionListImpl.get_onconnectionavailable was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onconnectionavailable");
     }
 
     pub fn set_onconnectionavailable(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(PresentationConnectionListImpl, "set_onconnectionavailable")) return try PresentationConnectionListImpl.set_onconnectionavailable(instance, value);
+        if (comptime !@hasDecl(PresentationConnectionListImpl, "set_onconnectionavailable")) @compileError("PresentationConnectionListImpl.set_onconnectionavailable was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onconnectionavailable", value);
     }
 
@@ -207,7 +207,7 @@ pub const PresentationConnectionList = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_connections = @hasDecl(PresentationConnectionListImpl, "get_connections"),
+        .get_connections = false, // PresentationConnectionListImpl.get_connections is a NotImplemented stub
         .get_onconnectionavailable = true,
         .set_onconnectionavailable = true,
     };

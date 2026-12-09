@@ -29,6 +29,10 @@ const ArrayState = struct {
 /// Native identities only: traced values live on the owner's wrapper.
 pub const State = struct {
     single: ?Weak = null,
+    /// popoverTargetElement's explicitly set attr-element (HTML 6.12,
+    /// PopoverTargetAttributes: a reflected Element? attribute over
+    /// popovertarget).
+    popover_target: ?Weak = null,
     arrays: [array_attributes.len]ArrayState = @splat(.{}),
 
     pub fn deinit(self: *State, allocator: std.mem.Allocator) void {
@@ -42,6 +46,7 @@ pub const State = struct {
     /// HTML attribute change steps 1-2. Called even for same-value writes.
     pub fn attributeChanged(self: *State, allocator: std.mem.Allocator, name: []const u8) void {
         if (std.mem.eql(u8, name, "aria-activedescendant")) self.single = null;
+        if (std.mem.eql(u8, name, "popovertarget")) self.popover_target = null;
         inline for (array_attributes, 0..) |attribute, i| {
             if (std.mem.eql(u8, name, attribute)) {
                 if (self.arrays[i].explicit) |values| allocator.free(values);
@@ -122,13 +127,22 @@ fn next(node: *NodeBase, boundary: *NodeBase) ?*NodeBase {
 
 /// HTML get the attr-associated element, steps 1-5.
 pub fn getSingle(owner: *runtime.Instance, state: ?*State) ?*runtime.Instance {
-    if (state) |s| if (s.single) |weak| {
+    return attrAssociated(owner, if (state) |s| s.single else null, "aria-activedescendant");
+}
+
+/// HTML 2.6.1 "get the attr-associated element" for the content attribute
+/// `attribute`, whose explicitly set attr-element is `explicit`: that element
+/// while it is a descendant of one of the owner's shadow-including ancestors,
+/// otherwise the first element in the owner's tree whose ID is the
+/// attribute's value.
+pub fn attrAssociated(owner: *runtime.Instance, explicit: ?Weak, comptime attribute: []const u8) ?*runtime.Instance {
+    if (explicit) |weak| {
         const target = weak.get() orelse return null;
         return if (inScope(owner, target)) target else null;
-    };
+    }
     const element = data.of(owner) orelse return null;
-    const attribute = element.findAttribute(null, "aria-activedescendant") orelse return null;
-    return byId(owner, attribute.value);
+    const value = element.findAttribute(null, attribute) orelse return null;
+    return byId(owner, value.value);
 }
 
 /// HTML FrozenArray getter steps 1-6; returns an owned engine value.

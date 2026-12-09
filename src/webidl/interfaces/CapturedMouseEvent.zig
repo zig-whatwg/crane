@@ -212,8 +212,8 @@ pub const CapturedMouseEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_surfaceX = @hasDecl(CapturedMouseEventImpl, "get_surfaceX"),
-        .get_surfaceY = @hasDecl(CapturedMouseEventImpl, "get_surfaceY"),
+        .get_surfaceX = false, // CapturedMouseEventImpl.get_surfaceX is a NotImplemented stub
+        .get_surfaceY = false, // CapturedMouseEventImpl.get_surfaceY is a NotImplemented stub
         .call_constructor = @hasDecl(CapturedMouseEventImpl, "call_constructor"),
     };
 };

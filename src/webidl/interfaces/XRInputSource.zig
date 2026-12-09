@@ -283,12 +283,12 @@ pub const XRInputSource = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_handedness = @hasDecl(XRInputSourceImpl, "get_handedness"),
-        .get_targetRayMode = @hasDecl(XRInputSourceImpl, "get_targetRayMode"),
-        .get_targetRaySpace = @hasDecl(XRInputSourceImpl, "get_targetRaySpace"),
+        .get_handedness = false, // XRInputSourceImpl.get_handedness is a NotImplemented stub
+        .get_targetRayMode = false, // XRInputSourceImpl.get_targetRayMode is a NotImplemented stub
+        .get_targetRaySpace = false, // XRInputSourceImpl.get_targetRaySpace is a NotImplemented stub
         .get_gripSpace = @hasDecl(XRInputSourceImpl, "get_gripSpace"),
-        .get_profiles = @hasDecl(XRInputSourceImpl, "get_profiles"),
-        .get_skipRendering = @hasDecl(XRInputSourceImpl, "get_skipRendering"),
+        .get_profiles = false, // XRInputSourceImpl.get_profiles is a NotImplemented stub
+        .get_skipRendering = false, // XRInputSourceImpl.get_skipRendering is a NotImplemented stub
         .get_gamepad = @hasDecl(XRInputSourceImpl, "get_gamepad"),
         .get_hand = @hasDecl(XRInputSourceImpl, "get_hand"),
     };

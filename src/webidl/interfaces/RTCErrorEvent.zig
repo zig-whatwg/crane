@@ -218,7 +218,7 @@ pub const RTCErrorEvent = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_error = @hasDecl(RTCErrorEventImpl, "get_error"),
+        .get_error = false, // RTCErrorEventImpl.get_error is a NotImplemented stub
         .call_constructor = @hasDecl(RTCErrorEventImpl, "call_constructor"),
     };
 };

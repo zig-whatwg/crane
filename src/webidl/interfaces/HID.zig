@@ -201,22 +201,22 @@ pub const HID = struct {
     const event_handlers = @import("dom").event_handlers;
 
     pub fn get_onconnect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(HIDImpl, "get_onconnect")) return try HIDImpl.get_onconnect(instance);
+        if (comptime !@hasDecl(HIDImpl, "get_onconnect")) @compileError("HIDImpl.get_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "onconnect");
     }
 
     pub fn set_onconnect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(HIDImpl, "set_onconnect")) return try HIDImpl.set_onconnect(instance, value);
+        if (comptime !@hasDecl(HIDImpl, "set_onconnect")) @compileError("HIDImpl.set_onconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "onconnect", value);
     }
 
     pub fn get_ondisconnect(instance: *runtime.Instance) anyerror!EventHandler {
-        if (comptime @hasDecl(HIDImpl, "get_ondisconnect")) return try HIDImpl.get_ondisconnect(instance);
+        if (comptime !@hasDecl(HIDImpl, "get_ondisconnect")) @compileError("HIDImpl.get_ondisconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         return event_handlers.value(EventHandler, instance, "ondisconnect");
     }
 
     pub fn set_ondisconnect(instance: *runtime.Instance, value: EventHandler) anyerror!void {
-        if (comptime @hasDecl(HIDImpl, "set_ondisconnect")) return try HIDImpl.set_ondisconnect(instance, value);
+        if (comptime !@hasDecl(HIDImpl, "set_ondisconnect")) @compileError("HIDImpl.set_ondisconnect was a NotImplemented stub when this file was generated: regenerate (zig build codegen -- --dest-root src/webidl/)");
         try event_handlers.setValue(EventHandler, instance, "ondisconnect", value);
     }
 
@@ -251,7 +251,7 @@ pub const HID = struct {
         .set_onconnect = true,
         .get_ondisconnect = true,
         .set_ondisconnect = true,
-        .call_getDevices = @hasDecl(HIDImpl, "call_getDevices"),
-        .call_requestDevice = @hasDecl(HIDImpl, "call_requestDevice"),
+        .call_getDevices = false, // HIDImpl.call_getDevices is a NotImplemented stub
+        .call_requestDevice = false, // HIDImpl.call_requestDevice is a NotImplemented stub
     };
 };

@@ -225,12 +225,12 @@ pub const RemoteDocument = struct {
     /// writes itself. A member is exposed if and only if it does: the Meta
     /// tables keep only these rows (webidl.exposure).
     pub const implemented = .{
-        .get_contentType = @hasDecl(RemoteDocumentImpl, "get_contentType"),
-        .get_contextUrl = @hasDecl(RemoteDocumentImpl, "get_contextUrl"),
-        .get_document = @hasDecl(RemoteDocumentImpl, "get_document"),
-        .set_document = @hasDecl(RemoteDocumentImpl, "set_document"),
-        .get_documentUrl = @hasDecl(RemoteDocumentImpl, "get_documentUrl"),
-        .get_profile = @hasDecl(RemoteDocumentImpl, "get_profile"),
+        .get_contentType = false, // RemoteDocumentImpl.get_contentType is a NotImplemented stub
+        .get_contextUrl = false, // RemoteDocumentImpl.get_contextUrl is a NotImplemented stub
+        .get_document = false, // RemoteDocumentImpl.get_document is a NotImplemented stub
+        .set_document = false, // RemoteDocumentImpl.set_document is a NotImplemented stub
+        .get_documentUrl = false, // RemoteDocumentImpl.get_documentUrl is a NotImplemented stub
+        .get_profile = false, // RemoteDocumentImpl.get_profile is a NotImplemented stub
         .call_constructor = @hasDecl(RemoteDocumentImpl, "call_constructor"),
     };
 };
