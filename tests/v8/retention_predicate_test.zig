@@ -737,8 +737,8 @@ test "a plain struct holding a JSValue is not a dictionary: no rule takes it for
     try std.testing.expect(isDictionary(v8.conversions.generated_dictionaries.EventInit));
 }
 
-test "typeRetainsContext - nesting through optionals and sequences is no reason to retain; only deep dictionary nesting is" {
-    // The predicate gives up (answers "retains") past a depth, against a
+test "typeRetainsContext - nesting through optionals and sequences is no reason to retain, nor is deep dictionary nesting" {
+    // The predicate gave up (answered "retains") past a depth, against a
     // self-referential dictionary. That depth counted EVERY step - an
     // optional, a webidl.Opt, a sequence - so webidl.Opt(SaveFilePickerOptions)
     // reached it (Opt, its inherited FilePickerOptions, `types`' optional and
@@ -755,12 +755,17 @@ test "typeRetainsContext - nesting through optionals and sequences is no reason 
     try std.testing.expect(!retains(webidl.Opt(dictionaries.DirectoryPickerOptions)));
     // An inert type wrapped in many optionals and sequences stays inert.
     try std.testing.expect(!retains(?[]const ?[]const ?[]const ?[]const ?[]const runtime.DOMString));
-    // A dictionary nested within itself past the limit still gives up.
-    try std.testing.expect(retains(Nested9));
+    // Nor is depth itself a reason any more (lane leak1, GitHub #194): a
+    // dictionary met again inside itself is walked once per path, so the
+    // walk ends without a cap, and nine distinct dictionaries with an inert
+    // leaf are inert - the cap made RouterCondition, which nests itself,
+    // retain, and every addRoutes() kept its context. A retaining member at
+    // any depth still makes the whole retain (the leak1 tests above).
+    try std.testing.expect(!retains(Nested9));
 }
 
-/// Dictionaries nested nine deep: past the predicate's limit (eight
-/// dictionaries), the safe answer.
+/// Dictionaries nested nine deep: past the eight the predicate once gave up
+/// at.
 const Nested9 = Nest(9);
 
 fn Nest(comptime n: usize) type {
