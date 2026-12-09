@@ -1008,7 +1008,8 @@ fn readersOf(element: *runtime.Instance, local_name: []const u8, namespace: ?[]c
     }
     // A table's borders, padding and spacing style its cells (Blink
     // HTMLTableElement::ParseAttribute -> SetNeedsTableStyleRecalc and
-    // AdditionalCellStyle).
+    // AdditionalCellStyle). Crane has no cellpadding hint yet (GitHub #238):
+    // the row stands for when it has.
     if (is(tag, "table") and (is(local_name, "border") or is(local_name, "cellpadding") or is(local_name, "cellspacing") or is(local_name, "rules") or is(local_name, "frame"))) return .{ .subtree = true };
     // Editing hosts' :read-write (Blink HTMLElement::ParseAttribute,
     // contenteditable -> PseudoStateChangedForThisAndDescendants).
