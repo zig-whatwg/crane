@@ -240,6 +240,26 @@ pub fn checkProblems(arena: Allocator, records: []const journal.Record, pins: []
     return out.items;
 }
 
+/// What a Crane console prints when it starts without a snapshot (browser
+/// process.zig: "starting without a snapshot: <why>"; a console from before
+/// GitHub #211 printed it when no snapshot file was beside it). Such a
+/// console measures a smaller heap and a slower start than the one it
+/// stands for (docs/lessons/
+/// testing-a-benchmark-frozen-without-its-snapshot-measures-a-smaller-heap.md),
+/// so `perf_bench check` refuses it: since the snapshot is built into the
+/// console, no file list can say a console is whole.
+pub const without_snapshot = "starting without a snapshot";
+
+/// What `perf_bench check`'s launch of the Crane pin `label` says of its
+/// snapshot, from the launch's own output `log`: a line when the console
+/// started without one, null otherwise.
+pub fn snapshotProblem(arena: Allocator, label: []const u8, log: []const u8) Allocator.Error!?[]const u8 {
+    const at = std.mem.indexOf(u8, log, without_snapshot) orelse return null;
+    const start = if (std.mem.lastIndexOfScalar(u8, log[0..at], '\n')) |nl| nl + 1 else 0;
+    const end = std.mem.indexOfScalarPos(u8, log, at, '\n') orelse log.len;
+    return try std.fmt.allocPrint(arena, "{s}: started without its snapshot: {s}", .{ label, log[start..end] });
+}
+
 /// How a run ended: every launch made, a STOP file, or the guard.
 pub const Outcome = union(enum) {
     complete,
@@ -1440,6 +1460,21 @@ test "a run's guard: N launches of one engine in a row that time out or crash st
     try testing.expectEqual(LaunchEnd.other, LaunchEnd.of(.{ .driver = "CDP connect" }));
     try testing.expectEqual(LaunchEnd.done, LaunchEnd.of(.done));
     try testing.expectEqual(LaunchEnd.stopped, LaunchEnd.of(.stopped));
+}
+
+test "perf_bench check refuses a Crane console that says it started without its snapshot (GitHub #211)" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A console built with its snapshot inside it says nothing of it.
+    try testing.expectEqual(@as(?[]const u8, null), try snapshotProblem(a, "crane", "repl: the browser console\nran 42\n"));
+    // Today's process says why it has none.
+    try testing.expectEqualStrings(
+        "crane_base: started without its snapshot: warning(process): starting without a snapshot: why (each page's realm is built from scratch: a slower start)",
+        (try snapshotProblem(a, "crane_base", "banner\nwarning(process): starting without a snapshot: why (each page's realm is built from scratch: a slower start)\nran 42\n")).?,
+    );
+    // A console from before #211, frozen without the file beside it.
+    try testing.expect((try snapshotProblem(a, "crane_control", "warning: no snapshot file beside this executable; starting without a snapshot (each page's realm is built from scratch: a slower start)")) != null);
 }
 
 test "perf_bench check's launches: every pinned engine needs an ok record of the check page, and each that has none is named" {

@@ -369,11 +369,11 @@ pub const Launch = struct {
     /// until the launch ends. Every other engine's stdin is /dev/null.
     stdin_pipe: bool = false,
     /// The directory it runs in, when not the runner's: a Crane build's own
-    /// (its binary's), where its frozen snapshot is. The console restores
-    /// only the whatwg_snapshot.bin beside its executable (tools/repl.zig,
-    /// main) and searches nowhere else (src/browser/process.zig, GitHub
-    /// #105); it runs in its own build's directory all the same, so nothing
-    /// it reads by a relative path is another build's.
+    /// (its binary's). The console restores the snapshot built into it
+    /// (GitHub #211; one from before read the file beside its executable)
+    /// and searches nowhere else (src/browser/process.zig, GitHub #105); it
+    /// runs in its own build's directory all the same, so nothing it reads by
+    /// a relative path is another build's.
     cwd: ?[]const u8 = null,
 };
 

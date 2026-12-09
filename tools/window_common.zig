@@ -221,10 +221,10 @@ test "SHA256SUMS lines, as shasum writes them" {
     defer arena.deinit();
     const a = arena.allocator();
     const sha = "abababababababababababababababababababababababababababababababab";
-    const sums = try parseSums(a, sha ++ "  repl\n" ++ sha ++ " *whatwg_snapshot.bin\n\n");
+    const sums = try parseSums(a, sha ++ "  repl\n" ++ sha ++ " *repl.modes\n\n");
     try testing.expectEqual(@as(usize, 2), sums.len);
     try testing.expectEqualStrings("repl", sums[0].file);
-    try testing.expectEqualStrings("whatwg_snapshot.bin", sums[1].file);
+    try testing.expectEqualStrings("repl.modes", sums[1].file);
     try testing.expectError(error.BadSumsLine, parseSums(a, "nothex  repl\n"));
     try testing.expectError(error.BadSumsLine, parseSums(a, sha ++ "  ../repl\n"));
 }

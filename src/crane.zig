@@ -65,10 +65,11 @@ pub const Runtime = struct {
 /// per-process state before thread creation, starts the platform and JavaScript
 /// engine, initializes networking, and installs DOM hooks.
 ///
-/// Pass `options.snapshot_path`: the whatwg_snapshot.bin shipped beside your
-/// program. Without one the engine starts without a snapshot (each page's
-/// realm built from scratch: a slower start), and says so; it is never
-/// searched for.
+/// The engine starts from the snapshot built into Crane (GitHub #211).
+/// `options.snapshot_path` is an optional override: a snapshot file, which
+/// wins (one the engine refuses falls back to the built-in snapshot, with a
+/// warning), or "" for none (each page's realm built from scratch: a slower
+/// start). It is never searched for.
 pub fn initRuntime(options: RuntimeOptions) browser.process.Error!Runtime {
     _ = platform.attachSignalStack();
     platform.initializeBeforeThreadCreation();

@@ -489,7 +489,18 @@ fn checkLaunches(gpa: Allocator, arena: Allocator, io: Io, args: *const Args, in
     const bytes = Io.Dir.cwd().readFileAlloc(io, journal_path, arena, .limited(16 << 20)) catch |err| fail("check: {s}: {t}", .{ journal_path, err });
     var failure: journal.Failure = .{};
     const records = journal.parseJournal(arena, bytes, &failure) catch |err| fail("check: {s}:{d}: {t}", .{ journal_path, failure.line, err });
-    const problems = try runner.checkProblems(arena, records, inputs.pins);
+    var all_problems: std.ArrayList([]const u8) = .empty;
+    try all_problems.appendSlice(arena, try runner.checkProblems(arena, records, inputs.pins));
+    // Each Crane console started from its snapshot (GitHub #211: it is built
+    // into the console, so a frozen dir's file list cannot say so).
+    for (inputs.pins, 0..) |pin, i| {
+        if (!pin.name.isCrane()) continue;
+        const label = try engines.pinLabel(arena, inputs.pins, i);
+        const log_path = try std.fmt.allocPrint(arena, "{s}/logs/{s}.0.0.log", .{ dir, label });
+        const log = Io.Dir.cwd().readFileAlloc(io, log_path, arena, .limited(16 << 20)) catch "";
+        if (try runner.snapshotProblem(arena, label, log)) |p| try all_problems.append(arena, p);
+    }
+    const problems = all_problems.items;
     for (problems) |p| std.debug.print("perf_bench: check FAILED: {s}\n", .{p});
     if (problems.len > 0) {
         // Each failing engine's own output (its log's last lines), for the
@@ -504,9 +515,9 @@ fn checkLaunches(gpa: Allocator, arena: Allocator, io: Io, args: *const Args, in
             const log = Io.Dir.cwd().readFileAlloc(io, log_path, arena, .limited(16 << 20)) catch "";
             std.debug.print("perf_bench: check: {s}'s output, its last lines:\n{s}\n", .{ label, lastLines(log, 20) });
         }
-        fail("{d} of {d} engines gave no result for {s}: not a window's input", .{ problems.len, inputs.pins.len, runner.check_page.workloads[0] });
+        fail("{d} problem(s) in the check launches of {d} engines (no result for {s}, or a Crane console without its snapshot): not a window's input", .{ problems.len, inputs.pins.len, runner.check_page.workloads[0] });
     }
-    std.debug.print("perf_bench: check: every engine answered {s}\n", .{runner.check_page.workloads[0]});
+    std.debug.print("perf_bench: check: every engine answered {s}, every Crane console from its snapshot\n", .{runner.check_page.workloads[0]});
 }
 
 /// `--order=rotate|balanced` (runner.Order; default rotate).
@@ -708,8 +719,9 @@ fn runGcBench(gpa: Allocator, arena: Allocator, io: Io, args: *const Args) !void
             const md = yd.calculateMonthDay();
             const ds = es.getDaySeconds();
             const time = try std.fmt.allocPrint(a, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{ yd.year, md.month.numeric(), md.day_index + 1, ds.getHoursIntoDay(), ds.getMinutesIntoHour(), ds.getSecondsIntoMinute() });
-            // In gc_bench's own directory: it finds whatwg_snapshot.bin there, as
-            // the lanes' series run it (`cd <bins> && ./gc_bench`).
+            // In gc_bench's own directory, as the lanes' series run it (`cd
+            // <bins> && ./gc_bench`): a gc_bench from before GitHub #211 reads
+            // the snapshot file beside it; a later one carries its snapshot.
             const result = std.process.run(a, io, .{ .argv = cmd, .cwd = .{ .path = std.fs.path.dirname(bin) orelse "." } }) catch |err| fail("gc_bench: {t}", .{err});
             const text = try std.mem.concat(a, u8, &.{ result.stdout, result.stderr });
             const f = gcbench.parse(text);
