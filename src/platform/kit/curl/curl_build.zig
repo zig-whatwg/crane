@@ -167,7 +167,9 @@ pub fn buildStaticLibcurl(
     // only other reader, lib/hostip.c Curl_resolv_timeout's alarm timeout,
     // is reached only by a handle that allows signals, and every handle
     // Crane makes sets CURLOPT_NOSIGNAL (kit/curl options.zig `apply`).
-    // tests/fetch/sig1_curl_signals_test.zig pins both.
+    // tests/fetch/sig1_curl_signals_test.zig pins both. When Crane's curl
+    // fork moves past 8.18.0 (to a curl with 3dd7f5890f), this undefine can
+    // go; CURLOPT_NOSIGNAL in options.zig `apply` stays.
     undefineConfigHeaderValue(libcurl.root_module, "curl_config.h", "HAVE_SIGACTION");
 
     // The TLS library and zlib: the versions build.zig.zon pins, not the curl
