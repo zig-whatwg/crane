@@ -582,6 +582,14 @@ fn createNavigationDocument(
     document_internals.setDocumentType(document_instance, kind) catch {};
     document_internals.setContentType(document_instance, content_type) catch {};
     permissions_taken = true;
+    // The document of a navigable's synchronously committed first
+    // navigation to about:blank "is initial about:blank" as its predecessor
+    // was ([ruling blank1-1] M6; IFrameIntegration.
+    // next_document_initial_about_blank), from before its parser runs.
+    if (integrationOfBrowsingContext(browsing_ctx_ptr)) |integration| if (integration.next_document_initial_about_blank) {
+        integration.next_document_initial_about_blank = false;
+        dom_module.document_lifecycle.setIsInitialAboutBlank(document_instance);
+    };
     browsing_ctx_ptr.ancestor_origins_policy = takeIframeReferrerPolicy(browsing_ctx_ptr);
     giveAboutBaseUrl(document_instance, browsing_ctx_ptr);
     givePolicyContainer(document_instance, browsing_ctx_ptr);
@@ -990,6 +998,14 @@ const Navigation = struct {
     /// so delays that load only from its commit (navigate step 16's stated
     /// deviation): commitAfterFinalize sets the navigable delaying again.
     delays_from_commit: bool = false,
+    /// It is its navigable's first navigation
+    /// (IFrameIntegration.first_navigation_pending, read when it started):
+    /// to about:blank, it may commit synchronously (`commitsSynchronously`).
+    first_navigation: bool = false,
+    /// The document its commit makes stays the initial about:blank - the
+    /// synchronous commit's ([ruling blank1-1] M6; commitAfterFinalize hands
+    /// it to the document factory).
+    commit_as_initial_about_blank: bool = false,
     /// What runCommit decided before handing over, for the commit: the
     /// navigation params' policy container (owned until the document takes
     /// it) and the browsing context group switch (21.12.2).
@@ -1942,6 +1958,18 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
     // navigations. Not the traversal's own population.
     if (options.traversal_entry == 0 and integration.ongoing_navigation == .traversal) return;
 
+    // Not a spec step ([ruling blank1-1], GH #212): whether this is the
+    // navigable's first navigation - none started in it before, and its
+    // creator did not settle its initial about:blank
+    // (IFrameIntegration.first_navigation_pending). A javascript: URL's is
+    // not one: Chrome runs it without BeginNavigation, whose
+    // had_started_any_navigation_ it leaves unset, and WebKit counts only
+    // commits; a fragment navigation (step 14, above) is not either, in all
+    // three. Read once: a later navigation of the navigable is never its
+    // first.
+    const first_navigation = integration.first_navigation_pending and !navigate_steps.isJavascript(url);
+    if (!navigate_steps.isJavascript(url)) integration.first_navigation_pending = false;
+
     // Step 7's navigation ID, and step 19: set the ongoing navigation - which
     // ends any earlier one.
     const id = next_navigation_id.fetchAdd(1, .monotonic);
@@ -1988,6 +2016,7 @@ pub fn navigate(integration: *IFrameIntegration, url: []const u8, options: Navig
         .browser_initiated = options.user_involvement == .browser_ui,
         .navigation_start = navigation_start,
         .csp_navigation_type = options.csp_navigation_type,
+        .first_navigation = first_navigation,
         // Step 8: "Let targetSnapshotParams be the result of snapshotting
         // target snapshot params given navigable": its sandboxing flags.
         .target_sandboxing_flags = creationSandboxingFlagsOf(integration),
@@ -2925,6 +2954,22 @@ fn startFetch(record: *Navigation) void {
         if (record.response) |*response| {
             if (!response.is_network_error) response.referrer = aboutBlankReferrer(record);
         }
+        // Stated deviation ([ruling blank1-1], GH #212): a navigable's first
+        // navigation to about:blank commits now, in the call (or task) that
+        // navigates - beforeunload has run in navigate - not from the task
+        // "attempt to populate the history entry's document" step 5 queues.
+        // HTML has no such step (whatwg/html#6315 is unmerged); all three
+        // browsers commit it synchronously: Chrome's renderer
+        // (content/renderer/render_frame_impl.cc RenderFrameImpl::
+        // BeginNavigation -> SynchronouslyCommitAboutBlankForBug778318,
+        // crbug.com/40184245), Firefox (docshell/base/nsDocShell.cpp DoURILoad
+        // -> ShouldDoInitialAboutBlankSyncLoad -> CompleteInitialAboutBlankLoad,
+        // bug 543435, Firefox 148) and WebKit (Source/WebCore/loader/
+        // PolicyChecker.cpp checkNavigationPolicy's isInitialEmptyDocumentLoad,
+        // decided synchronously, then DocumentLoader.cpp maybeLoadEmpty). Golden
+        // rule 2, mechanism by mechanism: `commitsSynchronously` has the
+        // conditions.
+        if (commitsSynchronously(record)) return commitPopulatedResponse(record.navigables, record.id, .synchronous);
         return queueNavigationTask(record.integration, record.id, &runCommit);
     }
 
@@ -3764,6 +3809,18 @@ fn followManualRedirect(record: *Navigation, f: *fetch_mod.algorithms.AsyncFetch
 /// it active, and load it.
 fn runCommit(context: ?*anyopaque) void {
     const task = Ticket.redeem(context) orelse return;
+    commitPopulatedResponse(task.navigables, task.id, .queued);
+}
+
+/// How `commitPopulatedResponse` was reached: from the task "attempt to
+/// populate the history entry's document" step 5 queues (`runCommit`), or
+/// at once, by a navigable's first navigation to about:blank
+/// (`commitsSynchronously`, [ruling blank1-1]).
+const CommitMode = enum { queued, synchronous };
+
+/// The steps of navigation `id`'s populated response, from "attempt to
+/// populate the history entry's document" step 5.1 to the commit.
+fn commitPopulatedResponse(navigables: *Navigables, id: u64, mode: CommitMode) void {
     // This is the task "attempt to populate the history entry's document"
     // step 5 queues, and its step 5.1 comes next: "If navigable's ongoing
     // navigation no longer equals navigationId, then run completionSteps and
@@ -3811,10 +3868,13 @@ fn runCommit(context: ?*anyopaque) void {
     // navigate events) and end this navigation, its navigable or its
     // traversable: nothing is held across them, and the record is looked up
     // after.
-    if (navigationById(task.navigables, task.id)) |waiting| {
+    //
+    // A synchronous commit has nothing to catch up: it is taken only while
+    // its traversable's queue has nothing in it (`commitsSynchronously`).
+    if (mode == .queued) if (navigationById(navigables, id)) |waiting| {
         if (waiting.integration.browsing_context) |bc| html_core.navigation.apply_history_step.catchUp(bc);
-    }
-    const record: *Navigation = @ptrCast(@alignCast(task.navigables.takeNavigation(task.id) orelse return));
+    };
+    const record: *Navigation = @ptrCast(@alignCast(navigables.takeNavigation(id) orelse return));
     // Handed to the traversal queue below, it is the queue's job's to end.
     var handed_over = false;
     defer if (!handed_over) record.destroy();
@@ -3950,6 +4010,22 @@ fn runCommit(context: ?*anyopaque) void {
     // Page.navigate before the commit's frameNavigated).
     reportReadyToCommit(record, response, if (response.is_network_error) .network_error else .document);
 
+    // The synchronous commit ([ruling blank1-1]) is taken only when the new
+    // document keeps the navigable's initial Window - same origin, no
+    // browsing context group switch - so no realm is replaced under a script
+    // that is running: the opener's that navigated, or the popup's own. The
+    // rest commit as any navigation does, from the queue below (decision D3:
+    // an opaque or other-origin popup is cross-origin to every script, which
+    // cannot tell when it committed). Chrome commits such a document with the
+    // initial document's origin (SynchronouslyCommitAboutBlankForBug778318's
+    // origin_to_commit); Firefox makes a new initial document for it
+    // (CompleteInitialAboutBlankLoad, principal mismatch or sandboxed).
+    const synchronous = mode == .synchronous and group_switch == null and
+        keepsInitialWindow(integration, if (record.final_sandboxing_flags.origin) Origin.createOpaque() else integration.responseOrigin(record.url, response));
+    // The document it commits stays the initial about:blank ([ruling
+    // blank1-1] M6): IFrameIntegration.next_document_initial_about_blank.
+    record.commit_as_initial_about_blank = synchronous;
+
     // Navigate step 23.9's completionSteps (lane nav2 F1): "Append session
     // history traversal steps to navigable's traversable navigable to
     // finalize a cross-document navigation". The rest of the commit is that
@@ -3957,8 +4033,12 @@ fn runCommit(context: ?*anyopaque) void {
     // record stays the navigable's ongoing navigation, in `navigations`.
     // Not a traversal's or a reload's population: that is the change job of
     // the apply running now ("apply the history step" 12.8), which waits for
-    // it - it commits here, as it always did.
-    if (record.traversal_entry == 0) if (integration.browsing_context) |bc| {
+    // it - it commits here, as it always did. Not the synchronous commit
+    // either: the browsers' commit it in their renderer or docshell, outside
+    // any session history queue (Chrome's browser process learns of it
+    // after, DidCommitNavigation) - it replaces the initial entry below
+    // (recordInHistory), the queue being empty (`commitsSynchronously`).
+    if (!synchronous and record.traversal_entry == 0) if (integration.browsing_context) |bc| {
         if (record.navigables.putNavigation(record.id, record)) |_| {
             record.committing = true;
             if (html_core.navigation.apply_history_step.finalizeCrossDocument(bc, integration.allocator, record.id)) {
@@ -3969,10 +4049,48 @@ fn runCommit(context: ?*anyopaque) void {
             _ = record.navigables.takeNavigation(record.id);
         } else |_| {}
     };
-    // A population, or no queue to append to (no memory): the commit goes on
-    // now - a navigation's lists its entry after the unload
-    // (recordInHistory), as before F1.
+    // A population, a synchronous commit, or no queue to append to (no
+    // memory): the commit goes on now - a navigation's lists its entry after
+    // the unload (recordInHistory), as before F1.
     commitAfterFinalize(integration, record, null);
+}
+
+/// Whether `record` - its response, about:blank's, just made - commits at
+/// once ([ruling blank1-1], GH #212; the stated deviation at startFetch).
+/// The browsers' conditions, mechanism by mechanism (golden rule 2):
+/// - the navigable's first navigation (`Navigation.first_navigation`):
+///   Chrome !had_started_any_navigation_ on its initial empty document,
+///   Firefox !mHasStartedLoadingOtherThanInitialBlankURI on an uncommitted
+///   initial document, WebKit !committedFirstRealDocumentLoad - an iframe's
+///   insertion and window.open's about:blank count in all three, an earlier
+///   navigation still in flight in Chrome and Firefox;
+/// - a URL that matches about:blank, query and fragment allowed: Firefox's
+///   NS_IsAboutBlankAllowQueryAndFragment, within Chrome's
+///   WillLoadUrlAsEmpty and WebKit's shouldInheritSecurityOriginFromOwner
+///   (about:srcdoc: Chrome and Firefox no; about:foo: Firefox and WebKit no);
+/// - any method: Firefox's and WebKit's checks have none; Chrome's alone
+///   requires GET (crbug.com/1210653) - decision D1;
+/// - a document's navigation, not the browser's (user involvement "browser
+///   UI"): Chrome's sync commit is its renderer's, and a browser-initiated
+///   navigation never takes it; nothing in a page can observe the
+///   difference, only a host - CDP, where Chrome is the reference (D2);
+/// - not a traversal's or a reload's population (they wait in their apply);
+/// - its navigable's active document still the initial about:blank, and its
+///   traversable's session history traversal queue empty: nothing is
+///   ordered before this commit there.
+fn commitsSynchronously(record: *const Navigation) bool {
+    if (!record.first_navigation or record.traversal_entry != 0 or record.browser_initiated) return false;
+    const response = if (record.response) |*r| r else return false;
+    if (response.is_network_error) return false;
+    const integration = record.integration;
+    if (!isOngoing(integration, record.id)) return false;
+    const document = activeDocumentOf(integration) orelse return false;
+    if (!document_lifecycle.isInitialAboutBlank(document)) return false;
+    const browsing_context = integration.browsing_context orelse return false;
+    if (browsing_context.getTop().traversal_queue) |queue| {
+        if (queue.running != null or queue.items.items.len > 0) return false;
+    }
+    return true;
 }
 
 /// html_core.navigation.observer: `record`'s response is decided - it will
@@ -4280,6 +4398,12 @@ fn commitAfterFinalize(integration: *IFrameIntegration, record: *Navigation, wai
     // Step 14: its referrer, the request's as main fetch left it.
     integration.setNextReferrer(response.referrer);
     defer integration.setNextReferrer(null);
+    // A synchronously committed first navigation's document stays the
+    // initial about:blank ([ruling blank1-1] M6): marked when it is made,
+    // before its parser - and its load, which fires at the parse's end -
+    // runs (createNavigationDocument).
+    integration.next_document_initial_about_blank = record.commit_as_initial_about_blank;
+    defer integration.next_document_initial_about_blank = false;
     // Step 17: the response's Refresh header.
     integration.setNextRefresh(if (response.headers) |h| h.get("refresh") else null);
     defer integration.setNextRefresh(null);
@@ -7642,6 +7766,7 @@ fn processIframeAttributes(element: *runtime.Instance, initial_insertion: bool) 
     // three browsers fire it (Document's lifecycleShowInitialAboutBlank,
     // the stated deviation).
     if (navigate_steps.matchesAboutBlank(url) and initial_insertion) {
+        settleInsertionAboutBlank(internal.integration, url);
         const initial = InitialAboutBlank.of(internal.integration);
         runIframeLoadEventSteps(element);
         initial.show();
@@ -7830,8 +7955,10 @@ fn lazyLoaded(integration: *IFrameIntegration) bool {
 /// src is absent, empty or does not parse, or null when two inclusive
 /// ancestor navigables already show it (step 3: no infinite nesting - see
 /// ancestorShows for the one level engines allow).
-/// Step 4 (URL and history update steps for about:blank?query) is not
-/// modelled. error.OutOfMemory when the URL cannot be made (`resolveSrc`).
+/// Step 4 (the URL and history update steps for about:blank?query on
+/// initial insertion) is its callers' (`settleInsertionAboutBlank`), where
+/// they test that case. error.OutOfMemory when the URL cannot be made
+/// (`resolveSrc`).
 fn sharedAttributeProcessingSteps(element: *runtime.Instance) error{OutOfMemory}!?[]const u8 {
     const src = interfaces.Element.call_getAttribute(element, runtime.DOMString.initInterned("src")) catch null;
     const value: []const u8 = if (src) |s| s.asSlice() else "";
@@ -7841,6 +7968,28 @@ fn sharedAttributeProcessingSteps(element: *runtime.Instance) error{OutOfMemory}
         return null;
     }
     return url;
+}
+
+/// HTML "shared attribute processing steps for iframe and frame elements"
+/// step 4, for a `url` that matches about:blank on initial insertion: "If
+/// url matches about:blank and initialInsertion is true, then perform the
+/// URL and history update steps given element's content navigable's active
+/// document and url" - about:blank?foo or #foo becomes the initial
+/// about:blank's URL; plain about:blank changes nothing. All three browsers
+/// show that URL at once (html/browsers/history/the-location-interface/
+/// location_search.html, .../initial-empty-document/
+/// load-event-iframe-element.html, wpt.fyi 5897dd7e32; [ruling blank1-1]
+/// D4). And the navigable's initial about:blank is settled: this was its
+/// first navigation, as each browser's own about:blank load at insertion is
+/// (IFrameIntegration.first_navigation_pending).
+fn settleInsertionAboutBlank(integration: *IFrameIntegration, url: []const u8) void {
+    integration.settleInitialAboutBlank();
+    if (std.mem.eql(u8, url, "about:blank")) return;
+    const browsing_context = integration.browsing_context orelse return;
+    const window: *runtime.Instance = @ptrCast(@alignCast(browsing_context.getActiveWindow() orelse return));
+    // History installs the steps when it is made (Window.open does the same).
+    if (!dom_module.history_traversal.isInstalled()) _ = interfaces.Window.get_history(window) catch {};
+    dom_module.history_traversal.urlAndHistoryUpdate(window, url, null, .replace);
 }
 
 /// Step 3: whether `url` would nest a document inside itself too deeply -
@@ -7914,6 +8063,7 @@ fn processFrameAttributes(element: *runtime.Instance, integration: *IFrameIntegr
     // delays its node document's load. Then its window's pageshow, as for
     // an iframe (processIframeAttributes step 2.3).
     if (navigate_steps.matchesAboutBlank(url) and initial_insertion) {
+        settleInsertionAboutBlank(integration, url);
         const initial = InitialAboutBlank.of(integration);
         dom_module.navigables.containerLoadEventSteps(element, integration);
         initial.show();
