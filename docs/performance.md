@@ -1016,6 +1016,94 @@ as both sides of the pair, so every row's true ratio is 1.000; the attributes an
 The user's ruling on these figures (2026-11-17) is the rule above: steady and peak stay the bar,
 and either reading may clear a row.
 
+### Targeted and adaptive pairs, Linux cost hosts, and the daily run of main
+
+**The user's decision** (2026-12-09 7:41 AM ET, "go" on the combined plan; lane costfast1, [ruling
+costfast1-1]): a lane's cost check is targeted and adaptive, it may run on the Linux servers, and one
+full Mac cost run of main a day is the net under it. Why: on the night of 2026-12-08 lanes waited 1 to
+1.5 hours for one of the two Mac cost hosts, and each window held a Mac for about 90 minutes (102
+workloads, 7 + 9 launches a side, three passes: 1,428 default records, 1,836 memory, 198 pressure),
+while one check in four found a real regression (lane stylerecalc1's `style.computed-read-toggle`
+1.300).
+
+**Which rows: the row map.** `tools/merge_gate_cost_rows.txt`, read by merge_gate at merge-base(tip,
+main) through `tools/cost_rows.zig`, replaces the hot-path list. Each line is `<path pattern> TAB
+<workload globs, or *> TAB why`. For each path the lane changed, the FIRST line it matches decides,
+so a specific line comes before a general one (`src/platform/kit/curl/**` before `**/*_build.zig`).
+The pair covers the union of the matched lines' globs plus a baseline - `overhead.empty`,
+`memory.idle-page`, `memory.page-growth` and `load.*`, about 7 seconds a launch - and a `*` line means
+the whole suite. The wide lines are the instrument (`tests/perf/**`, `tools/perf_bench/**`, the
+console's `tools/repl.zig`), the build's flags, the bindings, the engine adapter, the Browser and its
+event loop, the platform's core and allocators, `src/infra`, `src/base`, `src/hr_time` and the script
+side of `src/html`. A path no line matches needs no pair, as one off the hot-path list did. The map
+also requires a pair for areas the hot-path list left out (fetch, xhr, encoding, file, url, storage,
+csp, mimesniff, the curl, image, sqlite and compression kits, `src/html` outside the parser, the
+instrument): main kept them (2026-12-09), since a targeted pair costs minutes. `zig build test` holds
+every workload of the suite to a targeted line or the baseline (`perf_bench check-suite
+--cost-rows=`), so no row is measured only when a diff happens to touch a whole-suite path.
+`merge_gate --cost-plan --tip=<sha>` prints the window's `--only` and `--steps`; merge_gate accepts a
+window whose WINDOW `workloads=` line holds every workload the diff needs, or that ran the whole suite,
+with no `cost-waived only` ruling.
+
+**Which passes: the memory list.** `tools/merge_gate_memory_paths.txt`, read the same way, says when a
+pair runs the memory pass (and the pressure pass on demand): a changed path on its list (the
+instrument and build flags; the engine adapter, bindings, Browser and process; the allocators and
+arenas; `src/infra`, `src/base`; all of `src/dom`; the parser's tree construction; streams, fetch,
+file, xhr, encoding, structured clone, workers, storage; any file named like a cache, pool, arena,
+buffer, store or heap), or rule (b), the construction-change rule made mechanical: an added or removed
+line of Crane's own source (`src/`, not a test; `//` comments not counted) that names an allocation or
+ownership call (`alloc`, `create(`, `destroy(`, `dupe(`, `free(`, `ArrayList`, `HashMap`,
+`ensure*Capacity`, `Arena`, `.ref(`, `.unref(`, `node_holds`, `Persistent`, `Global<`, `make_unique`,
+`make_shared`). A pair whose diff matches neither runs the default pass alone (`--steps=D,C`). merge_gate
+refuses a memory-relevant pair with no memory pass unless main rules `cost-waived memory`; a lane that
+knows its change builds objects differently runs M anyway, and merge_gate accepts more than it asks.
+
+**How many launches: adaptive** (`perf_bench window --launches=adaptive`, the default;
+`--launches=full` keeps 7 + 9). Every page starts at 3 launches a side. After the pass, a page goes on
+to the full count - `perf_bench run --first-run=3 --only=<its pages>`, into `<pass>/more/`, each run
+ordered as it would be in one pass - when any of its rows is not yet clear (`cost.rowUnclear`):
+- time and instructions (default pass): the default pass's rule reads the 3 + 3 launches within (not
+  over, not cleared level against level), the launches of both sides form one level, the ratio is at
+  most 1.015 (half the bar), and all six launches lie within 5% of each other;
+- steady and peak (memory pass): the ratio is at most 1.015, on one level.
+
+A row over the bar at 3 launches is never clear: it goes on, so its ruling and rules (a) and (b) have
+their launches. The pressure pass keeps its count. The window log names every page that goes on and
+the row that sent it; in a shared window a page goes on when any member's row asks. merge_gate reads an
+adaptive window as it reads any other, and `cost` reads each row on the launches its page got.
+
+**Why this rule: the replay** (lane costfast1; the 91 cost windows under `wpt-results/lanes/` whose
+full 7 + 9 journals were kept, 27 of them over the bar). Each window was read again by the rule with
+only its first 3 launches a side, every page that rule extends given all its launches, and the rows
+over the bar compared with the full window's. Launch time is weighted by each page's launch length
+in lane conc1's B2 window on chat3:
+
+| Rule (a row is clear at 3 launches when...) | Windows whose over-bar rows change | Default pass time | Memory pass time |
+|---|---|---|---|
+| within, one level, ratio <= 1.015, launches within 5% (taken) | 0 of 91 | 82% | 49% |
+| the same, without the 5% guard | 1 (hardfix3: two time rows) | 70% | 49% |
+| within, one level | 3 | 58% | 46% |
+| within | 4 | 50% | 39% |
+| the taken rule, in steps 3, 5, 7 (9) | 0 | 81% | 47% |
+
+The window the 5% guard saves holds rows the full method reads OVER level against level with one
+launch a side on the low level, a level the first 3 launches never reach. A whole-suite pair took
+about 80 minutes; adaptive, about 50; one that needs no memory pass, about 25; a targeted one (lane
+dns1's curl change: the network rows and the baseline), a few minutes.
+
+**What a lane's check no longer sees, and what does.** A targeted pair does not measure rows outside
+its groups (a change of code layout moves unrelated micro rows: "A micro row is one build's layout"),
+and a Linux pair counts no instructions (lane snap1's `parser.dom-parser` read instructions 1.096
+with its time within the bar). Both are left to **the daily full run of main** on a Mac: on chat3.local
+at 4:00 AM ET (`tmp/remote/daily-cost.sh`, LaunchAgent `com.crane.daily-cost`; chat3's clock is US
+Eastern, and the nightly holds server1 and chat.local, never chat3) ONE window is queued in chat3's
+window queue - it preempts nothing - which fetches main from GitHub into its own clone, builds main's
+release console as the published consoles are built, and runs `perf_bench window --launches=full`, the
+whole suite and every pass, against the previous run's frozen main. `perf_bench daily-report` writes
+its REPORT.txt (the verdict, every row over the bar, the first-parent merges between the two mains)
+and one line the keeper relays into held-files.md: a note when the run is within the bar or main has
+not moved, an ALERT naming each row over the bar and the merges to bisect when it is not.
+
 ### The collected reading follows the critical memory-pressure notice
 
 **[ruling perf-2]** (the user, 2026-11-30, lane mempress1): rule (b)'s collected figure is read
@@ -1165,6 +1253,36 @@ level (glibc keeps freed memory in per-thread arenas: lane mem2). So `cost` says
 a pair that is one binary: on Linux, 7 launches a side do not read a 3% memory bar on these rows,
 and a Linux pair's memory verdict is evidence to weigh, not a gate. The bar is read on chat.local
 or chat3.local.
+
+**Lane cost pairs on Linux** (the user, 2026-12-09; lane costfast1, [ruling costfast1-1]). That
+measurement predates the arena cap (lane retain1: Crane caps glibc's arenas at 2 at process start, and
+the arenas' free tops were most of the Linux spread). A Linux pair now reads:
+- **the consoles**: both built on the server that times them, as the Macs' are, for the published
+  Linux console's CPU, `-Dcpu=baseline` (`repl.modes`: `target_cpu=x86_64`); BUILD_INFO's `host=` is
+  `hostname -s`. `perf_bench window` refuses a console built for the other OS's model;
+- **the memory pass's settings**: glibc has no deferred-reclamation ring and no magazines. What it
+  has in their place is a pair of thresholds it raises by itself as large blocks come and go - the mmap
+  threshold (a block above it is mapped, and unmapped at its free) and the trim threshold (the heap's
+  free top past it is given back) - so what a heap keeps depends on the blocks' history, not on what
+  Crane holds. The memory and pressure passes fix both at glibc's own initial value on both sides,
+  `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072:glibc.malloc.trim_threshold=131072`
+  (window.zig `TimingOs.memoryEnv`), as `MallocLargeCache=0 MallocMaxMagazines=1` do on macOS. Lane
+  mem2 measured these values removing a 13% Linux-only excess (lane wrap1 batch 3: 99.1 against
+  87.5 MB, then 87.8 against 87.1); their cost in time (`fetch.loopback-stream` x1.47) does not
+  matter, because the memory pass reads no time. The arenas need nothing: Crane caps them itself;
+- **what it cannot read**: instructions (not counted on Linux), so an instruction-only regression is
+  left to the daily full run of main on a Mac ("Targeted and adaptive pairs"); CPU in 10 ms ticks (not
+  judged); no kernel high-water mark, so the peak is the 50 ms sampler's;
+- **the bar**: the same 3% and the same rules (a) and (b), a Linux row compared only with the same
+  host's. A server joins `timing_hosts` only with an A/A of its own, as chat3 did: two copies of one
+  console, the whole suite, 7 + 9 launches, the settings above. It passes when no row is over the bar
+  and the mean |tip/base - 1| is within the Macs' (time .012, steady .005, peak .003). Where the
+  memory pass reads noisier than that, Linux pairs judge time, and a memory-relevant lane keeps its
+  memory pass on a Mac.
+
+`crane-pool.sh cost-host` names the Linux timing host whose window queue is shorter (`--os macos`, the
+Mac); a lane builds and freezes both consoles there and queues its window there. The Macs keep main's
+daily full run, the published rounds and the browser comparisons.
 
 ## Concurrent page loads: `perf_bench load`
 
