@@ -1683,10 +1683,11 @@ fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase
     // Document-wide, by what the change reaches (each a reason above):
     // a :has() whose argument can match above its anchor;
     if (features.has_opaque) return false;
-    // a Document's or a shadow root's children carry no flags (the
-    // matcher records on elements), and a use element's instances match
-    // another tree's sheets;
-    if (parent.node_type != NodeBase.ELEMENT_NODE) return false;
+    // a Document's children (a shadow root's are handled below, with every
+    // structural relation taken as read), and a use element's instances,
+    // which match another tree's sheets;
+    const shadow_root = parent.node_type == NodeBase.DOCUMENT_FRAGMENT_NODE and shadowHostOf(parent) != null;
+    if (parent.node_type != NodeBase.ELEMENT_NODE and !shadow_root) return false;
     if (inUseShadowTree(parent)) return false;
     // a shadow host's light children are assigned to slots;
     if (parent.is_shadow_host) return false;
@@ -1695,7 +1696,7 @@ fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase
     // assignment; a select's, an optgroup's, an option's or a datalist's
     // are the options and the button whose states and inheritance
     // (engine.isSelectButton) follow their order;
-    if (documentWideParent(parent_element)) return false;
+    if (!shadow_root and documentWideParent(parent_element)) return false;
     // the elements whose insertion or removal reaches a style outside the
     // selectors (`DocumentWide`);
     if (node.node_type == NodeBase.ELEMENT_NODE and subtreeIsDocumentWide(node)) return false;
@@ -1712,7 +1713,22 @@ fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase
     // ContainerNode::ChildrenChanged checks the ChildrenAffectedBy* flags
     // style recalc sets, none on an element never recalculated). The :has()
     // anchors above it and the text readers are still reached.
-    const flags: element_style.ElementStyle.Structure = if (element_style.existingOf(parent_element)) |state| state.structure else .{};
+    //
+    // A shadow root records no structure: the matcher records a child's
+    // structural reads on its parent element, and a shadow root is none
+    // (Blink records them on the ShadowRoot itself - SelectorChecker sets
+    // the ContainerNode's ChildrenAffectedBy* restyle flags on the
+    // parentNode, and ContainerNode::CheckForSiblingStyleChanges reads them
+    // for any container). Every structural relation of its children is
+    // taken as read: the cost is its children, not the document's elements.
+    const flags: element_style.ElementStyle.Structure = if (shadow_root) .{
+        .first_child = true,
+        .last_child = true,
+        .forward = true,
+        .backward = true,
+        .direct_adjacent = true,
+        .indirect_adjacent = true,
+    } else if (element_style.existingOf(parent_element)) |state| state.structure else .{};
     // The :has() anchors the change may reach: when an argument reads
     // positions or any element, or names something in the inserted or
     // removed subtree (Blink's StyleEngine::
