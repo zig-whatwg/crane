@@ -187,9 +187,11 @@ const Probe = struct {
         return self.arena.dupe(u8, cdp.stringAt(answer.value, "result.result.value") orelse "<none>");
     }
 
-    fn navigate(self: *Probe, path_and_host: []const u8) !void {
+    /// Navigate the page to `url_format` (its "{d}" the site's port) and
+    /// wait for the load.
+    fn navigate(self: *Probe, comptime url_format: []const u8) !void {
         _ = self.client.dropQueued("Page.loadEventFired");
-        const url = try std.fmt.allocPrint(self.arena, path_and_host, .{self.site.port()});
+        const url = try std.fmt.allocPrint(self.arena, url_format, .{self.site.port()});
         (try self.client.call("Page.navigate", try std.fmt.allocPrint(self.arena, "{{\"url\":{f}}}", .{std.json.fmt(url, .{})}), self.session)).deinit();
         (try self.client.waitEventOn("Page.loadEventFired", self.session)).deinit();
     }
@@ -543,6 +545,11 @@ const set_cases = [_]SetCase{
     .{ .label = "__Http- secure, not httpOnly", .params = "\"name\":\"__Http-x\",\"value\":\"v\",\"domain\":\"a.test\",\"secure\":true" },
     .{ .label = "__Http- secure and httpOnly", .params = "\"name\":\"__Http-x\",\"value\":\"v\",\"domain\":\"a.test\",\"secure\":true,\"httpOnly\":true" },
     .{ .label = "nameless, value __Host-", .params = "\"name\":\"\",\"value\":\"__Host-x\",\"domain\":\"a.test\"" },
+    .{ .label = "name empty, value with =", .params = "\"name\":\"\",\"value\":\"a=b\",\"domain\":\"a.test\"" },
+    .{ .label = "path with a space", .params = "\"domain\":\"a.test\",\"path\":\"/a b\"" },
+    .{ .label = "path with dot segments", .params = "\"domain\":\"a.test\",\"path\":\"/a/../b\"" },
+    .{ .label = "path with ?", .params = "\"domain\":\"a.test\",\"path\":\"/a?b\"" },
+    .{ .label = "domain with dot, not ascii", .params = "\"domain\":\".b\\u00fccher.test\"" },
     .{ .label = "name missing", .params = "\"value\":\"v\",\"domain\":\"a.test\"" },
     .{ .label = "an unknown field", .params = "\"domain\":\"a.test\",\"bogusField\":1" },
 };
@@ -660,6 +667,11 @@ const set_expected = [_]Line{
     .{ .crane = "__Http- secure, not httpOnly: " ++ sanitize },
     .{ .crane = "__Http- secure and httpOnly: success => __Http-x=v d=a.test p=/ e=-1 sz=9 httpOnly secure session pr=Medium sch=Secure port=443" },
     .{ .crane = "nameless, value __Host-: " ++ sanitize },
+    .{ .crane = "name empty, value with =: success => =a=b d=a.test p=/ e=-1 sz=3 session pr=Medium sch=NonSecure port=80" },
+    .{ .crane = "path with a space: success => n=v d=a.test p=/a%20b e=-1 sz=2 session pr=Medium sch=NonSecure port=80" },
+    .{ .crane = "path with dot segments: success => n=v d=a.test p=/b e=-1 sz=2 session pr=Medium sch=NonSecure port=80" },
+    .{ .crane = "path with ?: success => n=v d=a.test p=/a%3Fb e=-1 sz=2 session pr=Medium sch=NonSecure port=80" },
+    .{ .crane = "domain with dot, not ascii: success => n=v d=.xn--bcher-kva.test p=/ e=-1 sz=2 session pr=Medium sch=NonSecure port=80" },
     .{ .crane = "name missing: error -32602 Invalid parameters => []" },
     .{ .crane = "an unknown field: success => " ++ plain_cookie },
     .{ .crane = "expires in a day: success => n=v d=a.test p=/ e=+1440m sz=2 pr=Medium sch=NonSecure port=80" },

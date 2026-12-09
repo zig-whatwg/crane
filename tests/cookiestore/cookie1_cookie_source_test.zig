@@ -84,7 +84,8 @@ test "the source rule: a network cookie with Secure from http is from https, por
         .{ .name = "b", .source = http_81, .scheme = .secure, .port = 81 },
         .{ .name = "c", .source = script_80, .scheme = .non_secure, .port = 80 },
     }) |case| {
-        var parsed = (try cookiestore.http_integration.parseCookie(testing.allocator, try std.fmt.allocPrint(testing.allocator, "{s}=1; Secure", .{case.name}), "/")).?;
+        var line_buffer: [32]u8 = undefined;
+        var parsed = (try cookiestore.http_integration.parseCookie(testing.allocator, try std.fmt.bufPrint(&line_buffer, "{s}=1; Secure", .{case.name}), "/")).?;
         defer parsed.deinit();
         jar.lock();
         // is_secure as a trustworthy http origin's would be.
