@@ -381,6 +381,8 @@ const suite_configs = [_]struct { name: []const u8, config: SuiteConfig }{
     // docs/testing/test-variant-findings-2026-11-02.tsv).
     .{ .name = "tests-html", .config = .{ .batch = 1, .slow = &html_slow, .tsan_skip = &html_tsan_skip } },
     .{ .name = "tests-service_worker", .config = .{ .batch = 1 } },
+    // The WebDriver remote end's commands: every test starts a Browser.
+    .{ .name = "tests-webdriver", .config = .{ .batch = 1 } },
     .{ .name = "tests-websocket", .config = .{ .batch = 1 } },
     .{ .name = "src-browser", .config = .{ .batch = 1 } },
     .{ .name = "tests-browser", .config = .{ .batch = 1 } },
@@ -3875,6 +3877,23 @@ pub fn build(b: *std.Build) void {
     if (spec_filter == null or std.mem.eql(u8, spec_filter.?, "all") or std.mem.eql(u8, spec_filter.?, "webdriver")) {
         const webdriver_tests = b.addTest(.{ .root_module = testing_graph.webdriver });
         test_step.dependOn(&addSuiteRun(b, launch, webdriver_tests, "src-webdriver", null).step);
+
+        // tests/webdriver/: the remote end's commands (src/webdriver/
+        // remote_end.zig) run against a Browser on the test's own thread, as
+        // an in-process local end drives it (lane vendor1, GH #283).
+        // Engine-linked: each test starts a Browser.
+        const webdriver_test_imports = [_]std.Build.Module.Import{
+            .{ .name = "webdriver", .module = testing_graph.webdriver },
+            .{ .name = "browser", .module = testing_graph.browser },
+            .{ .name = "runtime", .module = testing_graph.runtime },
+            .{ .name = "engine", .module = testing_graph.engine },
+            .{ .name = "dom", .module = testing_graph.dom },
+            .{ .name = "interfaces", .module = testing_graph.interfaces },
+            .{ .name = "html", .module = testing_graph.html },
+        };
+        addTestFilesFromDir(b, test_step, "tests/webdriver", target, &webdriver_test_imports, true, test_selection) catch |err| {
+            std.debug.print("Warning: Failed to add webdriver test files: {}\n", .{err});
+        };
     }
 
     // The Chrome DevTools Protocol remote end (src/devtools; -Dcdp): its unit
@@ -9686,6 +9705,17 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     webdriver_mod.addImport("platform", platform_mod);
     // The WebAuthn extension commands (WebAuthn 11.3-11.10).
     webdriver_mod.addImport("credentials", credentials_mod);
+    // The remote end steps (src/webdriver/remote_end.zig), on the Browser's
+    // thread: element references and retrieval read the DOM through its
+    // generated interfaces, script runs through the engine protocol, and
+    // input goes through html's user input (lane vendor1, GH #283).
+    webdriver_mod.addImport("runtime", runtime_mod);
+    webdriver_mod.addImport("engine", engine_mod);
+    webdriver_mod.addImport("dom", dom_mod);
+    webdriver_mod.addImport("interfaces", interfaces_mod);
+    webdriver_mod.addImport("html", html_mod);
+    webdriver_mod.addImport("cookiestore", cookiestore_mod);
+    webdriver_mod.addImport("permissions", permissions_mod);
 
     // The Chrome DevTools Protocol remote end (src/devtools; -Dcdp). Off, its
     // root is src/devtools/unavailable.zig, which imports nothing: the
