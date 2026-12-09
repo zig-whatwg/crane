@@ -1,0 +1,100 @@
+# The cost rows a lane's change needs (lane costfast1, [ruling costfast1-1], the
+# user's decision of 2026-12-09: targeted and adaptive lane cost checks). It
+# replaces the hot-path list. Read by tools/merge_gate.zig at merge-base(tip,
+# main) - never from a lane's own tree - so a lane cannot narrow it in its
+# branch. main edits it; a lane only by grant. tools/cost_rows.zig reads it.
+#
+# One line per pattern: <path pattern> TAB <workload globs, comma-separated,
+# or *> TAB why. In a path pattern `**` is any run of characters with `/`,
+# `*` any run without, every other character itself; a workload glob's `*` is
+# any run of characters.
+#
+# For each changed path the FIRST line it matches decides, so a specific line
+# comes before a general one. A path that matches no line needs no cost pair
+# (as a path off the hot-path list did): src/devtools, src/webdriver,
+# src/credentials, src/webcrypto, src/intl, src/xml, src/urlpattern,
+# src/websocket, src/eventsource, src/fs, src/permissions, src/trusted_types,
+# src/console, src/debug.zig; tests/ outside tests/perf; docs; tools/ outside
+# the lines below.
+#
+# The pair must cover the union of the matched lines' globs plus the BASELINE
+# (overhead.empty, memory.idle-page, memory.page-growth, load.*: cost_rows.zig
+# `baseline`) - a `*` line means the whole suite. Whether it runs the memory
+# pass is tools/merge_gate_memory_paths.txt's question. Every workload of
+# tests/perf/suite.json is named by a line with globs or by the baseline
+# (`perf_bench check-suite --cost-rows=`, run by zig build test).
+#
+# ---- WIDE: the whole suite ----
+tests/perf/**	*	the instrument: the pages and harness every row reads
+tools/perf_bench/**	*	the instrument: the runner, the collector, the verdict (the window runs the tip's own)
+tools/repl.zig	*	the console the window times
+tools/window_common.zig	*	the window's checks
+# (curl's own line comes before the build-file lines: its build flags reach the network only)
+src/platform/kit/curl/**	fetch.*,xhr.*,images.*,streams.body-pipe-to	the network: loopback fetch, XHR, image loads
+build.zig	*	optimisation modes and flags
+build.zig.zon	*	dependencies
+**/*_build.zig	*	an adapter's or kit's build flags (V8's young generation, page pool, ...)
+**/*_build_protocol.zig	*	the build protocols
+src/webidl/**	*	the bindings and their codegen: every call from script, every wrapper made
+src/js_bindings/**	*	the binding registry
+src/runtime/**	*	the engine adapter: handles, wrappers, the heap, the event loop's engine side
+src/browser/**	*	the Browser, its tabs, event loop and timers: every page runs on it
+src/process/**	*	the process start
+src/base/**	*	invariants every module uses
+src/infra/**	*	strings, lists and maps every module builds with
+src/hr_time/**	*	performance.now(): every timed sample
+src/crane.zig	*	the library root
+src/root.zig	*	the module root
+src/main.zig	*	the entry point
+src/lib_exports.zig	*	the C API's exports
+src/platform/kit/posix/**	*	threads, clocks and the allocator's arenas (M_ARENA_MAX)
+src/platform/**/alloc*	*	the platform's allocators
+src/platform/**/*alloc*.zig	*	the platform's allocators
+src/platform/adapters/**	*	the OS adapters
+src/platform/*.zig	*	the platform protocol and its seams
+#
+# ---- TARGETED ----
+src/platform/kit/inflate/**	fetch.loopback-gzip,fetch.loopback-br	content codings
+src/platform/kit/brotli/**	fetch.loopback-gzip,fetch.loopback-br	content codings
+src/compression/**	fetch.loopback-gzip,fetch.loopback-br,streams.*	content codings, CompressionStream
+src/platform/kit/image_*/**	images.*	image decoding
+src/platform/kit/sqlite/**	storage.*	the persistent store
+src/platform/kit/memory_store/**	storage.*	the in-memory store
+src/platform/**	*	the rest of the platform kit: unknown reach
+src/fetch/**	fetch.*,xhr.*,images.*,streams.body-pipe-to,blob.*	fetch, bodies, blob: URLs
+src/xhr/**	xhr.*,fetch.*	XMLHttpRequest over fetch
+src/streams/**	streams.*,fetch.*,blob.*	streams; bodies; Blob.stream
+src/encoding/**	streams.pipe-through-decoder,fetch.*,blob.text-memory,xhr.*,parser.*,json.*	text decoding: bodies, documents
+src/file/**	blob.*,streams.blob-stream,streams.body-pipe-to,fetch.data-url-text	Blob, File, blob: URLs
+src/mimesniff/**	fetch.*,xhr.*,images.*	MIME types of responses
+src/url/**	url.*,fetch.*,xhr.*,frames.*	the URL parser: anchors, requests, navigations
+src/csp/**	fetch.*,xhr.*,frames.*	every request and navigation is checked
+src/referrer_policy/**	fetch.*,xhr.*	every request
+src/service_worker/**	fetch.*,xhr.*	fetch dispatch checks a controller
+src/storage/**	storage.*	localStorage, the stores
+src/cookiestore/**	storage.*	document.cookie, the jar
+src/dom/style/**	style.*,dom.*	the cascade, computed style, invalidation
+src/css/**	style.*,dom.*	parsing and the cascade
+src/selector/**	style.*,dom.*	selector matching: querySelector, matches, the cascade
+src/quirks/**	style.*,dom.*	quirks-mode selector and style rules
+src/dom/**	dom.*,style.*,events.*,observers.*,parser.*,frames.*,url.*,timers.*,memory.*	nodes, trees, attributes, events, observers
+src/html/parser/**	parser.*,dom.*,frames.*	the tokenizer and tree builder
+src/html/parser_*.zig	parser.*,dom.*,frames.*	the parser's DOM steps
+src/html/scripted_parser.zig	parser.*,dom.*	document.write
+src/html/dom_parser.zig	parser.*	DOMParser
+src/html/stream_html.zig	parser.*,dom.*	streamed HTML
+src/html/html_insertion.zig	parser.*,dom.*	innerHTML, insertAdjacentHTML
+src/html/serialization.zig	dom.*,parser.*	innerHTML's getter
+src/html/speculative_*.zig	parser.*	the preload scanner
+src/html/workers/**	workers.*	dedicated and shared workers
+src/html/worker_*.zig	workers.*	worker threads and hosts
+src/html/shared_worker_manager.zig	workers.*	shared workers
+src/html/web_storage/**	storage.*	localStorage
+src/html/structured_clone/**	blob.*,timers.*,workers.*	postMessage, MessageChannel, structuredClone
+src/html/navigation/**	frames.*	navigables, srcdoc, about:blank
+src/html/forms/**	style.*,dom.*	form controls: style.computed-read-form, focus-loop, inner-text
+src/html/focus*.zig	style.*	focusability reads style
+src/html/inner_text.zig	style.*	innerText
+src/html/dialog.zig	dom.dialog-modal	showModal, the top layer
+src/html/popover.zig	dom.dialog-modal	the top layer
+src/html/**	*	script execution, the window, the microtask checkpoint: every page

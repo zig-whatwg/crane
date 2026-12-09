@@ -1,0 +1,77 @@
+# The changes whose cost pair runs the MEMORY pass, and the pressure pass on
+# demand (lane costfast1, [ruling costfast1-1]). A pair whose diff matches
+# nothing here runs the default pass alone (perf_bench window --steps=D,C):
+# time and instructions. Read by tools/merge_gate.zig at merge-base(tip, main),
+# as tools/merge_gate_cost_rows.txt is; main edits it.
+#
+# Two kinds of line:
+#   <path pattern> TAB why   a changed path that matches it needs the memory
+#                            pass (`**` any run with `/`, `*` any run without);
+#   @<call> TAB why          rule (b), the construction-change rule made
+#                            mechanical: any other changed file of Crane's own
+#                            source (src/, not a test) whose added or removed
+#                            code - `//` comments not counted - names the call.
+#
+# The instrument and the build's flags.
+tests/perf/**	the pages and harness every memory figure reads
+tools/perf_bench/**	the runner, the collector, the verdict
+tools/repl.zig	the console the window times
+build.zig	optimisation modes and flags
+build.zig.zon	dependencies
+**/*_build.zig	an adapter's or kit's build flags (V8's young generation, page pool, ...)
+**/*_build_protocol.zig	the build protocols
+# Wrappers, handles, the heap, GC integration.
+src/runtime/**	the engine adapter: wrappers, handles, the heap, collection
+src/webidl/**	the bindings: every wrapper made
+src/js_bindings/**	the binding registry
+src/browser/**	memory release, pressure, tabs, profiles
+src/process/**	the process start
+# Allocators and arenas.
+src/platform/**/alloc*	the platform's allocators
+src/platform/**/*alloc*.zig	the platform's allocators
+src/platform/memory.zig	the platform's memory
+src/platform/kit/posix/**	the allocator's arenas (M_ARENA_MAX), threads
+# The containers every module builds with.
+src/infra/**	lists, maps, strings
+src/base/**	invariants
+# Construction: nodes, attributes, style storage, trees.
+src/dom/**	node, attribute and style storage
+src/html/parser/**	tree construction
+src/html/parser_*.zig	tree construction
+src/html/html_insertion.zig	fragments
+# Bodies, chunks and bytes.
+src/streams/**	chunks and queues
+src/fetch/**	bodies
+src/file/**	blob bytes
+src/xhr/**	responses
+src/encoding/**	decode buffers
+src/html/structured_clone/**	clones
+src/html/workers/**	worker heaps
+src/html/worker_*.zig	worker heaps
+src/storage/**	stores
+src/cookiestore/**	the jar
+# Caches, pools, arenas, buffers, stores, heaps wherever they are.
+**/*cache*.zig	a cache
+**/*pool*.zig	a pool
+**/*arena*.zig	an arena
+**/*buffer*.zig	a buffer
+**/*store*.zig	a store
+**/*heap*.zig	a heap
+# Rule (b): allocation and ownership calls.
+@alloc	an allocation (alloc, allocator, allocPrint, realloc)
+@create(	an object made
+@destroy(	an object freed
+@dupe(	a copy made
+@free(	memory freed
+@ArrayList	a growing list
+@HashMap	a growing map
+@ensureTotalCapacity	capacity reserved
+@ensureUnusedCapacity	capacity reserved
+@Arena	an arena
+@.ref(	a reference taken
+@.unref(	a reference dropped
+@node_holds	a node held for script
+@Persistent	a V8 handle kept
+@Global<	a V8 handle kept
+@make_unique	a C++ object made
+@make_shared	a C++ object made

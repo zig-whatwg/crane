@@ -34,9 +34,25 @@ pub const baseline = [_][]const u8{ "overhead.empty", "memory.idle-page", "memor
 /// `pattern` against `s`: `**` is any run of characters, `/` included; `*`
 /// any run without `/`; every other character is itself.
 pub fn globMatch(pattern: []const u8, s: []const u8) bool {
-    _ = pattern;
-    _ = s;
-    return false;
+    if (pattern.len == 0) return s.len == 0;
+    if (mem.startsWith(u8, pattern, "**")) {
+        const rest = pattern[2..];
+        // "**/" also matches no directory at all.
+        if (mem.startsWith(u8, rest, "/") and globMatch(rest[1..], s)) return true;
+        var i: usize = 0;
+        while (i <= s.len) : (i += 1) if (globMatch(rest, s[i..])) return true;
+        return false;
+    }
+    if (pattern[0] == '*') {
+        var i: usize = 0;
+        while (i <= s.len) : (i += 1) {
+            if (globMatch(pattern[1..], s[i..])) return true;
+            if (i < s.len and s[i] == '/') return false;
+        }
+        return false;
+    }
+    if (s.len == 0 or s[0] != pattern[0]) return false;
+    return globMatch(pattern[1..], s[1..]);
 }
 
 /// One line of the row map.
@@ -56,16 +72,42 @@ pub const Map = struct { lines: []const Line };
 pub const Problem = struct { line_no: usize = 0, text: []const u8 = "" };
 
 pub fn parseMap(arena: Allocator, text: []const u8, problem: *Problem) (Allocator.Error || error{BadLine})!Map {
-    _ = arena;
-    _ = text;
-    _ = problem;
-    return .{ .lines = &.{} };
+    var lines: std.ArrayList(Line) = .empty;
+    var it = mem.splitScalar(u8, text, '\n');
+    var n: usize = 0;
+    while (it.next()) |raw| {
+        n += 1;
+        const l = mem.trimEnd(u8, raw, " \r");
+        if (l.len == 0 or l[0] == '#') continue;
+        var fields = mem.splitScalar(u8, l, '\t');
+        const pattern = mem.trim(u8, fields.next().?, " ");
+        const globs_text = mem.trim(u8, fields.next() orelse "", " ");
+        const why = mem.trim(u8, fields.rest(), " ");
+        if (pattern.len == 0 or globs_text.len == 0) {
+            problem.* = .{ .line_no = n, .text = "not <path pattern> TAB <workload globs, or *> TAB why" };
+            return error.BadLine;
+        }
+        var globs: std.ArrayList([]const u8) = .empty;
+        const wide = mem.eql(u8, globs_text, "*");
+        if (!wide) {
+            var g = mem.splitScalar(u8, globs_text, ',');
+            while (g.next()) |one| {
+                const t = mem.trim(u8, one, " ");
+                if (t.len == 0 or mem.eql(u8, t, "*")) {
+                    problem.* = .{ .line_no = n, .text = "an empty workload glob, or * beside others (the whole suite is a line's only glob)" };
+                    return error.BadLine;
+                }
+                try globs.append(arena, t);
+            }
+        }
+        try lines.append(arena, .{ .line_no = n, .pattern = pattern, .globs = globs.items, .wide = wide, .why = why });
+    }
+    return .{ .lines = lines.items };
 }
 
 /// The first line of `map` that `path` matches.
 pub fn firstMatch(map: Map, path: []const u8) ?*const Line {
-    _ = map;
-    _ = path;
+    for (map.lines) |*l| if (globMatch(l.pattern, path)) return l;
     return null;
 }
 
@@ -87,10 +129,23 @@ pub const Plan = struct {
 };
 
 pub fn plan(arena: Allocator, map: Map, paths: []const []const u8) Allocator.Error!Plan {
-    _ = arena;
-    _ = map;
-    _ = paths;
-    return .{ .hits = &.{}, .whole = false, .globs = &.{} };
+    var hits: std.ArrayList(Hit) = .empty;
+    var globs: std.ArrayList([]const u8) = .empty;
+    var whole = false;
+    for (paths) |p| {
+        const line = firstMatch(map, p) orelse continue;
+        try hits.append(arena, .{ .path = p, .line = line });
+        if (line.wide) whole = true;
+        for (line.globs) |g| try appendNew(arena, &globs, g);
+    }
+    if (whole) globs.clearRetainingCapacity();
+    if (hits.items.len > 0 and !whole) for (baseline) |g| try appendNew(arena, &globs, g);
+    return .{ .hits = hits.items, .whole = whole, .globs = globs.items };
+}
+
+fn appendNew(arena: Allocator, list: *std.ArrayList([]const u8), item: []const u8) Allocator.Error!void {
+    for (list.items) |x| if (mem.eql(u8, x, item)) return;
+    try list.append(arena, item);
 }
 
 /// One entry of the memory list: a path pattern, or (`call`) a call a diff
@@ -103,29 +158,53 @@ pub const MemoryList = struct {
 };
 
 pub fn parseMemory(arena: Allocator, text: []const u8, problem: *Problem) (Allocator.Error || error{BadLine})!MemoryList {
-    _ = arena;
-    _ = text;
-    _ = problem;
-    return .{ .patterns = &.{}, .calls = &.{} };
+    var patterns: std.ArrayList(Entry) = .empty;
+    var calls: std.ArrayList(Entry) = .empty;
+    var it = mem.splitScalar(u8, text, '\n');
+    var n: usize = 0;
+    while (it.next()) |raw| {
+        n += 1;
+        const l = mem.trimEnd(u8, raw, " \r");
+        if (l.len == 0 or l[0] == '#') continue;
+        const tab = mem.indexOfScalar(u8, l, '\t');
+        const head = mem.trim(u8, if (tab) |t| l[0..t] else l, " ");
+        const why = if (tab) |t| mem.trim(u8, l[t + 1 ..], " ") else "";
+        if (head.len > 0 and head[0] == '@') {
+            if (head.len == 1) {
+                problem.* = .{ .line_no = n, .text = "an empty call: @<text> TAB why" };
+                return error.BadLine;
+            }
+            try calls.append(arena, .{ .line_no = n, .text = head[1..], .why = why });
+        } else if (head.len > 0) {
+            try patterns.append(arena, .{ .line_no = n, .text = head, .why = why });
+        } else {
+            problem.* = .{ .line_no = n, .text = "not <path pattern> TAB why, or @<call> TAB why" };
+            return error.BadLine;
+        }
+    }
+    return .{ .patterns = patterns.items, .calls = calls.items };
 }
 
 /// The memory list's first pattern `path` matches.
 pub fn memoryPattern(list: MemoryList, path: []const u8) ?*const Entry {
-    _ = list;
-    _ = path;
+    for (list.patterns) |*e| if (globMatch(e.text, path)) return e;
     return null;
 }
 
 /// Whether rule (b) reads `path`'s diff: a file of Crane's own source, not a
 /// test.
 pub fn callRuleReads(path: []const u8) bool {
-    _ = path;
+    if (!mem.startsWith(u8, path, "src/")) return false;
+    if (mem.endsWith(u8, path, "_test.zig")) return false;
+    for ([_][]const u8{ ".zig", ".cpp", ".cc", ".c", ".h", ".hpp", ".mm" }) |ext| if (mem.endsWith(u8, path, ext)) return true;
     return false;
 }
 
 /// A line of code without its `//` comment (Zig's and C++'s line comments).
 pub fn codeOf(line: []const u8) []const u8 {
-    return line;
+    // A `//` inside a string literal cuts the line there too: such a line can
+    // only lose a call after the string, never gain one.
+    return if (mem.indexOf(u8, line, "//")) |at| line[0..at] else line;
 }
 
 /// The first added or removed line of a unified diff whose code names one of
@@ -133,8 +212,15 @@ pub fn codeOf(line: []const u8) []const u8 {
 pub const CallHit = struct { line: []const u8, entry: *const Entry };
 
 pub fn callInDiff(list: MemoryList, diff: []const u8) ?CallHit {
-    _ = list;
-    _ = diff;
+    var it = mem.splitScalar(u8, diff, '\n');
+    while (it.next()) |raw| {
+        const l = mem.trimEnd(u8, raw, "\r");
+        if (l.len == 0 or (l[0] != '+' and l[0] != '-')) continue;
+        // The file headers, not lines of code.
+        if (mem.startsWith(u8, l, "+++") or mem.startsWith(u8, l, "---")) continue;
+        const code = codeOf(l[1..]);
+        for (list.calls) |*e| if (mem.indexOf(u8, code, e.text) != null) return .{ .line = l, .entry = e };
+    }
     return null;
 }
 
@@ -143,50 +229,63 @@ pub const Page = struct { page: []const u8, workloads: []const []const u8 };
 
 /// suite.json's pages (crane-perf-suite/1; other fields ignored).
 pub fn parseSuite(arena: Allocator, json: []const u8) ![]const Page {
-    _ = arena;
-    _ = json;
-    return &.{};
+    const Suite = struct { pages: []const Page };
+    const s = try std.json.parseFromSliceLeaky(Suite, arena, json, .{ .ignore_unknown_fields = true });
+    return s.pages;
 }
 
 /// Whether `workload` is one `p` needs.
 pub fn needsWorkload(p: Plan, workload: []const u8) bool {
-    _ = p;
-    _ = workload;
+    if (!p.required()) return false;
+    if (p.whole) return true;
+    for (p.globs) |g| if (globMatch(g, workload)) return true;
     return false;
 }
 
 /// The suite's workloads `p` needs, in the suite's order.
 pub fn requiredWorkloads(arena: Allocator, p: Plan, pages: []const Page) Allocator.Error![]const []const u8 {
-    _ = arena;
-    _ = p;
-    _ = pages;
-    return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    for (pages) |page| for (page.workloads) |w| if (needsWorkload(p, w)) try out.append(arena, w);
+    return out.items;
 }
 
 /// The pages that hold a workload `p` needs, in the suite's order: what the
 /// window runs (`--only`, comma-separated; every page when `p.whole`).
 pub fn pagesFor(arena: Allocator, p: Plan, pages: []const Page) Allocator.Error![]const []const u8 {
-    _ = arena;
-    _ = p;
-    _ = pages;
-    return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    for (pages) |page| for (page.workloads) |w| if (needsWorkload(p, w)) {
+        try out.append(arena, page.page);
+        break;
+    };
+    return out.items;
 }
 
 /// Of `required`, the workloads `measured` lacks.
 pub fn missing(arena: Allocator, required: []const []const u8, measured: []const []const u8) Allocator.Error![]const []const u8 {
-    _ = arena;
-    _ = required;
-    _ = measured;
-    return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    outer: for (required) |w| {
+        for (measured) |m| if (mem.eql(u8, m, w)) continue :outer;
+        try out.append(arena, w);
+    }
+    return out.items;
 }
 
 /// The suite's workloads that no targeted line (one with globs) and no
 /// baseline glob names: rows only a whole-suite pair would ever measure.
 pub fn unreached(arena: Allocator, map: Map, pages: []const Page) Allocator.Error![]const []const u8 {
-    _ = arena;
-    _ = map;
-    _ = pages;
-    return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    for (pages) |page| for (page.workloads) |w| if (!namedByTargeted(map, w)) try out.append(arena, w);
+    return out.items;
+}
+
+/// Whether a targeted line's glob or the baseline's names `workload`.
+fn namedByTargeted(map: Map, workload: []const u8) bool {
+    for (map.lines) |l| {
+        if (l.wide) continue;
+        for (l.globs) |g| if (globMatch(g, workload)) return true;
+    }
+    for (baseline) |g| if (globMatch(g, workload)) return true;
+    return false;
 }
 
 // ---------------------------------------------------------------------------
