@@ -117,39 +117,6 @@ tmp/remote/crane-pool.sh queue-wait server1 maj1-l   # follows the log; exits wi
   held-files.md shows it in place of the command.
 - **The command runs in the foreground until its work is done**, so never use `&` without `wait`. The window
   ends when the command exits.
-- **A WPT window does not wait for lane builds on a Linux host** (the user, 2026-12-09 8:02 AM ET: "go 1+2"; lane
-  drain1). On server1, 149 window starts had spent 4,487 minutes draining, about 60% of it waiting for lane build
-  slots. Now an `ab` window and a lane `sweep` window take lane builds and the CI job beside them at
-  CPUWeight=idle, and so does a `short` window queued with `--builds-beside`.
-  - Every crane-remote job on a Linux host runs in the user manager's build slice, `app.slice/app-cranebuild.slice`.
-    Every window runs in a scope of its own under `app.slice`.
-  - At the drain, the keeper sets the slice to CPUWeight=idle, leaves its builds out of the drain and their CPU out
-    of the load gate, and places new builds beside the window (never the window's own mirror's). At the window's
-    end it sets the slice back.
-  - The idle weight is honoured only between sibling cgroups. A window left in its ssh session scope shared the CPU
-    with "idle" builds at equal weight (drain1's probe: 70%/30%; as siblings: 99.7%/0.3%), and so did the CI runner
-    from #13 until this change.
-  - At most two builds run beside a window (`WQ_BESIDE_MAX` in the host's `~/crane-measure.conf`), because the
-    measurement ran two. More in the slice hold the drain, and no more are admitted while the window runs.
-  - A build is slower beside a window: it gets only the CPU the window leaves.
-  - These still drain exactly as before, the CI job included: a `cost` window (on every host: a timed pair never
-    shares the CPU), a plain `short` window, a generation sweep (its command names `gen-sweep.sh` or
-    `crane-frozen/`: the site's numbers; pass `--exclusive` too), any window queued with `--exclusive`, every
-    window on a Mac, and any host where the slice cannot be set idle. A build that could not join the slice
-    holds the drain as before.
-  - Measured before it was installed: see the lesson
-    [a cgroup's idle weight yields only to its siblings](../lessons/workflow-a-cgroups-idle-weight-yields-only-to-its-siblings.md).
-- **A release dry run takes whichever hosts are free** (the same decision): `crane-pool.sh dryrun <mirror>
-  --commit <full sha> [--est <min>] [--note '<text>'] [--script <file>]`.
-  - It queues the dry run as a short window on the Linux pool host where a window queued now starts first. Only
-    hosts that can build the release count: the release root, the Sentry files, the Linux V8 archives,
-    llvm-objcopy 21 and the arm64 emulator. When no host can, it refuses and says what each lacks.
-  - At its start, `crane_release` builds the macOS targets on the free Mac among the pool's macOS hosts
-    (`CRANE_MAC_HOSTS`). "Free" means ready, held by no nightly or other dry run, and with the running window that
-    ends first. It holds only those two hosts.
-  - The default script, `tmp/remote/release-dryrun.sh`, fetches the commit, builds the tool from it and runs
-    `crane_release nightly --dry-run --commit=<sha>`. A lane's own `--script` gets the sha as `$1`.
-  - The nightly keeps its hosts (server1, chat.local), its timer and the CI runner.
 - **Builds are not starved between windows.** Before each drain, the keeper opens a BUILD GAP when build jobs
   were already waiting for that host (`crane-remote.sh` records which hosts each waiting job could take). The
   host stays open until those jobs have their slots, for at most 15 minutes (`WQ_BUILD_GAP_MAX_MIN`). Then the

@@ -35,25 +35,6 @@ A change to these asset names or layouts is a change to the installer too. On a 
 
 `crane_release nightly --dry-run [--commit=<sha>]` builds, checks and uploads debug files exactly as the nightly does, and publishes nothing. It is dated like the nightly of its day, so it keeps its local assets under `~/crane-release-assets/builds/dryrun/` and `symbols/dryrun/`, which each dry run empties first, never in the nightly's `builds/<tag>/` or `symbols/<tag>/` (`tools/release/package.zig` `localDirs`). It holds the window queues of the hosts it builds on as the nightly does, but under its own name, `nightly-dryrun`, with the reason `dryrun/<tag>: a dry run builds here (nothing is published)` and a 4-hour lease (`tools/release/nightly_hold.zig`): it runs outside the systemd unit, so no ExecStopPost releases its holds if it dies, and a lease it outlives is not renewed - the hold lapses and the keeper raises an ALERT. The nightly's and a dry run's holds never release each other. 3a's dry run on 2026-12-07 moved its files over that night's `builds/nightly-2026-12-07` and `symbols/nightly-2026-12-07`: those local copies are the dry run's (commit 30e293db3), not the published nightly's, whose GitHub assets are intact.
 
-## Dry runs take whichever hosts are free
-
-The user decided this on 2026-12-09 ("go 1+2"; lane drain1). Before, a dry run held server1 and chat.local. On 12-09, snap1's dry run waited about 5 hours behind the nightly and other windows.
-
-- **The Linux host.** `crane-pool.sh dryrun <mirror> --commit <full sha>` queues the dry run as a short window on the Linux pool host where a window queued now starts first, by its keeper's `crane-wq.sh waits`.
-  - Only a host that can build the release counts: the release root, the three Sentry files and sentry-cli, the Linux V8 archives, llvm-objcopy 21 and the arm64 emulator. When none can, the command refuses and says what each host lacks.
-  - The window runs `tmp/remote/release-dryrun.sh <sha>`, which builds the tool from the commit into `~/crane-release-assets/tool-dryrun` and runs it.
-- **The Mac.** With `CRANE_MAC_HOSTS` set (the pool's macOS hosts, which `dryrun` passes), `nightly --dry-run` probes each Mac at its start: the release root writable, the pinned Zig, `sentry-dsn`, both macOS V8 archives, a C compiler, and its window queue's `waits`.
-  - It builds the macOS targets on the ready Mac that no nightly or other dry run holds and whose running window ends first. A tie goes away from the nightly's own Mac.
-  - Queued windows do not count: the dry run's hold stops any drain there, so its builds wait only for the running window.
-  - When no Mac can take it, the dry run stops at once and names each Mac's reason (`tools/release/nightly_hold.zig` `chooseMac`).
-  - It holds only those two hosts, under `nightly-dryrun`.
-- **The nightly is unchanged.** It keeps server1, chat.local (`CRANE_MAC_HOST`), its timer and the CI runner, and it ignores `CRANE_MAC_HOSTS`.
-- **A dry run prepares the release root as the nightly does.** It makes the `zig-lib` and `v8` links and the caches (`tools/release/targets.zig` `prepareRoot`). Until 2026-12-09 a dry run only named them, so the first dry run on a fresh root would have found neither.
-- **The hosts that can take one**, set up on 2026-12-09:
-  - Linux: server1, and server2 (root made `/opt/crane`; its Sentry files and sentry-cli were copied from server1, host to host, mode 0600).
-  - macOS: chat.local, and chat3 (root made `/opt/crane`; its V8 archives and `sentry-dsn` were copied from chat.local).
-  - A new host needs the same: the release root `sudo install -d -o $USER /opt/crane`, then the files above.
-
 ## No build machine's path in a published file
 
 Every target is built under the release root (`/opt/crane`: the checkout, Zig's lib directory and the caches, `tools/release/targets.zig` `Root`), so the paths its DWARF records (comp_dir, the line table's directories) and its C sources' `__FILE__` strings name `/opt/crane/...`; Sentry shows them in every symbolicated frame, and the `-symbols` asset is public. `build-target` scans every file of each asset - the program, its symbols, the library - for the build machine's home, its user name and the pool's own directory names (`tools/release/scan.zig` `forbidden`), and refuses an asset that holds one; `crane_release scan <asset>...` runs the same scan by hand. The 2026-12-08 dry run's 12 assets held none, and its crash reports showed `/opt/crane/src/tools/crane.zig`. A build from a home directory, outside the flow, names that home in every frame.
