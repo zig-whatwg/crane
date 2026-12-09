@@ -6138,6 +6138,9 @@ pub fn build(b: *std.Build) void {
             .{ .name = "window_common", .module = b.createModule(.{ .root_source_file = b.path("tools/window_common.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
             // The bounded fatal path (lane infra1, queue 254).
             .{ .name = "crash_handler", .module = b.createModule(.{ .root_source_file = b.path("tools/crash_handler.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
+            // The cost-row map and the memory list (lane costfast1), shared
+            // with merge_gate.
+            .{ .name = "cost_rows", .module = b.createModule(.{ .root_source_file = b.path("tools/cost_rows.zig"), .target = b.graph.host, .optimize = .ReleaseSafe }) },
         },
     });
     const perf_bench_exe = b.addExecutable(.{ .name = "perf_bench", .root_module = perf_bench_module });
@@ -6151,7 +6154,11 @@ pub fn build(b: *std.Build) void {
     // suite lists declared by its page and none declared but unlisted.
     const perf_suite_check = b.addRunArtifact(perf_bench_exe);
     perf_suite_check.setCwd(b.path("."));
-    perf_suite_check.addArgs(&.{ "check-suite", "--suite=tests/perf/suite.json", "--root=tests/perf" });
+    // And every workload named by the cost-row map's targeted lines or its
+    // baseline, and the memory list parsed (lane costfast1).
+    perf_suite_check.addArgs(&.{ "check-suite", "--suite=tests/perf/suite.json", "--root=tests/perf", "--cost-rows=tools/merge_gate_cost_rows.txt", "--memory-paths=tools/merge_gate_memory_paths.txt" });
+    perf_suite_check.addFileInput(b.path("tools/merge_gate_cost_rows.txt"));
+    perf_suite_check.addFileInput(b.path("tools/merge_gate_memory_paths.txt"));
     perf_suite_check.has_side_effects = true;
     test_step.dependOn(&perf_suite_check.step);
     // The memory-per-element pages are a suite of their own (one case per
@@ -6740,6 +6747,17 @@ pub fn build(b: *std.Build) void {
     const merge_gate_tests_run = addSuiteRun(b, launch, merge_gate_tests, "tools-merge_gate", null);
     test_step.dependOn(&merge_gate_tests_run.step);
     b.step("test-merge-gate", "Run tools/merge_gate.zig's own tests").dependOn(&merge_gate_tests_run.step);
+    // The rows and passes a lane's cost pair needs (tools/cost_rows.zig, lane
+    // costfast1): merge_gate derives them, perf_bench checks the suite against
+    // the map. A suite of its own, rooted at the file, so test-verify takes it.
+    const cost_rows_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/cost_rows.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) });
+    const cost_rows_tests_run = addSuiteRun(b, launch, cost_rows_tests, "tools-cost_rows", null);
+    test_step.dependOn(&cost_rows_tests_run.step);
+    b.step("test-cost-rows", "Run tools/cost_rows.zig's own tests").dependOn(&cost_rows_tests_run.step);
     // tools/stdout_stream.zig, which many tools import by path, in a suite
     // of its own: tools/ holds many suites' roots, and test-verify takes a
     // file there from the one rooted at it.
