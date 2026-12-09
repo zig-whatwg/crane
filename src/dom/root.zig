@@ -182,6 +182,8 @@ pub const agent_hosts = @import("agent_hosts.zig");
 pub const browser_object_lists = @import("browser_object_lists.zig");
 /// The CookieStores that hear their Browser's cookie jar, on any thread.
 pub const cookie_change_listeners = @import("cookie_change_listeners.zig");
+/// The storage event across the Browsers of a Profile (lane conc1 B3).
+pub const storage_events = @import("storage_events.zig");
 /// A Browser's developer console: where its realms' console output and
 /// unhandled exceptions and rejections go when its host shows one.
 pub const developer_console = @import("developer_console.zig");

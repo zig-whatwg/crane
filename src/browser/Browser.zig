@@ -534,6 +534,14 @@ pub const Browser = struct {
         // go before the jar they hear.)
         const cookie_jar = try scope.of(cookiestore.CookieJar);
         (try scope.of(@import("dom").cookie_change_listeners.CookieChangeListeners)).hearJar(cookie_jar);
+        // A Browser made with a Profile hears the other Browsers' changes to
+        // its shared local storage, for the storage event (lane conc1 B3;
+        // dom.storage_events): on its window thread, through its loop's
+        // sink, from before any realm can change the storage until its end.
+        if (config.profile != null) {
+            const user_agent_storage = try scope.of(@import("storage").UserAgentStorage);
+            if (user_agent_storage.shared) (try scope.of(@import("dom").storage_events.Relay)).hearIn(user_agent_storage, scope, event_loop.taskSink());
+        }
         // The Browser's network: its connections, its TLS options, its
         // WebSocket gate - every request of its realms carries it.
         try (try scope.of(@import("fetch").network.NetworkContext)).configure(.{
@@ -561,8 +569,10 @@ pub const Browser = struct {
         if (scope.existing(@import("html").platform_state.PlatformState)) |state| {
             if (state.browser) |browser_platform| {
                 // IndexedDB keeps its databases in the platform's stores in
-                // both modes (approved 8:44 PM ET).
-                try @import("profile_stores.zig").attachPlatform(scope, browser_platform);
+                // both modes (approved 8:44 PM ET) - a Profile's in its
+                // store platform, which Profile.create attached (lane conc1
+                // B3).
+                if (config.profile == null) try @import("profile_stores.zig").attachPlatform(scope, browser_platform);
                 if (config.profile_dir) |profile_dir| try @import("profile_stores.zig").attach(scope, browser_platform, event_loop, profile_dir);
             }
         }
@@ -698,8 +708,11 @@ pub const Browser = struct {
 
         // Cleanup event loop. Platform events stop becoming its tasks first:
         // the platform's observers post until the platform state ends,
-        // below, and a post from now on finds no loop.
+        // below, and a post from now on finds no loop. So do the other
+        // Browsers' storage changes (lane conc1 B3): the relay stops hearing
+        // its Profile's storage before the loop's sink goes.
         if (@import("platform_events.zig").of(self.scope)) |platform_events| platform_events.detach();
+        if (self.scope.existing(@import("dom").storage_events.Relay)) |relay| relay.stop();
         if (self.event_loop) |event_loop| {
             event_loop.deinit();
             self.allocator.destroy(event_loop);
