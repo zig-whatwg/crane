@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>clipboard-apis/ - Crane WPT Results</title>
+<meta name="description" content="Crane&#39;s web-platform-tests results for one directory of the WPT tree: its subtest numbers, every subdirectory, and every test file in it with its subtests and failure messages.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#15171a" media="(prefers-color-scheme: dark)">
+<link rel="preload" href="../fonts/source-serif-4-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/public-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site.css">
+<link rel="icon" href="data:,">
+<script src="../site.js" defer></script>
+</head>
+<body>
+<div class="frame">
+<main class="doc" id="main">
+<header class="head head-page">
+<nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="../">Crane WPT results</a></li><li aria-current="page"><code>clipboard-<wbr>apis/</code></li></ol></nav>
+<h1 class="page-title"><span class="secno">7</span><code>clipboard-<wbr>apis/</code></h1>
+<div class="figures" role="group" aria-label="clipboard-apis/">
+<p class="figures-main"><span class="fg-pass">177</span><span class="fg-of"> / 198</span> <span class="fg-label">WPT subtests passing</span></p>
+<dl class="figures-counts"><div class="fail"><dt>Failed</dt><dd>21</dd></div><div><dt>Timed out</dt><dd>0</dd></div><div><dt>Not run</dt><dd>0</dd></div><div><dt>Test files</dt><dd>32</dd></div><div><dt>Blocking files</dt><dd>0</dd></div></dl>
+</div>
+<p class="figures-ref"><span class="ref-name">Chrome</span> <span class="quiet">none reported</span> WPT subtests passing on the same files, <span class="quiet">none blocking</span>, <span class="quiet">32 without a result</span></p>
+</header>
+<div class="boxes">
+<aside class="box conf" aria-label="Conformance of clipboard-apis/">
+<div class="box-head"><h3 class="box-title">Conformance</h3><span class="box-sub">32 files</span></div>
+<div class="conf-body">
+<div class="meter" role="img" aria-label="25 clean, 3 with failures, 0 blocking, 0 with no subtests, 0 not run, 4 exempt, of 32 files"><span class="m-clean" style="width:78.125%"></span><span class="m-partial" style="width:9.375%"></span><span class="m-exempt" style="width:12.500%"></span></div>
+<dl><div><dt><span class="key key-clean"></span>Clean</dt><dd>25</dd></div><div><dt><span class="key key-partial"></span>With failures</dt><dd>3</dd></div><div><dt><span class="key key-blocking"></span>Blocking</dt><dd>0</dd></div><div><dt><span class="key key-exempt"></span>Exempt</dt><dd>4</dd></div></dl>
+</div>
+</aside>
+<div class="box tests">
+<div class="box-head"><h2 class="box-title">Tests</h2><span class="box-sub">4 directories, 17 test files here</span></div>
+<table class="listing listing-dirs has-ref">
+<thead><tr><th scope="col">Directory</th><th scope="col" class="n">Subtests passing</th><th scope="col" class="n">Chrome</th><th scope="col" class="n">Test files</th><th scope="col">Standing</th></tr></thead>
+<tbody>
+<tr><th scope="row"><a href="../clipboard-apis/detached-iframe/"><span class="dir-no">7.1</span><code>detached-<wbr>iframe/</code></a></th><td class="n" data-v="4" data-of="6"><b>4</b> / 6</td><td class="n"><span class="quiet">&mdash;</span></td><td class="n" data-v="6">6</td><td data-v="0"><span class="tally"><span class="quiet">none blocking</span><span class="mini" aria-hidden="true"><span class="m-clean" style="width:66.667%"></span><span class="m-exempt" style="width:33.333%"></span></span></span></td></tr>
+<tr><th scope="row"><a href="../clipboard-apis/events/"><span class="dir-no">7.2</span><code>events/</code></a></th><td class="n" data-v="1" data-of="1"><b>1</b> / 1</td><td class="n"><span class="quiet">&mdash;</span></td><td class="n" data-v="1">1</td><td data-v="0"><span class="tally"><span class="quiet">none blocking</span><span class="mini" aria-hidden="true"><span class="m-clean" style="width:100.000%"></span></span></span></td></tr>
+<tr><th scope="row"><a href="../clipboard-apis/permissions/"><span class="dir-no">7.3</span><code>permissions/</code></a></th><td class="n" data-v="3" data-of="4"><b>3</b> / 4</td><td class="n"><span class="quiet">&mdash;</span></td><td class="n" data-v="4">4</td><td data-v="0"><span class="tally"><span class="quiet">none blocking</span><span class="mini" aria-hidden="true"><span class="m-clean" style="width:75.000%"></span><span class="m-exempt" style="width:25.000%"></span></span></span></td></tr>
+<tr><th scope="row"><a href="../clipboard-apis/text-write-read/"><span class="dir-no">7.4</span><code>text-<wbr>write-<wbr>read/</code></a></th><td class="n" data-v="11" data-of="11"><b>11</b> / 11</td><td class="n"><span class="quiet">&mdash;</span></td><td class="n" data-v="4">4</td><td data-v="0"><span class="tally"><span class="quiet">none blocking</span><span class="mini" aria-hidden="true"><span class="m-clean" style="width:100.000%"></span></span></span></td></tr>
+</tbody>
+</table>
+<div class="tf-list has-ref">
+<p class="tf-hint">Each test file opens in place to its subtests, and each subtest that did not pass to its message.</p>
+<div class="tf-head"><span>Test file</span><span>Subtests passing</span><span>Chrome</span><span>Failed</span><span>Standing</span></div>
+<details class="tf" id="async-clipboard-read-unsanitized-null.https.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>async-<wbr>clipboard-<wbr>read-<wbr>unsanitized-<wbr>null.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/async-clipboard-read-unsanitized-null.https.html"><code>clipboard-<wbr>apis/<wbr>async-<wbr>clipboard-<wbr>read-<wbr>unsanitized-<wbr>null.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>unsanitized: null should reject with TypeError</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="async-html-script-removal.https.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>async-<wbr>html-<wbr>script-<wbr>removal.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/async-html-script-removal.https.html"><code>clipboard-<wbr>apis/<wbr>async-<wbr>html-<wbr>script-<wbr>removal.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Verify write and read clipboard with scripts removed given text/html. The string &quot;&lt;script&gt;const a = 5;&lt;/script&gt;&quot; has been removed.</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="async-navigator-clipboard-basics.https.html" data-gate="partial" data-pass="16" data-of="17" data-failed="1"><summary><span class="tf-name"><code>async-<wbr>navigator-<wbr>clipboard-<wbr>basics.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>16</b> / 17<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">1</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/async-navigator-clipboard-basics.https.html"><code>clipboard-<wbr>apis/<wbr>async-<wbr>navigator-<wbr>clipboard-<wbr>basics.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<ol class="subtests">
+<li class="sub s-fail" id="s-af83f4ce2846"><details><summary><span class="mark">FAIL</span><span class="sub-name">navigator.clipboard.write(image/png DOMString) fails</span></summary><pre class="msg">promise_rejects_js: function &quot;function() { throw e; }&quot; threw object &quot;DataError: The image could not be decoded.&quot; (&quot;DataError&quot;) expected instance of function &quot;function TypeError() { [native code] }&quot; (&quot;TypeError&quot;)</pre></details><a class="self" href="#s-af83f4ce2846" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>16 passing subtests</summary><ol class="pass-list"><li>navigator.clipboard exists</li><li>navigator.clipboard.write([text/plain ClipboardItem]) succeeds</li><li>navigator.clipboard.write([&gt;1 ClipboardItems]) fails (not implemented)</li><li>navigator.clipboard.write() fails (expect [ClipboardItem])</li><li>navigator.clipboard.write(null) fails (expect [ClipboardItem])</li><li>navigator.clipboard.write(DOMString) fails (expect [ClipboardItem])</li><li>navigator.clipboard.write(Blob) fails (expect [ClipboardItem])</li><li>navigator.clipboard.writeText(DOMString) succeeds</li><li>navigator.clipboard.writeText() fails (expect DOMString)</li><li>navigator.clipboard.write({string : DOMString}) succeeds</li><li>navigator.clipboard.write({string : image/png Blob}) succeeds</li><li>navigator.clipboard.write([text + png] succeeds</li><li>navigator.clipboard.read() succeeds</li><li>navigator.clipboard.readText() succeeds</li><li>navigator.clipboard.write(Promise&lt;Blob&gt;) succeeds</li><li>navigator.clipboard.write(Promise&lt;Blob&gt;s) succeeds</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="async-navigator-clipboard-read-resource-load.https.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>async-<wbr>navigator-<wbr>clipboard-<wbr>read-<wbr>resource-<wbr>load.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/async-navigator-clipboard-read-resource-load.https.html"><code>clipboard-<wbr>apis/<wbr>async-<wbr>navigator-<wbr>clipboard-<wbr>read-<wbr>resource-<wbr>load.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Async Clipboard.read() should not trigger resource loading</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="async-navigator-clipboard-read-sanitize.https.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>async-<wbr>navigator-<wbr>clipboard-<wbr>read-<wbr>sanitize.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/async-navigator-clipboard-read-sanitize.https.html"><code>clipboard-<wbr>apis/<wbr>async-<wbr>navigator-<wbr>clipboard-<wbr>read-<wbr>sanitize.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Async Clipboard.read() should sanitize text/html</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="async-navigator-clipboard-write-domstring.https.html" data-gate="clean" data-pass="8" data-of="8" data-failed="0"><summary><span class="tf-name"><code>async-<wbr>navigator-<wbr>clipboard-<wbr>write-<wbr>domstring.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>8</b> / 8<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/async-navigator-clipboard-write-domstring.https.html"><code>clipboard-<wbr>apis/<wbr>async-<wbr>navigator-<wbr>clipboard-<wbr>write-<wbr>domstring.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>8 passing subtests</summary><ol class="pass-list"><li>navigator.clipboard exists</li><li>navigator.clipboard.write(DOMString) succeeds</li><li>navigator.clipboard.write(Promise&lt;DOMString&gt;) succeeds</li><li>navigator.clipboard.write(Promise&lt;DOMString&gt;) with utf-16 string succeeds</li><li>navigator.clipboard.write(web_custom_format) succeeds</li><li>validate GetType(type) on a constructed ClipboardItem returns Blob</li><li>write non-Latin characters with DOMString and verify getType returns a Blob with the same string</li><li>write non-Latin characters with DOMString and verify readText returns the same string</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="async-promise-write-blobs-read-blobs.https.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>async-<wbr>promise-<wbr>write-<wbr>blobs-<wbr>read-<wbr>blobs.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/async-promise-write-blobs-read-blobs.https.html"><code>clipboard-<wbr>apis/<wbr>async-<wbr>promise-<wbr>write-<wbr>blobs-<wbr>read-<wbr>blobs.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Verify write and read clipboard (multiple types) with promise to Blobs</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="async-write-blobs-read-blobs.https.html" data-gate="clean" data-pass="2" data-of="2" data-failed="0"><summary><span class="tf-name"><code>async-<wbr>write-<wbr>blobs-<wbr>read-<wbr>blobs.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>2</b> / 2<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/async-write-blobs-read-blobs.https.html"><code>clipboard-<wbr>apis/<wbr>async-<wbr>write-<wbr>blobs-<wbr>read-<wbr>blobs.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>2 passing subtests</summary><ol class="pass-list"><li>Verify write and read clipboard (multiple types)</li><li>navigator.clipboard.read() does not crash if clipboard data has null values</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="async-write-html-read-html.https.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>async-<wbr>write-<wbr>html-<wbr>read-<wbr>html.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/async-write-html-read-html.https.html"><code>clipboard-<wbr>apis/<wbr>async-<wbr>write-<wbr>html-<wbr>read-<wbr>html.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Verify read and write of some text/html content</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="async-write-image-read-image.https.html" data-gate="clean" data-pass="2" data-of="2" data-failed="0"><summary><span class="tf-name"><code>async-<wbr>write-<wbr>image-<wbr>read-<wbr>image.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>2</b> / 2<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/async-write-image-read-image.https.html"><code>clipboard-<wbr>apis/<wbr>async-<wbr>write-<wbr>image-<wbr>read-<wbr>image.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>2 passing subtests</summary><ol class="pass-list"><li>Verify write and read clipboard [image/png Blob]</li><li>Verify write error on malformed data [image/png ClipboardItem]</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="clipboard-copy-selection-line-break.https.html" data-gate="partial" data-pass="19" data-of="32" data-failed="13"><summary><span class="tf-name"><code>clipboard-<wbr>copy-<wbr>selection-<wbr>line-<wbr>break.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>19</b> / 32<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">13</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/clipboard-copy-selection-line-break.https.html"><code>clipboard-<wbr>apis/<wbr>clipboard-<wbr>copy-<wbr>selection-<wbr>line-<wbr>break.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<h3 class="run-head"><code>/clipboard-apis/clipboard-copy-selection-line-break.https.html?1-10</code> <span class="gate">OK</span> <span class="fcount"><b>6</b> / 10</span></h3>
+<ol class="subtests">
+<li class="sub s-fail" id="s-387c9f1ccdde"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\r&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\rSecond&quot; but got &quot;First Second&quot;</pre></details><a class="self" href="#s-387c9f1ccdde" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-df920d73e959"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\r\r&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\r\rSecond&quot; but got &quot;First  Second&quot;</pre></details><a class="self" href="#s-df920d73e959" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-72341e72c763"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\r\n&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\r\nSecond&quot; but got &quot;First \nSecond&quot;</pre></details><a class="self" href="#s-72341e72c763" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-9c771d55bef4"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\n\r&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\n\rSecond&quot; but got &quot;First\n Second&quot;</pre></details><a class="self" href="#s-9c771d55bef4" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>6 passing subtests</summary><ol class="pass-list"><li>test paragraph text with line breaks: &quot;\r&quot;</li><li>test preformatted text with line breaks: &quot;\n&quot;</li><li>test paragraph text with line breaks: &quot;\n&quot;</li><li>test paragraph text with line breaks: &quot;\r\r&quot;</li><li>test paragraph text with line breaks: &quot;\r\n&quot;</li><li>test paragraph text with line breaks: &quot;\n\r&quot;</li></ol></details>
+</div>
+<div class="run">
+<h3 class="run-head"><code>/clipboard-apis/clipboard-copy-selection-line-break.https.html?11-20</code> <span class="gate">OK</span> <span class="fcount"><b>6</b> / 10</span></h3>
+<ol class="subtests">
+<li class="sub s-fail" id="s-6cb7fb36b6b2"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\r\r\r&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\r\r\rSecond&quot; but got &quot;First   Second&quot;</pre></details><a class="self" href="#s-6cb7fb36b6b2" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-fe21bdb5e488"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\r\r\n&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\r\r\nSecond&quot; but got &quot;First  \nSecond&quot;</pre></details><a class="self" href="#s-fe21bdb5e488" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-783dbbc2bda9"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\r\n\r&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\r\n\rSecond&quot; but got &quot;First \n Second&quot;</pre></details><a class="self" href="#s-783dbbc2bda9" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-f7c115329c4d"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\r\n\n&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\r\n\nSecond&quot; but got &quot;First \n\nSecond&quot;</pre></details><a class="self" href="#s-f7c115329c4d" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>6 passing subtests</summary><ol class="pass-list"><li>test preformatted text with line breaks: &quot;\n\n&quot;</li><li>test paragraph text with line breaks: &quot;\n\n&quot;</li><li>test paragraph text with line breaks: &quot;\r\r\r&quot;</li><li>test paragraph text with line breaks: &quot;\r\r\n&quot;</li><li>test paragraph text with line breaks: &quot;\r\n\r&quot;</li><li>test paragraph text with line breaks: &quot;\r\n\n&quot;</li></ol></details>
+</div>
+<div class="run">
+<h3 class="run-head"><code>/clipboard-apis/clipboard-copy-selection-line-break.https.html?21-30</code> <span class="gate">OK</span> <span class="fcount"><b>6</b> / 10</span></h3>
+<ol class="subtests">
+<li class="sub s-fail" id="s-b5b4a5ec108d"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\n\r\r&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\n\r\rSecond&quot; but got &quot;First\n  Second&quot;</pre></details><a class="self" href="#s-b5b4a5ec108d" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-ec72332cae23"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\n\r\n&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\n\r\nSecond&quot; but got &quot;First\n \nSecond&quot;</pre></details><a class="self" href="#s-ec72332cae23" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-37f2fd304ec8"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\n\n\r&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\n\n\rSecond&quot; but got &quot;First\n\n Second&quot;</pre></details><a class="self" href="#s-37f2fd304ec8" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-454f6e66ab2f"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\r \n&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\r \nSecond&quot; but got &quot;First  \nSecond&quot;</pre></details><a class="self" href="#s-454f6e66ab2f" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>6 passing subtests</summary><ol class="pass-list"><li>test paragraph text with line breaks: &quot;\n\r\r&quot;</li><li>test paragraph text with line breaks: &quot;\n\r\n&quot;</li><li>test paragraph text with line breaks: &quot;\n\n\r&quot;</li><li>test preformatted text with line breaks: &quot;\n\n\n&quot;</li><li>test paragraph text with line breaks: &quot;\n\n\n&quot;</li><li>test paragraph text with line breaks: &quot;\r \n&quot;</li></ol></details>
+</div>
+<div class="run">
+<h3 class="run-head"><code>/clipboard-apis/clipboard-copy-selection-line-break.https.html?31-last</code> <span class="gate">OK</span> <span class="fcount"><b>1</b> / 2</span></h3>
+<ol class="subtests">
+<li class="sub s-fail" id="s-a3d5266f2afb"><details><summary><span class="mark">FAIL</span><span class="sub-name">test preformatted text with line breaks: &quot;\n \r&quot;</span></summary><pre class="msg">assert_equals: Check result from DataTransfer in paste event expected &quot;First\n \rSecond&quot; but got &quot;First\n  Second&quot;</pre></details><a class="self" href="#s-a3d5266f2afb" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>test paragraph text with line breaks: &quot;\n \r&quot;</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="clipboard-events-synthetic.html" data-gate="clean" data-pass="9" data-of="9" data-failed="0"><summary><span class="tf-name"><code>clipboard-<wbr>events-<wbr>synthetic.<wbr>html</code></span><span class="tf-n"><b>9</b> / 9<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/clipboard-events-synthetic.html"><code>clipboard-<wbr>apis/<wbr>clipboard-<wbr>events-<wbr>synthetic.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>9 passing subtests</summary><ol class="pass-list"><li>Unspecified synthetic copy event should not be composed.</li><li>Synthetic copy event can be explicitly composed.</li><li>Synthetic copy event can be explicitly uncomposed.</li><li>Unspecified synthetic cut event should not be composed.</li><li>Synthetic cut event can be explicitly composed.</li><li>Synthetic cut event can be explicitly uncomposed.</li><li>Unspecified synthetic paste event should not be composed.</li><li>Synthetic paste event can be explicitly composed.</li><li>Synthetic paste event can be explicitly uncomposed.</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="clipboard-item.https.html" data-gate="exempt" data-pass="33" data-of="35" data-failed="2"><summary><span class="tf-name"><code>clipboard-<wbr>item.<wbr>https.<wbr>html</code></span><span class="tf-n"><b>33</b> / 35<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">2</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-exempt">Exempt</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-exempt">Exempt</span> <span class="quiet">runner status <code>ERROR</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/clipboard-item.https.html"><code>clipboard-<wbr>apis/<wbr>clipboard-<wbr>item.<wbr>https.<wbr>html</code></a></dd></div>
+</dl>
+<div class="note" role="note"><p class="note-label">Exempt from the 0.1 gate: Crane follows the browser majority</p>
+<p>Crane keeps a ClipboardItem key that is no MIME type and answers getType() of one with NotFoundError, as Chrome and Safari do (Blink clipboard_item.cc Create/getType, WebKit ClipboardItem.cpp create): it fails the same 2 constructor subtests (&quot;ClipboardItem() fails with invalid type string&quot;, &quot;... invalid web custom format&quot;: assert_throws_js did not throw) and its harness ends ERROR at the same unhandled getType rejection (NotFoundError, expected TypeError); only Firefox throws the spec&#39;s TypeError. Crane passes supports(text/uri-list) and supports(image/svg+xml), which the newer spec added (w3c/clipboard-apis #192, #216) and Safari and Chrome ship one each - so its 33/35 equals no single browser&#39;s</p>
+<dl class="evidence"><div><dt>Crane matches</dt><dd>none - the spec (see the ruling)</dd></div><div><dt>Chrome</dt><dd>wpt.fyi run 4786307730243584: 32/35 (Chrome 157, 2358bd4835; ERROR; also fails supports(text/uri-list))</dd></div><div><dt>Firefox</dt><dd>wpt.fyi run 4877168468033536: 25/35 (Firefox 160, 2358bd4835; ERROR; no web custom formats, no supports() of the optional types)</dd></div><div><dt>Safari</dt><dd>wpt.fyi run 6479119966273536: 30/35 (Safari 27.2, 2358bd4835; ERROR; also fails supports(image/svg+xml) and the web custom formats)</dd></div><div><dt>Ruling</dt><dd>the integrator&#39;s ruling [ruling clip1-1] R10 and R9, 2026-12-05 2:47 AM ET, lane clip1: golden rule 2 mechanism by mechanism - the majority (Chrome, Safari) for the key that is no MIME type, the newer spec (#192/#216, shipped by Safari and Chrome) for supports()</dd></div><div><dt>Revisit</dt><dd>when Chrome, Firefox or Safari changes its result on a newer aligned wpt.fyi run, or Crane&#39;s result moves</dd></div></dl>
+</div>
+<div class="harness"><p class="harness-label">Harness message</p><pre class="msg">Unhandled rejection: promise_rejects_js: getType(DOMString type) should reject with TypeError for invalid type function &quot;function() { throw e; }&quot; threw object &quot;NotFoundError: The type was not found&quot; (&quot;NotFoundError&quot;) expected instance of fu</pre></div>
+<div class="run">
+<h3 class="run-head"><code>/clipboard-apis/clipboard-item.https.html</code> <span class="gate g-block">ERROR</span> <span class="fcount"><b>33</b> / 35</span></h3>
+<pre class="msg harness-msg">Unhandled rejection: promise_rejects_js: getType(DOMString type) should reject with TypeError for invalid type function &quot;function() { throw e; }&quot; threw object &quot;NotFoundError: The type was not found&quot; (&quot;NotFoundError&quot;) expected instance of function &quot;function TypeError() { [native code] }&quot; (&quot;TypeError&quot;)</pre>
+<ol class="subtests">
+<li class="sub s-fail" id="s-c7bc96ead202"><details><summary><span class="mark">FAIL</span><span class="sub-name">ClipboardItem() fails with invalid type string</span></summary><pre class="msg">assert_throws_js: function &quot;() =&gt; {new ClipboardItem({&quot;not a/real type&quot;: blob2});}&quot; did not throw</pre></details><a class="self" href="#s-c7bc96ead202" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-1137c7aa934c"><details><summary><span class="mark">FAIL</span><span class="sub-name">ClipboardItem() fails with invalid web custom format</span></summary><pre class="msg">assert_throws_js: function &quot;() =&gt; {new ClipboardItem({&quot;web notarealtype&quot;: blob3});}&quot; did not throw</pre></details><a class="self" href="#s-1137c7aa934c" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>33 passing subtests</summary><ol class="pass-list"><li>ClipboardItem() succeeds with valid type strings</li><li>ClipboardItem() succeeds with multiple valid type strings</li><li>ClipboardItem() succeeds with empty options</li><li>ClipboardItem({}) fails with empty dictionary input</li><li>ClipboardItem(Blob) fails</li><li>ClipboardItem() fails with null input</li><li>ClipboardItem() fails with no input</li><li>types() returns correct values</li><li>getType(DOMString valid type) succeeds with correct output</li><li>getType(DOMString unsupported type) succeeds with correct output</li><li>getType(DOMString web custom format type) succeeds with correct output</li><li>getType(DOMString type) rejects correctly when querying for missing type</li><li>getType(DOMString valid type) converts DOMString to Blob</li><li>getType(DOMString unsupported type) converts DOMString to Blob</li><li>getType(DOMString web custom format type) converts DOMString to Blob</li><li>supports(text/plain) returns true</li><li>supports(text/html) returns true</li><li>supports(image/png) returns true</li><li>supports(text/uri-list) returns true</li><li>supports(image/svg+xml) returns true</li><li>supports(web foo/bar) returns true</li><li>supports(web text/html) returns true</li><li>supports(text/plain;foo=1) returns false</li><li>supports(web foo/bar;foo=1) returns false</li><li>supports(web ) returns false</li><li>supports(web) returns false</li><li>supports(web foo) returns false</li><li>supports(foo/bar) returns false</li><li>supports(weB text/html) returns false</li><li>supports( web text/html) returns false</li><li>supports(not a/real type) returns false</li><li>supports() returns false</li><li>supports( ) returns false</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="data-transfer-file-list-change-reference-updates.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>data-<wbr>transfer-<wbr>file-<wbr>list-<wbr>change-<wbr>reference-<wbr>updates.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/data-transfer-file-list-change-reference-updates.html"><code>clipboard-<wbr>apis/<wbr>data-<wbr>transfer-<wbr>file-<wbr>list-<wbr>change-<wbr>reference-<wbr>updates.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>expect changed contents</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="dataTransfer-clearData.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>dataTransfer-<wbr>clearData.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/dataTransfer-clearData.html"><code>clipboard-<wbr>apis/<wbr>dataTransfer-<wbr>clearData.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>Clear data from dataTransfer</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="drag-multiple-urls.html" data-gate="clean" data-pass="1" data-of="1" data-failed="0"><summary><span class="tf-name"><code>drag-<wbr>multiple-<wbr>urls.<wbr>html</code></span><span class="tf-n"><b>1</b> / 1<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="quiet">0</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-clean">Clean</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-clean">Clean</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/drag-multiple-urls.html"><code>clipboard-<wbr>apis/<wbr>drag-<wbr>multiple-<wbr>urls.<wbr>html</code></a></dd></div>
+</dl>
+<div class="run">
+<details class="passing"><summary>1 passing subtest</summary><ol class="pass-list"><li>text/uri-list with multiple URLs should be parsed correctly</li></ol></details>
+</div>
+</div>
+</details>
+<details class="tf" id="idlharness.https.window.js" data-gate="partial" data-pass="60" data-of="62" data-failed="2"><summary><span class="tf-name"><code>idlharness.<wbr>https.<wbr>window.<wbr>js</code></span><span class="tf-n"><b>60</b> / 62<span class="tf-lbl"> passing</span></span><span class="tf-ref"><span class="tf-lbl">Chrome </span><span class="quiet">&mdash;</span></span><span class="tf-fail"><span class="fail">2</span><span class="tf-lbl"> failed</span></span><span class="tf-gate"><span class="gate gate-partial">With failures</span></span></summary>
+<div class="tf-body">
+<dl class="file-meta">
+<div><dt>Standing</dt><dd><span class="gate gate-partial">With failures</span> <span class="quiet">runner status <code>OK</code></span></dd></div>
+<div><dt>Chrome</dt><dd><span class="quiet">no result in the reference run</span></dd></div>
+<div><dt>Test source</dt><dd><a href="https://github.com/web-platform-tests/wpt/blob/2358bd48357992d5f3f9d6aaa2040aa018aaa093/clipboard-apis/idlharness.https.window.js"><code>clipboard-<wbr>apis/<wbr>idlharness.<wbr>https.<wbr>window.<wbr>js</code></a></dd></div>
+</dl>
+<div class="run">
+<ol class="subtests">
+<li class="sub s-fail" id="s-d3300daf7bcd"><details><summary><span class="mark">FAIL</span><span class="sub-name">ClipboardChangeEvent interface: attribute types</span></summary><pre class="msg">assert_true: The prototype object must have a property &quot;types&quot; expected true got false</pre></details><a class="self" href="#s-d3300daf7bcd" aria-label="Link to this subtest">&para;</a></li>
+<li class="sub s-fail" id="s-58f2423420c3"><details><summary><span class="mark">FAIL</span><span class="sub-name">ClipboardChangeEvent interface: attribute changeId</span></summary><pre class="msg">assert_true: The prototype object must have a property &quot;changeId&quot; expected true got false</pre></details><a class="self" href="#s-58f2423420c3" aria-label="Link to this subtest">&para;</a></li>
+</ol>
+<details class="passing"><summary>60 passing subtests</summary><ol class="pass-list"><li>idl_test setup</li><li>idl_test validation</li><li>Partial interface Navigator: original interface defined</li><li>Partial interface Navigator: member names are unique</li><li>Partial interface Navigator[2]: member names are unique</li><li>Partial interface mixin NavigatorID: member names are unique</li><li>Navigator includes NavigatorID: member names are unique</li><li>Navigator includes NavigatorLanguage: member names are unique</li><li>Navigator includes NavigatorOnLine: member names are unique</li><li>Navigator includes NavigatorContentUtils: member names are unique</li><li>Navigator includes NavigatorCookies: member names are unique</li><li>Navigator includes NavigatorPlugins: member names are unique</li><li>Navigator includes NavigatorConcurrentHardware: member names are unique</li><li>ClipboardEvent interface: existence and properties of interface object</li><li>ClipboardEvent interface object length</li><li>ClipboardEvent interface object name</li><li>ClipboardEvent interface: existence and properties of interface prototype object</li><li>ClipboardEvent interface: existence and properties of interface prototype object&#39;s &quot;constructor&quot; property</li><li>ClipboardEvent interface: existence and properties of interface prototype object&#39;s @@unscopables property</li><li>ClipboardEvent interface: attribute clipboardData</li><li>ClipboardEvent must be primary interface of new ClipboardEvent(&quot;x&quot;)</li><li>Stringification of new ClipboardEvent(&quot;x&quot;)</li><li>ClipboardEvent interface: new ClipboardEvent(&quot;x&quot;) must inherit property &quot;clipboardData&quot; with the proper type</li><li>ClipboardChangeEvent interface: existence and properties of interface object</li><li>ClipboardChangeEvent interface object length</li><li>ClipboardChangeEvent interface object name</li><li>ClipboardChangeEvent interface: existence and properties of interface prototype object</li><li>ClipboardChangeEvent interface: existence and properties of interface prototype object&#39;s &quot;constructor&quot; property</li><li>ClipboardChangeEvent interface: existence and properties of interface prototype object&#39;s @@unscopables property</li><li>ClipboardItem interface: existence and properties of interface object</li><li>ClipboardItem interface object length</li><li>ClipboardItem interface object name</li><li>ClipboardItem interface: existence and properties of interface prototype object</li><li>ClipboardItem interface: existence and properties of interface prototype object&#39;s &quot;constructor&quot; property</li><li>ClipboardItem interface: existence and properties of interface prototype object&#39;s @@unscopables property</li><li>ClipboardItem interface: attribute presentationStyle</li><li>ClipboardItem interface: attribute types</li><li>ClipboardItem interface: operation getType(DOMString)</li><li>ClipboardItem interface: operation supports(DOMString)</li><li>Clipboard interface: existence and properties of interface object</li><li>Clipboard interface object length</li><li>Clipboard interface object name</li><li>Clipboard interface: existence and properties of interface prototype object</li><li>Clipboard interface: existence and properties of interface prototype object&#39;s &quot;constructor&quot; property</li><li>Clipboard interface: existence and properties of interface prototype object&#39;s @@unscopables property</li><li>Clipboard interface: operation read(optional ClipboardUnsanitizedFormats)</li><li>Clipboard interface: operation readText()</li><li>Clipboard interface: operation write(ClipboardItems)</li><li>Clipboard interface: operation writeText(DOMString)</li><li>Clipboard must be primary interface of navigator.clipboard</li><li>Stringification of navigator.clipboard</li><li>Clipboard interface: navigator.clipboard must inherit property &quot;read(optional ClipboardUnsanitizedFormats)&quot; with the proper type</li><li>Clipboard interface: calling read(optional ClipboardUnsanitizedFormats) on navigator.clipboard with too few arguments must throw TypeError</li><li>Clipboard interface: navigator.clipboard must inherit property &quot;readText()&quot; with the proper type</li><li>Clipboard interface: navigator.clipboard must inherit property &quot;write(ClipboardItems)&quot; with the proper type</li><li>Clipboard interface: calling write(ClipboardItems) on navigator.clipboard with too few arguments must throw TypeError</li><li>Clipboard interface: navigator.clipboard must inherit property &quot;writeText(DOMString)&quot; with the proper type</li><li>Clipboard interface: calling writeText(DOMString) on navigator.clipboard with too few arguments must throw TypeError</li><li>Navigator interface: attribute clipboard</li><li>Navigator interface: navigator must inherit property &quot;clipboard&quot; with the proper type</li></ol></details>
+</div>
+</div>
+</details>
+</div>
+</div>
+</div>
+<footer class="foot">
+<p>Written as HTML by <code>tools/wpt_site/generate.zig</code> from the runner&rsquo;s journals and result streams; <code>site.js</code> adds the interactive chart, sorting, filtering and search. Faces: Source Serif 4, Public Sans and Source Code Pro, under the SIL Open Font License. <a href="https://github.com/zig-whatwg/crane">Crane on GitHub</a>.</p>
+</footer>
+</main>
+<nav class="toc" aria-labelledby="toc-title">
+<p class="toc-title" id="toc-title">Contents</p>
+<ol class="toc-list">
+<li class="toc-front"><a href="../"><span class="secno"></span><span class="toc-name">Subtest totals</span></a></li>
+<li class="toc-front"><a href="../#status"><span class="secno"></span><span class="toc-name">Status of this document</span></a></li>
+<li class="toc-front"><a href="../chrome.html"><span class="secno"></span><span class="toc-name">Crane and Chrome</span></a></li>
+<li class="toc-suite"><a href="../FileAPI/"><span class="secno">1</span><span class="toc-name">FileAPI/</span><span class="toc-count" title="74 test files">74</span></a></li>
+<li class="toc-suite"><a href="../IndexedDB/"><span class="secno">2</span><span class="toc-name">IndexedDB/</span><span class="toc-count" title="228 test files">228</span></a></li>
+<li class="toc-suite"><a href="../WebCryptoAPI/"><span class="secno">3</span><span class="toc-name">WebCryptoAPI/</span><span class="toc-count" title="82 test files">82</span></a></li>
+<li class="toc-suite"><a href="../accessibility/"><span class="secno">4</span><span class="toc-name">accessibility/</span><span class="toc-count" title="59 test files">59</span></a></li>
+<li class="toc-suite"><a href="../accname/"><span class="secno">5</span><span class="toc-name">accname/</span><span class="toc-count" title="17 test files">17</span></a></li>
+<li class="toc-suite"><a href="../beacon/"><span class="secno">6</span><span class="toc-name">beacon/</span><span class="toc-count" title="16 test files">16</span></a></li>
+<li class="toc-suite"><a href="../clipboard-apis/" aria-current="page"><span class="secno">7</span><span class="toc-name">clipboard-apis/</span><span class="toc-count" title="32 test files">32</span></a></li>
+<li class="toc-suite"><a href="../compression/"><span class="secno">8</span><span class="toc-name">compression/</span><span class="toc-count" title="19 test files">19</span></a></li>
+<li class="toc-suite"><a href="../console/"><span class="secno">9</span><span class="toc-name">console/</span><span class="toc-count" title="11 test files">11</span></a></li>
+<li class="toc-suite"><a href="../content-security-policy/"><span class="secno">10</span><span class="toc-name">content-security-policy/</span><span class="toc-count" title="883 test files">883</span></a></li>
+<li class="toc-suite"><a href="../cookies/"><span class="secno">11</span><span class="toc-name">cookies/</span><span class="toc-count" title="76 test files">76</span></a></li>
+<li class="toc-suite"><a href="../cookiestore/"><span class="secno">12</span><span class="toc-name">cookiestore/</span><span class="toc-count" title="55 test files">55</span></a></li>
+<li class="toc-suite"><a href="../core-aam/"><span class="secno">13</span><span class="toc-name">core-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
+<li class="toc-suite"><a href="../cors/"><span class="secno">14</span><span class="toc-name">cors/</span><span class="toc-count" title="24 test files">24</span></a></li>
+<li class="toc-suite"><a href="../css/"><span class="secno">15</span><span class="toc-name">css/</span><span class="toc-count" title="2,414 test files">2,414</span></a></li>
+<li class="toc-suite"><a href="../custom-elements/"><span class="secno">16</span><span class="toc-name">custom-elements/</span><span class="toc-count" title="198 test files">198</span></a></li>
+<li class="toc-suite"><a href="../dom/"><span class="secno">17</span><span class="toc-name">dom/</span><span class="toc-count" title="587 test files">587</span></a></li>
+<li class="toc-suite"><a href="../domparsing/"><span class="secno">18</span><span class="toc-name">domparsing/</span><span class="toc-count" title="91 test files">91</span></a></li>
+<li class="toc-suite"><a href="../domxpath/"><span class="secno">19</span><span class="toc-name">domxpath/</span><span class="toc-count" title="31 test files">31</span></a></li>
+<li class="toc-suite"><a href="../dpub-aam/"><span class="secno">20</span><span class="toc-name">dpub-aam/</span><span class="toc-count" title="1 test file">1</span></a></li>
+<li class="toc-suite"><a href="../ecmascript/"><span class="secno">21</span><span class="toc-name">ecmascript/</span><span class="toc-count" title="2 test files">2</span></a></li>
+<li class="toc-suite"><a href="../editing/"><span class="secno">22</span><span class="toc-name">editing/</span><span class="toc-count" title="279 test files">279</span></a></li>
+<li class="toc-suite"><a href="../encoding/"><span class="secno">23</span><span class="toc-name">encoding/</span><span class="toc-count" title="155 test files">155</span></a></li>
+<li class="toc-suite"><a href="../event-timing/"><span class="secno">24</span><span class="toc-name">event-timing/</span><span class="toc-count" title="9 test files">9</span></a></li>
+<li class="toc-suite"><a href="../eventsource/"><span class="secno">25</span><span class="toc-name">eventsource/</span><span class="toc-count" title="67 test files">67</span></a></li>
+<li class="toc-suite"><a href="../fetch/"><span class="secno">26</span><span class="toc-name">fetch/</span><span class="toc-count" title="318 test files">318</span></a></li>
+<li class="toc-suite"><a href="../forced-colors-mode/"><span class="secno">27</span><span class="toc-name">forced-colors-mode/</span><span class="toc-count" title="15 test files">15</span></a></li>
+<li class="toc-suite"><a href="../fullscreen/"><span class="secno">28</span><span class="toc-name">fullscreen/</span><span class="toc-count" title="88 test files">88</span></a></li>
+<li class="toc-suite"><a href="../geolocation/"><span class="secno">29</span><span class="toc-name">geolocation/</span><span class="toc-count" title="24 test files">24</span></a></li>
+<li class="toc-suite"><a href="../graphics-aria/"><span class="secno">30</span><span class="toc-name">graphics-aria/</span><span class="toc-count" title="1 test file">1</span></a></li>
+<li class="toc-suite"><a href="../hr-time/"><span class="secno">31</span><span class="toc-name">hr-time/</span><span class="toc-count" title="13 test files">13</span></a></li>
+<li class="toc-suite"><a href="../html-aam/"><span class="secno">32</span><span class="toc-name">html-aam/</span><span class="toc-count" title="26 test files">26</span></a></li>
+<li class="toc-suite"><a href="../html/"><span class="secno">33</span><span class="toc-name">html/</span><span class="toc-count" title="3,555 test files">3,555</span></a></li>
+<li class="toc-suite"><a href="../intersection-observer/"><span class="secno">34</span><span class="toc-name">intersection-observer/</span><span class="toc-count" title="8 test files">8</span></a></li>
+<li class="toc-suite"><a href="../long-animation-frame/"><span class="secno">35</span><span class="toc-name">long-animation-frame/</span><span class="toc-count" title="40 test files">40</span></a></li>
+<li class="toc-suite"><a href="../mathml/"><span class="secno">36</span><span class="toc-name">mathml/</span><span class="toc-count" title="35 test files">35</span></a></li>
+<li class="toc-suite"><a href="../mimesniff/"><span class="secno">37</span><span class="toc-name">mimesniff/</span><span class="toc-count" title="4 test files">4</span></a></li>
+<li class="toc-suite"><a href="../mixed-content/"><span class="secno">38</span><span class="toc-name">mixed-content/</span><span class="toc-count" title="384 test files">384</span></a></li>
+<li class="toc-suite"><a href="../navigation-api/"><span class="secno">39</span><span class="toc-name">navigation-api/</span><span class="toc-count" title="449 test files">449</span></a></li>
+<li class="toc-suite"><a href="../navigation-timing/"><span class="secno">40</span><span class="toc-name">navigation-timing/</span><span class="toc-count" title="59 test files">59</span></a></li>
+<li class="toc-suite"><a href="../page-visibility/"><span class="secno">41</span><span class="toc-name">page-visibility/</span><span class="toc-count" title="10 test files">10</span></a></li>
+<li class="toc-suite"><a href="../performance-timeline/"><span class="secno">42</span><span class="toc-name">performance-timeline/</span><span class="toc-count" title="44 test files">44</span></a></li>
+<li class="toc-suite"><a href="../permissions/"><span class="secno">43</span><span class="toc-name">permissions/</span><span class="toc-count" title="15 test files">15</span></a></li>
+<li class="toc-suite"><a href="../quirks/"><span class="secno">44</span><span class="toc-name">quirks/</span><span class="toc-count" title="11 test files">11</span></a></li>
+<li class="toc-suite"><a href="../referrer-policy/"><span class="secno">45</span><span class="toc-name">referrer-policy/</span><span class="toc-count" title="1,478 test files">1,478</span></a></li>
+<li class="toc-suite"><a href="../resize-observer/"><span class="secno">46</span><span class="toc-name">resize-observer/</span><span class="toc-count" title="16 test files">16</span></a></li>
+<li class="toc-suite"><a href="../resource-timing/"><span class="secno">47</span><span class="toc-name">resource-timing/</span><span class="toc-count" title="118 test files">118</span></a></li>
+<li class="toc-suite"><a href="../sanitizer-api/"><span class="secno">48</span><span class="toc-name">sanitizer-api/</span><span class="toc-count" title="47 test files">47</span></a></li>
+<li class="toc-suite"><a href="../screen-orientation/"><span class="secno">49</span><span class="toc-name">screen-orientation/</span><span class="toc-count" title="8 test files">8</span></a></li>
+<li class="toc-suite"><a href="../selection/"><span class="secno">50</span><span class="toc-name">selection/</span><span class="toc-count" title="116 test files">116</span></a></li>
+<li class="toc-suite"><a href="../service-workers/"><span class="secno">51</span><span class="toc-name">service-workers/</span><span class="toc-count" title="280 test files">280</span></a></li>
+<li class="toc-suite"><a href="../shadow-dom/"><span class="secno">52</span><span class="toc-name">shadow-dom/</span><span class="toc-count" title="230 test files">230</span></a></li>
+<li class="toc-suite"><a href="../streams/"><span class="secno">53</span><span class="toc-name">streams/</span><span class="toc-count" title="96 test files">96</span></a></li>
+<li class="toc-suite"><a href="../subresource-integrity/"><span class="secno">54</span><span class="toc-name">subresource-integrity/</span><span class="toc-count" title="7 test files">7</span></a></li>
+<li class="toc-suite"><a href="../svg-aam/"><span class="secno">55</span><span class="toc-name">svg-aam/</span><span class="toc-count" title="5 test files">5</span></a></li>
+<li class="toc-suite"><a href="../trusted-types/"><span class="secno">56</span><span class="toc-name">trusted-types/</span><span class="toc-count" title="222 test files">222</span></a></li>
+<li class="toc-suite"><a href="../upgrade-insecure-requests/"><span class="secno">57</span><span class="toc-name">upgrade-insecure-requests/</span><span class="toc-count" title="194 test files">194</span></a></li>
+<li class="toc-suite"><a href="../url/"><span class="secno">58</span><span class="toc-name">url/</span><span class="toc-count" title="32 test files">32</span></a></li>
+<li class="toc-suite"><a href="../urlpattern/"><span class="secno">59</span><span class="toc-name">urlpattern/</span><span class="toc-count" title="6 test files">6</span></a></li>
+<li class="toc-suite"><a href="../user-timing/"><span class="secno">60</span><span class="toc-name">user-timing/</span><span class="toc-count" title="38 test files">38</span></a></li>
+<li class="toc-suite"><a href="../wai-aria/"><span class="secno">61</span><span class="toc-name">wai-aria/</span><span class="toc-count" title="21 test files">21</span></a></li>
+<li class="toc-suite"><a href="../wasm/"><span class="secno">62</span><span class="toc-name">wasm/</span><span class="toc-count" title="340 test files">340</span></a></li>
+<li class="toc-suite"><a href="../web-animations/"><span class="secno">63</span><span class="toc-name">web-animations/</span><span class="toc-count" title="179 test files">179</span></a></li>
+<li class="toc-suite"><a href="../web-locks/"><span class="secno">64</span><span class="toc-name">web-locks/</span><span class="toc-count" title="28 test files">28</span></a></li>
+<li class="toc-suite"><a href="../webauthn/"><span class="secno">65</span><span class="toc-name">webauthn/</span><span class="toc-count" title="54 test files">54</span></a></li>
+<li class="toc-suite"><a href="../webidl/"><span class="secno">66</span><span class="toc-name">webidl/</span><span class="toc-count" title="45 test files">45</span></a></li>
+<li class="toc-suite"><a href="../webmessaging/"><span class="secno">67</span><span class="toc-name">webmessaging/</span><span class="toc-count" title="132 test files">132</span></a></li>
+<li class="toc-suite"><a href="../websockets/"><span class="secno">68</span><span class="toc-name">websockets/</span><span class="toc-count" title="202 test files">202</span></a></li>
+<li class="toc-suite"><a href="../webstorage/"><span class="secno">69</span><span class="toc-name">webstorage/</span><span class="toc-count" title="54 test files">54</span></a></li>
+<li class="toc-suite"><a href="../webvtt/"><span class="secno">70</span><span class="toc-name">webvtt/</span><span class="toc-count" title="75 test files">75</span></a></li>
+<li class="toc-suite"><a href="../workers/"><span class="secno">71</span><span class="toc-name">workers/</span><span class="toc-count" title="290 test files">290</span></a></li>
+<li class="toc-suite"><a href="../x-frame-options/"><span class="secno">72</span><span class="toc-name">x-frame-options/</span><span class="toc-count" title="6 test files">6</span></a></li>
+<li class="toc-suite"><a href="../xhr/"><span class="secno">73</span><span class="toc-name">xhr/</span><span class="toc-count" title="329 test files">329</span></a></li>
+<li class="toc-back"><a href="../#history"><span class="secno">74</span><span class="toc-name">Revision history</span></a></li>
+</ol>
+</nav>
+</div>
+</body>
+</html>
