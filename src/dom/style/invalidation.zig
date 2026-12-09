@@ -672,6 +672,7 @@ pub const Features = struct {
                 .PopoverOpen => self.notePseudo(.popover, relation, ctx),
                 .Lang => self.notePseudo(.lang, relation, ctx),
                 .Dir => self.notePseudo(.dir, relation, ctx),
+                .Heading => self.notePseudo(.heading, relation, ctx),
                 // WebKit computeSubSelectorMatchElement: AnySibling.
                 .NthChild, .NthLastChild => |pattern| {
                     if (pseudo.kind == .NthChild) self.noteStructural("forward", relation, ctx) else self.noteStructural("backward", relation, ctx);
@@ -891,7 +892,7 @@ const Modelled = enum { class, id, style, other };
 
 /// The attribute-driven pseudo-classes, grouped by the attributes that
 /// drive them (`readersOf`).
-const PseudoGroup = enum(u4) { link, disabled, checked, default, indeterminate, required, read_write, placeholder, validity, range, open, popover, lang, dir };
+const PseudoGroup = enum(u4) { link, disabled, checked, default, indeterminate, required, read_write, placeholder, validity, range, open, popover, lang, dir, heading };
 
 const PseudoGroups = packed struct(u16) {
     link: bool = false,
@@ -908,7 +909,8 @@ const PseudoGroups = packed struct(u16) {
     popover: bool = false,
     lang: bool = false,
     dir: bool = false,
-    _: u2 = 0,
+    heading: bool = false,
+    _: u1 = 0,
 };
 
 /// What reads an attribute of an element ([ruling stylerecalc1-13], the
@@ -989,6 +991,16 @@ fn readersOf(element: *runtime.Instance, local_name: []const u8, namespace: ?[]c
     }
     if (!html) return .{};
     if (is(tag, "slot") and is(local_name, "name")) return .{ .document = true };
+    // The computed heading levels of the element's shadow-including
+    // descendant headings, which add every HTML ancestor's headingoffset up
+    // to the first with headingreset (HTML "get an element's computed
+    // heading offset"; :heading()): WebKit HTMLElement::attributeChanged,
+    // headingoffset / headingreset ->
+    // updateEffectiveHeadingOffsetForElementAndDescendants; Gecko
+    // nsGenericHTMLElement::AfterSetAttr -> UpdateHeadingElementsOffsetChange
+    // ("all shadow-including descendant heading elements should be
+    // updated").
+    if (is(local_name, "headingoffset") or is(local_name, "headingreset")) return .{ .pseudo = .{ .heading = true }, .subtree = true };
     // A hyperlink's :link / :any-link / :visited (Blink HTMLAnchorElement::
     // ParseAttribute and HTMLAreaElement: PseudoStateChanged(kPseudoLink)).
     if (is(local_name, "href") and (is(tag, "a") or is(tag, "area") or is(tag, "link"))) return .{ .pseudo = .{ .link = true } };
@@ -1026,8 +1038,12 @@ fn readersOf(element: *runtime.Instance, local_name: []const u8, namespace: ?[]c
     // HTMLFormControlElement::DisabledAttributeChanged,
     // HTMLFieldSetElement::DisabledAttributeChanged ->
     // InvalidateDisabledStateUnder, HTMLOptGroupElement).
+    // A disabled control is barred from constraint validation, so it
+    // matches neither :in-range nor :out-of-range (HTML's :in-range is for
+    // candidates for constraint validation; Crane's range() reads
+    // willValidate).
     if (is(local_name, "disabled")) return .{
-        .pseudo = .{ .disabled = true, .read_write = true, .validity = true, .default = true },
+        .pseudo = .{ .disabled = true, .read_write = true, .validity = true, .default = true, .range = true },
         .subtree = is(tag, "fieldset") or is(tag, "optgroup") or is(tag, "select") or is(tag, "option"),
         .form = true,
     };
@@ -1044,7 +1060,10 @@ fn readersOf(element: *runtime.Instance, local_name: []const u8, namespace: ?[]c
         if (is(local_name, "value")) return .{ .pseudo = .{ .placeholder = true, .validity = true, .range = true, .indeterminate = true, .checked = true }, .subtree = is(tag, "option"), .form = true };
         if (is(local_name, "name")) return .{ .pseudo = .{ .checked = true, .indeterminate = true, .validity = true }, .form = true };
         if (is(local_name, "required")) return .{ .pseudo = .{ .required = true, .validity = true }, .form = true };
-        if (is(local_name, "readonly")) return .{ .pseudo = .{ .read_write = true, .validity = true }, .form = true };
+        // "A readonly input matches neither :in-range nor :out-of-range"
+        // (Blink HTMLInputElement::ParseAttribute, kReadonlyAttr ->
+        // InputType::InRangeChanged).
+        if (is(local_name, "readonly")) return .{ .pseudo = .{ .read_write = true, .validity = true, .range = true }, .form = true };
         if (is(local_name, "placeholder")) return .{ .pseudo = .{ .placeholder = true } };
         if (is(local_name, "min") or is(local_name, "max") or is(local_name, "step") or is(local_name, "pattern") or
             is(local_name, "minlength") or is(local_name, "maxlength") or is(local_name, "low") or is(local_name, "high") or is(local_name, "optimum"))
@@ -1332,6 +1351,16 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // through the :has() rule sets).
     if (relation.in_has) {
         if (features.has_opaque) return;
+        // A state the element's descendants take from it (`reads.subtree`:
+        // lang, dir, headingoffset, a fieldset's disabled): the element is
+        // an anchor above them as well, whose :has() rules reach its
+        // siblings (Blink's PseudoStateChangedForThisAndDescendants and
+        // Gecko's UpdateHeadingElementsOffsetChange change each
+        // descendant's state, and each change invalidates that
+        // descendant's :has() anchors - the element among them; WPT's
+        // css/selectors/invalidation/heading-pseudo-class-in-has-with-
+        // headingoffset.html, `#ancestor:has(:heading(1)) ~ #x`).
+        if (reads.subtree) if (element_style.existingOf(element)) |state| if (!invalidateHasAnchor(features, node, state.structure)) return;
         const parent = node.parent_node orelse return;
         if (!walkHasAnchors(features, parent, elementSibling(node, false))) return;
     }
