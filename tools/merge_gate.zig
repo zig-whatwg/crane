@@ -4835,6 +4835,54 @@ test "the check: a test run must hold every suite the newest reference run held 
     try testing.expect(reportHas(&r5, "NOTE per-suite floor", "no reference"));
 }
 
+test "a run made before a merge of main is held to the reference at its own merge base: tests main added since do not refuse it (queue 336)" {
+    // 2026-12-08: net2 and conc1 re-ran `zig build test` after every merge of
+    // main (1-2 h each). Their runs predated the merge; the floor took its
+    // reference at the TIP's merge base, whose newer main had added tests.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const ar = arena.allocator();
+    var g: FakeGit = .{};
+    try floorRepo(ar, &g);
+    try g.put(ar, "merge-base --is-ancestor " ++ sha_m ++ " " ++ sha_m, "");
+    const opts: Options = .{ .lane = "lane1", .tip = sha_b, .evidence = ".", .held = "" };
+    // The lane's run is at sha_a (merge base sha_m), and its tip merges main's
+    // sha_n, by which main had added 200 tests to tests-css.
+    const main_added =
+        \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+        \\test_launcher: tests-css: seed 0x9, batch 10: PASS 2070 SKIP 2 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+        \\global state: 219 variables, none above the baseline (214).
+        \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+        \\engine boundary: 0 references in 0 files, none above the baseline.
+        \\Build Summary: 1056/1056 steps succeeded; 3054/3056 tests passed (2 skipped)
+        \\
+    ;
+    var refs: std.ArrayList(Item) = .empty;
+    try refs.appendSlice(ar, try floorFiles(ar, sha_m, floor_body));
+    try refs.appendSlice(ar, try floorFiles(ar, sha_n, main_added));
+    var ev = try randomEvidence(ar, floor_body);
+    ev.floor = refs.items;
+    const r = try check(ar, g.git(), opts, ev, held_text, "src/dom/**\twhy\n");
+    for (r.lines.items) |l| if (mem.startsWith(u8, l, "MISSING") or mem.startsWith(u8, l, "REFUSED")) std.debug.print("{s}\n", .{l});
+    try testing.expectEqual(@as(u32, 0), r.problems);
+    try testing.expect(reportHas(&r, "OK   per-suite floor", "(tree " ++ sha_m[0..10] ++ ")"));
+
+    // Its own base's reference still holds it: a run short of what main ran
+    // at sha_m is refused.
+    var ev2 = try randomEvidence(ar,
+        \\test_launcher: tests-dom: seed 0x9, batch 10: PASS 984 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+        \\test_launcher: tests-css: seed 0x9, batch 10: PASS 1000 SKIP 0 FAIL 0 ORDER-DEPENDENT 0 FLAKY 0 NOT-RUN 0 LAUNCHER-ERROR 0; wall 1.0 s
+        \\global state: 219 variables, none above the baseline (214).
+        \\  by rule: H by type 151, process-wide 62, per-thread 6, unmarked 0, misplaced 0
+        \\engine boundary: 0 references in 0 files, none above the baseline.
+        \\Build Summary: 1056/1056 steps succeeded; 1984/1984 tests passed
+        \\
+    );
+    ev2.floor = refs.items;
+    const r2 = try check(ar, g.git(), opts, ev2, held_text, "src/dom/**\twhy\n");
+    try testing.expect(reportHas(&r2, "MISSING zig build test on linux", "tests-css ran 1000 tests, the reference 1872"));
+}
+
 // ---------------------------------------------------------------------------
 // GitHub #210: a known launcher FLAKY, owned by an open issue, in a native
 // test run.
