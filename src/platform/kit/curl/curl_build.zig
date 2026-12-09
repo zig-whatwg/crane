@@ -159,7 +159,11 @@ pub fn buildStaticLibcurl(
     // catcher SIG_IGN, address 1: SIGBUS at pc 0x1. Chrome sets SIGPIPE once
     // at start and nothing changes it after (content/app/content_main.cc
     // SetupSignalHandlers); Crane's process sets it once through std's
-    // Io.Threaded. Undefined, sigpipe.h's calls are curl's own no-ops. Its
+    // Io.Threaded. Upstream curl made the same choice after 8.18.0: since
+    // 3dd7f5890f ("socket: check result of SO_NOSIGPIPE") sigpipe.h is built
+    // only where the system has no SO_NOSIGPIPE, so a curl on macOS switches
+    // nothing; this does the same here, and on Linux, where curl sends with
+    // MSG_NOSIGNAL. Undefined, sigpipe.h's calls are curl's own no-ops. Its
     // only other reader, lib/hostip.c Curl_resolv_timeout's alarm timeout,
     // is reached only by a handle that allows signals, and every handle
     // Crane makes sets CURLOPT_NOSIGNAL (kit/curl options.zig `apply`).
