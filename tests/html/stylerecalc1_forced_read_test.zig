@@ -1160,6 +1160,241 @@ test "an :is() subject whose every argument names a class narrows the descendant
     try helpers.onFreshThread(isSubjectsNarrowTheirSets);
 }
 
+/// Batch 6 (A): an attribute nothing but selectors reads - tabindex, an
+/// author-defined name, an attribute in the XMLNS or XML namespace, an SVG
+/// presentation attribute (its own element's style) - reaches the element
+/// and what selectors naming it reach, not the document ([ruling
+/// stylerecalc1-13]: the audited reader table; Blink's
+/// StyleEngine::AttributeChangedForElement keys every attribute by its
+/// local name).
+fn attributesReachTheirReaders() !void {
+    const page = try openHasCards("", "<svg id=\"sv\"><path id=\"pt\" d=\"M0 0\"></path></svg><a id=\"ln\" href=\"#x\"><span>l</span></a>");
+    defer page.close();
+    try expectResolutions(page, "tabindex set", "$('card5').setAttribute('tabindex', '0'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "an author attribute set", "$('card5').setAttribute('ad-label-text', 'x'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "xmlns:xlink set on an svg", "$('sv').setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:xlink', 'http://www.w3.org/1999/xlink'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "xml:space set on a path", "$('pt').setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "an svg path's d changed", "$('pt').setAttribute('d', 'M1 1'); $('card20').clientHeight;", 1, 3);
+    try expectResolutions(page, "a link's href changed", "$('ln').setAttribute('href', '#y'); $('card20').clientHeight;", 1, 4);
+}
+
+test "an attribute nothing but selectors reads reaches its element and the selectors naming it, not the document" {
+    try helpers.onFreshThread(attributesReachTheirReaders);
+}
+
+/// [ruling stylerecalc1-13]'s exactness oracle for the audited reader
+/// table: every attribute name of HTML's attribute index (less those that
+/// load or navigate), the obsolete presentational attributes the rendering
+/// section maps, the SVG presentation attributes, the namespaced ones
+/// (xmlns, xmlns:xlink, xlink:href, xlink:title, xml:lang, xml:space) and
+/// author names, each set, changed and removed on the elements it applies
+/// to (and on generic and SVG elements), and after each, every element's
+/// cached style compared with a full recompute. A mismatch names the
+/// attribute: the table lacks a reader, and gets the row.
+const attribute_oracle_setup =
+    \\const oracleCases = [["abbr",null,["th"],"a","b"],["accept",null,["input"],"a","b"],["accept-charset",null,["form"],"a","b"],["accesskey",null,["*"],"a","b"],["action",null,["form"],"a","b"],["alpha",null,["input"],"a","b"],["alt",null,["area"],"a","b"],["autocapitalize",null,["*"],"a","b"],["autocomplete",null,["form","input"],"a","b"],["autocorrect",null,["*"],"a","b"],["autofocus",null,["*"],"a","b"],["checked",null,["input"],"","x"],["cite",null,["blockquote"],"a","b"],["class",null,["*"],"k1","k2"],["closedby",null,["dialog"],"a","b"],["colorspace",null,["input"],"a","b"],["cols",null,["textarea"],"3","9"],["colspan",null,["td"],"2","3"],["command",null,["button"],"a","b"],["commandfor",null,["button"],"a","b"],["content",null,["meta"],"dark","light"],["contenteditable",null,["*"],"true","false"],["coords",null,["area"],"a","b"],["datetime",null,["del","time"],"a","b"],["dir",null,["*","bdo"],"rtl","auto"],["dirname",null,["input"],"a","b"],["disabled",null,["button","fieldset"],"","x"],["draggable",null,["*"],"a","b"],["enctype",null,["form"],"a","b"],["enterkeyhint",null,["*"],"a","b"],["for",null,["label","output"],"in-text","nope"],["form",null,["button","fieldset"],"fm","nope"],["formaction",null,["button"],"a","b"],["formenctype",null,["button"],"a","b"],["formmethod",null,["button"],"a","b"],["formnovalidate",null,["button"],"","x"],["formtarget",null,["button"],"a","b"],["headers",null,["td"],"th1","nope"],["headingoffset",null,["*"],"1","3"],["headingreset",null,["*"],"","x"],["height",null,["canvas"],"10","20"],["hidden",null,["*"],"","until-found"],["high",null,["meter"],"8","2"],["href",null,["a"],"#a","#b"],["http-equiv",null,["meta"],"content-language","refresh"],["id",null,["*"],"i1","i2"],["inert",null,["*"],"","x"],["inputmode",null,["*"],"a","b"],["itemid",null,["*"],"a","b"],["itemprop",null,["*"],"a","b"],["itemref",null,["*"],"a","b"],["itemscope",null,["*"],"a","b"],["itemtype",null,["*"],"a","b"],["label",null,["optgroup"],"l",""],["lang",null,["*"],"fr","ar"],["list",null,["input"],"dl1","nope"],["low",null,["meter"],"2","8"],["max",null,["input","meter"],"4","1"],["maxlength",null,["input"],"1","9"],["method",null,["form"],"a","b"],["min",null,["input","meter"],"3","10"],["minlength",null,["input"],"3","0"],["multiple",null,["input"],"","x"],["name",null,["button","details","fieldset","form"],"g1","g2"],["nonce",null,["*"],"a","b"],["novalidate",null,["form"],"","x"],["open",null,["details","dialog"],"","x"],["optimum",null,["meter"],"5","1"],["pattern",null,["input"],"[0-9]+","x"],["placeholder",null,["input"],"p",""],["popover",null,["*"],"auto","manual"],["popovertarget",null,["button"],"a","b"],["popovertargetaction",null,["button"],"a","b"],["readonly",null,["input"],"","x"],["required",null,["input"],"","x"],["reversed",null,["ol"],"","x"],["rows",null,["textarea"],"3","9"],["rowspan",null,["td"],"2","3"],["scope",null,["th"],"row","col"],["selected",null,["option"],"","x"],["shape",null,["area"],"a","b"],["size",null,["input","select"],"3","1"],["slot",null,["*"],"s1","s2"],["span",null,["col","colgroup"],"2","3"],["spellcheck",null,["*"],"a","b"],["start",null,["ol"],"3","7"],["step",null,["input"],"2","any"],["style",null,["*"],"color: rgb(9, 9, 9)","opacity: 0.5"],["switch",null,["input"],"","x"],["tabindex",null,["*"],"0","-1"],["target",null,["a","form"],"a","b"],["title",null,["*","abbr","dfn","input"],"a","b"],["translate",null,["*"],"no","yes"],["value",null,["button","data","input","li"],"5","x"],["width",null,["canvas"],"10","20"],["wrap",null,["textarea"],"hard","soft"],["writingsuggestions",null,["*"],"a","b"],["name",null,["meta"],"color-scheme","description"],["content",null,["meta"],"dark","light"],["align",null,["div","p","td","table"],"center","right"],["valign",null,["td","tr","tbody"],"top","bottom"],["bgcolor",null,["body","table","td","tr"],"red","blue"],["background",null,["body","td"],"#a","#b"],["border",null,["table","img"],"1","3"],["cellpadding",null,["table"],"5","10"],["cellspacing",null,["table"],"4","8"],["rules",null,["table"],"all","cols"],["frame",null,["table"],"box","void"],["nowrap",null,["td"],"","x"],["text",null,["body"],"red","blue"],["link",null,["body"],"red","blue"],["vlink",null,["body"],"red","blue"],["alink",null,["body"],"red","blue"],["face",null,["font"],"serif","monospace"],["color",null,["font","hr"],"red","blue"],["size",null,["font","hr"],"3","5"],["noshade",null,["hr"],"","x"],["clear",null,["br"],"","x"],["compact",null,["ol","ul"],"","x"],["type",null,["ol","ul","li","input"],"checkbox","radio"],["hspace",null,["img"],"5","9"],["vspace",null,["img"],"5","9"],["char",null,["td"],"","x"],["charoff",null,["td"],"","x"],["abbr",null,["td"],"","x"],["axis",null,["td"],"","x"],["marginwidth",null,["body"],"5","9"],["marginheight",null,["body"],"5","9"],["leftmargin",null,["body"],"5","9"],["topmargin",null,["body"],"5","9"],["value",null,["li"],"5","9"],["alignment-baseline",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["baseline-shift",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["clip",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["clip-path",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["clip-rule",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["color",null,["svg:rect","svg:text","svg:g","svg:a"],"red","blue"],["color-interpolation",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["color-interpolation-filters",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["color-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["cursor",null,["svg:rect","svg:text","svg:g","svg:a"],"pointer","auto"],["cx",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["cy",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["d",null,["svg:rect","svg:text","svg:g","svg:a"],"M0 0 L5 5","M1 1"],["direction",null,["svg:rect","svg:text","svg:g","svg:a"],"rtl","ltr"],["display",null,["svg:rect","svg:text","svg:g","svg:a"],"none","inline"],["dominant-baseline",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["fill",null,["svg:rect","svg:text","svg:g","svg:a"],"red","blue"],["fill-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["fill-rule",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["filter",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["flood-color",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["flood-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-family",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-size",null,["svg:rect","svg:text","svg:g","svg:a"],"20","9"],["font-size-adjust",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-stretch",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-style",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-variant",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["font-weight",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["glyph-orientation-horizontal",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["glyph-orientation-vertical",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["height",null,["svg:rect","svg:text","svg:g","svg:a"],"10","20"],["image-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["letter-spacing",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["lighting-color",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["marker-end",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["marker-mid",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["marker-start",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["mask",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["mask-type",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"0.5","1"],["overflow",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["paint-order",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["pointer-events",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["r",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["rx",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["ry",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["shape-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stop-color",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stop-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke",null,["svg:rect","svg:text","svg:g","svg:a"],"red","blue"],["stroke-dasharray",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-dashoffset",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-linecap",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-linejoin",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-miterlimit",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-opacity",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["stroke-width",null,["svg:rect","svg:text","svg:g","svg:a"],"2","5"],["text-anchor",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["text-decoration",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["text-overflow",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["text-rendering",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["transform",null,["svg:rect","svg:text","svg:g","svg:a"],"translate(1)","scale(2)"],["transform-origin",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["unicode-bidi",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["vector-effect",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["visibility",null,["svg:rect","svg:text","svg:g","svg:a"],"hidden","visible"],["white-space",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["width",null,["svg:rect","svg:text","svg:g","svg:a"],"10","20"],["word-spacing",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["writing-mode",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["x",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["y",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["href",null,["svg:rect","svg:text","svg:g","svg:a"],"#a","#b"],["class",null,["svg:rect","svg:text","svg:g","svg:a"],"k1","k2"],["style",null,["svg:rect","svg:text","svg:g","svg:a"],"fill: red","opacity: 0.5"],["viewBox",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["preserveAspectRatio",null,["svg:rect","svg:text","svg:g","svg:a"],"1","2"],["lang",null,["svg:rect","svg:text","svg:g","svg:a"],"fr","ar"],["xmlns","http://www.w3.org/2000/xmlns/",["svg:svg"],"http://www.w3.org/2000/svg","x"],["xmlns:xlink","http://www.w3.org/2000/xmlns/",["svg:svg","svg:g"],"http://www.w3.org/1999/xlink","x"],["xlink:href","http://www.w3.org/1999/xlink",["svg:a","svg:use"],"#a","#b"],["xlink:title","http://www.w3.org/1999/xlink",["svg:a"],"t","u"],["xml:lang","http://www.w3.org/XML/1998/namespace",["svg:g","svg:text","div"],"fr","ar"],["xml:space","http://www.w3.org/XML/1998/namespace",["svg:text"],"preserve","default"],["ad-label-text",null,["*"],"x","y"],["data-k",null,["*"],"1","2"],["aria-hidden",null,["*"],"true","false"],["x-y",null,["*","svg:rect"],"a","b"],["foo",null,["*","input"],"a","b"]];
+    \\globalThis.oracleCases = oracleCases;
+    \\document.head.innerHTML = `<meta name="color-scheme" content="light"><meta name="description" content="d"><style>
+    \\@namespace xml url(http://www.w3.org/XML/1998/namespace);
+    \\@namespace xl url(http://www.w3.org/1999/xlink);
+    \\.t { transition: opacity 1s; }
+    \\:link { color: rgb(1, 0, 0); } :link span { background-color: rgb(1, 0, 0); } :any-link > b { color: rgb(2, 0, 0); }
+    \\:visited { outline-color: rgb(1, 1, 0); }
+    \\:disabled { color: rgb(3, 0, 0); } :disabled ~ span { color: rgb(3, 1, 0); } fieldset:disabled span { background-color: rgb(3, 2, 0); }
+    \\:enabled + i { color: rgb(4, 0, 0); } option:disabled { color: rgb(4, 1, 0); }
+    \\:checked { color: rgb(5, 0, 0); } :checked + span { color: rgb(5, 1, 0); }
+    \\:default { outline-color: rgb(6, 0, 0); } :default ~ i { color: rgb(6, 1, 0); }
+    \\:indeterminate { color: rgb(7, 0, 0); } :indeterminate + span { color: rgb(7, 1, 0); }
+    \\:required { color: rgb(8, 0, 0); } :optional + span { color: rgb(8, 1, 0); }
+    \\:read-only + b { color: rgb(9, 0, 0); } :read-write span { color: rgb(9, 1, 0); } :read-write { background-color: rgb(9, 2, 0); }
+    \\:placeholder-shown ~ span { color: rgb(10, 0, 0); } :placeholder-shown { background-color: rgb(10, 1, 0); }
+    \\:valid { color: rgb(11, 0, 0); } form:invalid span { color: rgb(11, 1, 0); } fieldset:valid b { color: rgb(11, 2, 0); } :invalid { background-color: rgb(11, 3, 0); }
+    \\:in-range + span { color: rgb(12, 0, 0); } :out-of-range { color: rgb(12, 1, 0); }
+    \\:open > span { color: rgb(13, 0, 0); } details:open summary { color: rgb(13, 1, 0); } dialog:open { background-color: rgb(13, 2, 0); }
+    \\:lang(fr) span { color: rgb(14, 0, 0); } :lang(ar) { color: rgb(14, 1, 0); }
+    \\:dir(rtl) span { color: rgb(15, 0, 0); } :dir(ltr) > b { color: rgb(15, 1, 0); }
+    \\:popover-open { color: rgb(16, 0, 0); } :modal { color: rgb(16, 1, 0); }
+    \\[xml|lang] { outline-color: rgb(20, 0, 0); } [xl|href] > * { outline-color: rgb(20, 1, 0); }
+    \\[ad-label-text] span { color: rgb(21, 0, 0); } [tabindex] > b { color: rgb(21, 1, 0); } [lang|=fr] i { color: rgb(21, 2, 0); }
+    \\[dir=rtl] b { outline-color: rgb(21, 3, 0); } [type=checkbox] + span { outline-color: rgb(21, 4, 0); } [hidden] + span { outline-color: rgb(21, 5, 0); }
+    \\[name] ~ i { outline-color: rgb(21, 6, 0); } [slot] { outline-color: rgb(21, 7, 0); } [inert] span { outline-color: rgb(21, 8, 0); }
+    \\:empty { border-top-color: rgb(22, 0, 0); } li:first-child { border-top-color: rgb(22, 1, 0); } td + td { border-top-color: rgb(22, 2, 0); }
+    \\::part(p1) { color: rgb(23, 0, 0); } ::slotted(span) { color: rgb(23, 1, 0); } :defined { border-bottom-color: rgb(24, 0, 0); }
+    \\rect, text, g, path, use { fill: rgb(25, 0, 0); } a text { stroke: rgb(25, 1, 0); }
+    \\</style>`;
+    \\document.body.className = 't';
+    \\document.body.innerHTML = `
+    \\<div id="o-div" class="t"><span>s</span><b>b</b><i>i</i></div><span id="o-span"><span>s</span><b>b</b></span>
+    \\<p lang="fr"><span>s</span><i>i</i><b dir="rtl">x</b></p>
+    \\<a href="#x"><span>s</span><b>b</b></a><map name="m"><area href="#y" alt="a"></map>
+    \\<blockquote><q><span>q</span></q></blockquote><del><span>d</span></del><ins><b>i</b></ins><data value="1">d</data><time>t</time><abbr>ab</abbr>
+    \\<form id="fm"><fieldset><legend>l<span>s</span></legend><input id="in-text"><span>s</span><i>i</i>
+    \\<input type="checkbox"><span>s</span><input type="radio" name="g1"><span>s</span><input type="radio" name="g1"><span>s</span>
+    \\<input type="number" min="1" max="9" value="5"><span>s</span><input type="submit"><i>i</i><button>b<b>b</b></button>
+    \\<select><option>a</option><optgroup label="g"><option>b</option></optgroup></select><textarea>t</textarea><span>s</span>
+    \\<output>o</output><meter value="0.5">m</meter><progress value="1" max="2">p</progress><label for="in-text">l<span>s</span></label></fieldset>
+    \\<datalist id="dl1"><option value="v"></option></datalist></form>
+    \\<details><summary>s</summary><span>d</span></details><dialog><span>d</span></dialog>
+    \\<ol><li><span>a</span></li><li>b</li></ol><ul><li>c</li></ul><dl><dt>t</dt><dd>d</dd></dl>
+    \\<table><caption>c</caption><colgroup><col></colgroup><tbody><tr><th id="th1">h</th><td>a<span>s</span></td><td>b</td></tr></tbody></table>
+    \\<font>f<span>s</span></font><hr><br><canvas>c</canvas><pre>p</pre>
+    \\<div contenteditable="false"><span>e</span><b>b</b></div><div popover><span>p</span></div>
+    \\<div id="host"></div>
+    \\<svg id="sv"><g><rect width="5" height="5"></rect><text>t</text><path d="M0 0"></path></g><a href="#z"><text>l</text></a><use href="#g"></use></svg>`;
+    \\const root = document.getElementById('host').attachShadow({ mode: 'open' });
+    \\root.innerHTML = '<slot name="s1"></slot><slot></slot><b part="p1">p</b><span exportparts="p1">e</span>';
+    \\document.getElementById('host').innerHTML = '<span slot="s1">a</span><span>b</span>';
+    \\globalThis.oraclePairs = [];
+    \\for (let c = 0; c < oracleCases.length; c++) {
+    \\  for (const tag of oracleCases[c][2]) {
+    \\    let targets;
+    \\    if (tag === '*') targets = [document.getElementById('o-div'), document.getElementById('o-span')];
+    \\    else if (tag.startsWith('svg:')) targets = [tag === 'svg:svg' ? document.getElementById('sv') : document.querySelector('#sv ' + tag.slice(4))];
+    \\    else if (tag === 'meta') targets = [document.head.querySelector('meta')];
+    \\    else if (tag === 'body') targets = [document.body];
+    \\    else if (tag === 'slot') targets = [root.querySelector('slot')];
+    \\    else targets = [document.body.querySelector(tag)];
+    \\    for (const t of targets) if (t) oraclePairs.push([c, t]);
+    \\  }
+    \\}
+    \\globalThis.oracleCount = () => oraclePairs.length;
+    \\globalThis.oracleApply = (i, step) => {
+    \\  const [c, target] = oraclePairs[i];
+    \\  const [name, ns, , v1, v2] = oracleCases[c];
+    \\  try {
+    \\    if (step === 2) { if (ns) target.removeAttributeNS(ns, name.includes(':') ? name.split(':')[1] : name); else target.removeAttribute(name); return; }
+    \\    const value = step === 0 ? v1 : v2;
+    \\    if (ns) target.setAttributeNS(ns, name, value); else target.setAttribute(name, value);
+    \\  } catch (e) {}
+    \\};
+    \\globalThis.oracleDescribe = (i, step) => {
+    \\  const [c, target] = oraclePairs[i];
+    \\  const [name, ns, , v1, v2] = oracleCases[c];
+    \\  return (ns ? '{' + ns + '}' : '') + name + ' on <' + target.localName + '> ' + ['set to "' + v1 + '"', 'changed to "' + v2 + '"', 'removed'][step];
+    \\};
+    \\const props = ['color', 'backgroundColor', 'outlineColor', 'borderTopColor', 'borderBottomColor', 'display', 'opacity', 'visibility', 'paddingTop',
+    \\  'borderTopWidth', 'textAlign', 'verticalAlign', 'direction', 'fontFamily', 'fontSize', 'fontWeight', 'whiteSpace', 'width', 'height', 'fill', 'stroke',
+    \\  'strokeWidth', 'cursor', 'pointerEvents', 'userSelect', 'marginTop', 'listStyleType', 'textDecorationLine'];
+    \\globalThis.oracleSnapshot = () => {
+    \\  const out = [];
+    \\  let n = 0;
+    \\  const visit = (scope) => {
+    \\    for (const e of scope.querySelectorAll('*')) {
+    \\      const s = getComputedStyle(e);
+    \\      out.push((n++) + ' ' + e.localName + ': ' + props.map((p) => s[p]).join('|') + '|' + getComputedStyle(e, '::before').content);
+    \\      if (e.shadowRoot) visit(e.shadowRoot);
+    \\    }
+    \\  };
+    \\  visit(document);
+    \\  return out.join('\n');
+    \\};
+;
+
+const oracle_groups = 8;
+
+fn attributeOracle(group: usize) !void {
+    const page = try helpers.Page.open();
+    defer page.close();
+    try page.run(attribute_oracle_setup);
+    const document = documentOf(page);
+    const engine = dom.style.hooks.engineOf(document) orelse return error.NoStyleEngine;
+    const warm = try page.evaluate("String(oracleSnapshot().length)");
+    std.testing.allocator.free(warm);
+    const total_text = try page.evaluate("String(oracleCount())");
+    defer std.testing.allocator.free(total_text);
+    const total = try std.fmt.parseInt(usize, total_text, 10);
+    var index: usize = group;
+    while (index < total) : (index += oracle_groups) {
+        var step: usize = 0;
+        while (step < 3) : (step += 1) {
+            var source: [96]u8 = undefined;
+            try page.run(try std.fmt.bufPrint(&source, "oracleApply({d}, {d}); document.body.clientHeight;", .{ index, step }));
+            const cached = try page.evaluate("oracleSnapshot()");
+            defer std.testing.allocator.free(cached);
+            engine.environmentChanged();
+            const scratch = try page.evaluate("oracleSnapshot()");
+            defer std.testing.allocator.free(scratch);
+            if (!std.mem.eql(u8, cached, scratch)) {
+                const what = try page.evaluate(try std.fmt.bufPrint(&source, "oracleDescribe({d}, {d})", .{ index, step }));
+                defer std.testing.allocator.free(what);
+                var cached_lines = std.mem.splitScalar(u8, cached, '\n');
+                var scratch_lines = std.mem.splitScalar(u8, scratch, '\n');
+                while (cached_lines.next()) |a| {
+                    const b = scratch_lines.next() orelse "";
+                    if (std.mem.eql(u8, a, b)) continue;
+                    std.debug.print("attribute oracle: {s}: a cached style differs from a full recompute\n  cached:  {s}\n  scratch: {s}\n", .{ what, a, b });
+                    break;
+                }
+                return error.StaleStyle;
+            }
+        }
+    }
+}
+
+fn attributeOracle1() !void {
+    try attributeOracle(0);
+}
+
+test "attribute oracle 1 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle1);
+}
+
+fn attributeOracle2() !void {
+    try attributeOracle(1);
+}
+
+test "attribute oracle 2 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle2);
+}
+
+fn attributeOracle3() !void {
+    try attributeOracle(2);
+}
+
+test "attribute oracle 3 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle3);
+}
+
+fn attributeOracle4() !void {
+    try attributeOracle(3);
+}
+
+test "attribute oracle 4 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle4);
+}
+
+fn attributeOracle5() !void {
+    try attributeOracle(4);
+}
+
+test "attribute oracle 5 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle5);
+}
+
+fn attributeOracle6() !void {
+    try attributeOracle(5);
+}
+
+test "attribute oracle 6 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle6);
+}
+
+fn attributeOracle7() !void {
+    try attributeOracle(6);
+}
+
+test "attribute oracle 7 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle7);
+}
+
+fn attributeOracle8() !void {
+    try attributeOracle(7);
+}
+
+test "attribute oracle 8 of 8: every attribute set, changed and removed leaves every cached style equal to a full recompute" {
+    try helpers.onFreshThread(attributeOracle8);
+}
+
 fn unchangedValuesReachNoStyle() !void {
     const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
     defer page.close();
