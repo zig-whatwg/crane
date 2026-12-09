@@ -149,13 +149,12 @@ fn classChangeResolvesItsSubtree() !void {
         if (count == 0 or count > 48) std.debug.print("{s} resolved {d} styles\n", .{ change, count });
         try std.testing.expect(count > 0 and count <= 48);
     }
-    // An attribute whose effects the invalidation does not model (here
-    // lang, which :lang() and the inherited language read; `hidden`,
-    // `disabled` and `href` are others, and a presentational hint may be):
-    // every style of the document, as before. The allowlist's default is
-    // the safe answer.
-    const unmodelled = try resolutionsDuring(page, "$('card5').lang = 'fr'; $('card20').clientHeight;");
-    try std.testing.expect(unmodelled > 600);
+    // lang, which :lang() and the inherited language read: the element's
+    // subtree, not the document ([ruling stylerecalc1-13]'s reader table:
+    // Blink's PseudoStateChangedForThisAndDescendants(kPseudoLang)).
+    const lang = try resolutionsDuring(page, "$('card5').lang = 'fr'; $('card20').clientHeight;");
+    if (lang == 0 or lang > 48) std.debug.print("lang resolved {d} styles\n", .{lang});
+    try std.testing.expect(lang > 0 and lang <= 48);
 }
 
 test "a class change resolves the changed element's subtree at the next geometry read" {
@@ -176,15 +175,15 @@ fn allowlistedAttributesResolveTheirElement() !void {
         if (count == 0 or count > 48) std.debug.print("{s}: a change resolved {d} styles\n", .{ name, count });
         try std.testing.expect(count > 0 and count <= 48);
     }
-    // Not those: a meta element's content is its color-scheme (pulled by the
-    // next read, which moves the generation), and an SVG element's width is
-    // a presentation attribute that a use element's instance may follow.
-    // Every style of the document, as before.
+    // Since [ruling stylerecalc1-13] the same for content on anything but a
+    // color-scheme meta, and for an SVG presentation attribute (its own
+    // element's style; a use element's instance follows the referenced
+    // element by rebuilding its shadow tree: svg_use_shadow.attributeChanged).
     const content = try resolutionsDuring(page, "$('card0').setAttribute('content', 'x'); $('card20').clientHeight;");
-    try std.testing.expect(content > 600);
+    try std.testing.expect(content > 0 and content <= 48);
     try page.run("$('section').insertAdjacentHTML('beforeend', '<svg><rect id=\"rect\" width=\"1\" height=\"1\"></rect></svg>'); $('card20').clientHeight;");
     const svg_width = try resolutionsDuring(page, "$('rect').setAttribute('width', '2'); $('card20').clientHeight;");
-    try std.testing.expect(svg_width > 600);
+    try std.testing.expect(svg_width > 0 and svg_width <= 48);
 }
 
 test "a title, role, alt, src, width or other allowlisted attribute change resolves its element's subtree only" {
