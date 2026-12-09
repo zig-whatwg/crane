@@ -113,8 +113,9 @@ pub const RemoteEnd = struct {
         return self;
     }
 
-    /// The session ends: pending commands answer nothing more (each script
-    /// reaction frees its own record when it runs or is dropped).
+    /// The session ends: every pending command is answered "the session
+    /// ended" now and nothing after (each script reaction frees its own
+    /// record when it runs or is dropped).
     pub fn destroy(self: *RemoteEnd) void {
         for (self.scripts.items) |pending| pending.abandon();
         self.scripts.deinit(self.allocator);
@@ -421,12 +422,7 @@ pub const RemoteEnd = struct {
             },
             // "id is a Number object".
             .integer, .float, .number_string => {
-                const n: f64 = switch (id) {
-                    .integer => |i| @floatFromInt(i),
-                    .float => |f| f,
-                    .number_string => |s| std.fmt.parseFloat(f64, s) catch std.math.nan(f64),
-                    else => unreachable,
-                };
+                const n = numberOf(id);
                 // Step 3.1.
                 if (!(n >= 0 and n <= 65535) or @floor(n) != n) return fail(completion, .invalid_argument, "id is not an index from 0 to 65535");
                 const context = self.currentBrowsingContext() orelse return failWith(completion, no_such_window);
@@ -469,6 +465,16 @@ pub const RemoteEnd = struct {
         // Step 4.
         self.setCurrent(parent);
         succeed(completion, "null");
+    }
+
+    /// A JSON number's value (NaN for anything else).
+    fn numberOf(value: std.json.Value) f64 {
+        return switch (value) {
+            .integer => |i| @floatFromInt(i),
+            .float => |f| f,
+            .number_string => |text| std.fmt.parseFloat(f64, text) catch std.math.nan(f64),
+            else => std.math.nan(f64),
+        };
     }
 
     fn isFrameElement(element: *Instance) bool {
@@ -570,11 +576,14 @@ pub const PendingFind = struct {
         remote.answerFound(found.items, single, completion);
     }
 
-    /// The remote end ends: the wait stops, unanswered.
+    /// The remote end ends: the wait stops, and the command is answered -
+    /// its local end may be waiting on it.
     fn cancel(self: *PendingFind) void {
         if (self.timer_id) |id| _ = self.timer.clearTimeout(id);
         self.timer_id = null;
+        const completion = self.completion;
         self.free();
+        RemoteEnd.fail(completion, .unknown_error, "the session ended");
     }
 
     fn finish(self: *PendingFind) void {

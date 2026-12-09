@@ -51,9 +51,9 @@ pub const Store = struct {
     /// `navigable` (the current browsing context's active document's node
     /// navigable). An existing id is returned as it is: only a new one is
     /// added to the navigable's seen nodes (step 5).
-    pub fn getOrCreate(self: *Store, node: *Instance, navigable: u64) error{OutOfMemory}!Id {
+    pub fn getOrCreate(self: *Store, target: *Instance, navigable: u64) error{OutOfMemory}!Id {
         for (self.entries.items) |entry| {
-            if (entry.node.get() == node) return entry.id;
+            if (entry.node.get() == target) return entry.id;
         }
         // Entries whose node was collected name nothing: they go before the
         // list grows.
@@ -61,7 +61,7 @@ pub const Store = struct {
         // 5.1 "Let node id be a new globally unique string."
         const id = newId();
         // 5.2-5.6.
-        try self.entries.append(self.allocator, .{ .id = id, .node = Weak.of(node), .navigable = navigable });
+        try self.entries.append(self.allocator, .{ .id = id, .node = Weak.of(target), .navigable = navigable });
         return id;
     }
 

@@ -34,6 +34,7 @@
 pub const Server = @import("server.zig").Server;
 pub const Config = @import("server.zig").Config;
 pub const Session = @import("session.zig").Session;
+pub const SessionManager = @import("session.zig").SessionManager;
 pub const protocol = @import("protocol.zig");
 pub const commands = @import("commands.zig");
 /// The remote end steps on the Browser's thread, transport-free: what an

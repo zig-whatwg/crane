@@ -28,6 +28,7 @@ const runtime = @import("runtime");
 const engine = @import("engine");
 const dom = @import("dom");
 const interfaces = @import("interfaces");
+const callbacks = @import("callbacks");
 const remote_end = @import("remote_end.zig");
 
 const Instance = runtime.Instance;
@@ -139,12 +140,13 @@ pub const Pending = struct {
         if (self.timer) |timer| _ = timer.clearTimeout(id);
     }
 
-    /// The remote end ends: its pending commands answer nothing more, and
-    /// their reactions free them.
+    /// The remote end ends: a command not yet answered is answered now -
+    /// its local end may be waiting on it - and nothing more after; the
+    /// reaction frees the record when it runs or is dropped.
     pub fn abandon(self: *Pending) void {
         self.cancelTimer();
+        if (!self.answered) self.answer(.{ .failure = .{ .code = .unknown_error, .message = "the session ended" } });
         self.remote = null;
-        self.answered = true;
     }
 
     fn free(self: *Pending) void {
@@ -222,12 +224,15 @@ pub fn execute(remote: *RemoteEnd, request: remote_end.Request, completion: Comp
         };
         defer list.release();
         // 8.1-8.11, with the window as `this`.
-        const called = engine.invokeCallbackFunction(realm, "", &helper_callback, .global_this, &.{ function.borrow(), list.borrow() }, .rethrow) catch {
+        // The helper is a Function (callback Function = any (any...
+        // arguments)): its generated invoker, the arguments as its any...
+        const called = callbacks.call.Function.invoke(realm, &helper_callback, .global_this, .{ .arguments = &.{ function.borrow(), list.borrow() } }, .rethrow, allocator) catch {
             allocator.destroy(pending);
             return fail(completion, .javascript_error, "the script could not be run");
         };
         switch (called) {
-            .normal => |value| break :blk value,
+            // The promise's hold moves to the caller.
+            .normal => |held| break :blk held.js,
             .throw => |thrown| {
                 defer thrown.release();
                 allocator.destroy(pending);
@@ -238,7 +243,8 @@ pub fn execute(remote: *RemoteEnd, request: remote_end.Request, completion: Comp
         // Execute Script step 8.1: "promise-calling execute a function body"
         // - step 9, Function.[[Call]](window, parameters) - then its value
         // resolved as a promise (PromiseResolve), or its throw rejected.
-        const called = engine.invokeCallbackFunction(realm, "", &callback, .global_this, values.items, .rethrow) catch {
+        // The body is a Function too: its generated invoker.
+        const called = callbacks.call.Function.invoke(realm, &callback, .global_this, .{ .arguments = values.items }, .rethrow, allocator) catch {
             allocator.destroy(pending);
             return fail(completion, .javascript_error, "the script could not be run");
         };
@@ -248,9 +254,9 @@ pub fn execute(remote: *RemoteEnd, request: remote_end.Request, completion: Comp
                 allocator.destroy(pending);
                 return answerThrow(completion, allocator, realm, thrown.borrow());
             },
-            .normal => |value| {
-                defer value.release();
-                const resolved = engine.promiseResolve(realm, value.borrow()) catch {
+            .normal => |held| {
+                defer held.release(allocator);
+                const resolved = engine.promiseResolve(realm, held.value) catch {
                     allocator.destroy(pending);
                     return fail(completion, .unknown_error, "the result could not be resolved");
                 };
@@ -391,15 +397,15 @@ pub const Clone = struct {
             if (engine.isCallable(realm, to_json.borrow())) {
                 var callback: engine.CallbackFunction = .{ .function = to_json, .context = null };
                 defer callback.release();
-                const called = engine.invokeCallbackFunction(realm, "", &callback, .{ .value = v }, &.{}, .rethrow) catch return error.JavascriptError;
+                const called = callbacks.call.Function.invoke(realm, &callback, .{ .value = v }, .{}, .rethrow, self.remote.allocator) catch return error.JavascriptError;
                 switch (called) {
                     .throw => |thrown| {
                         thrown.release();
                         return error.JavascriptError;
                     },
-                    .normal => |result| {
-                        defer result.release();
-                        return self.value(result.borrow());
+                    .normal => |held| {
+                        defer held.release(self.remote.allocator);
+                        return self.value(held.value);
                     },
                 }
             }
@@ -430,7 +436,7 @@ pub const Clone = struct {
             while (i < count) : (i += 1) {
                 if (i > 0) try w.writeByte(',');
                 var name_buffer: [16]u8 = undefined;
-                const name = std.fmt.bufPrint(&name_buffer, "{d}", .{i}) catch unreachable;
+                const name = std.fmt.bufPrint(&name_buffer, "{d}", .{i}) catch return error.OutOfMemory;
                 // Step 4.2: Get, whose throw is javascript error.
                 const item = engine.getProperty(realm, v, name) catch return error.JavascriptError;
                 defer item.release();

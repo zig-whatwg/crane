@@ -9716,6 +9716,9 @@ fn addCraneModules(b: *std.Build, target: std.Build.ResolvedTarget, platform: Pl
     webdriver_mod.addImport("html", html_mod);
     webdriver_mod.addImport("cookiestore", cookiestore_mod);
     webdriver_mod.addImport("permissions", permissions_mod);
+    // Execute Script's functions are invoked through their generated
+    // invoker (callback Function; lint-callbacks).
+    webdriver_mod.addImport("callbacks", callbacks_mod);
 
     // The Chrome DevTools Protocol remote end (src/devtools; -Dcdp). Off, its
     // root is src/devtools/unavailable.zig, which imports nothing: the

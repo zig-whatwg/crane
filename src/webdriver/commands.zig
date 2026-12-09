@@ -6,6 +6,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const protocol = @import("protocol.zig");
 const Session = @import("session.zig").Session;
+const remote_end = @import("remote_end.zig");
 const SessionManager = @import("session.zig").SessionManager;
 
 /// Command result
@@ -141,20 +142,10 @@ pub fn handleCommand(ctx: CommandContext) !CommandResult {
             return handleWebAuthn(ctx, session, parts[4..]);
         }
 
-        // /session/{sessionId}/execute/sync
-        if (parts.len == 4 and std.mem.eql(u8, parts[2], "execute") and std.mem.eql(u8, parts[3], "sync")) {
-            if (ctx.method == .POST) {
-                return handleExecuteSync(ctx, session);
-            }
-            return errorResponse(ctx.allocator, .unknown_method, "Method not allowed");
-        }
-
-        // /session/{sessionId}/execute/async
-        if (parts.len == 4 and std.mem.eql(u8, parts[2], "execute") and std.mem.eql(u8, parts[3], "async")) {
-            if (ctx.method == .POST) {
-                return handleExecuteAsync(ctx, session);
-            }
-            return errorResponse(ctx.allocator, .unknown_method, "Method not allowed");
+        // The commands the remote end runs on the Browser's thread
+        // (remote_end.zig): their URI templates.
+        if (routeRemote(ctx.method, parts[2..])) |route| {
+            return handleRemote(ctx, session, route.command, route.id);
         }
 
         return errorResponse(ctx.allocator, .unknown_command, "Unknown session command");
@@ -343,9 +334,11 @@ fn handleDeleteSession(ctx: CommandContext, session_id: []const u8) !CommandResu
 
 /// POST /session/{sessionId}/url
 fn handleNavigate(ctx: CommandContext, session: *Session) !CommandResult {
-    const req = protocol.NavigateRequest.parse(ctx.allocator, ctx.body) catch {
+    const parsed = protocol.NavigateRequest.parse(ctx.allocator, ctx.body) catch {
         return errorResponse(ctx.allocator, .invalid_argument, "Invalid navigate request");
     };
+    defer parsed.deinit();
+    const req = parsed.value;
 
     session.navigate(req.url) catch |err| {
         std.log.err("Navigation failed: {}", .{err});
@@ -505,79 +498,88 @@ fn handleSetTimeouts(ctx: CommandContext, session: *Session) !CommandResult {
     };
 }
 
-/// POST /session/{sessionId}/execute/sync
-fn handleExecuteSync(ctx: CommandContext, session: *Session) !CommandResult {
-    const req = protocol.ExecuteScriptRequest.parse(ctx.allocator, ctx.body) catch {
-        return errorResponse(ctx.allocator, .invalid_argument, "Invalid script request");
+/// A remote end command (remote_end.zig): run on the session's Browser
+/// thread, its answer as the response - success data as "value", or the
+/// error.
+fn handleRemote(ctx: CommandContext, session: *Session, command: remote_end.Command, id: []const u8) !CommandResult {
+    const answer = session.runRemote(ctx.allocator, command, id, ctx.body) catch |err| return switch (err) {
+        error.InvalidJson => errorResponse(ctx.allocator, .invalid_argument, "The request body is not JSON"),
+        error.Timeout => errorResponse(ctx.allocator, .timeout, "The browser did not answer the command"),
+        error.BrowserGone => errorResponse(ctx.allocator, .no_such_window, "The browser has ended"),
+        else => errorResponse(ctx.allocator, .unknown_error, "The command failed"),
     };
-
-    const result = session.executeScript(ctx.allocator, req.script, req.args) catch |err| {
-        std.log.err("Execute sync failed: {}", .{err});
-        return switch (err) {
-            error.NoSuchWindow => errorResponse(ctx.allocator, .no_such_window, "No window"),
-            error.JavascriptError => errorResponse(ctx.allocator, .javascript_error, "Script error"),
-            else => errorResponse(ctx.allocator, .unknown_error, "Script execution failed"),
-        };
-    };
-
-    if (result) |value| {
-        defer ctx.allocator.free(value);
-        // Value is already JSON, wrap in response
-        const body = try std.fmt.allocPrint(ctx.allocator, "{{\"value\":{s}}}", .{value});
-        return .{
-            .status = .ok,
-            .body = body,
-        };
-    }
-
-    return .{
-        .status = .ok,
-        .body = try protocol.Response.successNull(ctx.allocator),
+    defer answer.deinit(ctx.allocator);
+    return switch (answer) {
+        .success => |json| .{ .status = .ok, .body = try std.fmt.allocPrint(ctx.allocator, "{{\"value\":{s}}}", .{json}) },
+        .failure => |f| errorResponse(ctx.allocator, f.code, f.message),
     };
 }
 
-/// POST /session/{sessionId}/execute/async
-fn handleExecuteAsync(ctx: CommandContext, session: *Session) !CommandResult {
-    const req = protocol.ExecuteScriptRequest.parse(ctx.allocator, ctx.body) catch {
-        return errorResponse(ctx.allocator, .invalid_argument, "Invalid script request");
-    };
+const RemoteRoute = struct {
+    command: remote_end.Command,
+    /// The template's URL variable: an element id or a shadow id.
+    id: []const u8 = "",
+};
 
-    const result = session.executeAsyncScript(ctx.allocator, req.script, req.args) catch |err| {
-        std.log.err("Execute async failed: {}", .{err});
-        return switch (err) {
-            error.NoSuchWindow => errorResponse(ctx.allocator, .no_such_window, "No window"),
-            error.JavascriptError => errorResponse(ctx.allocator, .javascript_error, "Script error"),
-            error.ScriptTimeout => errorResponse(ctx.allocator, .script_timeout, "Script timeout"),
-            else => errorResponse(ctx.allocator, .unknown_error, "Async script execution failed"),
-        };
-    };
-
-    if (result) |value| {
-        defer ctx.allocator.free(value);
-        // Parse the JSON result to unwrap it properly
-        // The value is a JSON string that was stringified by the callback
-        // Try to parse it to check if double-stringified
-        const inner_value = if (std.json.parseFromSlice(std.json.Value, ctx.allocator, value, .{})) |parsed| blk: {
-            defer parsed.deinit();
-            // Re-serialize the parsed value using Zig 0.15 API
-            const serialized = std.json.Stringify.valueAlloc(ctx.allocator, parsed.value, .{}) catch {
-                break :blk value;
-            };
-            break :blk serialized;
-        } else |_| value;
-        defer if (inner_value.ptr != value.ptr) ctx.allocator.free(inner_value);
-
-        const body = try std.fmt.allocPrint(ctx.allocator, "{{\"value\":{s}}}", .{inner_value});
-        return .{
-            .status = .ok,
-            .body = body,
-        };
+/// The remote end command a method and the path after /session/{session id}
+/// name (W3C WebDriver's table of endpoints), with its URL variable.
+fn routeRemote(method: std.http.Method, rest: []const []const u8) ?RemoteRoute {
+    const is = std.mem.eql;
+    switch (rest.len) {
+        1 => if (method == .POST) {
+            if (is(u8, rest[0], "frame")) return .{ .command = .switch_to_frame };
+            if (is(u8, rest[0], "element")) return .{ .command = .find_element };
+            if (is(u8, rest[0], "elements")) return .{ .command = .find_elements };
+        },
+        2 => {
+            if (method == .POST and is(u8, rest[0], "frame") and is(u8, rest[1], "parent")) return .{ .command = .switch_to_parent_frame };
+            if (method == .GET and is(u8, rest[0], "element") and is(u8, rest[1], "active")) return .{ .command = .get_active_element };
+            if (method == .POST and is(u8, rest[0], "execute") and is(u8, rest[1], "sync")) return .{ .command = .execute_script };
+            if (method == .POST and is(u8, rest[0], "execute") and is(u8, rest[1], "async")) return .{ .command = .execute_async_script };
+        },
+        3 => {
+            const id = rest[1];
+            if (is(u8, rest[0], "element")) {
+                if (method == .POST and is(u8, rest[2], "element")) return .{ .command = .find_element_from_element, .id = id };
+                if (method == .POST and is(u8, rest[2], "elements")) return .{ .command = .find_elements_from_element, .id = id };
+                if (method == .GET and is(u8, rest[2], "shadow")) return .{ .command = .get_element_shadow_root, .id = id };
+            }
+            if (is(u8, rest[0], "shadow") and method == .POST) {
+                if (is(u8, rest[2], "element")) return .{ .command = .find_element_from_shadow_root, .id = id };
+                if (is(u8, rest[2], "elements")) return .{ .command = .find_elements_from_shadow_root, .id = id };
+            }
+        },
+        else => {},
     }
+    return null;
+}
 
-    return .{
-        .status = .ok,
-        .body = try protocol.Response.successNull(ctx.allocator),
+test "the remote end commands' URI templates route (W3C WebDriver 11.6-11.7, 12.3, 13.2)" {
+    const Case = struct { method: std.http.Method, rest: []const []const u8, command: ?remote_end.Command, id: []const u8 = "" };
+    const cases = [_]Case{
+        .{ .method = .POST, .rest = &.{"frame"}, .command = .switch_to_frame },
+        .{ .method = .POST, .rest = &.{ "frame", "parent" }, .command = .switch_to_parent_frame },
+        .{ .method = .POST, .rest = &.{"element"}, .command = .find_element },
+        .{ .method = .POST, .rest = &.{"elements"}, .command = .find_elements },
+        .{ .method = .GET, .rest = &.{ "element", "active" }, .command = .get_active_element },
+        .{ .method = .POST, .rest = &.{ "element", "e1", "element" }, .command = .find_element_from_element, .id = "e1" },
+        .{ .method = .POST, .rest = &.{ "element", "e1", "elements" }, .command = .find_elements_from_element, .id = "e1" },
+        .{ .method = .GET, .rest = &.{ "element", "e1", "shadow" }, .command = .get_element_shadow_root, .id = "e1" },
+        .{ .method = .POST, .rest = &.{ "shadow", "s1", "element" }, .command = .find_element_from_shadow_root, .id = "s1" },
+        .{ .method = .POST, .rest = &.{ "shadow", "s1", "elements" }, .command = .find_elements_from_shadow_root, .id = "s1" },
+        .{ .method = .POST, .rest = &.{ "execute", "sync" }, .command = .execute_script },
+        .{ .method = .POST, .rest = &.{ "execute", "async" }, .command = .execute_async_script },
+        .{ .method = .GET, .rest = &.{"element"}, .command = null },
+        .{ .method = .POST, .rest = &.{ "element", "active" }, .command = null },
+        .{ .method = .POST, .rest = &.{ "shadow", "s1", "shadow" }, .command = null },
     };
+    for (cases) |case| {
+        const route = routeRemote(case.method, case.rest);
+        if (case.command) |want| {
+            try std.testing.expectEqual(want, route.?.command);
+            try std.testing.expectEqualStrings(case.id, route.?.id);
+        } else try std.testing.expect(route == null);
+    }
 }
 
 /// Create error response
