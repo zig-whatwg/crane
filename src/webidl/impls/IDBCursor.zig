@@ -29,7 +29,8 @@ pub const InternalState = struct {
     source_realm: ?runtime.Context = null,
     request: ?*runtime.Instance = null,
     request_realm: ?runtime.Context = null,
-    /// Realm captured by the iteration that produced the visible value.
+    /// The targetRealm of the iteration that produced the visible value: its
+    /// request's realm (IDBTransaction.enqueueRequest's stated deviation).
     value_realm: runtime.Context,
     /// Each lazy key getter captures its own conversion realm (ED 4.9/7.3).
     key_realm: ?runtime.Context = null,
@@ -64,8 +65,9 @@ fn attachCursor(instance: *runtime.Instance, cursor: *storage.indexeddb.IDBCurso
     internal.source_realm = source.ctx;
     internal.request = request;
     internal.request_realm = request.ctx;
-    // ED 4.5/4.6 openCursor step 7: the first iteration captured the same
-    // current realm as the request, independently of this cursor's realm.
+    // ED 4.5/4.6 openCursor step 7: the first iteration's targetRealm is the
+    // request's realm (IDBTransaction.enqueueRequest's stated deviation from
+    // the current realm), independently of this cursor's realm.
     internal.value_realm = request.ctx;
 }
 
@@ -312,8 +314,10 @@ fn executeOperation(instance: *runtime.Instance, request: *runtime.Instance, ope
         try cursor.continuePrimaryKey(operation.key.?, primary);
     } else try cursor.@"continue"(operation.key);
     // 6.7 steps 10-14 replace the JS snapshots only as data is loaded.
-    // Step 13 captures each invocation's realm, including when the
-    // original request and cursor were created in a different realm.
+    // Step 13 deserializes in the operation's targetRealm: the reused
+    // request's realm, even when continue/advance/continuePrimaryKey was
+    // borrowed from another realm (IDBTransaction.enqueueRequest's stated
+    // golden-rule-2 deviation from ED 4.9's current realm).
     const internal = instance.getState(State).own._internal.?;
     internal.value_realm = operation.target_realm orelse request.ctx;
     engine.forgetTracedChild(instance, .{ .name = "idb.cursor.key" });
