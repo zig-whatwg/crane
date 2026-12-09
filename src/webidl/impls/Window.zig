@@ -4015,6 +4015,13 @@ pub fn call_open(this: *runtime.Instance, url: webidl.Opt(runtime.USVString), ta
     // initial document it already has. "Navigate" fetches in parallel and
     // commits in a later task, so open() returns the window before its page
     // loads, as it must for `w.onload = f` to hear the load.
+    // Step 15.3: a null urlRecord is about:blank. With step 15.4 that settles
+    // the window's initial about:blank - its first navigation, as each
+    // browser's own about:blank load here is (Chrome's synchronous commit,
+    // Firefox's and WebKit's synchronous initial load): a later navigation
+    // of it to about:blank is not a first one and commits from a task
+    // (IFrameIntegration.first_navigation_pending, [ruling blank1-1]).
+    if (url_record == null or html_core.navigation.navigate_steps.matchesAboutBlank(url_record.?)) integration.settleInitialAboutBlank();
     if (url_record) |u| {
         if (html_core.navigation.navigate_steps.matchesAboutBlank(u)) {
             // Step 15.4: "If urlRecord matches about:blank, then perform the

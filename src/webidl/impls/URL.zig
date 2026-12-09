@@ -939,8 +939,11 @@ pub fn call_static_createObjectURL(instance: *runtime.Instance, obj: typedefs.Bl
     defer if (storage_key.owned) |o| storage_key.allocator.free(o);
 
     // Create the blob URL. Its entry's environment is the current settings
-    // object - its realm - whose end removes it (`removeBlobURLEntries`).
-    const blob_url = try store.createObjectURLWithOrigin(blob_data, storage_key.value, storage_key.origin_nonce, @ptrCast(realm));
+    // object - its realm - whose end removes it (`removeBlobURLEntries`). The
+    // string is made with the allocator the binding frees the result with
+    // (`instance`'s realm's), not the store's: the store is the Browser's,
+    // and will be shared by several (tmp/plans/conc1-design.md, B1).
+    const blob_url = try store.createObjectURLIn(instance.ctx.allocator, blob_data, storage_key.value, storage_key.origin_nonce, @ptrCast(realm));
 
     // Return as DOMString (take ownership of the allocated URL string)
     return runtime.DOMString.initOwned(blob_url);

@@ -98,6 +98,13 @@ const window_agent_hooks: engine.HostHooks = blk: {
 pub const GeneralMemory = enum { crane, host };
 
 pub const BrowserConfig = struct {
+    /// The Profile this Browser shares with other Browsers (browser.Profile,
+    /// lane conc1 B1b): the web state its scope's profile-owned supplements
+    /// are (runtime.BrowserScope.ScopeOwner) - one copy for all of them,
+    /// reached from each Browser's threads. Held from `init` to the end of
+    /// `deinit`. Null (the default): every supplement is this Browser's own.
+    /// Not with `profile_dir` yet (error.SharedProfileWithDirectory).
+    profile: ?*@import("Profile.zig").Profile = null,
     /// The Browser's profile directory (docs/instances.md): its stores
     /// persist under it, and it is the Browser's alone while it lives - a
     /// second live Browser given the same directory fails to start with
@@ -345,6 +352,10 @@ pub const Browser = struct {
             .pac, .autodetect => return error.NotSupported,
             else => {},
         }
+        // A shared Profile is in memory only: a profile directory's lock,
+        // stores and their writer ride one Browser's platform state and loop
+        // (tmp/plans/conc1-design.md, appendix B1 edge 3).
+        if (config.profile != null and config.profile_dir != null) return error.SharedProfileWithDirectory;
         Process.ensureStarted(.{ .snapshot_path = config.snapshot_path }) catch return error.V8InitFailed;
 
         // The platform objects of this Browser, and their side tables, come
@@ -371,10 +382,17 @@ pub const Browser = struct {
         // virtual clock and seed, or none: the engine's own clock and
         // entropy, exactly as before. Ended after the agent and the loop,
         // here as in `deinit`.
+        // The Profile it shares, held for its life - let go after its scope
+        // ended (`deinit`), which is after every listener of it stopped.
+        if (config.profile) |profile| profile.retain();
+        errdefer if (config.profile) |profile| profile.release();
         const scope = try allocator.create(runtime.BrowserScope);
         errdefer allocator.destroy(scope);
         scope.* = runtime.BrowserScope.init(allocator);
         errdefer scope.deinit();
+        // Before its first supplement: the profile-owned ones are the
+        // Profile's from the start.
+        if (config.profile) |profile| scope.profile = profile.scope;
         // The config turns the poison on, never off: a Debug build's scope
         // poisons already (runtime.BrowserScope.poisonsFreedStateByDefault).
         // And with it the heap's bug-finding detection, which no default
@@ -752,9 +770,13 @@ pub const Browser = struct {
         @import("html").platform_state.destroy(self.scope);
         self.scope.deinit();
         host_allocator.destroy(self.scope);
+        // Its Profile, last: the scope's listeners heard the Profile's jar
+        // until the scope ended. Another Browser may keep it alive.
+        const profile = self.config.profile;
 
         self.initialized = false;
         host_allocator.destroy(self);
+        if (profile) |held| held.release();
     }
 
     /// Navigation options

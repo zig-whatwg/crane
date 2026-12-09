@@ -678,6 +678,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A rendering step must not pay a walk of the tree for each item it handles](architecture-a-rendering-step-must-not-pay-a-walk-per-item.md) - Per-frame work multiplies by the page: a comparator or a per-node check that walks the tree is a whole-thread cost on a real site. Compare by ancestor chains, share each ancestor's answer for the step, and pin the cost with a counter.
 
+- [A task that may outlive its initiator keeps a snapshot of it, and its pending state on its target](architecture-a-task-that-may-outlive-its-initiator-keeps-a-snapshot-and-its-state-on-the-target.md) - If a task can outlive the document that queued it, copy what it reads into native values when it is queued, keep its pending state on the object it acts on, and test it by ENDING the initiator's realm first; probe WHEN a WPT reads its result before calling the file fixed.
+
 ### Spec Compliance
 - [Probe a removed frame before making a task a global task](spec-compliance-probe-a-removed-frame-before-making-a-task-a-global-task.md) - Before a site's task names its global, run the removed-frame case in Chrome, Firefox and Safari, with a kept-frame control, from the same kind of task the test runs its steps in.
 - ["If the user agent believes" - read where the shipping browser decides it before changing Crane's answer](spec-compliance-the-user-agent-believes-is-the-browsers-mechanism-read-where-chrome-decides-it.md) - **"The user agent believes" is the browser's mechanism, not a reading to tighten: cite where Chrome decides it, and fix the input Crane gets wrong.**
@@ -1046,6 +1048,11 @@ A lane brief now carries the lessons chosen for its batch.
 - [A shared worker's failed start tells every SharedWorker connected to it](spec-compliance-a-shared-workers-failed-start-tells-every-client.md) - When a spec algorithm fires at one object but the browsers keep a list of clients, read each engine's fan-out code first: all three tell every client of a failed start, two of three tell none of a termination.
 
 - [A WebDriver remote end accepts only the permission names its own browser keeps a state for](spec-compliance-a-webdriver-remote-end-accepts-only-its-own-permission-names.md) - A remote end's permission names are its browser's own permissions: check each driver's source before you cite it, and derive Crane's list from the permissions Crane itself keeps.
+
+- [Chrome decides interception reach when a loader factory is made](spec-compliance-chrome-decides-interception-reach-when-a-loader-factory-is-made.md) - Before modelling a DevTools domain's reach as "enabled or not", probe the order of enable and factory creation; Chrome's answers follow loader-factory lifetimes, which a per-document clock reproduces.
+- [A paused request's resourceType is the interceptor's, not the Network type](spec-compliance-a-paused-requests-resource-type-is-the-interceptors-not-the-network-type.md) - When you change a protocol field to match Chrome, find every consumer that used it as a stand-in for another field and the matching rules built on it, and probe the matching as well as the report.
+
+- [A navigable's first navigation to about:blank commits synchronously](spec-compliance-a-navigables-first-navigation-to-about-blank-commits-synchronously.md) - When a test reads a fresh popup or frame "immediately", ask whether the browsers' synchronous first about:blank load is what it sees, and probe each browser by when its window first becomes reachable.
 
 ### Codegen
 - [Unforgeable accessors must be installed on derived instances](codegen-unforgeable-accessors-must-be-installed-on-derived-instances.md) - An inherited WebIDL member still needs explicit instance installation when the engine template does not inherit that property representation.
@@ -1541,6 +1548,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A wait for an event matches its own marker, and a stopped keeper is waited for](testing-a-wait-for-an-event-matches-its-own-marker-and-a-stopped-keeper-is-waited-for.md) - A wait on an append-only log matches a marker only the awaited event carries; a stopped process counts as stopped once its pid is gone.
 
+- [Give each owner its own leak-checking allocator to expose wrong-allocator frees](testing-give-each-owner-its-own-leak-checking-allocator-to-expose-wrong-allocator-frees.md) - One heap on both sides of an ownership boundary hides every wrong free across it: a test needs two allocators, and the shorter-lived one ended first.
+
 ### Debugging
 - [A crash record goes to disk before stderr, because stderr may belong to someone who keeps nothing](debugging-a-crash-record-goes-to-disk-before-stderr.md) - Write the crash record that must survive first, to a file chosen at startup, and test it with stderr closed and with a dead pipe. stderr is a courtesy to whoever is watching, not the record.
 - [Partition-scoped bucket sentinels collide across partitions](debugging-partition-scoped-bucket-sentinels-collide-across-partitions.md) - **Guard every partition-scoped sentinel index with `p.id == .<partition>` (or use a globally out-of-range sentinel), and remember Linux `MADV_DONTNEED` exposes accidental metadata decommits immediately where macOS `MADV_FREE_REUSABLE` masks them.**
@@ -1754,6 +1763,9 @@ A lane brief now carries the lessons chosen for its batch.
 - [Processes that share a record file need a lock and append-only writes](debugging-processes-that-share-a-record-file-need-a-lock-and-append-only-writes.md) - Shared record files take a lock around read-decide-write and append-only lines; a crash path's lock is a bounded try, never a wait.
 
 - [Chrome's CDP shows only its same-site frames' requests unless it auto-attaches to the others](debugging-chrome-cdp-shows-only-same-site-frames-requests-unless-auto-attached.md) - A CDP request count from Chrome's page session is its same-site frames' count. Auto-attach to the cross-site frames before you compare it with Crane's.
+
+- [A shell menu reads Ctrl-C as a key - as a signal it can land between the fork and the read](debugging-a-shell-menu-reads-ctrl-c-as-a-key-not-a-signal.md) - **In a shell TUI, a key that means "stop" is a byte to read, not a signal to trap: a trap runs only between commands, and the signal can arrive before the command that would have been interrupted exists.**
+- [A restart must wait for the processes it signalled, not only for their sockets](debugging-a-restart-must-wait-for-the-processes-it-signalled-not-only-for-their-sockets.md) - a stop is done when every process it signalled is gone; waiting only for the sockets leaves deadlocked roots piling up one restart at a time.
 
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**
@@ -2101,3 +2113,10 @@ A lane brief now carries the lessons chosen for its batch.
 - [A known flake clears a gate only as its only failure, still owned, and not the branch's](workflow-a-known-flake-clears-a-gate-only-as-its-only-failure-still-owned-and-not-the-branchs.md) - a ruling that clears a failure is bound to exactly that failure: it proves the failure is the run's only one, still has an owner, and could not be the branch's; anything merge_gate cannot read refuses.
 
 - [A signature change's red and green cover only the files you ran](workflow-a-signature-change-s-red-and-green-cover-only-the-files-you-ran.md) - A red and a green of your own files are not a compile of the tree: grep every caller of each changed signature and build their test steps before the first gate.
+
+- [A pool host takes a job only when its probe says the job will work there](workflow-a-pool-host-takes-a-job-only-when-its-probe-says-the-job-will-work-there.md) - When placement can pick a host, the probe checks what the job needs there and placement refuses loudly when no host passes; host scripts detach with fork + setsid, not a session manager a new host may lack.
+- [Before adding a guard, search the tool for the one it already has](workflow-before-adding-a-guard-search-the-tool-for-the-one-it-already-has.md) - The run's own log is the cheapest search: a guard that already runs prints a line every time; read the log and grep the tool before writing a second guard.
+- [Take the verify list from merge_gate's own "verify needs" line](workflow-take-the-verify-list-from-merge-gates-own-verify-needs-line.md) - Copy merge_gate's `verify needs:` line into the gate before it runs, and never verify part of the list in a second log.
+- [A second host of an OS the pool already has needs each per-host setting checked, not copied](workflow-a-second-host-of-an-os-the-pool-already-has-needs-each-per-host-setting-checked-not-copied.md) - copying the first host's layout is the start: re-derive what was sized for it, test every host-to-host hop both ways, and seed the package cache, since a package whose source is gone exists only where it was fetched.
+- [A mirror that owns a queued window stays on that window's host](workflow-a-mirror-that-owns-a-queued-window-stays-on-that-windows-host.md) - whatever reads a mirror's files on a chosen host must also hold where its next job goes, or placement splits the mirror across hosts.
+- [A release check links with the user's toolchain, not zig cc](workflow-a-release-check-links-with-the-users-toolchain-not-zig-cc.md) - When a check stands in for a user, it uses the user's tools: a Zig toolchain fills gaps the user's compiler leaves open.

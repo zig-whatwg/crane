@@ -283,8 +283,10 @@ pub const IDBIndex = struct {
         const data = self.data orelse return IDBError.InvalidStateError;
         try store.transaction.ensureRollbackSnapshot();
         try store.preserveSchemaForRollback();
-        const definition_name = try self.allocator.dupe(u8, name);
-        errdefer self.allocator.free(definition_name);
+        // The definition's name is its IndexData's (the schema's, shared by
+        // every connection); the handle's and the view's are this one's.
+        const definition_name = try data.allocator.dupe(u8, name);
+        errdefer data.allocator.free(definition_name);
         const handle_name = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(handle_name);
         const view_name = try self.allocator.dupe(u8, name);
@@ -295,7 +297,7 @@ pub const IDBIndex = struct {
         _ = store.indexes.remove(self.name);
         const old_view = store.index_names_view.fetchRemove(self.name).?;
         self.allocator.free(old_view.key);
-        self.allocator.free(data.name);
+        data.allocator.free(data.name);
         data.name = definition_name;
         if (self.owned_name) |old| self.allocator.free(old);
         self.owned_name = handle_name;

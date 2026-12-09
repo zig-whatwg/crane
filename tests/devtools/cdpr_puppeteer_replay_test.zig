@@ -377,7 +377,13 @@ test "Puppeteer setRequestInterception: Fetch.requestPaused names the request's 
     try testing.expectEqualStrings(cdp.stringAt(rec.at(sent), "params.request.url").?, cdp.stringAt(p, "params.request.url").?);
     try testing.expectEqualStrings(cdp.stringAt(rec.at(sent), "params.request.method").?, cdp.stringAt(p, "params.request.method").?);
     try testing.expectEqualStrings(page.target_id, cdp.stringAt(p, "params.frameId").?);
-    try testing.expectEqualStrings("Fetch", cdp.stringAt(p, "params.resourceType").?);
+    // The interceptor reports the request's blink ResourceType - kXhr for a
+    // fetch() - where its Network events say "Fetch" (Chrome for Testing
+    // 157: tmp/probes/cdp2/probe9.mjs step 9, tmp/probes/cdp3/probe10.mjs F5;
+    // [ruling cdp3-5]). Puppeteer reads a request's type from
+    // requestWillBeSent.
+    try testing.expectEqualStrings("XHR", cdp.stringAt(p, "params.resourceType").?);
+    try testing.expectEqualStrings("Fetch", cdp.stringAt(rec.at(sent), "params.type").?);
 
     // HTTPRequest.respond: status, headers, base64 body ("intercepted").
     const fulfill = try rec.send("Fetch.fulfillRequest", try std.fmt.bufPrint(&buffer, "{{\"requestId\":\"{s}\",\"responseCode\":200,\"responsePhrase\":\"OK\",\"responseHeaders\":[{{\"name\":\"content-type\",\"value\":\"text/plain\"}}],\"body\":\"aW50ZXJjZXB0ZWQ=\"}}", .{cdp.stringAt(p, "params.requestId").?}), page.session);
