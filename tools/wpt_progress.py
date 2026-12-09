@@ -77,7 +77,8 @@ def alt_rates(worklist, records):
     rates = []
     for p in worklist:
         rec = records.get(p)
-        if not rec or is_crashtest(rec, p):
+        # WPT's readings: a Crane test's cases are not subtests ([ruling cwl1-3]).
+        if not rec or is_crashtest(rec, p) or is_crane_test(p):
             continue
         n = rec.get('passed', 0) + rec.get('failed', 0) + rec.get('timed_out', 0) + rec.get('notrun', 0)
         if n == 0:
@@ -177,6 +178,31 @@ def crashtest_counts(worklist, records):
 
 
 CRASHTESTS_JOINED = 'worklist change: {n} crashtests joined the worklist (files {before:,} -> {after:,}; subtests unchanged)'
+
+# Crane's own tests (tests/wpt/crane/, GH #240): tools/wpt_subset.py lists the committed
+# ones WPT's manifest rules make tests. They count in the 0.1 gate and as their own area,
+# but a Crane test's checks are "cases", never WPT subtests ([ruling cwl1-3], the user's
+# rule that "subtests" means WPT's): they stay out of the subtest headline, its two rates
+# and a generation's `subs`, and a generation records them apart (`crane`).
+CRANE_PREFIX = 'crane/'
+
+
+def is_crane_test(path):
+    return path.startswith(CRANE_PREFIX)
+
+
+CRANE_TESTS_JOINED = ('worklist change: {n:,} Crane tests (crane/) joined the worklist '
+                      '(files {before:,} -> {after:,}; WPT subtests unchanged)')
+
+
+def crane_tests_joined(previous_generation, snap):
+    """The marker the first generation with Crane's tests carries, as crashtests_joined's."""
+    files = (snap.get('crane') or {}).get('files', 0)
+    if previous_generation is None or not files:
+        return None
+    if (previous_generation.get('crane') or {}).get('files'):
+        return None
+    return CRANE_TESTS_JOINED.format(n=files, before=previous_generation.get('total', 0), after=snap['total'])
 
 
 def crashtests_joined(previous_generation, snap):
@@ -1807,15 +1833,20 @@ def build(worklist, records, shape=None):
     for path in worklist:
         a = area_of(path)
         areas[a]['total'] += 1
+        # A Crane test's checks are cases, never WPT subtests ([ruling cwl1-3]): the same
+        # counts under case_* keys, so every sum of sub_* - the headline's - is WPT's alone.
+        crane = is_crane_test(path)
+        sub = (lambda k: 'case_' + k[len('sub_'):]) if crane else (lambda k: k)
         m = model.get(path)
         if m:
             # Floats on purpose: a pre-fix run's share of its fan-out is not
             # always a whole number, and rounding per FILE would bias the total.
             # Rounding happens once, at the point of display.
-            areas[a]['sub_targeted'] += m['targeted']
-            areas[a]['sub_passing'] += m['passing']
-            areas[a]['tier_' + m['tier']] += 1
-            areas[a]['sub_t_' + m['tier']] += m['targeted']
+            areas[a][sub('sub_targeted')] += m['targeted']
+            areas[a][sub('sub_passing')] += m['passing']
+            if not crane:
+                areas[a]['tier_' + m['tier']] += 1
+                areas[a]['sub_t_' + m['tier']] += m['targeted']
         rec = records.get(path)
         if rec is None:
             areas[a]['unrun'] += 1
@@ -1834,24 +1865,32 @@ def build(worklist, records, shape=None):
                 areas[a]['exempt_needs_decoder'] += 1
             elif EXEMPTIONS[path]['kind'] == 'single-shipper':
                 areas[a]['exempt_single_shipper'] += 1
-            areas[a]['sub_pass'] += rec.get('passed', 0)
-            areas[a]['sub_fail'] += rec.get('failed', 0)
+            areas[a][sub('sub_pass')] += rec.get('passed', 0)
+            areas[a][sub('sub_fail')] += rec.get('failed', 0)
         elif status in GATING:
             areas[a]['gating'] += 1
             areas[a][status.lower()] += 1
             if status == NONE_PASSED:
-                areas[a]['sub_fail'] += rec.get('failed', 0)
+                areas[a][sub('sub_fail')] += rec.get('failed', 0)
         elif status == 'OK':
             if is_clean_ok(rec):
                 areas[a]['clean'] += 1
             else:
                 areas[a]['partial'] += 1
-            areas[a]['sub_pass'] += rec.get('passed', 0)
-            areas[a]['sub_fail'] += rec.get('failed', 0)
+            areas[a][sub('sub_pass')] += rec.get('passed', 0)
+            areas[a][sub('sub_fail')] += rec.get('failed', 0)
         else:
             areas[a]['gating'] += 1
             areas[a]['other'] += 1
     return areas, in_subset, model
+
+
+def subtest_cell(c):
+    """An area row's subtests: WPT's, or - for the crane row - its cases, said as such."""
+    if c['case_targeted'] or c['case_pass'] or c['case_fail']:
+        return (f"{round(c['case_passing']):,}<span class=\"dim\"> / {round(c['case_targeted']):,} "
+                f"Crane cases, not WPT subtests</span>")
+    return f"{round(c['sub_passing']):,}<span class=\"dim\"> / {round(c['sub_targeted']):,}</span>"
 
 
 def bar(numer, denom, cls):
@@ -2173,13 +2212,33 @@ def status_of(rec, path=None):
 
 def subtest_sums(worklist, records):
     """The headline's subtest sums: every worklist file's latest record, whatever its
-    status - the same sums the public site's headline prints (tools/wpt_site)."""
+    status - the same sums the public site's headline prints (tools/wpt_site). WPT's
+    alone: a Crane test's cases are not WPT subtests (`crane_sums`)."""
     out = {'passed': 0, 'failed': 0, 'timed_out': 0, 'notrun': 0}
     for path in worklist:
         rec = records.get(path)
-        if rec is None:
+        if rec is None or is_crane_test(path):
             continue
         for k in out:
+            out[k] += rec.get(k, 0) or 0
+    return out
+
+
+def crane_sums(worklist, records):
+    """Crane's own tests on their own line ([ruling cwl1-3]): the worklist's crane/ files,
+    those run and those that block the 0.1 gate, and their cases' sums."""
+    out = {'files': 0, 'run': 0, 'blocking': 0, 'passed': 0, 'failed': 0, 'timed_out': 0, 'notrun': 0}
+    for path in worklist:
+        if not is_crane_test(path):
+            continue
+        out['files'] += 1
+        rec = records.get(path)
+        if rec is None:
+            continue
+        out['run'] += 1
+        if gate_status(rec, path) in GATING:
+            out['blocking'] += 1
+        for k in ('passed', 'failed', 'timed_out', 'notrun'):
             out[k] += rec.get(k, 0) or 0
     return out
 
@@ -2333,6 +2392,8 @@ def record_generation(worklist, records, areas, previous_records=None, reference
         'sub_targeted': round(tot['sub_targeted']),
         'sub_passing': round(tot['sub_passing']),
         'subs': subs,
+        # Crane's own tests, apart from WPT's subtests ([ruling cwl1-3]).
+        'crane': crane_sums(worklist, records),
         'tiers': {t: tot['tier_' + t] for t in TIERS},
         'areas': {a: {'run': c['run'], 'blocking': c['gating'], 'clean': c['clean']}
                   for a, c in areas.items()},
@@ -2378,7 +2439,9 @@ def record_generation(worklist, records, areas, previous_records=None, reference
         last_subs = history['generations'][-1].get('subs') if history['generations'] else None
         last_targeted = history['generations'][-1].get('sub_targeted') if history['generations'] else None
         pass_changed = any(p in (prev_passes or {}) and prev_passes[p] != now for p, now in passes.items())
-        if not moves and subs == last_subs and not pass_changed and snap['sub_targeted'] == last_targeted:
+        last_crane = history['generations'][-1].get('crane') if history['generations'] else None
+        if (not moves and subs == last_subs and not pass_changed and snap['sub_targeted'] == last_targeted
+                and (snap['crane'] == last_crane or not snap['crane']['files'])):
             # Nothing moved - no file changed standing and the subtest sums are
             # the same: not a new generation. Note the regeneration and keep
             # the map as it is. (Subtests that moved inside files that kept their
@@ -2402,9 +2465,10 @@ def record_generation(worklist, records, areas, previous_records=None, reference
     snap['gate_rule'] = GATE_RULE
     if change:
         snap['configuration_change'] = change
-    joined = crashtests_joined(history['generations'][-1] if history['generations'] else None, snap)
-    if joined:
-        snap['configuration_change'] = f"{snap['configuration_change']}; {joined}" if snap.get('configuration_change') else joined
+    for joined in (crashtests_joined(history['generations'][-1] if history['generations'] else None, snap),
+                   crane_tests_joined(history['generations'][-1] if history['generations'] else None, snap)):
+        if joined:
+            snap['configuration_change'] = f"{snap['configuration_change']}; {joined}" if snap.get('configuration_change') else joined
     if update:
         snap['wpt_update'] = update   # a WPT-UPDATE generation: losses need upstream-test-change evidence
     snap.update(generation_upstream_fields(worklist, records, reference))
@@ -3264,6 +3328,13 @@ def render(areas, worklist, records, files, out_path, history=None, shape=None, 
     clean = tot['clean']
     unrun = tot['unrun']
     gate_met = (run > 0 and gating == 0 and unrun == 0)
+    # Crane's own tests: in the gate above, on a line of their own here ([ruling cwl1-3]).
+    cs = crane_sums(worklist, records)
+    crane_card = (f'<div class="card"><div class="k">Crane tests (crane/, not WPT)</div>'
+                  f'<div class="v">{cs["files"]:,}<span class="dim" style="font-size:14px"> files, '
+                  f'{cs["blocking"]:,} blocking</span></div><div class="dim" style="font-size:12px">'
+                  f'cases {cs["passed"]:,} passed of {cs["passed"] + cs["failed"] + cs["timed_out"] + cs["notrun"]:,}; '
+                  f'counted in the gate, never in the subtests</div></div>') if cs['files'] else ''
 
     # The two senses of "how far along are we". They answer different questions
     # and routinely disagree, so the page shows both rather than picking one.
@@ -3345,7 +3416,7 @@ def render(areas, worklist, records, files, out_path, history=None, shape=None, 
         <td class="num ok">{c['clean'] or '&middot;'}</td>
         <td class="num">{c['partial'] or '&middot;'}</td>
         <td class="num dim">{c['unrun'] or '&middot;'}</td>
-        <td class="num hide-sm">{round(c['sub_passing']):,}<span class="dim"> / {round(c['sub_targeted']):,}</span></td>
+        <td class="num hide-sm">{subtest_cell(c)}</td>
         {ref_cells}<td>{bar(c['clean'], c['total'], 'ok')}</td>
       </tr>""")
 
@@ -3548,6 +3619,7 @@ def render(areas, worklist, records, files, out_path, history=None, shape=None, 
   {f'<div class="card"><div class="k">Exempt: follows the browser majority</div><div class="v">{tot["exempt_follows_majority"]:,}</div></div>' if any(e['kind'] == 'follows-majority' for e in EXEMPTIONS.values()) else ''}
   {f'<div class="card"><div class="k">Exempt: needs a decoder</div><div class="v">{tot["exempt_needs_decoder"]:,}</div></div>' if any(e['kind'] == 'needs-decoder' for e in EXEMPTIONS.values()) else ''}
   {f'<div class="card"><div class="k">Exempt: one browser ships it</div><div class="v">{tot["exempt_single_shipper"]:,}</div></div>' if any(e['kind'] == 'single-shipper' for e in EXEMPTIONS.values()) else ''}
+  {crane_card}
   <div class="card"><div class="k">Clean files</div><div class="v" style="color:var(--ok)">{clean:,}</div></div>
   <div class="card"><div class="k">Subtests passing</div><div class="v">{sub_passing:,}<span class="dim" style="font-size:14px"> / {sub_targeted:,}</span></div></div>
   <div class="card"><div class="k">Pass rate outside encoding/</div><div class="v">{non_enc_pct:.1f}%</div></div>
@@ -3668,6 +3740,11 @@ def main():
     kinds = crashtest_counts(worklist, records)
     print(f"files: {kinds['testharness']:,} testharness + {kinds['crashtests']:,} crashtests "
           f"({kinds['crashtests_blocking']:,} crashtests blocking)")
+    cs = crane_sums(worklist, records)
+    if cs['files']:
+        print(f"Crane tests (crane/, in the gate, not WPT subtests): {cs['files']:,} files, {cs['run']:,} run, "
+              f"{cs['blocking']:,} blocking  |  cases: {cs['passed']:,} passed, {cs['failed']:,} failed, "
+              f"{cs['timed_out']:,} timed out, {cs['notrun']:,} not run")
     print(f"{run:,} of {total:,} sources run  |  {gating:,} blocking  |  "
           f"{retry_summary(retry_counts(worklist, records))}  |  {clean:,} clean  |  "
           f"{len(unexplained):,} unexplained subtest losses")
@@ -5894,6 +5971,51 @@ def _check_crashtest_rule_by_type():
         CRASHTESTS = saved
 
 
+def _check_crane_tests():
+    """Crane's own tests (crane/, GH #240, [ruling cwl1-3]): they count in the 0.1 gate and
+    have their own area row, but their cases are never WPT subtests - not in the headline's
+    sums, its two rates or a generation's `subs` - and the generation they join carries a
+    marker, as the crashtests' did."""
+    global CRASHTESTS
+    saved = CRASHTESTS
+    CRASHTESTS = set()
+    try:
+        assert is_crane_test('crane/x.html') and is_crane_test('crane/sub/y.any.js')
+        assert not is_crane_test('dom/crane/x.html') and not is_crane_test('cranes/x.html')
+        wl = ['dom/a.html', 'dom/b.html', 'crane/x.html', 'crane/y.html', 'crane/z.html']
+        recs = {'dom/a.html': {'status': 'OK', 'passed': 3, 'failed': 1},
+                'dom/b.html': {'status': 'OK', 'passed': 2, 'failed': 0},
+                'crane/x.html': {'status': 'OK', 'passed': 0, 'failed': 2},
+                'crane/y.html': {'status': 'TIMEOUT', 'passed': 5, 'failed': 0, 'timed_out': 1},
+                'crane/z.html': {'status': 'OK', 'passed': 7, 'failed': 1, 'notrun': 1}}
+        areas, _, _ = build(wl, recs)
+        tot = collections.Counter()
+        for c in areas.values():
+            tot.update(c)
+        # The gate: both blocking Crane tests block (OK with none passing, a timeout).
+        assert tot['gating'] == 2, tot
+        assert areas['crane']['gating'] == 2 and areas['crane']['total'] == 3, areas['crane']
+        # The WPT sums hold dom/ alone; the Crane row has its cases under case_*.
+        assert tot['sub_pass'] == 5 and tot['sub_fail'] == 1, tot
+        assert areas['crane']['sub_pass'] == 0 and areas['crane']['sub_fail'] == 0, areas['crane']
+        assert areas['crane']['case_pass'] == 7 and areas['crane']['case_fail'] == 3, areas['crane']
+        assert subtest_sums(wl, recs) == {'passed': 5, 'failed': 1, 'timed_out': 0, 'notrun': 0}
+        assert crane_sums(wl, recs) == {'files': 3, 'run': 3, 'blocking': 2, 'passed': 12, 'failed': 3,
+                                        'timed_out': 1, 'notrun': 1}, crane_sums(wl, recs)
+        # Both rates are WPT's: dom/ alone (5 of 6; the mean of 75% and 100%).
+        non_enc, mean = alt_rates(wl, recs)
+        assert abs(non_enc - 5 / 6 * 100) < 1e-9 and abs(mean - 87.5) < 1e-9, (non_enc, mean)
+        # The generation Crane's tests join says so, once.
+        assert crane_tests_joined({'n': 243, 'total': 15158}, {'total': 17686, 'crane': {'files': 2528}}) == \
+            'worklist change: 2,528 Crane tests (crane/) joined the worklist (files 15,158 -> 17,686; WPT subtests unchanged)'
+        assert crane_tests_joined({'n': 244, 'total': 17686, 'crane': {'files': 2528}},
+                                  {'total': 17686, 'crane': {'files': 2528}}) is None
+        assert crane_tests_joined(None, {'total': 3, 'crane': {'files': 3}}) is None
+        assert crane_tests_joined({'n': 243, 'total': 15158}, {'total': 15158, 'crane': {'files': 0}}) is None
+    finally:
+        CRASHTESTS = saved
+
+
 if __name__ == '__main__':
     if sys.argv[1:] == ['--self-test']:
         _check_production_journal_only()
@@ -5932,6 +6054,7 @@ if __name__ == '__main__':
         _check_reference_window()
         _check_reference_pool_and_runaway()
         _check_reference_render()
+        _check_crane_tests()
         print('wpt_progress self-test: ok')
     else:
         sys.exit(main())

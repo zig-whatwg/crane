@@ -208,6 +208,19 @@ pub const Site = struct {
         return s.dirs.getPtr("").?;
     }
 
+    /// Crane's own tests' totals (model.crane_suite), when the worklist holds them.
+    pub fn craneTotals(s: *const Site) ?model.Totals {
+        const d = s.dirs.getPtr(model.crane_suite) orelse return null;
+        return d.totals;
+    }
+
+    /// The worklist's WPT files' totals: the root's without Crane's own tests,
+    /// whose checks are cases, never WPT subtests ([ruling cwl1-3]).
+    pub fn wptTotals(s: *const Site) model.Totals {
+        const all = s.root().totals;
+        return if (s.craneTotals()) |c| all.without(c) else all;
+    }
+
     pub fn dir(s: *const Site, p: []const u8) *const DirView {
         return s.dirs.getPtr(p).?;
     }
@@ -556,7 +569,8 @@ fn writeHeadline(w: W, f: Figures) Error!void {
     try w.writeAll("</div>\n");
 }
 
-/// A suite's, directory's or file's own numbers, opening its section.
+/// A suite's, directory's or file's own numbers, opening its section. Under
+/// crane/ the checks are Crane's own cases, not WPT subtests.
 fn writeFigures(w: W, label: []const u8, f: Figures) Error!void {
     try w.writeAll("<div class=\"figures\" role=\"group\" aria-label=\"");
     try html.text(w, label);
@@ -564,7 +578,7 @@ fn writeFigures(w: W, label: []const u8, f: Figures) Error!void {
     try html.num(w, f.pass);
     try w.writeAll("</span><span class=\"fg-of\"> / ");
     try html.num(w, f.reported);
-    try w.writeAll("</span> <span class=\"fg-label\">WPT subtests passing</span></p>\n");
+    try w.print("</span> <span class=\"fg-label\">{s}</span></p>\n", .{if (model.isCraneTest(label)) "Crane test cases passing" else "WPT subtests passing"});
     try writeCounts(w, "figures-counts", f);
     try w.writeAll("</div>\n");
 }
@@ -839,9 +853,11 @@ pub const index_file_cap = 24;
 // ============================================================================
 
 pub fn writeIndex(w: W, site: *const Site) Error!void {
+    // The gate's totals (every worklist file), and WPT's (without Crane's own tests).
     const tot = site.root().totals;
+    const wpt = site.wptTotals();
     const g = site.latest();
-    var f = Figures.ofTotals(tot);
+    var f = Figures.ofTotals(wpt);
     f.flaky = g.flaky;
     f.retried = g.retried;
     f.retry_skipped = g.retry_skipped;
@@ -852,6 +868,7 @@ pub fn writeIndex(w: W, site: *const Site) Error!void {
     try w.writeAll(direction_contract);
     try w.writeAll("<div class=\"frame\">\n<main class=\"doc\" id=\"main\">\n<header class=\"head\">\n<h1>Crane <span class=\"h1-rest\">Web Platform Tests Results</span></h1>\n");
     try writeHeadline(w, f);
+    try writeCraneLine(w, site);
     try w.writeAll("<p class=\"subtitle\">Crane&rsquo;s conformance record, regenerated with every run; last updated ");
     try html.longDate(w, g.at);
     try w.writeAll("</p>\n<dl class=\"head-meta\">\n<div><dt>This version</dt><dd>");
@@ -922,8 +939,23 @@ pub fn writeIndex(w: W, site: *const Site) Error!void {
     try writeVersus(w, site);
     try writeContents(w, site);
     for (site.suites, 1..) |s, i| try writeSuite(w, site, s, i);
-    try writeHistory(w, site, tot);
+    try writeHistory(w, site, wpt);
     try writeClose(w, site, "", null);
+}
+
+/// Crane's own tests (tests/wpt/crane/) beneath the WPT headline: in the 0.1
+/// gate, never in the WPT numbers ([ruling cwl1-3]).
+fn writeCraneLine(w: W, site: *const Site) Error!void {
+    const c = site.craneTotals() orelse return;
+    try w.writeAll("<p class=\"crane-line\">Crane&rsquo;s own tests (<code>crane/</code>, not WPT): ");
+    try html.plural(w, c.files, "file", "files");
+    try w.writeAll(", ");
+    try html.num(w, c.blocking());
+    try w.writeAll(" blocking; ");
+    try html.num(w, c.sub_pass);
+    try w.writeAll(" / ");
+    try html.num(w, c.subReported());
+    try w.writeAll(" cases passing. They count in the 0.1 gate, never in the WPT numbers.</p>\n");
 }
 
 fn writeSocial(w: W, site: *const Site, f: Figures) Error!void {
@@ -1034,6 +1066,8 @@ fn writeRevision(w: W, r: Revision) Error!void {
 }
 
 fn writeStatus(w: W, site: *const Site, tot: model.Totals) Error!void {
+    // `tot` is the gate's (every worklist file); the subtest sentences are WPT's alone.
+    const wpt = site.wptTotals();
     try w.writeAll("<section class=\"front\" id=\"status\" aria-labelledby=\"status-h\">\n<h2 id=\"status-h\">Status of this document</h2>\n<div class=\"front-prose\">\n<p>Crane is a web platform engine written in Zig: the browser, minus the pixels. This is its record of its own results on the <a href=\"" ++ links.wpt_docs ++ "\">web-platform-tests</a> (WPT), measured by its own runner and regenerated with every run. <strong>Scope:</strong> the ");
     try html.num(w, tot.files);
     if (site.crashtest_files > 0) {
@@ -1047,22 +1081,27 @@ fn writeStatus(w: W, site: *const Site, tot: model.Totals) Error!void {
         try w.writeAll(" &ndash; in ");
     } else try w.writeAll(" testharness files of the 0.1 worklist, in ");
     try html.plural(w, site.suites.len, "suite", "suites");
+    if (site.craneTotals()) |c| {
+        try w.writeAll(", ");
+        try html.plural(w, c.files, "of them one of Crane&rsquo;s own tests", "of them Crane&rsquo;s own tests");
+        try w.writeAll(" (<code>crane/</code>), which the 0.1 gate counts and the WPT numbers never do");
+    }
     try w.writeAll(". Reftests and tests that need rendering or layout (<code>html/rendering/</code>, <code>canvas</code>, scrolling, focus traversal) are out of scope by design, and every total describes this scope and nothing wider.</p>\n<p><strong>About the totals.</strong> Crane passes ");
-    try html.num(w, tot.sub_pass);
+    try html.num(w, wpt.sub_pass);
     try w.writeAll(" of the ");
-    try html.num(w, tot.subReported());
-    try w.writeAll(" subtests its runs reported.");
+    try html.num(w, wpt.subReported());
+    try w.writeAll(" WPT subtests its runs reported.");
     if (site.reference) |r| {
         try w.print(" {s}&rsquo;s results on the same files are in <a href=\"#versus\">Crane and {s}</a>, beside Crane&rsquo;s and never counted in them", .{ r.label(), r.label() });
     } else try w.writeAll(" This is not a browser comparison");
     if (site.dirs.getPtr("encoding/")) |enc| {
         const et = enc.totals;
-        if (tot.subReported() > 0 and et.subReported() > 0) {
-            const share = (et.subReported() * 100 + tot.subReported() / 2) / tot.subReported();
+        if (wpt.subReported() > 0 and et.subReported() > 0) {
+            const share = (et.subReported() * 100 + wpt.subReported() / 2) / wpt.subReported();
             try w.print(", and the subtest total mostly measures <code>encoding/</code>, which holds {d}% of all reported subtests (", .{share});
             try html.num(w, et.subReported());
             try w.writeAll(" of ");
-            try html.num(w, tot.subReported());
+            try html.num(w, wpt.subReported());
             try w.writeAll(") in ");
             try html.plural(w, et.files, "file", "files");
         }

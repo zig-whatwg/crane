@@ -78,9 +78,10 @@ fn expectEval(r: runtime.Context, source: []const u8, want: []const u8) !void {
     try testing.expectEqualStrings(want, got);
 }
 
-/// Whether golden rule 2 leaves `T`'s interface object off a Window
+/// Whether `T`'s interface object is left off a Window
 /// (`Meta.no_interface_object_in`, from
-/// src/webidl/codegen/interface_object_removals.zig; lane exposure1, #30).
+/// src/webidl/codegen/interface_object_removals.zig, #30 - empty since the
+/// user's ruling of 2026-12-09).
 fn noWindowInterfaceObject(comptime T: type) bool {
     comptime {
         // hasdecl: T is a generated interface; codegen writes Meta.no_interface_object_in as `pub const`.
@@ -94,8 +95,8 @@ fn noWindowInterfaceObject(comptime T: type) bool {
 
 /// Every [HTMLConstructor] interface a Window exposes, as the JS array
 /// literal `[[name, parent name], ...]` - and, as `hidden`, the names of
-/// those it has no interface object for (HTMLPortalElement: no browser
-/// exposes Portals), which the check finds absent.
+/// those it has no interface object for, which the check finds absent
+/// (none since 2026-12-09).
 const html_constructors = blk: {
     @setEvalBranchQuota(50_000_000);
     var out: []const u8 = "[";
@@ -120,9 +121,10 @@ const html_constructors = blk: {
 };
 
 test "the [HTMLConstructor] table is the 77 interfaces HTML and its applicable specifications give the attribute" {
-    try testing.expectEqual(@as(usize, 77), html_constructors.count + html_constructors.hidden_count);
-    // HTMLPortalElement: Portals, which no browser exposes (lane exposure1).
-    try testing.expectEqual(@as(usize, 1), html_constructors.hidden_count);
+    try testing.expectEqual(@as(usize, 77), html_constructors.count);
+    // None left off: the user's ruling of 2026-12-09 restored every
+    // interface object #30 had left off a global, HTMLPortalElement's too.
+    try testing.expectEqual(@as(usize, 0), html_constructors.hidden_count);
 }
 
 /// The fingerprint of each [HTMLConstructor] interface prototype object's
@@ -151,7 +153,11 @@ test "the [HTMLConstructor] table is the 77 interfaces HTML and its applicable s
 /// HTMLVideoElement disablePictureInPicture, getVideoPlaybackQuality(),
 /// requestPictureInPicture(), requestVideoFrameCallback() and
 /// cancelVideoFrameCallback(). Implementing one brings its member back and
-/// changes its pin again.
+/// changes its pin again. HTMLPortalElement, back on the Window since the
+/// user's ruling of 2026-12-09 (#30's table emptied), is pinned 8 -> 4: its
+/// old pin (413578b8/8) less its stub members src, referrerPolicy,
+/// activate() and postMessage() (#216); onmessage, onmessageerror,
+/// constructor and @@toStringTag keep their kinds, attributes and order.
 const prototype_shapes = "{" ++
     "'HTMLAnchorElement':'1a15d3f7/28'," ++
     "'HTMLAreaElement':'3727badd/26'," ++
@@ -205,6 +211,7 @@ const prototype_shapes = "{" ++
     "'HTMLParagraphElement':'8c4c7915/3'," ++
     "'HTMLParamElement':'661bde24/6'," ++
     "'HTMLPictureElement':'79735475/2'," ++
+    "'HTMLPortalElement':'10c22bfb/4'," ++
     "'HTMLPreElement':'4a794be6/3'," ++
     "'HTMLProgressElement':'13ca2f02/6'," ++
     "'HTMLQuoteElement':'be0a6495/3'," ++
