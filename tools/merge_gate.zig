@@ -3756,7 +3756,7 @@ test "wpt_ab's ADDED section after the block (an A/B against a generation whose 
     const ar = arena.allocator();
     // tests/wpt_runner/ab.zig writeAdded: its first line is not indented, so the block ends there.
     const text = ab_compare_text ++
-        \\==== ADDED: 2 listed files that the base generation main-0e1dc1c717's worklist does not hold, run by the tip alone (no base to compare)
+        \\==== ADDED: 2 listed files that the base main-0e1dc1c717's worklist does not hold, run by the tip alone (no base to compare)
         \\  added files: OK 1, ERROR 0, TIMEOUT 1, CRASH 0; blocking 1; passed subtests 4
         \\  ADDED-BLOCKING crane/c.html: TIMEOUT 1 passed, 0 failed
         \\

@@ -421,11 +421,11 @@ pub fn writeSides(w: *Io.Writer, base: Side, tip: Side) !void {
     try w.print("  passed subtests: base {d} tip {d} ({s}{d}); blocking files: base {d} tip {d} ({s}{d})\n", .{ base.passed, tip.passed, sign(tp - bp), tp - bp, base.blocking, tip.blocking, sign(tb - bb), tb - bb });
 }
 
-/// The A/B's list against the base generation's worklist (GH #240): the
-/// files the generation also lists, compared with its run, and the ones it
-/// does not - files the tip's worklist ADDED since (a suite joining the
-/// worklist, Crane's own tests in 2026-12). The generation never ran an
-/// added file, so its run cannot be complete over the whole list; the tip
+/// The A/B's list against the base's worklist - a frozen dir's or a
+/// generation's (GH #240): the files the base also lists, compared with its
+/// run, and the ones it does not - files the tip's worklist ADDED since (a
+/// suite joining the worklist, Crane's own tests in 2026-12). The base never
+/// ran an added file, so its run cannot be complete over the whole list; the tip
 /// runs every listed file, added ones among the rest as the next generation
 /// will, and the added ones are reported on their own, never as losses or
 /// gains.
@@ -445,7 +445,7 @@ pub fn splitAdded(arena: Allocator, list: []const []const u8, base_worklist: []c
 /// a wpt-loss ruling. Returns how many added files crashed (a finding).
 pub fn writeAdded(arena: Allocator, w: *Io.Writer, added: []const []const u8, tip: []const journal.Record, base_name: []const u8) !u32 {
     const side = (try countSide(arena, tip, added, true)).side;
-    try w.print("==== ADDED: {d} listed files that the base generation {s}'s worklist does not hold, run by the tip alone (no base to compare)\n", .{ added.len, base_name });
+    try w.print("==== ADDED: {d} listed files that the base {s}'s worklist does not hold, run by the tip alone (no base to compare)\n", .{ added.len, base_name });
     try w.print("  added files: OK {d}, ERROR {d}, TIMEOUT {d}, CRASH {d}; blocking {d}; passed subtests {d}\n", .{ side.ok, side.@"error", side.timeout, side.crash, side.blocking, side.passed });
     var by_path: std.StringHashMapUnmanaged(journal.Record) = .empty;
     for (tip) |r| if (!by_path.contains(r.path)) try by_path.put(arena, r.path, r);
@@ -681,7 +681,9 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
     w.say("check: tip {s} OK: {s}", .{ tip.dir, tip.build_info[0..@min(tip.build_info.len, 200)] });
     var base: ?Frozen = null;
     var generation: ?[]const u8 = null;
-    var generation_worklist: ?[]const u8 = null;
+    // The base's own worklist (a frozen dir's, or the generation's): a listed
+    // file it does not hold is ADDED.
+    var base_worklist: ?[]const u8 = null;
     if (opts.base) |dir| {
         if (opts.base_generation != null) return input(&w, "--base and --base-generation: one or the other", .{});
         const commit = opts.base_commit orelse return input(&w, "--base needs --base-commit=<sha>", .{});
@@ -690,11 +692,12 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
             .problem => |p| return input(&w, "{s}", .{p}),
         };
         w.say("check: base {s} OK: {s}", .{ base.?.dir, base.?.build_info[0..@min(base.?.build_info.len, 200)] });
+        base_worklist = base.?.worklist;
         if (std.mem.eql(u8, &tip.runner_sha256, &base.?.runner_sha256)) return input(&w, "the base and the tip are one runner: the A/B compares nothing", .{});
         w.say("check: two different runners", .{});
     } else if (opts.base_generation) |dir| {
         const commit = generationCommit(dir) orelse return input(&w, "--base-generation={s}: a frozen generation is ~/crane-frozen/main-<sha>", .{dir});
-        generation_worklist = switch (try checkFrozen(arena, io, dir, commit, false)) {
+        base_worklist = switch (try checkFrozen(arena, io, dir, commit, false)) {
             .ok => |f| f.worklist,
             .problem => |p| return input(&w, "{s}", .{p}),
         };
@@ -730,16 +733,19 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
     if (try emptyListProblem(arena, "the A/B", list, "no worklist file under --dirs, and no --files, --crane-tests or --extra-dirs file")) |p| return input(&w, "{s}", .{p});
     const timers = try timerFiles(arena, worklist);
     w.say("check: list {d} files ({s}{s}; {d} outside the worklist from --extra-dirs); timers {d} files of the whole worklist", .{ list.len, if (opts.full) "the whole worklist" else "--dirs", if (opts.files != null) " + --files" else "", extra.len, timers.len });
-    // Against a generation: the listed files its worklist does not hold were
-    // ADDED since; the generation's run is compared over the rest.
+    // The listed files the base's worklist does not hold were ADDED since:
+    // the tip runs them with the rest, the base runs (or a generation's run
+    // is read for) the others, and the two are compared over those
+    // ([ruling cwl1-7]: a frozen base as well as a generation).
     var compared: []const []const u8 = list;
     var added: []const []const u8 = &.{};
-    if (generation_worklist) |gw| {
-        const gw_text = Io.Dir.cwd().readFileAlloc(io, gw, arena, .limited(16 << 20)) catch |err| return input(&w, "{s}: {t}", .{ gw, err });
-        const split = try splitAdded(arena, list, try worklistPaths(arena, gw_text));
+    if (base_worklist) |bw| {
+        const bw_text = Io.Dir.cwd().readFileAlloc(io, bw, arena, .limited(16 << 20)) catch |err| return input(&w, "{s}: {t}", .{ bw, err });
+        const split = try splitAdded(arena, list, try worklistPaths(arena, bw_text));
         compared = split.compared;
         added = split.added;
-        if (added.len > 0) w.say("check: {d} listed files are not in the base generation's worklist ({s}): ADDED - the tip runs them with the rest, the base is compared over the other {d}", .{ added.len, gw, compared.len });
+        if (added.len > 0) w.say("check: {d} listed files are not in the base's worklist ({s}): ADDED - the tip runs them with the rest, the base is compared over the other {d}", .{ added.len, bw, compared.len });
+        if (try emptyListProblem(arena, "the base", compared, "the base's worklist holds none of the listed files")) |p| return input(&w, "{s}", .{p});
     }
 
     // A fresh out.
@@ -783,9 +789,9 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
                 var base_records: []const journal.Record = &.{};
                 var base_run: build_compare.Run = .{};
                 if (base) |b| {
-                    const r = try w.sweep("ab-base", b.runner, list, opts.runners, &.{});
+                    const r = try w.sweep("ab-base", b.runner, compared, opts.runners, &.{});
                     base_records = try w.readRecords(r.dir);
-                    const e = try w.endLine("ab-base", r.rc, base_records, list);
+                    const e = try w.endLine("ab-base", r.rc, base_records, compared);
                     if (!e.complete) return ended(&w, .incomplete);
                     try build_compare.loadRun(arena, &base_run, r.dir);
                 } else {
@@ -822,7 +828,8 @@ pub fn run(arena: Allocator, io: Io, opts: Options) !Exit {
                 for (files) |f| try report.writer.print("  {s}{s} {s}: {s} {d} -> {s} {d}\n", .{ if (f.lost()) "LOST " else if (f.tip_passed > f.base_passed) "GAINED " else "", if (f.newlyBlocking()) "NEWLY-BLOCKING" else "", f.path, f.base_status, f.base_passed, f.tip_status, f.tip_passed });
                 for (subs) |s| try report.writer.print("    {s} :: {s}  {s} -> {s}\n", .{ s.test_id, if (s.subtest.len > 0) s.subtest[0..@min(s.subtest.len, 160)] else "<test>", s.base, s.tip });
                 if (added.len > 0) {
-                    const added_crashes = try writeAdded(arena, &report.writer, added, tip_records, std.fs.path.basename(opts.base_generation.?));
+                    const base_name = if (base) |b| b.commit else std.fs.path.basename(opts.base_generation.?);
+                    const added_crashes = try writeAdded(arena, &report.writer, added, tip_records, base_name);
                     if (added_crashes > 0) w.findings = true;
                 }
                 const text = report.written();
@@ -1224,6 +1231,29 @@ test "against a generation, a listed file its worklist lacks is ADDED, not missi
     try testing.expectEqual(@as(usize, 2), same.compared.len);
 }
 
+test "a frozen base is split by its own worklist as a generation is: the base runs only the files it lists ([ruling cwl1-7])" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // main's frozen worklist.txt (no crane/), the tip's list with Crane's tests.
+    const base_worklist = try worklistPaths(a, "# main\ndom/a.html\nurl/b.html\n");
+    const list = [_][]const u8{ "crane/x.html", "dom/a.html", "url/b.html" };
+    const s = try splitAdded(a, &list, base_worklist);
+    // The base side's sweep list and the comparison's: the base's files.
+    try testing.expectEqual(@as(usize, 2), s.compared.len);
+    try testing.expectEqualStrings("dom/a.html", s.compared[0]);
+    // Its run over them is complete; over the whole list it would not be.
+    const base_run = [_]journal.Record{ rec("dom/a.html", .ok, 2, 0), rec("url/b.html", .ok, 1, 0) };
+    try testing.expect((try countSide(a, &base_run, s.compared, false)).count.complete());
+    try testing.expect(!(try countSide(a, &base_run, &list, false)).count.complete());
+    // The added file is named by the base's commit in the section.
+    var out: Io.Writer.Allocating = .init(a);
+    _ = try writeAdded(a, &out.writer, s.added, &[_]journal.Record{rec("crane/x.html", .ok, 3, 0)}, "98ca033b9");
+    try testing.expect(std.mem.startsWith(u8, out.written(), "==== ADDED: 1 listed files that the base 98ca033b9's worklist does not hold"));
+    // A base whose worklist holds none of the list has nothing to compare: refused.
+    try testing.expect((try emptyListProblem(a, "the base", (try splitAdded(a, &list, &.{})).compared, "none")) != null);
+}
+
 test "the ADDED section: the tip's figures over the added files, each blocking one named, a crash counted" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -1234,7 +1264,7 @@ test "the ADDED section: the tip's figures over the added files, each blocking o
     const crashes = try writeAdded(a, &out.writer, &added, &tip, "main-0e1dc1c717");
     try testing.expectEqual(@as(u32, 1), crashes);
     try testing.expectEqualStrings(
-        \\==== ADDED: 4 listed files that the base generation main-0e1dc1c717's worklist does not hold, run by the tip alone (no base to compare)
+        \\==== ADDED: 4 listed files that the base main-0e1dc1c717's worklist does not hold, run by the tip alone (no base to compare)
         \\  added files: OK 2, ERROR 0, TIMEOUT 1, CRASH 1; blocking 3; passed subtests 5
         \\  ADDED-BLOCKING crane/b.html: OK 0 passed, 2 failed
         \\  ADDED-BLOCKING crane/c.html: TIMEOUT 1 passed, 0 failed
