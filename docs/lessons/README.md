@@ -1052,6 +1052,8 @@ A lane brief now carries the lessons chosen for its batch.
 - [Chrome decides interception reach when a loader factory is made](spec-compliance-chrome-decides-interception-reach-when-a-loader-factory-is-made.md) - Before modelling a DevTools domain's reach as "enabled or not", probe the order of enable and factory creation; Chrome's answers follow loader-factory lifetimes, which a per-document clock reproduces.
 - [A paused request's resourceType is the interceptor's, not the Network type](spec-compliance-a-paused-requests-resource-type-is-the-interceptors-not-the-network-type.md) - When you change a protocol field to match Chrome, find every consumer that used it as a stand-in for another field and the matching rules built on it, and probe the matching as well as the report.
 
+- [A navigable's first navigation to about:blank commits synchronously](spec-compliance-a-navigables-first-navigation-to-about-blank-commits-synchronously.md) - When a test reads a fresh popup or frame "immediately", ask whether the browsers' synchronous first about:blank load is what it sees, and probe each browser by when its window first becomes reachable.
+
 ### Codegen
 - [Unforgeable accessors must be installed on derived instances](codegen-unforgeable-accessors-must-be-installed-on-derived-instances.md) - An inherited WebIDL member still needs explicit instance installation when the engine template does not inherit that property representation.
 - [Constructor arity removes only trailing optional arguments](codegen-constructor-arity-removes-only-trailing-optional-arguments.md) - Test non-trailing optional arguments explicitly; optional, nullable, variadic and overloaded cases alone do not cover the effective-list algorithm.

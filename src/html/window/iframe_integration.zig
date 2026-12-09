@@ -355,6 +355,23 @@ pub const IFrameIntegration = struct {
     /// that is ongoing then (lane nav2 C2).
     traversal_navigation: u64 = 0,
 
+    /// Whether this navigable's first navigation is still to come: no
+    /// cross-document navigation has started in it, and whoever made it has
+    /// not settled its initial about:blank either - iframe and frame
+    /// insertion's about:blank (`process the iframe attributes` step 2.3,
+    /// `process the frame attributes` step 3) and the window open steps'
+    /// about:blank (steps 15.3-15.4) do, as in every browser, whose own
+    /// about:blank load there is the navigable's first. Such a first
+    /// navigation, to a URL that matches about:blank, commits synchronously
+    /// (HTMLIFrameElement's navigate, [ruling blank1-1], GH #212): Chrome's
+    /// first navigation in a frame on its initial empty document
+    /// (content/renderer/render_frame_impl.cc RenderFrameImpl::
+    /// BeginNavigation, !had_started_any_navigation_), Firefox's uncommitted
+    /// initial document (docshell/base/nsDocShell.cpp
+    /// ShouldDoInitialAboutBlankSyncLoad), WebKit's
+    /// !committedFirstRealDocumentLoad (PolicyChecker::checkNavigationPolicy).
+    first_navigation_pending: bool = true,
+
     /// HTML "is delaying load events": set by "navigate" step 15 and held
     /// until the container's load event steps have run for a navigation (or
     /// it ends without a document). While it is set the container delays its
@@ -494,6 +511,17 @@ pub const IFrameIntegration = struct {
     /// load). Set just before a commit, taken when the document is made,
     /// cleared after.
     next_persisted_state: ?[]const u8 = null,
+    /// Whether the document the next commit makes is "initial about:blank"
+    /// too: the document a navigable's synchronously committed first
+    /// navigation to about:blank makes stays the initial one in all three
+    /// browsers - Chrome keeps the frame on its initial empty document
+    /// (core/loader/frame_loader.cc CommitDocumentLoader skips
+    /// SetIsNotOnInitialEmptyDocument for that commit), Firefox keeps the
+    /// same document, committed (Document::IsInitialDocument), WebKit marks
+    /// the new one (DocumentLoader::maybeLoadEmpty, m_isInitialAboutBlank)
+    /// ([ruling blank1-1] M6). Set just before such a commit, taken when the
+    /// document is made - before its parser runs - and cleared after.
+    next_document_initial_about_blank: bool = false,
 
     /// The referrer the next document this navigable makes is created with:
     /// for a fetched response, its request's referrer as main fetch left it
@@ -1297,6 +1325,14 @@ pub const IFrameIntegration = struct {
     /// Borrowed; valid until the next navigation.
     pub fn getLoadedUrl(self: *const IFrameIntegration) ?[]const u8 {
         return self.loaded_url;
+    }
+
+    /// The navigable's creator settled its initial about:blank without a
+    /// navigation - an element's insertion, window.open's about:blank: that
+    /// was its first navigation (`first_navigation_pending`), and a later
+    /// one to about:blank commits from a task, as any other does.
+    pub fn settleInitialAboutBlank(self: *IFrameIntegration) void {
+        self.first_navigation_pending = false;
     }
 
     /// "Loading an HTML document": hand the bytes to the HTML parser. The
