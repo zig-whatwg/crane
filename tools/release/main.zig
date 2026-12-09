@@ -1816,22 +1816,5 @@ fn prepareRoot(c: *Context) !void {
     // CRANE_RELEASE_V8: another directory of <version>/<target>-static
     // archives (a proof build on a host that is not a release host).
     const engine_dir = c.env.get("CRANE_RELEASE_V8") orelse try std.fs.path.join(c.arena, &.{ c.paths.assets, "v8" });
-    for ([_][2][]const u8{ .{ r.zig_lib, lib_dir }, .{ r.engine_link, engine_dir } }) |link| {
-        // A link names an absolute target, or it dangles: it is read from
-        // the root, not from where this run started.
-        if (!std.fs.path.isAbsolute(link[1])) {
-            c.log.line("crane_release: {s} would link to the relative path {s}: refused", .{ link[0], link[1] });
-            return error.RelativeLinkTarget;
-        }
-        var buffer: [std.fs.max_path_bytes]u8 = undefined;
-        if (Io.Dir.cwd().readLink(io, link[0], &buffer)) |n| {
-            if (std.mem.eql(u8, buffer[0..n], link[1])) continue;
-        } else |_| {}
-        c.log.line("release root: {s} -> {s}", .{ link[0], link[1] });
-        if (c.dry_run) continue;
-        try Io.Dir.cwd().symLinkAtomic(io, link[1], link[0], .{ .is_directory = true });
-    }
-    if (c.dry_run) return;
-    try Io.Dir.cwd().createDirPath(io, r.caches);
-    try Io.Dir.cwd().createDirPath(io, r.global_cache);
+    try targets.prepareRoot(io, r, lib_dir, engine_dir, c.dry_run, c.log);
 }

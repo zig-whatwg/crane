@@ -168,3 +168,49 @@ test "the Linux host's llvm-objcopy: its major version, read from --version, mus
     try testing.expectEqual(@as(?u32, null), targets.llvmMajor("llvm-objcopy, compatible with GNU objcopy\n"));
     try testing.expectEqual(@as(?u32, null), targets.llvmMajor("LLVM version x.1"));
 }
+
+/// A log that keeps the lines `prepareRoot` names.
+const RootLog = struct {
+    lines: std.ArrayList([]const u8) = .empty,
+    arena: std.mem.Allocator,
+
+    pub fn line(l: *RootLog, comptime fmt: []const u8, args: anytype) void {
+        l.lines.append(l.arena, std.fmt.allocPrint(l.arena, fmt, args) catch return) catch return;
+    }
+};
+
+test "a dry run makes a fresh release root as the nightly does: both links and the caches" {
+    // Lane drain1 ([ruling drain1-5]): a dry run may now take any Linux pool
+    // host, and on a fresh root (server2's /opt/crane, 2026-12-09) the dry
+    // run made neither link nor cache - it only named them - so its first
+    // build found no zig-lib and no v8 there. A dry run builds exactly as the
+    // nightly does; only GitHub is left alone.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = try tmp.dir.realPathFileAlloc(testing.io, ".", a);
+    try tmp.dir.createDirPath(testing.io, "opt-crane");
+    try tmp.dir.createDirPath(testing.io, "toolchain/lib/zig");
+    try tmp.dir.createDirPath(testing.io, "assets/v8");
+    const root = try targets.Root.init(a, try std.fs.path.join(a, &.{ base, "opt-crane" }), "15.7.112.43");
+    const lib_dir = try std.fs.path.join(a, &.{ base, "toolchain/lib/zig" });
+    const engine_dir = try std.fs.path.join(a, &.{ base, "assets/v8" });
+    var log: RootLog = .{ .arena = a };
+    try targets.prepareRoot(testing.io, root, lib_dir, engine_dir, true, &log);
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const n_lib = try std.Io.Dir.cwd().readLink(testing.io, root.zig_lib, &buffer);
+    try testing.expectEqualStrings(lib_dir, buffer[0..n_lib]);
+    const n_engine = try std.Io.Dir.cwd().readLink(testing.io, root.engine_link, &buffer);
+    try testing.expectEqualStrings(engine_dir, buffer[0..n_engine]);
+    try std.Io.Dir.cwd().access(testing.io, root.caches, .{});
+    try std.Io.Dir.cwd().access(testing.io, root.global_cache, .{});
+    try testing.expectEqual(@as(usize, 2), log.lines.items.len);
+    // A second run finds both links right and names neither.
+    log.lines.clearRetainingCapacity();
+    try targets.prepareRoot(testing.io, root, lib_dir, engine_dir, true, &log);
+    try testing.expectEqual(@as(usize, 0), log.lines.items.len);
+    // A relative target is refused: the link would be read from the root.
+    try testing.expectError(error.RelativeLinkTarget, targets.prepareRoot(testing.io, root, "toolchain/lib/zig", engine_dir, true, &log));
+}

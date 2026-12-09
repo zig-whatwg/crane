@@ -236,3 +236,69 @@ pub fn outcome(arena: Allocator, ending: Ending, log: ?LogSeen) !Line {
     const why: []const u8 = if (std.mem.eql(u8, result, "timeout")) ": it ran past the unit's TimeoutStartSec" else "";
     return .{ .alert = true, .text = try std.fmt.allocPrint(arena, "{s} did not publish: systemd result {s}{s}{s}{s}{s}; last: '{s}'. Log ~/{s}", .{ tag, result, if (how.len > 0) " (" else "", how, if (how.len > 0) ")" else "", why, summary, seen.path_from_home }) };
 }
+
+// A dry run's macOS host (lane drain1; the user, 2026-12-09 8:02 AM ET: "go
+// 1+2", [ruling drain1-5]). A dry run held server1 and chat.local, and on
+// 12-09 snap1's waited about 5 h behind the nightly and other windows. It
+// may now take any macOS pool host that has what the Mac targets need:
+// `crane-pool.sh dryrun` queues it on the Linux host with the shortest queue
+// and names the macOS hosts in CRANE_MAC_HOSTS; at its start
+// `nightly --dry-run` probes each (`macProbeScript`) and builds the Mac
+// targets on the ready one that no nightly or other dry run holds and whose
+// running window ends first (`chooseMac`), and holds only that one beside
+// its own. The nightly keeps its macOS host (CRANE_MAC_HOST, default
+// chat.local): CRANE_MAC_HOSTS is read by a dry run only.
+
+/// The environment variable naming the macOS hosts a dry run may take.
+pub const mac_hosts_env = "CRANE_MAC_HOSTS";
+
+/// RED STUB (lane drain1): replaced by the green commit.
+pub fn macCandidates(arena: Allocator, text: []const u8) ![]const []const u8 {
+    _ = arena;
+    _ = text;
+    return &.{};
+}
+
+/// One macOS host's answer to `macProbeScript`.
+pub const MacProbe = struct {
+    host: []const u8,
+    ready: bool,
+    run_left: u32,
+    holds: []const u8,
+    why: []const u8,
+
+    /// RED STUB.
+    pub fn heldByRelease(p: MacProbe) bool {
+        _ = p;
+        return false;
+    }
+};
+
+/// RED STUB.
+pub fn parseMacProbe(host: []const u8, output: []const u8) MacProbe {
+    _ = output;
+    return .{ .host = host, .ready = false, .run_left = 0, .holds = "-", .why = "no answer" };
+}
+
+/// RED STUB.
+pub fn chooseMac(probes: []const MacProbe, nightly_mac: []const u8) ?[]const u8 {
+    _ = probes;
+    _ = nightly_mac;
+    return null;
+}
+
+/// RED STUB.
+pub fn macSummary(arena: Allocator, probes: []const MacProbe) ![]const u8 {
+    _ = arena;
+    _ = probes;
+    return "";
+}
+
+/// RED STUB.
+pub fn macProbeScript(arena: Allocator, root_dir: []const u8, zig: []const u8, engine_version: []const u8) ![]const u8 {
+    _ = arena;
+    _ = root_dir;
+    _ = zig;
+    _ = engine_version;
+    return "echo nothing";
+}
