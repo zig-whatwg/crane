@@ -279,17 +279,22 @@ test "record version 2 keeps the priority, the source and the ancestor bit" {
 }
 
 /// A version 1 record, as main fc3ea42ef's storage_integration.encode wrote
-/// it (not this branch's code): the cookie "n=v", Domain a.test, Path /app,
-/// expires 1893456000000, created 1700000000000, accessed 1700000001000,
-/// Secure, HttpOnly, SameSite=Strict, partitioned at https://top.test -
-/// dumped by a test run at main (lane cookie1; the dump test and its log:
-/// wpt-results/lanes/cookie1/evidence/v1-record-fixture.log).
+/// it (not this branch's code): the cookie "n=v", Domain a.test, Path /app
+/// (a Path attribute), expires 1893456000000, created 1700000000000,
+/// accessed 1700000001000, Secure, HttpOnly, SameSite=Strict, partitioned
+/// at https://top.test - dumped by a test run at main + this lane's first
+/// test commit (e18436761), whose encode is main's (lane cookie1, 2:42 AM ET
+/// 2026-12-09; its log: wpt-results/lanes/cookie1/evidence/
+/// v1-record-fixture.log).
 const v1_record = [_]u8{
-    // FIXTURE: filled from main's encode (see above).
+    0x01, 0x01, 0x00, 0x00, 0x00, 0x6e, 0x01, 0x00, 0x00, 0x00, 0x76, 0x01, 0x06, 0x00, 0x00, 0x00,
+    0x61, 0x2e, 0x74, 0x65, 0x73, 0x74, 0x04, 0x00, 0x00, 0x00, 0x2f, 0x61, 0x70, 0x70, 0x00, 0xb4,
+    0xc5, 0xda, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x68, 0xe5, 0xcf, 0x8b, 0x01, 0x00, 0x00, 0xe8, 0x6b,
+    0xe5, 0xcf, 0x8b, 0x01, 0x00, 0x00, 0x0b, 0x00, 0x01, 0x10, 0x00, 0x00, 0x00, 0x68, 0x74, 0x74,
+    0x70, 0x73, 0x3a, 0x2f, 0x2f, 0x74, 0x6f, 0x70, 0x2e, 0x74, 0x65, 0x73, 0x74,
 };
 
 test "a version 1 record still reads, with Chromium's defaults for what it did not keep" {
-    if (v1_record.len == 0) return error.FixtureMissing;
     const allocator = testing.allocator;
     var cookie = try cookiestore.storage_integration.decode(allocator, &v1_record);
     defer cookie.deinit();
@@ -299,7 +304,7 @@ test "a version 1 record still reads, with Chromium's defaults for what it did n
     try testing.expectEqualStrings("/app", cookie.path);
     try testing.expectEqual(@as(?i64, 1893456000000), cookie.expiry_time);
     try testing.expectEqual(@as(i64, 1700000000000), cookie.creation_time);
-    try testing.expect(cookie.secure and cookie.http_only and !cookie.host_only);
+    try testing.expect(cookie.secure and cookie.http_only and !cookie.host_only and cookie.has_path);
     try testing.expectEqual(cookiestore.SameSite.strict, cookie.same_site);
     try testing.expectEqualStrings("https://top.test", cookie.partition_key.?.top_level_site);
     // What version 1 did not keep: medium, unset, -1, no cross-site ancestor.
