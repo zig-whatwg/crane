@@ -4048,10 +4048,10 @@ fn updateInvalidated(allocator: Allocator, root: *NodeBase) !bool {
 }
 
 /// The elements under `from` (and `from` itself with `inclusive`) whose
-/// whole subtree the update resolves (`ElementStyle.walk.subtree`), found
-/// through the marks on their shadow-including ancestors
-/// (`walk.descendants`), which it clears as it passes; appended to `out` in
-/// tree order.
+/// whole subtree the update resolves (`ElementStyle.walk.subtree`, or no
+/// style state at all), found through the marks on their shadow-including
+/// ancestors (`walk.descendants`), which it clears as it passes; appended
+/// to `out` in tree order.
 fn collectMarked(allocator: Allocator, from: *NodeBase, inclusive: bool, out: *std.ArrayList(*NodeBase)) Allocator.Error!void {
     var stack: std.ArrayList(*NodeBase) = .empty;
     defer stack.deinit(allocator);
@@ -4059,7 +4059,16 @@ fn collectMarked(allocator: Allocator, from: *NodeBase, inclusive: bool, out: *s
     while (stack.pop()) |node| {
         if (node.node_type == NodeBase.ELEMENT_NODE) {
             const element = instanceOf(node) orelse continue;
-            const state = element_style.existingOf(element) orelse continue;
+            // An element never styled under a marked ancestor: inserted since
+            // the last update (a full update leaves every connected element a
+            // style state, and an insertion makes none - invalidation's
+            // markInserted, [ruling stylerecalc1-18]): its whole subtree is
+            // resolved, as Blink's recalc resolves a node whose
+            // NeedsStyleRecalc the insertion set.
+            const state = element_style.existingOf(element) orelse {
+                try out.append(allocator, node);
+                continue;
+            };
             const walk = state.walk;
             // `resolved` stays for updateInvalidated, whose walk.update
             // clears it.

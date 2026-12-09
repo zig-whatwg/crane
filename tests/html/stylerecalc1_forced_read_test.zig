@@ -1023,8 +1023,9 @@ test "class lists split on tabs, newlines, form feeds and carriage returns, on t
 fn unstyledParentsChangeLocally() !void {
     const page = try openHasCards("p:empty { outline-color: rgb(1, 2, 3); } .fresh p > span:first-child { color: rgb(4, 5, 6); }", "");
     defer page.close();
-    // The inserted root gets a style state when its insertion marks it; the
-    // paragraph inside it has none until a read resolves it.
+    // Neither the inserted root nor the paragraph inside it has a style
+    // state until the update or a read resolves them ([ruling
+    // stylerecalc1-18]).
     try expectResolutions(page, "an inserted subtree's inner element filled before any read",
         \\globalThis.fresh = document.createElement('div');
         \\fresh.className = 'fresh';

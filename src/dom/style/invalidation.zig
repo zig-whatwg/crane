@@ -1855,24 +1855,32 @@ fn invalidateStructural(element: *NodeBase, relation: Relation) bool {
 /// animation on it starts there. False when its ancestors cannot be marked.
 fn markInserted(node: *NodeBase) bool {
     const element = node.registeredInstance() orelse return false;
-    const state = element_style.of(element) orelse return false;
-    if (state.cached) |*cached| {
-        cached.keep_serial = false;
-        cached.invalidated = true;
-        for (state.pseudo.items) |*p| p.cached.invalidated = true;
+    // An element never styled carries no mark and gets no style state here
+    // ([ruling stylerecalc1-18]): a control's first ElementStyle is its first
+    // style (its style-state-created hook, read by
+    // font_loading.controlValueChanged). The marked update resolves a
+    // state-less element it reaches under a marked ancestor as a whole
+    // subtree (engine.collectMarked) - Blink's inserted node carries its own
+    // NeedsStyleRecalc flag (Node::SetNeedsStyleRecalc), no ComputedStyle.
+    if (element_style.existingOf(element)) |state| {
+        if (state.cached) |*cached| {
+            cached.keep_serial = false;
+            cached.invalidated = true;
+            for (state.pseudo.items) |*p| p.cached.invalidated = true;
+        }
+        state.walk.subtree = true;
     }
-    state.walk.subtree = true;
+    // The ancestors that have a style state carry the mark down to it
+    // (Blink's Node::MarkAncestorsWithChildNeedsStyleRecalc); one never
+    // styled is passed over - the update reaches it under the next marked
+    // ancestor up, and resolves its whole subtree.
     var at = node;
     while (shadowIncludingParentElement(at)) |parent| {
+        at = parent;
         const parent_element = parent.registeredInstance() orelse return false;
-        // An ancestor never styled gets a style state to carry the mark (an
-        // element inserted under one - batch 6 (E) - is still resolved by
-        // the next update, as Blink marks ChildNeedsStyleRecalc on every
-        // ancestor: Node::MarkAncestorsWithChildNeedsStyleRecalc).
-        const parent_state = element_style.of(parent_element) orelse return false;
+        const parent_state = element_style.existingOf(parent_element) orelse continue;
         if (parent_state.walk.descendants) break;
         parent_state.walk.descendants = true;
-        at = parent;
     }
     return true;
 }
