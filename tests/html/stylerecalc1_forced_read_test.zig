@@ -1022,21 +1022,25 @@ test "class lists split on tabs, newlines, form feeds and carriage returns, on t
 /// structure until it is matched (Blink's ContainerNode::ChildrenChanged
 /// checks the ChildrenAffectedBy* flags style recalc sets).
 fn unstyledParentsChangeLocally() !void {
-    const page = try openHasCards("div:empty { outline-color: rgb(1, 2, 3); } .fresh > span:first-child { color: rgb(4, 5, 6); }", "");
+    const page = try openHasCards("p:empty { outline-color: rgb(1, 2, 3); } .fresh p > span:first-child { color: rgb(4, 5, 6); }", "");
     defer page.close();
-    try expectResolutions(page, "an element filled after its insertion",
+    // The inserted root gets a style state when its insertion marks it; the
+    // paragraph inside it has none until a read resolves it.
+    try expectResolutions(page, "an inserted subtree's inner element filled before any read",
         \\globalThis.fresh = document.createElement('div');
         \\fresh.className = 'fresh';
+        \\fresh.innerHTML = '<p><b>a</b></p>';
         \\$('feed').append(fresh);
-        \\fresh.textContent = 'x';
-        \\fresh.append(document.createElement('span'));
-        \\fresh.prepend(document.createElement('span'));
+        \\globalThis.para = fresh.firstChild;
+        \\para.textContent = 'x';
+        \\para.append(document.createElement('span'));
+        \\para.prepend(document.createElement('span'));
         \\$('card20').clientHeight;
-    , 1, 10);
+    , 1, 12);
     try page.run(
-        \\if (getComputedStyle(fresh).outlineColor === 'rgb(1, 2, 3)') throw new Error('fresh matched :empty');
-        \\if (getComputedStyle(fresh.firstElementChild).color !== 'rgb(4, 5, 6)') throw new Error('first span: ' + getComputedStyle(fresh.firstElementChild).color);
-        \\if (getComputedStyle(fresh.lastElementChild).color === 'rgb(4, 5, 6)') throw new Error('last span matched :first-child');
+        \\if (getComputedStyle(para).outlineColor === 'rgb(1, 2, 3)') throw new Error('para matched :empty');
+        \\if (getComputedStyle(para.firstElementChild).color !== 'rgb(4, 5, 6)') throw new Error('first span: ' + getComputedStyle(para.firstElementChild).color);
+        \\if (getComputedStyle(para.lastElementChild).color === 'rgb(4, 5, 6)') throw new Error('last span matched :first-child');
     );
 }
 
