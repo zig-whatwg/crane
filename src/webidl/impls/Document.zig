@@ -314,6 +314,7 @@ pub fn installHooks() void {
         .is_completely_loaded = &lifecycleIsCompletelyLoaded,
         .is_initial_about_blank = &lifecycleIsInitialAboutBlank,
         .mark_initial_about_blank = &lifecycleMarkInitialAboutBlank,
+        .set_is_initial_about_blank = &lifecycleSetIsInitialAboutBlank,
         .is_unloading = &lifecycleIsUnloading,
         .fire_beforeunload = &lifecycleFireBeforeUnload,
         .unload = &lifecycleUnload,
@@ -4858,6 +4859,15 @@ fn lifecycleIsIframeLoadMuted(document: *runtime.Instance) bool {
 /// HTML "create a new browsing context and document": step 15 makes the
 /// document with "is initial about:blank" true, and step 21 completely
 /// finishes loading it - with no container yet, so no load event.
+/// document_lifecycle.setIsInitialAboutBlank: "is initial about:blank",
+/// alone, for the document a navigable's synchronously committed first
+/// navigation to about:blank makes ([ruling blank1-1] M6). Its readiness,
+/// "completely loaded" and page showing come from its own load.
+fn lifecycleSetIsInitialAboutBlank(document: *runtime.Instance) void {
+    const internal = getInternal(document) orelse return;
+    internal.is_initial_about_blank = true;
+}
+
 fn lifecycleMarkInitialAboutBlank(document: *runtime.Instance) void {
     const internal = getInternal(document) orelse return;
     internal.is_initial_about_blank = true;

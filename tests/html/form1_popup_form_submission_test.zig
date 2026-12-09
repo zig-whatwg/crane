@@ -108,7 +108,9 @@ fn popupNavigatedWithTheRemovedFramesPolicy() !void {
     // and the page's URL as referrer.
     try expect(browser, "w.opener === null", "String(w.opener === window ? 'the test page' : w.opener)");
     try expect(browser, "w.document.referrer === ''", "w.document.referrer");
-    try expect(browser, "w.location.href === 'about:blank'", "w.location.href");
+    // The form has no fields: "mutate action URL" leaves an empty query,
+    // and the URL keeps its "?" ([ruling blank1-3]: all three browsers).
+    try expect(browser, "w.location.href === 'about:blank?'", "w.location.href");
 }
 
 test "a form whose frame is removed in its submission's task navigates the popup it chose, with the frame's referrer policy" {
@@ -318,10 +320,12 @@ fn sameFrameSubmissions() !void {
         \\})();
     );
     try settle(browser);
-    try expect(browser, "document.getElementById('a').contentDocument.URL === 'about:blank#second'", "document.getElementById('a').contentDocument.URL");
+    // A GET form's action gets the form's query - empty here, so a "?"
+    // before the fragment ([ruling blank1-3]: all three browsers).
+    try expect(browser, "document.getElementById('a').contentDocument.URL === 'about:blank?#second'", "document.getElementById('a').contentDocument.URL");
     try expect(browser, "loads.a === 1", "JSON.stringify(loads)");
-    try expect(browser, "document.getElementById('b').contentDocument.URL === 'about:blank#b'", "document.getElementById('b').contentDocument.URL");
-    try expect(browser, "document.getElementById('c').contentDocument.URL === 'about:blank#c'", "document.getElementById('c').contentDocument.URL");
+    try expect(browser, "document.getElementById('b').contentDocument.URL === 'about:blank?#b'", "document.getElementById('b').contentDocument.URL");
+    try expect(browser, "document.getElementById('c').contentDocument.URL === 'about:blank?#c'", "document.getElementById('c').contentDocument.URL");
 }
 
 test "a frame's own submissions replace each other and plans aimed at other frames all run" {
@@ -404,7 +408,7 @@ fn stopLoadingCancelsPlansAimedAtItsTree() !void {
     try settle(browser);
     try run(browser, "globalThis.q = window.open('', 'q');");
     try expect(browser, "document.getElementById('c').contentDocument.URL === 'about:srcdoc'", "document.getElementById('c').contentDocument.URL");
-    try expect(browser, "q.location.href === 'about:blank#popup'", "q.location.href");
+    try expect(browser, "q.location.href === 'about:blank?#popup'", "q.location.href");
 }
 
 test "stop loading cancels a planned navigation aimed at a child frame, not one aimed at a popup" {
