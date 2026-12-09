@@ -182,28 +182,53 @@ test "kd1 RED: a removed frame's Worker whose start failure was dropped with the
 // GUARDs: what the conversion keeps
 // ============================================================================
 
-/// A task queued behind the SharedWorker constructor's: the drain that runs
-/// the manager's steps (which start the worker's thread) runs this next, and
-/// it holds the turn - the condition, real time only as the guard - until
-/// that thread has posted its start's outcome to the page's loop.
-const HoldUntilReported = struct {
+/// The frame is removed while its SharedWorker's start is reported: a task
+/// queued behind the constructor's, so the drain that runs the manager's
+/// steps - which start the worker's thread - runs it next. It waits until
+/// that thread has posted its start's outcome to the page's loop (the
+/// condition; real time only as the guard), and removes the frame then,
+/// within the same drain: the report is in the loop's inbox, not yet taken,
+/// and the turn's step 3b (event_loop runOnceBlocking, `runPosted`) finds its
+/// Window gone and drops it.
+///
+/// Not a turn of wall time followed by a wait for the inbox (GH #232): the
+/// turn that ran the manager's steps also runs what other threads posted
+/// while it ran (step 3b), so on a starved host - the turn 8-12 ms, the
+/// worker's thread on another CPU - the report was taken and run there,
+/// with the frame still in place, and the inbox never filled again (2 of
+/// 200 runs on 2 CPUs beside 6 spinners, server2).
+const RemoveWhenReported = struct {
     browser: *browser_mod.Browser,
-    reported: bool = false,
+    /// The start's outcome was posted, and the frame removed.
+    removed: bool = false,
+    failure: ?anyerror = null,
 
-    fn queue(self: *HoldUntilReported) !void {
+    fn queue(self: *RemoveWhenReported) !void {
         const loop = self.browser.event_loop orelse return error.NoEventLoop;
-        loop.eventLoop().queueTask(.{ .callback = runHold, .context = self, .source = .internal });
+        loop.eventLoop().queueTask(.{ .callback = runRemoval, .context = self, .source = .internal });
     }
 
-    fn runHold(context: ?*anyopaque) void {
-        const self: *HoldUntilReported = @ptrCast(@alignCast(context.?));
-        const sink = (self.browser.event_loop orelse return).taskSink();
+    fn runRemoval(context: ?*anyopaque) void {
+        const self: *RemoveWhenReported = @ptrCast(@alignCast(context.?));
+        const loop = self.browser.event_loop orelse return;
+        const sink = loop.taskSink();
         var waited_ms: u64 = 0;
         while (!sink.hasPosted()) : (waited_ms += 1) {
+            // No outcome at all: a lost or stuck start, which `result` names.
             if (waited_ms >= loop_settle.bound_ms) return;
             std.Io.sleep(std.testing.io, .fromMilliseconds(1), .awake) catch {};
         }
-        self.reported = true;
+        run(self.browser, "f.remove(); f = null;") catch |err| {
+            self.failure = err;
+            return;
+        };
+        self.removed = true;
+    }
+
+    /// After the loop has settled: the frame went while the report waited.
+    fn result(self: *const RemoveWhenReported) !void {
+        if (self.failure) |err| return err;
+        if (!self.removed) return error.StartNeverReported;
     }
 };
 
@@ -214,19 +239,17 @@ fn sharedWorkerOfRemovedFrame(comptime started_in_flight: bool) !void {
         "{ const s = new w0.SharedWorker('data:text/javascript,onconnect = () => {};'); s.onerror = () => { heard++; }; }" ++
         "w0 = null;");
     if (started_in_flight) {
-        // RED (GH #232): the interleaving a starved host makes - the turn
-        // that runs the manager's steps is held until the worker's thread
-        // has posted its start, so the turn's step 3b runs that report.
-        var hold: HoldUntilReported = .{ .browser = browser };
-        try hold.queue();
         // The manager's steps run (a task of the frame's Window); the
-        // worker's start, or its failure, then comes back from its thread.
-        _ = try browser.runEventLoopBlocking(1);
-        if (!hold.reported) return error.StartNeverReported;
-        try waitForPost(browser);
+        // worker's start, or its failure, then comes back from its thread -
+        // and the frame goes while that report waits to be run.
+        var removal: RemoveWhenReported = .{ .browser = browser };
+        try removal.queue();
+        try loop_settle.settle(browser);
+        try removal.result();
+    } else {
+        try run(browser, "f.remove(); f = null;");
+        try loop_settle.settle(browser);
     }
-    try run(browser, "f.remove(); f = null;");
-    try loop_settle.settle(browser);
     try collect(browser);
     try expectPage(browser, "heard", "0");
     try testing.expectEqual(@as(usize, 0), liveOf(browser, "SharedWorker"));
