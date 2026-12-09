@@ -1767,6 +1767,8 @@ A lane brief now carries the lessons chosen for its batch.
 
 - [A shell menu reads Ctrl-C as a key - as a signal it can land between the fork and the read](debugging-a-shell-menu-reads-ctrl-c-as-a-key-not-a-signal.md) - **In a shell TUI, a key that means "stop" is a byte to read, not a signal to trap: a trap runs only between commands, and the signal can arrive before the command that would have been interrupted exists.**
 - [A restart must wait for the processes it signalled, not only for their sockets](debugging-a-restart-must-wait-for-the-processes-it-signalled-not-only-for-their-sockets.md) - a stop is done when every process it signalled is gone; waiting only for the sockets leaves deadlocked roots piling up one restart at a time.
+- [A memo that lasts until the next style update cannot help a row that reads after every change](performance-a-memo-that-lasts-until-the-next-style-update-cannot-help-a-row-that-reads-after-every-change.md) - Ask what clears a cache in the bar's own loop before you build it; sample the row first (one short window) and cut the work every iteration pays.
+- [A flag only the rendering update clears stays set in a document without animations](debugging-a-flag-only-the-rendering-update-clears-stays-set-in-a-document-without-animations.md) - Key a cache on a counter every resolution moves, and give its red a document without transitions: a fixture that declares one hides the bug.
 
 ### Workflow
 - [wpt_ab compares two runners on one tree, not two versions of a test page](workflow-wpt-ab-compares-runners-not-test-pages.md) - **An A/B answers "did the engine change a result"; a test-page change needs the other question, "did the page stop asking", which takes one runner over two trees.**

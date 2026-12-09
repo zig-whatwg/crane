@@ -171,6 +171,9 @@ has to end right before the samples.)
 | `style.geometry-read-has-insert-100` | under the same sheet, a `.badge` put into one card's byline and taken out, each followed by `clientHeight`, over 100 elements: the card is the `:has()` anchor on its path, and an argument matching any element makes every insertion walk up for anchors - the walk against the whole-document update it replaces, on a small page | |
 | `style.geometry-read-has-insert-3000` | the same over 3,000 elements | |
 | `style.geometry-read-has-toggle-3000` | under the same sheet, a class a `:has()` argument names toggled on one card's byline span, then `clientHeight`, over 3,000 elements: the card resolves, not the document | |
+| `style.geometry-read-ancestor-toggle-100` | a class a rule names in an ancestor position (`.section.zone .title`) toggled on the cards' section, then `clientHeight`, over 100 elements: the titles resolve, not the section's subtree (lane stylerecalc1 batch 5, queue 233: descendant invalidation sets; last on the page) | |
+| `style.geometry-read-ancestor-toggle-3000` | the same over 3,000 elements | |
+| `style.geometry-read-same-class-3000` | a card's class set to the value it has, then `clientHeight`, over 3,000 elements: an unchanged value reaches no style (lane stylerecalc1 batch 5) | |
 | `style.computed-read-toggle` | the same class change, then `getComputedStyle(card).display` of another card over 3,000 elements: one lineage resolved | |
 | `style.adopted-set` | `document.adoptedStyleSheets =` one of two 4-sheet arrays, in turn: the observable array attribute's setter (the sequence conversion, then set the length to 0 and the set steps per sheet; lanes hleakcss1 and oarray2, 2026-11-29) | |
 | `style.adopted-push-pop` | `push` then `pop` of a sheet on a 4-sheet adoptedStyleSheets: the array's set, deleteProperty and get traps | |

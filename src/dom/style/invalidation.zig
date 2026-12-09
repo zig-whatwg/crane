@@ -129,7 +129,13 @@ pub const Relation = packed struct(u8) {
     /// RuleInvalidationData::NeedsHasInvalidationForClass and its id,
     /// attribute and tag siblings; WebKit's hasPseudoClassInvalidationRuleSets).
     in_has: bool = false,
-    _: u2 = 0,
+    /// The sibling compound it reaches is in an ancestor position: the
+    /// siblings' descendants match on it too (`:nth-child(2 of .x) .y`,
+    /// `.x + .b .c`), so the siblings never keep their subtrees' caches.
+    /// Without it, a sibling's change is its own (Blink's sibling
+    /// invalidation set with no descendant part).
+    sibling_subtree: bool = false,
+    _: u1 = 0,
 
     /// Whether the name reaches nothing but the element itself as a subject
     /// (and, through inheritance, its descendants): the condition for an
@@ -143,11 +149,111 @@ pub const Relation = packed struct(u8) {
     }
 };
 
+/// One rule's subject compound: a key (`Kind` and name) every element it
+/// matches carries - an id, a class, an attribute name or a local name - or
+/// `whole` when it names none of them.
+const Subject = union(enum) { whole, key: []const u8 };
+
+/// A descendant invalidation set (Blink's DescendantInvalidationSet): the
+/// subject features (`Subject`) of the rules that name something in
+/// an ancestor position, one of which each element those rules can style
+/// carries - or `whole`, when some rule's subject names none.
+pub const Subjects = struct {
+    whole: bool = false,
+    /// Interned in `Features.subject_keys`.
+    keys: std.StringHashMapUnmanaged(void) = .empty,
+    /// The kinds of the keys (`Probe`).
+    kinds: Kinds = .{},
+    /// The roots whose descendants this set walked since any style was
+    /// last resolved, and no walked root left the tree since (`WalkMemo`),
+    /// as addresses that are compared, never followed: a change of the same
+    /// name on the same root then walks once while nothing consumes what the
+    /// walk marked, as Blink schedules its invalidation sets and walks them
+    /// once at the next update (core/css/invalidation/
+    /// pending_invalidations.cc, PendingInvalidations::
+    /// ScheduleInvalidationSetsForNode, applied by StyleInvalidator::
+    /// Invalidate). Bounded: past it, every change walks.
+    walked_memo: WalkMemo = .{},
+    walked_len: u8 = 0,
+    walked: [walked_capacity]usize = undefined,
+
+    const walked_capacity = 8;
+
+    fn hasWalked(self: *const Subjects, memo: WalkMemo, root: usize) bool {
+        if (!memo.usable() or !self.walked_memo.eql(memo)) return false;
+        for (self.walked[0..self.walked_len]) |known| if (known == root) return true;
+        return false;
+    }
+
+    fn noteWalked(self: *Subjects, memo: WalkMemo, root: usize) void {
+        if (!memo.usable()) return;
+        if (!self.walked_memo.eql(memo)) {
+            self.walked_memo = memo;
+            self.walked_len = 0;
+        }
+        if (self.walked_len == walked_capacity) return;
+        self.walked[self.walked_len] = root;
+        self.walked_len += 1;
+    }
+};
+
+/// When a walk memo stands (`Subjects.walked`): the last serial a style of
+/// the document's event loop took (effect_stack.nextStyleSerial, a u64
+/// counter every resolution moves and none reuses), so a memo dies with the
+/// first style resolved after its walk - an update, or a read of anything
+/// under its root, resolves its root first and may consume what the walk
+/// marked; and the removal epoch (`Features.walk_epoch`), so it dies before
+/// a walked root can be freed and its address reused. A serial of 0 (no
+/// event loop) makes no memo.
+const WalkMemo = struct {
+    epoch: u64 = 0,
+    serial: u64 = 0,
+
+    fn eql(a: WalkMemo, b: WalkMemo) bool {
+        return a.epoch == b.epoch and a.serial == b.serial;
+    }
+
+    fn usable(self: WalkMemo) bool {
+        return self.serial != 0;
+    }
+};
+
 /// The kind of a name a selector matches on.
 const Kind = enum(u8) {
     class = 'c',
     id = 'i',
     attribute = 'a',
+    /// A type selector's local name (a descendant set's subject feature).
+    tag = 't',
+};
+
+/// Which kinds of key a descendant set holds: a walk reads only those of an
+/// element (`Probe`).
+const Kinds = packed struct(u8) {
+    class: bool = false,
+    id: bool = false,
+    attribute: bool = false,
+    tag: bool = false,
+    _: u4 = 0,
+
+    /// `key`'s kind, its first byte (`keyOf`); a byte no kind has reads as
+    /// every kind.
+    fn include(self: *Kinds, key: []const u8) void {
+        const kind = std.enums.fromInt(Kind, key[0]) orelse {
+            self.* = .{ .class = true, .id = true, .attribute = true, .tag = true };
+            return;
+        };
+        switch (kind) {
+            .class => self.class = true,
+            .id => self.id = true,
+            .attribute => self.attribute = true,
+            .tag => self.tag = true,
+        }
+    }
+
+    fn merge(self: Kinds, other: Kinds) Kinds {
+        return @bitCast(@as(u8, @bitCast(self)) | @as(u8, @bitCast(other)));
+    }
 };
 
 /// The names some selector of a document's sheets reaches through a sibling
@@ -160,6 +266,7 @@ const Kind = enum(u8) {
 /// built; freed with them (StyleEngine.Rare.invalidation).
 pub const Features = struct {
     allocator: Allocator,
+    // tombstones: built once from the active sheets and freed with them; its one removal undoes a failed insert.
     names: std.StringHashMapUnmanaged(Relation) = .empty,
     /// A selector this does not read (an unresolved `&`): every change is
     /// the whole document's.
@@ -200,6 +307,41 @@ pub const Features = struct {
     /// relation when its later siblings do (Blink's AffectedByNonSubjectHas
     /// and its :has() invalidation sets; WebKit's non-subject :has() walks).
     has_outer: Relation = .{},
+    /// Descendant invalidation sets (queue 233; Blink's
+    /// DescendantInvalidationSet, built by RuleInvalidationDataVisitor::
+    /// UpdateInvalidationSetsForComplex): for each name a compound in an
+    /// ancestor position names, a feature of each of those rules' subject
+    /// compounds - so a change of the name invalidates, under its element,
+    /// only the descendants carrying one (`invalidateDescendants`), and
+    /// the whole subtree when some subject names nothing. Keys borrowed
+    /// from `names`.
+    descendant_sets: std.StringHashMapUnmanaged(Subjects) = .empty,
+    /// The same for the anchors of :has() in an ancestor position
+    /// (`has_outer.ancestor`).
+    has_subjects: Subjects = .{},
+    /// The subject features the sets hold, interned.
+    // tombstones: built once from the active sheets and freed with them; its one removal undoes a failed insert.
+    subject_keys: std.StringHashMapUnmanaged(void) = .empty,
+    /// The subject feature of the rule being added (`addContents`).
+    subject: Subject = .whole,
+    /// How many descendant walks (`invalidateDescendants`) changes of this
+    /// document have made: a count tests read.
+    descendant_walks: u64 = 0,
+    /// The walk memos' removal epoch (`WalkMemo`): it moves at every removal
+    /// that takes a walked root out of the tree (`noteRemoved`). An element
+    /// is removed from the tree (a child-list change) before it can be
+    /// freed and its address reused by another, so a memo naming an address
+    /// names the element it was made for.
+    walk_epoch: u64 = 1,
+    /// The style serial when the change being handled began (`noteSerial`).
+    style_serial: u64 = 0,
+    /// The roots every set's memo holds under `memo_roots_memo`, for
+    /// `noteRemoved`; past its capacity, any removal moves the epoch.
+    memo_roots: [memo_roots_capacity]usize = undefined,
+    memo_roots_len: u8 = 0,
+    memo_roots_overflow: bool = false,
+    memo_roots_memo: WalkMemo = .{},
+
     /// How the compounds that read each part of the tree's structure
     /// (ElementStyle.Structure) relate to their selector's subject: empty
     /// for a subject compound alone, so an element whose structural state
@@ -218,6 +360,60 @@ pub const Features = struct {
         adjacent: Relation = .{},
     };
 
+    const memo_roots_capacity = 16;
+
+    /// The memo a walk made now stands under.
+    fn memo(self: *const Features) WalkMemo {
+        return .{ .epoch = self.walk_epoch, .serial = self.style_serial };
+    }
+
+    /// A change begins: the serial its walks' memos stand under.
+    fn noteSerial(self: *Features, node: *NodeBase) void {
+        self.style_serial = styleSerialOf(node);
+    }
+
+    fn noteMemoRoot(self: *Features, root: usize) void {
+        const now = self.memo();
+        if (!now.usable()) return;
+        if (!self.memo_roots_memo.eql(now)) {
+            self.memo_roots_memo = now;
+            self.memo_roots_len = 0;
+            self.memo_roots_overflow = false;
+        }
+        for (self.memo_roots[0..self.memo_roots_len]) |known| if (known == root) return;
+        if (self.memo_roots_len == memo_roots_capacity) {
+            self.memo_roots_overflow = true;
+            return;
+        }
+        self.memo_roots[self.memo_roots_len] = root;
+        self.memo_roots_len += 1;
+    }
+
+    /// `removed` has just left the tree, still held (refcount.
+    /// unlinkChildHeld): when it or a node under it is a root a standing
+    /// memo names, move the epoch, before that root can be freed and its
+    /// address reused. Any other removal keeps the memos - a script
+    /// removing children one by one under a walked root (WPT's
+    /// css/selectors/invalidation/has-complexity.html) walks it once per
+    /// update. The check walks the removed subtree, which the removal's own
+    /// steps visit anyway (DOM "remove": each shadow-including descendant's
+    /// removing steps).
+    fn noteRemoved(self: *Features, removed: *NodeBase) void {
+        if (!self.memo_roots_memo.eql(self.memo())) return;
+        if (self.memo_roots_len == 0 and !self.memo_roots_overflow) return;
+        if (self.memo_roots_overflow or self.holdsMemoRootIn(removed)) self.walk_epoch +%= 1;
+    }
+
+    fn holdsMemoRootIn(self: *const Features, removed: *NodeBase) bool {
+        var at: ?*NodeBase = removed;
+        while (at) |node| : (at = nextInSubtree(node, removed, true)) {
+            if (node.node_type != NodeBase.ELEMENT_NODE) continue;
+            const address = @intFromPtr(node);
+            for (self.memo_roots[0..self.memo_roots_len]) |root| if (root == address) return true;
+        }
+        return false;
+    }
+
     pub fn deinit(self: *Features) void {
         var it = self.names.keyIterator();
         while (it.next()) |key| self.allocator.free(key.*);
@@ -225,11 +421,22 @@ pub const Features = struct {
         var tags = self.has_tags.keyIterator();
         while (tags.next()) |key| self.allocator.free(key.*);
         self.has_tags.deinit(self.allocator);
+        var sets = self.descendant_sets.valueIterator();
+        while (sets.next()) |set| set.keys.deinit(self.allocator);
+        self.descendant_sets.deinit(self.allocator);
+        self.has_subjects.keys.deinit(self.allocator);
+        var subjects = self.subject_keys.keyIterator();
+        while (subjects.next()) |key| self.allocator.free(key.*);
+        self.subject_keys.deinit(self.allocator);
     }
 
     /// Every rule of `contents`, and its @scope boundaries.
     pub fn addContents(self: *Features, contents: *const sheet_mod.Contents) Allocator.Error!void {
-        for (contents.rules.items) |*rule| try self.addComplex(rule.complex, .self, .plain);
+        for (contents.rules.items) |*rule| {
+            self.subject = try self.subjectOf(&rule.complex.compound);
+            try self.addComplex(rule.complex, .self, .plain);
+        }
+        self.subject = .whole;
         for (contents.scopes.items) |scope| {
             if (scope.start) |list| try self.addList(list, .self, .scope);
             if (scope.end) |list| try self.addList(list, .self, .scope);
@@ -248,7 +455,27 @@ pub const Features = struct {
     /// The relation of a compound to the subject of the whole selector it is
     /// in, for a change on the element it matches (WebKit's
     /// computeNextRelation, reduced).
-    const Outer = enum { self, ancestor, next, following, any };
+    const Outer = enum {
+        self,
+        ancestor,
+        next,
+        following,
+        any,
+        /// The sibling relations whose sibling compound is in an ancestor
+        /// position (`Relation.sibling_subtree`).
+        next_subtree,
+        following_subtree,
+        any_subtree,
+
+        /// Whether an element this relation names has descendants that
+        /// match on it.
+        fn hasSubtree(outer: Outer) bool {
+            return switch (outer) {
+                .ancestor, .next_subtree, .following_subtree, .any_subtree => true,
+                .self, .next, .following, .any => false,
+            };
+        }
+    };
 
     /// `complex`, whose subject relates to the whole selector's subject by
     /// `outer`. `combinators[i]` joins compound i+1 (its `compound`, on the
@@ -274,15 +501,22 @@ pub const Features = struct {
                 .Descendant, .Child => .ancestor,
                 .NextSibling, .SubsequentSibling => blk: {
                     const lone_next = pair.combinator == .NextSibling;
+                    // The compound right of the combinator - the one a
+                    // sibling of the changed element matches - is in an
+                    // ancestor position: that sibling's descendants match on
+                    // it (`right` is `outer` for i = 0).
+                    const subtree = right.hasSubtree();
                     if (i == 0) {
                         // Its right is this selector's subject.
-                        if (outer == .any) break :blk .any;
-                        break :blk if (lone_next and (outer == .self or outer == .ancestor)) .next else .following;
+                        if (outer == .any or outer == .any_subtree) break :blk if (subtree) .any_subtree else .any;
+                        if (lone_next and (outer == .self or outer == .ancestor)) break :blk if (subtree) .next_subtree else .next;
+                        break :blk if (subtree) .following_subtree else .following;
                     }
                     // Its right reaches the subject through a descendant
                     // or child combinator: only that sibling's subtree.
                     const after = pairs[i - 1].combinator;
-                    break :blk if (lone_next and (after == .Descendant or after == .Child)) .next else .following;
+                    if (lone_next and (after == .Descendant or after == .Child)) break :blk if (subtree) .next_subtree else .next;
+                    break :blk if (subtree) .following_subtree else .following;
                 },
             };
             try self.addCompound(&pair.compound, relation, ctx);
@@ -299,6 +533,9 @@ pub const Features = struct {
             .next => .{ .next_sibling = true },
             .following => .{ .following_siblings = true },
             .any => .{ .any_siblings = true },
+            .next_subtree => .{ .next_sibling = true, .sibling_subtree = true },
+            .following_subtree => .{ .following_siblings = true, .sibling_subtree = true },
+            .any_subtree => .{ .any_siblings = true, .sibling_subtree = true },
         };
     }
 
@@ -334,7 +571,10 @@ pub const Features = struct {
                 .Has => |list| {
                     self.uses_has = true;
                     switch (ctx) {
-                        .plain => self.has_outer = self.has_outer.merge(relationFor(relation)),
+                        .plain => {
+                            self.has_outer = self.has_outer.merge(relationFor(relation));
+                            if (relation == .ancestor) try self.addSubject(&self.has_subjects);
+                        },
                         // A :has() in an @scope boundary: its scope's
                         // elements are no anchors the walk finds. (A
                         // :has() inside a :has() argument is invalid.)
@@ -366,7 +606,10 @@ pub const Features = struct {
                     if (pseudo.kind == .NthChild) self.noteStructural("forward", relation, ctx) else self.noteStructural("backward", relation, ctx);
                     if (pattern.of) |list| {
                         if (ctx == .has and hasComplex(list)) self.has_opaque = true;
-                        try self.addList(list, .any, ctx);
+                        // S is matched against the element's siblings:
+                        // their descendants match on it too unless the
+                        // compound is the subject.
+                        try self.addList(list, if (relation == .self) .any else .any_subtree, ctx);
                     }
                 },
                 // A :host() argument: the host's shadow tree matches on it.
@@ -426,13 +669,74 @@ pub const Features = struct {
             self.opaque_selector = true;
             return;
         };
-        if (self.names.getPtr(key)) |existing| {
-            existing.* = existing.merge(add);
-            return;
+        const entry = try self.names.getOrPut(self.allocator, key);
+        if (entry.found_existing) {
+            entry.value_ptr.* = entry.value_ptr.merge(add);
+        } else {
+            entry.key_ptr.* = self.allocator.dupe(u8, key) catch |err| {
+                self.names.removeByPtr(entry.key_ptr);
+                return err;
+            };
+            entry.value_ptr.* = add;
         }
-        const owned = try self.allocator.dupe(u8, key);
-        errdefer self.allocator.free(owned);
-        try self.names.put(self.allocator, owned, add);
+        // A name in an ancestor position: its descendant set gets this
+        // rule's subject.
+        if (ctx == .plain and relation == .ancestor) {
+            const set = try self.descendant_sets.getOrPut(self.allocator, entry.key_ptr.*);
+            if (!set.found_existing) set.value_ptr.* = .{};
+            try self.addSubject(set.value_ptr);
+        }
+    }
+
+    /// Add the current rule's subject to `set`.
+    fn addSubject(self: *Features, set: *Subjects) Allocator.Error!void {
+        if (set.whole) return;
+        switch (self.subject) {
+            .whole => {
+                set.whole = true;
+                set.keys.clearAndFree(self.allocator);
+            },
+            .key => |key| {
+                try set.keys.put(self.allocator, key, {});
+                set.kinds.include(key);
+            },
+        }
+    }
+
+    /// The subject feature of a rule whose subject compound is `compound`
+    /// (Blink's ExtractInvalidationSetFeaturesFromCompound, one feature
+    /// rather than all): an id, else a class, else an attribute name, else
+    /// a local name - each one every element the compound matches carries;
+    /// `whole` when it names none (`*`, a pseudo-class alone).
+    fn subjectOf(self: *Features, compound: *const selector.CompoundSelector) Allocator.Error!Subject {
+        var best: ?struct { kind: Kind, name: []const u8 } = null;
+        for (compound.simple_selectors) |*simple| switch (simple.*) {
+            .Id => |id| best = .{ .kind = .id, .name = id.id },
+            .Class => |class| if (best == null or best.?.kind != .id) {
+                best = .{ .kind = .class, .name = class.class_name };
+            },
+            .Attribute => |attribute| if (best == null or best.?.kind == .tag) {
+                best = .{ .kind = .attribute, .name = attribute.lower_name };
+            },
+            .NamespacedAttribute => |namespaced| if (best == null or best.?.kind == .tag) {
+                best = .{ .kind = .attribute, .name = namespaced.attribute.lower_name };
+            },
+            .Type => |type_selector| if (best == null) {
+                best = .{ .kind = .tag, .name = type_selector.lower_name };
+            },
+            else => {},
+        };
+        const found = best orelse return .whole;
+        var buffer: [key_capacity]u8 = undefined;
+        const key = keyOf(&buffer, found.kind, found.name) orelse return .whole;
+        const entry = try self.subject_keys.getOrPut(self.allocator, key);
+        if (!entry.found_existing) {
+            entry.key_ptr.* = self.allocator.dupe(u8, key) catch |err| {
+                self.subject_keys.removeByPtr(entry.key_ptr);
+                return err;
+            };
+        }
+        return .{ .key = entry.key_ptr.* };
     }
 
     fn lookup(self: *const Features, kind: Kind, name: []const u8) Relation {
@@ -496,10 +800,11 @@ const inert_attributes = [_][]const u8{
     "async", "defer",   "http-equiv",
 };
 
-/// What a change of `local_name` from `old` to `new` reaches, by the
-/// selectors of `features`.
-fn relationOf(features: *const Features, which: Modelled, local_name: []const u8, old: ?[]const u8, new: ?[]const u8) Relation {
-    var relation = features.lookup(.attribute, local_name);
+/// What a change of `local_name` from `old` to `new` reaches through the
+/// sheets' names (`Change`).
+fn changeOf(features: *const Features, which: Modelled, local_name: []const u8, old: ?[]const u8, new: ?[]const u8) Change {
+    var change: Change = .{};
+    change.add(features, .attribute, local_name);
     switch (which) {
         // Each class in one list and not the other (Blink's
         // ClassChangedForElement(old_classes, new_classes); WebKit's
@@ -507,33 +812,84 @@ fn relationOf(features: *const Features, which: Modelled, local_name: []const u8
         .class => {
             const before = old orelse "";
             const after = new orelse "";
-            var added = std.mem.tokenizeAny(u8, after, ascii_whitespace);
-            while (added.next()) |name| if (!hasToken(before, name)) {
-                relation = relation.merge(features.lookup(.class, name));
-            };
-            var removed = std.mem.tokenizeAny(u8, before, ascii_whitespace);
-            while (removed.next()) |name| if (!hasToken(after, name)) {
-                relation = relation.merge(features.lookup(.class, name));
-            };
+            var added: Tokens = .of(after);
+            while (added.next()) |name| if (!hasToken(before, name)) change.add(features, .class, name);
+            var removed: Tokens = .of(before);
+            while (removed.next()) |name| if (!hasToken(after, name)) change.add(features, .class, name);
         },
         // The old id and the new (Blink's IdChangedForElement).
         .id => {
             const before = old orelse "";
             const after = new orelse "";
             if (!std.mem.eql(u8, before, after)) {
-                if (before.len != 0) relation = relation.merge(features.lookup(.id, before));
-                if (after.len != 0) relation = relation.merge(features.lookup(.id, after));
+                if (before.len != 0) change.add(features, .id, before);
+                if (after.len != 0) change.add(features, .id, after);
             }
         },
         .style, .other => {},
     }
-    return relation;
+    return change;
 }
 
-const ascii_whitespace = " \t\n\x0c\r";
+/// What one attribute change reaches through the names it changed: their
+/// relations merged (`Features.names`), and the descendant sets of those in
+/// an ancestor position (`Features.descendant_sets`) - each name keyed once
+/// for both, its set looked up only when its relation says it has one
+/// (`note` makes a set for exactly the names it gives `ancestor`).
+const Change = struct {
+    relation: Relation = .{},
+    sets: SetList = .{},
+    /// A set is the whole subtree (some subject names nothing), or the
+    /// change reaches more sets than `SetList` holds.
+    whole: bool = false,
+
+    fn add(self: *Change, features: *const Features, kind: Kind, name: []const u8) void {
+        var buffer: [key_capacity]u8 = undefined;
+        const key = keyOf(&buffer, kind, name) orelse {
+            // Too long to key: not modelled (`Features.lookup`).
+            self.relation.document = true;
+            return;
+        };
+        const relation = features.names.get(key) orelse return;
+        self.relation = self.relation.merge(relation);
+        if (!relation.ancestor or self.whole) return;
+        const set = features.descendant_sets.getPtr(key) orelse return;
+        if (set.whole or !self.sets.add(set)) self.whole = true;
+    }
+};
+
+/// The tokens of `list` split on ASCII whitespace (Infra's "split on ASCII
+/// whitespace", which a class attribute's set is parsed by): what
+/// std.mem.tokenizeAny over the five whitespace bytes yields, each byte
+/// tested by one switch rather than a search of the delimiters - the walks
+/// split every class attribute they pass.
+const Tokens = struct {
+    list: []const u8,
+    at: usize = 0,
+
+    fn of(list: []const u8) Tokens {
+        return .{ .list = list };
+    }
+
+    fn next(self: *Tokens) ?[]const u8 {
+        var i = self.at;
+        while (i < self.list.len and isAsciiWhitespace(self.list[i])) i += 1;
+        const start = i;
+        while (i < self.list.len and !isAsciiWhitespace(self.list[i])) i += 1;
+        self.at = i;
+        return if (i == start) null else self.list[start..i];
+    }
+};
+
+fn isAsciiWhitespace(byte: u8) bool {
+    return switch (byte) {
+        ' ', '\t', '\n', 0x0c, '\r' => true,
+        else => false,
+    };
+}
 
 fn hasToken(list: []const u8, token: []const u8) bool {
-    var it = std.mem.tokenizeAny(u8, list, ascii_whitespace);
+    var it: Tokens = .of(list);
     while (it.next()) |candidate| if (std.mem.eql(u8, candidate, token)) return true;
     return false;
 }
@@ -628,6 +984,25 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // attribute) is not modelled: Blink skips invalidation in style recalc
     // (StyleEngine::ShouldSkipInvalidationFor).
     if (engine.resolving) return;
+    // An attribute set to the value it had reaches no style: no selector,
+    // attr() or declaration reads anything that changed (Blink's
+    // Element::AttributeChanged returns for an unchanged class value, and
+    // Element::WillModifyAttribute calls StyleEngine::
+    // AttributeChangedForElement only when the values differ). Only the
+    // style invalidation is skipped: DOM "change an attribute" still queued
+    // its mutation record and custom element callback, and the attribute's
+    // own change steps ran. A removal and an addition are each a change.
+    // The style attribute is the exception: its text is parsed again
+    // whatever it was (CSSOM's attribute change steps set the declarations
+    // to the result of parsing it; Blink's Element::StyleAttributeChanged
+    // and WebKit's StyledElement::styleAttributeChanged reparse and
+    // invalidate unconditionally), and a relative URL in it resolves
+    // against the base URL in force - so may a CSSOM change that serializes
+    // to the text it had (css/cssom/css-style-attr-decl-block.html).
+    if (which != .style and sameValue(old, new)) {
+        handled(engine);
+        return;
+    }
     // An invalidated element's descendants and pseudo-elements follow it
     // through the serial chain: each cached style records its parent's
     // serial (Cached.parent_serial), and a parent resolved again takes a new
@@ -647,9 +1022,12 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
     // An element of a use element's shadow tree matches another tree's
     // sheets (svg_use_shadow.ruleSourceOf): not modelled.
     if (inUseShadowTree(node)) return;
-    const features = (engine.invalidationFeatures() catch return) orelse return;
+    const features = featuresOf(engine) orelse return;
     if (features.opaque_selector) return;
-    const relation = relationOf(features, which, local_name, old, new);
+    // The serial this change's walk memos stand under (WalkMemo).
+    features.noteSerial(node);
+    var change = changeOf(features, which, local_name, old, new);
+    const relation = change.relation;
     if (relation.document) return;
     // A :has() argument names it: the anchors above it and before it
     // (Blink's StyleEngine::ClassChangedForElement and its id and attribute
@@ -661,21 +1039,231 @@ pub fn attributeChanged(element: *runtime.Instance, local_name: []const u8, old:
         const parent = node.parent_node orelse return;
         if (!walkHasAnchors(features, parent, elementSibling(node, false))) return;
     }
-    // A shadow host's shadow tree may read its attributes beyond selectors
-    // (a ::part rule's attr() reads the host: engine.attributeOrigin), so
-    // its descendants never keep their caches across its change.
-    if (!invalidate(node, relation.subjectOnly() and !node.is_shadow_host)) return;
+    // A name in an ancestor position reaches, under the element, the
+    // descendants its rules' subjects can match (`descendant_sets`): the
+    // element then keeps its subtree's caches when its own style comes out
+    // equal, and those descendants are invalidated one by one (Blink's
+    // StyleInvalidator::Invalidate over the descendant invalidation sets;
+    // WebKit's Invalidator::invalidateStyleForDescendants). A set some
+    // subject names nothing in is the whole subtree, as before. A shadow
+    // host's shadow tree may read its attributes beyond selectors (a ::part
+    // rule's attr() reads the host: engine.attributeOrigin), so its
+    // descendants never keep their caches across its change.
+    const by_sets = relation.ancestor and !node.is_shadow_host and !change.whole;
+    var own = relation;
+    if (by_sets) own.ancestor = false;
+    if (!invalidate(node, keepsSubtree(own) and !node.is_shadow_host)) return;
+    if (by_sets and !invalidateDescendantsOnce(features, node, &change.sets)) return;
+    if (!invalidateSiblings(node, relation)) return;
+    handled(engine);
+}
+
+/// The engine's Features for the active sheets (`invalidationFeatures`),
+/// writable: the engine keeps it as `StyleEngine.Rare.invalidation.features`
+/// and hands it out read-only, and its walk count and walk memos change with
+/// every walk.
+fn featuresOf(engine: *engine_mod.StyleEngine) ?*Features {
+    _ = (engine.invalidationFeatures() catch return null) orelse return null;
+    const rare = engine.rare orelse return null;
+    return rare.invalidation.features;
+}
+
+fn sameValue(old: ?[]const u8, new: ?[]const u8) bool {
+    const a = old orelse return new == null;
+    const b = new orelse return false;
+    return std.mem.eql(u8, a, b);
+}
+
+/// The descendant sets one change reaches; more than fit is the whole
+/// subtree.
+const SetList = struct {
+    items: [16]*Subjects = undefined,
+    len: usize = 0,
+
+    fn add(self: *SetList, set: *Subjects) bool {
+        if (self.len == self.items.len) return false;
+        for (self.items[0..self.len]) |known| if (known == set) return true;
+        self.items[self.len] = set;
+        self.len += 1;
+        return true;
+    }
+};
+
+/// A change handled (StyleEngine.domChangeHandled).
+fn handled(engine: *engine_mod.StyleEngine) void {
+    engine.domChangeHandled();
+}
+
+/// Whether an element a change reaches by `relation` may keep its serial
+/// when its own style comes out equal: nothing under it matches on the
+/// change - its siblings, when the relation names them, are invalidated
+/// apart (`invalidateSiblings`).
+fn keepsSubtree(relation: Relation) bool {
+    return !relation.ancestor and !relation.document;
+}
+
+/// `invalidateDescendants` for the sets in `sets` whose memo does not
+/// already name `root` (`WalkMemo`: no style resolved and no walked root
+/// removed since that walk; the caller noted the change's serial first,
+/// `Features.noteSerial`). While no style was resolved, nothing consumed
+/// what that walk marked; what entered the subtree since was marked by its
+/// insertion (markInserted), and a descendant whose own names changed was
+/// invalidated by that change.
+fn invalidateDescendantsOnce(features: *Features, root: *NodeBase, sets: *SetList) bool {
+    const memo = features.memo();
+    const address = @intFromPtr(root);
+    var todo: SetList = .{};
+    for (sets.items[0..sets.len]) |set| {
+        if (set.hasWalked(memo, address)) continue;
+        _ = todo.add(set);
+    }
+    if (todo.len == 0) return true;
+    if (!invalidateDescendants(features, root, todo.items[0..todo.len])) return false;
+    for (todo.items[0..todo.len]) |set| set.noteWalked(memo, address);
+    features.noteMemoRoot(address);
+    return true;
+}
+
+/// The last serial a style of `node`'s event loop took (effect_stack.
+/// nextStyleSerial; the registry `readEngine` and attributeChanged require),
+/// or 0 where no loop runs.
+fn styleSerialOf(node: *NodeBase) u64 {
+    const document_base = node.getNodeDocument() orelse return 0;
+    const document = document_base.registeredInstance() orelse return 0;
+    const registry = @import("../animations/registry.zig").of(document.ctx) orelse return 0;
+    return registry.style_serial;
+}
+
+/// Invalidate the shadow-including descendants of `root` that carry a
+/// feature of one of `sets` (Blink's InvalidationSet::InvalidatesElement:
+/// one of its classes, ids, attributes or tag names), each as a subject. A
+/// :host() argument's rules style the host's shadow tree; a descendant
+/// combinator's the light tree: both are walked.
+fn invalidateDescendants(features: *Features, root: *NodeBase, sets: []const *const Subjects) bool {
+    features.descendant_walks +%= 1;
+    const probe: Probe = .of(sets);
+    var at: ?*NodeBase = nextInSubtree(root, root, true);
+    while (at) |node| : (at = nextInSubtree(node, root, true)) {
+        if (node.node_type != NodeBase.ELEMENT_NODE) continue;
+        if (!probe.carriedBy(node)) continue;
+        if (!invalidate(node, !node.is_shadow_host)) return false;
+    }
+    return true;
+}
+
+/// The node after `node` in `root`'s shadow-including subtree, in tree
+/// order (a host's shadow tree before its light children), or null.
+fn nextInSubtree(node: *NodeBase, root: *NodeBase, descend: bool) ?*NodeBase {
+    if (descend) {
+        if (node.is_shadow_host) if (@import("../tree_helpers.zig").shadowRootForHost(node)) |shadow| if (shadow.firstChild()) |first| return first;
+        if (node.firstChild()) |child| return child;
+    }
+    var up: ?*NodeBase = node;
+    while (up) |u| {
+        if (u == root) return null;
+        if (u.next_sibling) |next| return next;
+        // The end of a shadow tree: on to its host's light children.
+        const parent = u.parent_node orelse return null;
+        if (shadowHostOf(parent)) |host| {
+            if (host == root) {
+                if (host.firstChild()) |child| return child;
+                return null;
+            }
+            if (host.firstChild()) |child| return child;
+            up = host;
+            continue;
+        }
+        up = parent;
+    }
+    return null;
+}
+
+/// What a walk looks for in each element: a key of one of `sets` (Blink's
+/// InvalidationSet::InvalidatesElement, core/css/invalidation/
+/// invalidation_set.cc, which reads an element's id, classes, tag name or
+/// attributes only when the set holds that kind; and its Backing keeps one
+/// name as a string, a hash set only past one - invalidation_set.h).
+const Probe = struct {
+    sets: []const *const Subjects,
+    kinds: Kinds = .{},
+    /// The sets' one key, when together they hold one (interned:
+    /// `Features.subject_keys`): compared, not hashed.
+    single: ?[]const u8 = null,
+
+    fn of(sets: []const *const Subjects) Probe {
+        var probe: Probe = .{ .sets = sets };
+        var single: ?[]const u8 = null;
+        var many = false;
+        for (sets) |set| {
+            probe.kinds = probe.kinds.merge(set.kinds);
+            if (many or set.keys.count() == 0) continue;
+            if (set.keys.count() > 1) {
+                many = true;
+                continue;
+            }
+            var keys = set.keys.keyIterator();
+            const key = (keys.next() orelse continue).*;
+            if (single) |known| {
+                if (known.ptr != key.ptr) many = true;
+            } else single = key;
+        }
+        if (!many) probe.single = single;
+        return probe;
+    }
+
+    /// Whether `node` carries a key of the sets - or may: an element with no
+    /// data to read reads as carrying one.
+    fn carriedBy(self: *const Probe, node: *NodeBase) bool {
+        const element = node.registeredInstance() orelse return true;
+        const data = element_data.of(element) orelse return true;
+        if (self.kinds.tag and self.has(.tag, data.localName())) return true;
+        if (self.kinds.class) {
+            var classes: Tokens = .of(data.classValue());
+            while (classes.next()) |class| if (self.has(.class, class)) return true;
+        }
+        if (self.kinds.id) {
+            const id = data.idValue();
+            if (id.len != 0 and self.has(.id, id)) return true;
+        }
+        if (self.kinds.attribute) {
+            var index: usize = 0;
+            while (data.attributeAt(index)) |attribute| : (index += 1) {
+                if (attribute.namespace_uri != null) continue;
+                if (self.has(.attribute, attribute.local_name)) return true;
+            }
+        }
+        return false;
+    }
+
+    /// Whether `kind`:`name` is a key of the sets: ASCII case-insensitively,
+    /// as the keys are lowercased (`keyOf`). The one key is compared with no
+    /// key built - its kind, its length, then its bytes; a name too long to
+    /// key is no key of hashed sets either, but reads as one there.
+    fn has(self: *const Probe, kind: Kind, name: []const u8) bool {
+        if (self.single) |single| return single[0] == @backingInt(kind) and single.len - 2 == name.len and std.ascii.eqlIgnoreCase(single[2..], name);
+        var buffer: [key_capacity]u8 = undefined;
+        const key = keyOf(&buffer, kind, name) orelse return true;
+        for (self.sets) |set| if (set.keys.contains(key)) return true;
+        return false;
+    }
+};
+
+/// The siblings `relation` names of `element`: as subjects alone, keeping
+/// their subtrees' caches, unless their descendants match on it too
+/// (`sibling_subtree`).
+fn invalidateSiblings(element: *NodeBase, relation: Relation) bool {
+    const keep = !relation.sibling_subtree;
     if (relation.any_siblings) {
-        var at = elementSibling(node, false);
-        while (at) |sibling| : (at = elementSibling(sibling, false)) if (!invalidate(sibling, false)) return;
+        var at = elementSibling(element, false);
+        while (at) |sibling| : (at = elementSibling(sibling, false)) if (!invalidate(sibling, keep and !sibling.is_shadow_host)) return false;
     }
     if (relation.any_siblings or relation.following_siblings) {
-        var at = elementSibling(node, true);
-        while (at) |sibling| : (at = elementSibling(sibling, true)) if (!invalidate(sibling, false)) return;
+        var at = elementSibling(element, true);
+        while (at) |sibling| : (at = elementSibling(sibling, true)) if (!invalidate(sibling, keep and !sibling.is_shadow_host)) return false;
     } else if (relation.next_sibling) {
-        if (elementSibling(node, true)) |sibling| if (!invalidate(sibling, false)) return;
+        if (elementSibling(element, true)) |sibling| if (!invalidate(sibling, keep and !sibling.is_shadow_host)) return false;
     }
-    engine.domChangeHandled();
+    return true;
 }
 
 fn inUseShadowTree(node: *NodeBase) bool {
@@ -694,9 +1282,9 @@ fn inUseShadowTree(node: *NodeBase) bool {
 /// first, before any lookup: a document whose style was never read, or a
 /// realm with no animation registry (main's condition for every mutation's
 /// hook; tests/perf's dom.* rows mutate documents never read).
-fn styledDocument(node: *NodeBase) ?struct { engine: *engine_mod.StyleEngine, features: *const Features } {
+fn styledDocument(node: *NodeBase) ?struct { engine: *engine_mod.StyleEngine, features: *Features } {
     const engine = readEngine(node) orelse return null;
-    const features = (engine.invalidationFeatures() catch return null) orelse return null;
+    const features = featuresOf(engine) orelse return null;
     if (features.opaque_selector) return null;
     return .{ .engine = engine, .features = features };
 }
@@ -724,7 +1312,7 @@ fn readEngine(node: *NodeBase) ?*engine_mod.StyleEngine {
 /// (markInserted). Handled with nothing to invalidate.
 fn detachedChangeHandled(node: *NodeBase) void {
     const engine = readEngine(node) orelse return;
-    engine.domChangeHandled();
+    handled(engine);
 }
 
 /// HTML elements a child-list change must leave to the whole document when
@@ -899,18 +1487,8 @@ fn elementAtOrAfter(node: ?*NodeBase) ?*NodeBase {
 /// sibling compound reads it. False to leave the change to the document.
 fn invalidateStructural(element: *NodeBase, relation: Relation) bool {
     if (relation.document) return false;
-    if (!invalidate(element, relation.subjectOnly() and !element.is_shadow_host)) return false;
-    if (relation.any_siblings) {
-        var at = elementSibling(element, false);
-        while (at) |sibling| : (at = elementSibling(sibling, false)) if (!invalidate(sibling, false)) return false;
-    }
-    if (relation.any_siblings or relation.following_siblings) {
-        var at = elementSibling(element, true);
-        while (at) |sibling| : (at = elementSibling(sibling, true)) if (!invalidate(sibling, false)) return false;
-    } else if (relation.next_sibling) {
-        if (elementSibling(element, true)) |sibling| if (!invalidate(sibling, false)) return false;
-    }
-    return true;
+    if (!invalidate(element, keepsSubtree(relation) and !element.is_shadow_host)) return false;
+    return invalidateSiblings(element, relation);
 }
 
 /// An element brought into the document (or put back): it has no style
@@ -991,7 +1569,7 @@ fn elementHasArgumentNames(features: *const Features, node: *NodeBase) bool {
         if (attribute.namespace_uri != null) continue;
         if (features.lookup(.attribute, attribute.local_name).in_has) return true;
         if (std.mem.eql(u8, attribute.local_name, "class")) {
-            var classes = std.mem.tokenizeAny(u8, attribute.value, ascii_whitespace);
+            var classes: Tokens = .of(attribute.value);
             while (classes.next()) |class| if (features.lookup(.class, class).in_has) return true;
         } else if (std.mem.eql(u8, attribute.local_name, "id")) {
             if (attribute.value.len != 0 and features.lookup(.id, attribute.value).in_has) return true;
@@ -1016,7 +1594,7 @@ fn elementHasArgumentNames(features: *const Features, node: *NodeBase) bool {
 /// change to the document: an ancestor with no style state, whose flag
 /// may have been lost (selector_matching.recordHas), or one `invalidate`
 /// cannot mark.
-fn walkHasAnchors(features: *const Features, from: *NodeBase, before: ?*NodeBase) bool {
+fn walkHasAnchors(features: *Features, from: *NodeBase, before: ?*NodeBase) bool {
     var parent = from;
     var scan = before;
     while (true) {
@@ -1054,8 +1632,26 @@ fn shadowHostOf(node: *NodeBase) ?*NodeBase {
 /// subtree (through its serial), its next or later siblings (Blink's
 /// StyleEngine::InvalidateElementAffectedByHas: SetNeedsStyleRecalc for a
 /// subject :has(), the :has() invalidation sets for a non-subject one).
-fn invalidateHasAnchor(features: *const Features, anchor: *NodeBase) bool {
-    return invalidateStructural(anchor, features.has_outer);
+fn invalidateHasAnchor(features: *Features, anchor: *NodeBase) bool {
+    const outer = features.has_outer;
+    // A :has() in an ancestor position: the anchor as a subject, and the
+    // descendants its rules' subjects can match (queue 233), unless one of
+    // those subjects names nothing.
+    if (outer.ancestor and !features.has_subjects.whole and !anchor.is_shadow_host) {
+        var own = outer;
+        own.ancestor = false;
+        if (!invalidate(anchor, keepsSubtree(own))) return false;
+        // Once between updates, however many changes under it reach the
+        // anchor (Blink schedules the anchor's :has() invalidation sets and
+        // walks them at the next update; WPT's
+        // css/selectors/invalidation/has-complexity.html appends and removes
+        // 25,000 elements under one).
+        var sets: SetList = .{};
+        _ = sets.add(&features.has_subjects);
+        if (!invalidateDescendantsOnce(features, anchor, &sets)) return false;
+        return invalidateSiblings(anchor, outer);
+    }
+    return invalidateStructural(anchor, outer);
 }
 
 /// DOM insert or remove steps for `node` under `parent`, just after its
@@ -1076,10 +1672,14 @@ pub fn childListChanged(parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase
     // subtree, a template's contents in this document).
     if (!parent.is_connected) return detachedChangeHandled(parent);
     const styled = styledDocument(parent) orelse return;
-    if (childListInvalidation(styled.features, parent, node, previous, next, inserted)) styled.engine.domChangeHandled();
+    // The serial this change's walk memos stand under, and a removed walked
+    // root forgets them all before it can be freed (WalkMemo).
+    styled.features.noteSerial(parent);
+    if (!inserted) styled.features.noteRemoved(node);
+    if (childListInvalidation(styled.features, parent, node, previous, next, inserted)) handled(styled.engine);
 }
 
-fn childListInvalidation(features: *const Features, parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase, next: ?*NodeBase, inserted: bool) bool {
+fn childListInvalidation(features: *Features, parent: *NodeBase, node: *NodeBase, previous: ?*NodeBase, next: ?*NodeBase, inserted: bool) bool {
     // Document-wide, by what the change reaches (each a reason above):
     // a :has() whose argument can match above its anchor;
     if (features.has_opaque) return false;
@@ -1199,5 +1799,5 @@ pub fn characterDataChanged(node: *NodeBase) void {
         .document_wide => return,
         .element => |reader| if (!invalidate(reader, false)) return,
     }
-    engine.domChangeHandled();
+    handled(engine);
 }
