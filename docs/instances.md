@@ -193,6 +193,31 @@ loop and the platform state end. Only three waits are ever made on it: a localSt
 Fetch needs the answer at once), and an agent that ends with its IndexedDB commit in flight (it waits
 for that commit, then finishes as the write says).
 
+### Profiles and the renderer pool (GH #208, lane conc1)
+
+A **Profile** (`browser.Profile`, `BrowserConfig.profile`; lane conc1 B1) is the web state several
+Browsers share, as a Chrome BrowserContext is shared by its renderer processes: a supplement whose
+type declares `pub const scope_owner = .profile` is its Profile's, reached through any of its
+Browsers' scopes. Today that is the cookie jar alone; the rest of the profile column above moves
+there batch by batch (tmp/plans/conc1-design.md section 9). A shared Profile is in memory only
+(`error.SharedProfileWithDirectory`).
+
+A **renderer** is a Browser on a thread of its own, made with a Profile. A DevTools browser context
+(lane conc1 B2) is one or more renderers sharing its id and its Profile (`src/devtools/targets.zig`
+Context: the first renderer keeps the context's own state). `Target.createTarget` places its tab with
+`browser.RendererPool.place`: an idle renderer of the context first, else a new renderer while the
+context runs fewer than its limit, else the renderer with the fewest tabs (Firefox's MinTabSelect); a
+popup with an opener stays in its opener's renderer, its browsing context group's. The limit is
+Chrome's `--renderer-process-limit` (the CLI's switch; `devtools.Server.Options.renderer_limit`),
+**1 unless given**: until every state a context's tabs share is the Profile's, tabs on two renderers
+would stop sharing what has not moved yet (localStorage, IndexedDB, the HTTP cache, blob URLs,
+BroadcastChannel, Web Locks, permissions, shared and service workers), so the default keeps every tab
+on its context's first renderer, as before. The default context pools only when the embedder made
+its Browser with a Profile (`browser_cli.defaultProfile`: the limit above 1 and no profile
+directory); a `Target.createBrowserContext` context that may pool gets a Profile of its own. Later
+renderers start with the context's configuration and proxy and end when the context is disposed or
+the server stops (a renderer that ends with its last tab is batch B7, with #196).
+
 ## Rules for new state
 
 1. **Do not add a `threadlocal` or a container-level `var`.** A threadlocal is per thread, which is

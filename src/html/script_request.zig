@@ -30,6 +30,35 @@ pub fn corsSettingFromAttribute(value: ?[]const u8) CorsSetting {
     return .anonymous;
 }
 
+/// A script element's fetchpriority attribute's state: "high", "low" or
+/// "auto", the missing and invalid value defaults "auto" (HTML 2.5.10's
+/// fetch priority attributes).
+pub fn fetchPriorityFromAttribute(value: ?[]const u8) fetch.internal.request.Priority {
+    const v = value orelse return .auto;
+    if (std.ascii.eqlIgnoreCase(v, "high")) return .high;
+    if (std.ascii.eqlIgnoreCase(v, "low")) return .low;
+    return .auto;
+}
+
+/// A classic script request's internal priority (Fetch's implementation-
+/// defined object, fetch.internal.load_priority), set by its maker because
+/// Blink's model reads a fact the request does not carry: a classic script
+/// that is not parser-inserted, or has an async or defer attribute, is Low -
+/// kLazyLoad (third_party/blink/renderer/core/script/script_loader.cc
+/// ScriptLoader::PrepareScript; Chrome 157 sends an async and a defer
+/// script LOWEST). Call it once the request is set up; Fetch "fetch" step 15
+/// then keeps it.
+pub fn setClassicScriptPriority(request: *InternalRequest, async_or_defer: bool) void {
+    request.internal_priority = fetch.internal.load_priority.compute(.{
+        .destination = request.destination,
+        .initiator = request.initiator,
+        .initiator_type = request.initiator_type,
+        .priority = request.priority,
+        .render_blocking = request.render_blocking,
+        .lazy_script = request.parser_metadata != .parser_inserted or async_or_defer,
+    });
+}
+
 /// HTML "create a potential-CORS request", on `request` (its URL already
 /// set), given a destination and a CORS setting.
 ///

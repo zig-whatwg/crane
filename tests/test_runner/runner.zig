@@ -121,6 +121,25 @@ comptime {
 }
 
 pub fn main(init: std.process.Init.Minimal) void {
+    // The process's own Io.Threaded, first, for the process's life - as
+    // std.start makes one before `main` for every production root
+    // (start.zig callMain). Its init installs std's no-op SIGPIPE and SIGIO
+    // handlers, so each test's own std.testing.io_instance finds them and
+    // puts them back at the test's end: neither disposition changes again in
+    // this process. Without it every test's end put SIG_DFL back - both
+    // flipped at each test's start and end, and between tests a SIGPIPE
+    // killed the process. On macOS a disposition written while that signal
+    // is being delivered to another thread is a crash there (xnu
+    // kern_sig.c setsigvec writes the action before it clears pending
+    // instances, and postsig_locked reads it again: SIG_DFL kills, SIG_IGN
+    // jumps to 0x1; GH #228). Chrome sets SIGPIPE once at start and nothing
+    // changes it after (content/app/content_main.cc SetupSignalHandlers).
+    // Never deinited: its deinit would put SIG_DFL back while the engine's
+    // threads still run, and the process's end needs nothing back. It
+    // starts no thread (workers start with the first concurrent task, and
+    // nothing gives it one), so `startEngineOnce`'s count is unchanged.
+    var process_threaded: Io.Threaded = .init(std.heap.page_allocator, .{});
+    _ = &process_threaded;
     // The engine's part of the process start is `startEngineOnce`: before
     // the first test and before any thread exists, never here - a process
     // the launcher only asks for its tests' names runs no test and starts no

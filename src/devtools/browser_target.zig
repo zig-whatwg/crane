@@ -399,7 +399,16 @@ pub const TargetDomain = struct {
     /// up, and each tab was made later for nobody.
     pub fn createTarget(session: *Session, params: T.createTarget.Params) !T.createTarget.Result {
         const server = serverOf(session);
-        const context = server.findContext(params.browserContextId) orelse return session.fail("Failed to find browser context with id");
+        const browser_context = server.findContext(params.browserContextId) orelse return session.fail("Failed to find browser context with id");
+        // The renderer it runs on (lane conc1 B2): one of the context's, or
+        // a new one (Server.placeTab).
+        const context = server.placeTab(browser_context) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => {
+                log.warn("devtools: a renderer could not start: {t}", .{err});
+                return session.fail("Failed to open a new tab");
+            },
+        };
         const url = if (params.url.len == 0) "about:blank" else params.url;
         const tab = host_bridge.reserveTabId();
         CreateTabTask.post(server, context, url, params.background orelse false, server.wouldWait(context), tab) catch |err| switch (err) {
@@ -527,6 +536,14 @@ pub const TargetDomain = struct {
             rules = try ProxyRules.parse(server.allocator, proxy, params.proxyBypassList orelse "");
             config.proxy = .{ .rules = &rules.? };
         }
+        // Its renderers share a Profile of its own when it may run more than
+        // one (lane conc1 B2): the server's reference, let go with the
+        // context.
+        const limit = host_bridge.RendererPool.limitOf(server.options.renderer_limit);
+        const profile: ?*host_bridge.Profile = if (limit > 1) try host_bridge.Profile.create(server.allocator, .{}) else null;
+        var profile_kept = false;
+        defer if (!profile_kept) if (profile) |p| p.release();
+        config.profile = profile;
         const host = host_bridge.BrowserHost.start(server.allocator, config) catch |err| {
             log.warn("devtools: a browser context could not start: {t}", .{err});
             return session.fail("Failed to create browser context");
@@ -550,6 +567,14 @@ pub const TargetDomain = struct {
             host.stop();
             return err;
         };
+        if (profile) |p| {
+            context.profile = p;
+            context.profile_owned = true;
+            profile_kept = true;
+            context.limit = limit;
+            if (params.proxyServer) |proxy| context.proxy_server = try server.allocator.dupe(u8, proxy);
+            if (params.proxyBypassList) |bypass| context.proxy_bypass = try server.allocator.dupe(u8, bypass);
+        }
         if (params.disposeOnDetach orelse false) context.dispose_with = session.connection_id;
         server.updatePopupHolds();
         return .{ .browserContextId = context.id.slice() };
@@ -566,7 +591,7 @@ pub const TargetDomain = struct {
     pub fn getBrowserContexts(session: *Session, _: T.getBrowserContexts.Params) !T.getBrowserContexts.Result {
         const server = serverOf(session);
         var list: std.ArrayList([]const u8) = .empty;
-        for (server.contexts.items) |c| if (c.owned and !c.disposed) try list.append(session.arena.?, c.id.slice());
+        for (server.contexts.items) |c| if (c.owned and !c.disposed and c.primary == null) try list.append(session.arena.?, c.id.slice());
         return .{ .browserContextIds = list.items, .defaultBrowserContextId = server.default_context.?.id.slice() };
     }
 
@@ -591,6 +616,7 @@ pub const SecurityDomain = struct {
     /// accept_insecure_certs) from now on.
     pub fn setIgnoreCertificateErrors(session: *Session, params: S.setIgnoreCertificateErrors.Params) !S.setIgnoreCertificateErrors.Result {
         const server = serverOf(session);
+        server.insecure_certs = params.ignore;
         for (server.contexts.items) |c| {
             if (!c.disposed) @import("domains/security.zig").InsecureCertsTask.post(c.side, params.ignore);
         }
