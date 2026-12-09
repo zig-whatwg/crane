@@ -98,6 +98,16 @@ pub const CacheHandle = struct {
 /// in Chrome 155, Firefox 158 and Safari 27); a service worker's key is its
 /// registration's (lane sw1-b11). Caches persisted under the old origin-only
 /// key are not found under it (no migration).
+/// The store platform `realm`'s caches live in: its Browser's Profile's, when
+/// the Browser shares one - the Cache Storage `Storage` is the Profile's then
+/// (lane conc1 B3) - else its Browser's own platform state.
+fn storePlatformOf(realm: runtime.Context) ?*platform.BrowserPlatform {
+    const browser_scope = realm.browserScope() orelse return null;
+    const owner = browser_scope.profile orelse browser_scope;
+    const state = owner.existing(html.platform_state.PlatformState) orelse return null;
+    return state.browser;
+}
+
 const Scope = struct {
     realm: runtime.Context,
     storage: *Storage,
@@ -108,7 +118,7 @@ const Scope = struct {
     fn of(realm: runtime.Context) !Scope {
         const browser_scope = realm.browserScope() orelse return error.InvalidStateError;
         const storage = try browser_scope.of(Storage);
-        const browser = html.platform_state.of(realm) orelse return error.InvalidStateError;
+        const browser = storePlatformOf(realm) orelse return error.InvalidStateError;
         const global = globalOf(realm) orelse return error.InvalidStateError;
         const settings = dom.global_settings.of(global) orelse return error.InvalidStateError;
         const origin = try settings.origin(global);
@@ -455,7 +465,7 @@ pub fn routerMatch(realm: runtime.Context, allocator: Allocator, storage_key: []
 fn routerMatchSteps(realm: runtime.Context, allocator: Allocator, storage_key: []const u8, cache_name: ?[]const u8, request: *const InternalRequest) !?*InternalResponse {
     const browser_scope = realm.browserScope() orelse return null;
     const storage = try browser_scope.of(Storage);
-    const browser = html.platform_state.of(realm) orelse return null;
+    const browser = storePlatformOf(realm) orelse return null;
     var stored = try storedRequestOf(allocator, request);
     defer stored.deinit(allocator);
     // The work handed to the storage sequence before this, done first:
@@ -927,7 +937,7 @@ const PutOp = struct {
         };
         defer self.allocator.free(operations);
         for (self.slots, operations) |*slot, *operation| operation.* = .{ .kind = .put, .request = &slot.request, .response = &slot.response.? };
-        const browser = html.platform_state.of(self.realm) orelse {
+        const browser = storePlatformOf(self.realm) orelse {
             self.settled = false;
             return self.failWith(error.InvalidStateError);
         };
