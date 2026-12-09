@@ -352,7 +352,7 @@ pub const Features = struct {
     /// change of an attribute driving it reaches beyond the element itself
     /// (Blink's pseudo invalidation sets, scheduled by
     /// Element::PseudoStateChanged).
-    pseudo: [@typeInfo(PseudoGroup).@"enum".fields.len]Relation = @splat(.{}),
+    pseudo: [@typeInfo(PseudoGroup).@"enum".field_names.len]Relation = @splat(.{}),
     /// How many descendant walks (`invalidateDescendants`) changes of this
     /// document have made: a count tests read.
     descendant_walks: u64 = 0,
@@ -597,8 +597,8 @@ pub const Features = struct {
     /// The merged relation of the pseudo-classes in `groups`.
     fn pseudoRelation(self: *const Features, groups: PseudoGroups) Relation {
         var relation: Relation = .{};
-        inline for (@typeInfo(PseudoGroup).@"enum".fields) |field| {
-            if (@field(groups, field.name)) relation = relation.merge(self.pseudo[field.value]);
+        inline for (@typeInfo(PseudoGroup).@"enum".field_names, @typeInfo(PseudoGroup).@"enum".field_values) |name, value| {
+            if (@field(groups, name)) relation = relation.merge(self.pseudo[value]);
         }
         return relation;
     }
