@@ -1044,6 +1044,39 @@ test "a change under a parent whose style was never resolved reaches no cached s
     try helpers.onFreshThread(unstyledParentsChangeLocally);
 }
 
+/// Batch 6 (D): a shadow root's children change - an element prepended or
+/// removed - reaching the positions and sibling relations of the shadow
+/// root's other children, not the document. The shadow root records no
+/// structure (it is no element), so every structural relation of its
+/// children is taken as read.
+fn shadowRootChildrenChangeLocally() !void {
+    const page = try openHasCards("", "<div id=\"host\"></div>");
+    defer page.close();
+    try page.run(
+        \\globalThis.shadow = $('host').attachShadow({ mode: 'open' });
+        \\shadow.innerHTML = '<div class="in" id="a"></div><div class="in" id="b"></div><style>.in:first-child { color: rgb(7, 8, 9); } .in + .in { background-color: rgb(10, 11, 12); } .in:nth-child(3) { opacity: 0.5; }</style>';
+    );
+    _ = try resolutionsDuring(page, "$('card3').clientHeight; getComputedStyle(shadow.getElementById('b')).color;");
+    try expectResolutions(page, "an element prepended to a shadow root", "globalThis.fresh = document.createElement('div'); fresh.className = 'in'; shadow.prepend(fresh); $('card20').clientHeight;", 1, 20);
+    try page.run(
+        \\const a = shadow.getElementById('a'), b = shadow.getElementById('b');
+        \\if (getComputedStyle(fresh).color !== 'rgb(7, 8, 9)') throw new Error('fresh: ' + getComputedStyle(fresh).color);
+        \\if (getComputedStyle(a).color === 'rgb(7, 8, 9)') throw new Error('a still first');
+        \\if (getComputedStyle(a).backgroundColor !== 'rgb(10, 11, 12)') throw new Error('a not after an .in: ' + getComputedStyle(a).backgroundColor);
+        \\if (getComputedStyle(b).opacity !== '0.5') throw new Error('b not third: ' + getComputedStyle(b).opacity);
+    );
+    try expectResolutions(page, "an element removed from a shadow root", "fresh.remove(); $('card20').clientHeight;", 1, 20);
+    try page.run(
+        \\const a = shadow.getElementById('a'), b = shadow.getElementById('b');
+        \\if (getComputedStyle(a).color !== 'rgb(7, 8, 9)') throw new Error('a not first again: ' + getComputedStyle(a).color);
+        \\if (getComputedStyle(b).opacity === '0.5') throw new Error('b still third');
+    );
+}
+
+test "a shadow root's children inserted and removed reach the positions of its other children, not the document, to exact values" {
+    try helpers.onFreshThread(shadowRootChildrenChangeLocally);
+}
+
 fn unchangedValuesReachNoStyle() !void {
     const page = try openHasCards("[data-flag] .title { color: rgb(33, 34, 35); }", "");
     defer page.close();
