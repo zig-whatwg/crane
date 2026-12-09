@@ -446,7 +446,7 @@ test "Network.getCookies: the page's frames by default, a urls list as given, ea
                 .{ .crane = "[http://b.a.test/x]: dom=1 d=.a.test p=/ e=-1 sz=4 session pr=Medium sch=NonSecure port=80" },
                 .{ .crane = "[http://A.TEST/]: dom=1 d=.a.test p=/ e=-1 sz=4 session pr=Medium sch=NonSecure port=80 | ho=1 d=a.test p=/ e=-1 sz=3 httpOnly session pr=Medium sch=NonSecure port=80 | root=1 d=a.test p=/ e=-1 sz=5 session pr=Medium sch=NonSecure port=80 | strict=1 d=a.test p=/ e=-1 sz=7 session ss=Strict pr=Medium sch=NonSecure port=80" },
                 .{ .crane = "[http://a.test:81/x/y]: deep=1 d=a.test p=/x/y e=-1 sz=5 session pr=Medium sch=NonSecure port=80 | dom=1 d=.a.test p=/ e=-1 sz=4 session pr=Medium sch=NonSecure port=80 | ho=1 d=a.test p=/ e=-1 sz=3 httpOnly session pr=Medium sch=NonSecure port=80 | root=1 d=a.test p=/ e=-1 sz=5 session pr=Medium sch=NonSecure port=80 | strict=1 d=a.test p=/ e=-1 sz=7 session ss=Strict pr=Medium sch=NonSecure port=80" },
-                .{ .crane = "[https://localhost/] on a localhost page: lhcross=1 d=localhost p=/ e=-1 sz=7 secure session pr=Medium sch=Secure port=443 pk=http://localhost/true" },
+                .{ .crane = "[https://localhost/] on a localhost page: lhcross=1 d=localhost p=/ e=-1 sz=8 secure session pr=Medium sch=Secure port=443 pk=http://localhost/true" },
             });
         }
     }.body);
@@ -667,7 +667,7 @@ const set_expected = [_]Line{
     .{ .crane = "__Http- secure, not httpOnly: " ++ sanitize },
     .{ .crane = "__Http- secure and httpOnly: success => __Http-x=v d=a.test p=/ e=-1 sz=9 httpOnly secure session pr=Medium sch=Secure port=443" },
     .{ .crane = "nameless, value __Host-: " ++ sanitize },
-    .{ .crane = "name empty, value with =: success => =a=b d=a.test p=/ e=-1 sz=3 session pr=Medium sch=NonSecure port=80" },
+    .{ .crane = "name empty, value with =: " ++ sanitize },
     .{ .crane = "path with a space: success => n=v d=a.test p=/a%20b e=-1 sz=2 session pr=Medium sch=NonSecure port=80" },
     .{ .crane = "path with dot segments: success => n=v d=a.test p=/b e=-1 sz=2 session pr=Medium sch=NonSecure port=80" },
     .{ .crane = "path with ?: success => n=v d=a.test p=/a%3Fb e=-1 sz=2 session pr=Medium sch=NonSecure port=80" },
